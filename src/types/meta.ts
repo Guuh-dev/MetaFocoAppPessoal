@@ -1,0 +1,332 @@
+export type ThemeId = 'sage' | 'claude' | 'obsidian' | 'terracotta';
+
+export type ColorToken = 'lavender' | 'amber' | 'sage' | 'rose' | 'slate';
+
+export type IconKey =
+  | 'briefcase'
+  | 'book'
+  | 'heart'
+  | 'rocket'
+  | 'dumbbell'
+  | 'code'
+  | 'brain'
+  | 'target'
+  | 'flame'
+  | 'sparkles'
+  | 'wallet'
+  | 'music';
+
+export type Difficulty = 'P' | 'M' | 'G';
+
+export type TabId = 'home' | 'chat' | 'rpg' | 'week' | 'insights';
+
+export interface Attribute {
+  id: string;
+  name: string;
+  color: ColorToken;
+  icon: IconKey;
+  xp: number;
+}
+
+export interface Mission {
+  id: string;
+  title: string;
+  attributeId: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // HH:MM
+  durationMin: number;
+  difficulty: Difficulty;
+  xp: number;
+  coins: number;
+  completed: boolean;
+  completedAt?: string; // ISO
+  priority?: boolean;
+  reminder?: boolean;
+  notes?: string;
+  googleEventId?: string;
+  googleEventLink?: string;
+}
+
+export interface GoogleCalendarEvent {
+  id: string;
+  summary: string;
+  date: string; // YYYY-MM-DD
+  startTime?: string; // HH:MM
+  endTime?: string; // HH:MM
+  allDay?: boolean;
+  htmlLink?: string;
+  fromMeta?: boolean;
+}
+
+export interface Habit {
+  id: string;
+  title: string;
+  attributeId: string;
+  icon: IconKey;
+  color: ColorToken;
+  completedDates: string[]; // YYYY-MM-DD[]
+}
+
+export interface Reward {
+  id: string;
+  title: string;
+  subtitle: string;
+  cost: number;
+  icon: IconKey;
+}
+
+export interface Redemption {
+  id: string;
+  rewardId: string;
+  rewardTitle: string;
+  cost: number;
+  redeemedAt: string; // ISO
+}
+
+export interface FreeWindow {
+  dayOfWeek: number; // 0 = Dom, 1 = Seg, ..., 6 = Sáb
+  enabled: boolean;
+  start: string; // HH:MM
+  end: string; // HH:MM
+}
+
+export interface SundayReview {
+  id: string;
+  weekStart: string; // YYYY-MM-DD (Monday)
+  createdAt: string; // ISO
+  conversations: number;
+  deliveries: number;
+  fixedCost: string;
+  marginPerSale: string;
+  whatWorked: string;
+  whatBlocked: string;
+}
+
+export interface FocusSession {
+  id: string;
+  missionId?: string;
+  missionTitle: string;
+  durationMin: number;
+  distractionsBlocked: number;
+  completedAt: string; // ISO
+}
+
+export interface WeeklyHistoryEntry {
+  weekLabel: string; // S1..S8
+  weekStart: string; // YYYY-MM-DD
+  xp: number;
+  completedMissions: number;
+  focusMinutes: number;
+}
+
+export interface UserProfile {
+  name: string;
+  theme: ThemeId;
+  notificationsEnabled: boolean;
+  dailyReminderTime: string; // HH:MM
+}
+
+export interface AppState {
+  profile: UserProfile;
+  totalXp: number;
+  coins: number;
+  lifetimeCompleted: number;
+  attributes: Attribute[];
+  missions: Mission[];
+  habits: Habit[];
+  rewards: Reward[];
+  redemptions: Redemption[];
+  freeWindows: FreeWindow[];
+  sundayReviews: SundayReview[];
+  focusSessions: FocusSession[];
+  blockedDistractions: string[];
+  weeklyHistory: WeeklyHistoryEntry[];
+  aiDeviationDismissedDate?: string;
+  chatMessages?: ChatMessage[];
+  chatThreads?: ChatThread[];
+  activeChatId?: string;
+  orionMemories?: OrionMemory[];
+}
+
+export interface SuggestedMission {
+  titulo: string;
+  atributo: string;
+  data: string;
+  horario: string;
+  duracaoMin: number;
+  xp: number;
+  moedas: number;
+  prioridade?: boolean;
+}
+
+export interface AIPlanResponse {
+  resumo: string;
+  missoes: SuggestedMission[];
+  adicionarAoCalendario?: boolean;
+  motivoCalendario?: string;
+}
+
+export interface AIWeeklyDiagnostic {
+  resumo: string;
+  pontoForte: string;
+  ajustePrincipal: string;
+  acaoImediata: string;
+}
+
+export type ChatMode = 'geral' | 'grill_me' | 'professor' | 'agenda';
+
+export type MemoryCategory = 'rotina' | 'objetivo' | 'preferencia' | 'estudo' | 'restricao';
+
+export interface OrionMemory {
+  id: string;
+  content: string;
+  category: MemoryCategory;
+  source: 'orion' | 'usuario';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  mode: ChatMode;
+  messages: ChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatDeleteItem {
+  missionId: string;
+  titulo: string;
+  motivo?: string;
+}
+
+export interface GoogleCalendarCreateItem {
+  titulo: string;
+  data: string; // YYYY-MM-DD
+  horario: string; // HH:MM
+  duracaoMin: number;
+  descricao?: string;
+}
+
+export interface GoogleCalendarUpdateItem {
+  googleEventId: string;
+  tituloAtual: string;
+  novoTitulo?: string;
+  novaData?: string; // YYYY-MM-DD
+  novoHorario?: string; // HH:MM
+  novaDuracaoMin?: number;
+  motivo?: string;
+}
+
+export interface GoogleCalendarDeleteItem {
+  googleEventId: string;
+  titulo: string;
+  data?: string;
+  horario?: string;
+  motivo?: string;
+}
+
+export interface OrionTraceStep {
+  id: string;
+  kind: 'thought' | 'tool' | 'calendar' | 'memory' | 'thinking';
+  title: string;
+  detail?: string;
+  items?: string[];
+  status: 'running' | 'done' | 'needs_auth';
+}
+
+export type AppMutationType =
+  | 'limpar_missoes'
+  | 'excluir_missoes'
+  | 'editar_missoes'
+  | 'adicionar_missoes'
+  | 'concluir_missoes'
+  | 'limpar_habitos'
+  | 'excluir_habitos'
+  | 'adicionar_habitos'
+  | 'excluir_atributos'
+  | 'adicionar_atributos'
+  | 'limpar_foco'
+  | 'limpar_recompensas'
+  | 'excluir_recompensas'
+  | 'adicionar_recompensas'
+  | 'atualizar_janelas'
+  | 'limpar_revisoes'
+  | 'limpar_tudo_rotina';
+
+export interface MissionEditItem {
+  missionId?: string;
+  tituloAtual: string;
+  novoTitulo?: string;
+  novaData?: string; // YYYY-MM-DD
+  novoHorario?: string; // HH:MM
+  novaDuracaoMin?: number;
+  prioridade?: boolean;
+  atributo?: string;
+  motivo?: string;
+}
+
+export interface AppMutationOperation {
+  tipo: AppMutationType;
+  motivo?: string;
+  escopo?: 'todas' | 'pendentes' | 'concluidas' | 'atrasadas';
+  ids?: string[];
+  titulos?: string[];
+  concluida?: boolean;
+  incluirDistracoes?: boolean;
+  missoes?: SuggestedMission[];
+  edicoesMissoes?: MissionEditItem[];
+  habitos?: { titulo: string; atributo?: string; cor?: ColorToken; icone?: IconKey }[];
+  atributos?: { nome: string; cor?: ColorToken; icone?: IconKey }[];
+  recompensas?: { titulo: string; subtitulo?: string; custo?: number; icone?: IconKey }[];
+  janelas?: FreeWindow[];
+}
+
+export interface ChatActionPayload {
+  tipo:
+    | 'nenhuma'
+    | 'adicionar_missoes'
+    | 'excluir_missoes'
+    | 'recomendar_horarios'
+    | 'gerenciar_google_calendar';
+  tituloCard?: string;
+  adicionarAoCalendario?: boolean;
+  missoesParaAdicionar?: SuggestedMission[];
+  missoesParaExcluir?: ChatDeleteItem[];
+  janelasSugeridas?: FreeWindow[];
+  eventosGoogleParaCriar?: GoogleCalendarCreateItem[];
+  eventosGoogleParaEditar?: GoogleCalendarUpdateItem[];
+  eventosGoogleParaExcluir?: GoogleCalendarDeleteItem[];
+  aplicado?: boolean;
+  recusado?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  mode?: ChatMode;
+  grillMeProgresso?: number;
+  sugestoesRapidas?: string[];
+  acao?: ChatActionPayload;
+  memoriasSalvas?: string[];
+  etapasPensamento?: OrionTraceStep[];
+  precisaConectarGoogleCalendar?: boolean;
+  resumoExecucaoApp?: string[];
+  operacoesAppPropostas?: AppMutationOperation[];
+  operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado';
+}
+
+export interface AIChatResponse {
+  resposta: string;
+  modoAtual: ChatMode;
+  pensamentoCurto?: string;
+  grillMeProgresso?: number;
+  sugestoesRapidas?: string[];
+  acao?: Omit<ChatActionPayload, 'aplicado' | 'recusado'>;
+  operacoesApp?: AppMutationOperation[];
+  precisaConectarGoogleCalendar?: boolean;
+  memoriasParaSalvar?: { content: string; category: MemoryCategory }[];
+}

@@ -1,0 +1,1454 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { WifiOff } from 'lucide-react';
+import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
+import type {
+  AppMutationOperation,
+  AppState,
+  Attribute,
+  ChatActionPayload,
+  ChatMessage,
+  ChatMode,
+  ChatThread,
+  ColorToken,
+  Difficulty,
+  FreeWindow,
+  GoogleCalendarEvent,
+  Habit,
+  IconKey,
+  MemoryCategory,
+  Mission,
+  OrionMemory,
+  Reward,
+  SuggestedMission,
+  SundayReview,
+  TabId,
+} from './types/meta';
+import {
+  FOCUS_BONUS_REWARD,
+  HABIT_REWARD,
+  formatDateISO,
+  toggleHabitForDateInState,
+  toggleMissionCompletionInState,
+  validateBackupState,
+} from './utils/metaEngine';
+import { generateCustomICS } from './utils/calendarHelpers';
+import {
+  deriveChatTitle,
+  mergeUniqueMemories,
+  sanitizeFirestoreId,
+} from './utils/orionMemoryHelpers';
+import { type AppMutationResult, executeAppMutationsInState } from './utils/orionAppActions';
+import { STORAGE_KEY, createCleanSlateState, createSeedState } from './utils/seedData';
+import { useOnlineStatus } from './hooks/usePWAInstall';
+import type { PlannerMode } from './services/aiService';
+import {
+  type GoogleCalendarUser,
+  createDirectGoogleCalendarEvent,
+  deleteMissionFromGoogleCalendar,
+  getCalendarAccessToken,
+  initGoogleCalendarAuth,
+  listUpcomingGoogleEvents,
+  signInWithGoogleCalendar,
+  signOutGoogleCalendar,
+  subscribeFirebaseUser,
+  syncMissionToGoogleCalendar,
+  updateDirectGoogleCalendarEvent,
+} from './services/googleCalendarService';
+import {
+  appendChatMessageToCloud,
+  deleteChatThreadFromCloud,
+  deleteOrionMemoryFromCloud,
+  loadChatMessagesFromCloud,
+  saveOrionMemoryToCloud,
+  subscribeOrionChatThreads,
+  subscribeOrionMemories,
+  updateChatThreadMetaInCloud,
+} from './services/orionCloudService';
+import { BottomNav } from './components/BottomNav';
+import { HomeView } from './components/HomeView';
+import { ChatView } from './components/ChatView';
+import { RpgShopView } from './components/RpgShopView';
+import { WeekView } from './components/WeekView';
+import { InsightsView } from './components/InsightsView';
+import { MissionModal } from './components/MissionModal';
+import { AIPlannerModal } from './components/AIPlannerModal';
+import { FocusModeModal } from './components/FocusModeModal';
+import { ProfileSettingsModal } from './components/ProfileSettingsModal';
+import { CalendarSyncModal } from './components/CalendarSyncModal';
+import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
+
+const THEME_META_COLOR: Record<AppState['profile']['theme'], string> = {
+  sage: '#FAF8F5',
+  claude: '#141413',
+  obsidian: '#111312',
+  terracotta: '#FAF4EC',
+};
+
+const TAB_ORDER: Record<TabId, number> = {
+  home: 0,
+  chat: 1,
+  rpg: 2,
+  week: 3,
+  insights: 4,
+};
+
+function loadInitialState(): AppState {
+  try {
+    window.localStorage.removeItem('meta_personal_app_state_v1');
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = validateBackupState(JSON.parse(saved));
+      if (parsed) return parsed;
+    }
+  } catch {
+    // Fallback to realistic seed data
+  }
+  return createSeedState(new Date());
+}
+
+function makeId(prefix: string): string {
+  return sanitizeFirestoreId(
+    `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    prefix,
+  );
+}
+
+function createEmptyThread(initialMessages: ChatMessage[] = []): ChatThread {
+  const nowISO = new Date().toISOString();
+  return {
+    id: makeId('chat'),
+    title: deriveChatTitle(initialMessages, 'Nova conversa'),
+    mode: initialMessages[initialMessages.length - 1]?.mode || 'geral',
+    messages: initialMessages,
+    createdAt: nowISO,
+    updatedAt: nowISO,
+  };
+}
+
+function normalizeStateWithThreads(raw: AppState): AppState {
+  if (Array.isArray(raw.chatThreads) && raw.chatThreads.length > 0) {
+    const activeExists = raw.chatThreads.some((t) => t.id === raw.activeChatId);
+    return {
+      ...raw,
+      activeChatId: activeExists ? raw.activeChatId : raw.chatThreads[0].id,
+      orionMemories: Array.isArray(raw.orionMemories) ? raw.orionMemories : [],
+    };
+  }
+  const initialThread = createEmptyThread(raw.chatMessages || []);
+  return {
+    ...raw,
+    chatThreads: [initialThread],
+    activeChatId: initialThread.id,
+    orionMemories: Array.isArray(raw.orionMemories) ? raw.orionMemories : [],
+  };
+}
+
+export default function App() {
+  const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
+  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [tabDirection, setTabDirection] = useState<number>(0);
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const isOnline = useOnlineStatus();
+
+  // Modals state
+  const [missionModalOpen, setMissionModalOpen] = useState(false);
+  const [editingMission, setEditingMission] = useState<Mission | null>(null);
+  const [missionDefaultDate, setMissionDefaultDate] = useState<string>(() =>
+    formatDateISO(new Date()),
+  );
+
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiInitialMode, setAiInitialMode] = useState<PlannerMode>('goal');
+
+  const [focusModalOpen, setFocusModalOpen] = useState(false);
+  const [focusInitialMission, setFocusInitialMission] = useState<Mission | undefined>(undefined);
+
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileSection, setProfileSection] = useState<'general' | 'windows'>('general');
+
+  const [attrModalOpen, setAttrModalOpen] = useState(false);
+  const [editingAttr, setEditingAttr] = useState<Attribute | null>(null);
+
+  const [rewardModalOpen, setRewardModalOpen] = useState(false);
+  const [habitModalOpen, setHabitModalOpen] = useState(false);
+
+  // Google Calendar + Firebase Cloud state (OAuth token kept strictly in memory)
+  const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
+  const [cloudUser, setCloudUser] = useState<GoogleCalendarUser | null>(null);
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [loadingGoogleEvents, setLoadingGoogleEvents] = useState(false);
+  const [syncingCalendar, setSyncingCalendar] = useState(false);
+  const [calendarAuthError, setCalendarAuthError] = useState<string | null>(null);
+  const [pendingSyncMissions, setPendingSyncMissions] = useState<Mission[] | null>(null);
+  const [alwaysAllowCalendarWrites, setAlwaysAllowCalendarWrites] = useState(false);
+  const [alwaysAllowAppEdits, setAlwaysAllowAppEdits] = useState(false);
+
+  const todayStr = formatDateISO(now);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  };
+
+  // Persist state to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [state]);
+
+  // Sync theme attribute & theme-color meta tag
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', state.profile.theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', THEME_META_COLOR[state.profile.theme]);
+    }
+  }, [state.profile.theme]);
+
+  // Listen for Google Calendar token state + Firebase Auth user (for Firestore cloud memory & chats)
+  useEffect(() => {
+    const unsubCal = initGoogleCalendarAuth(
+      (user) => {
+        setGoogleUser(user);
+      },
+      () => {
+        setGoogleUser(null);
+        setGoogleEvents([]);
+        setAlwaysAllowCalendarWrites(false);
+      },
+    );
+    const unsubUser = subscribeFirebaseUser((user) => {
+      setCloudUser(user);
+    });
+    return () => {
+      unsubCal();
+      unsubUser();
+    };
+  }, []);
+
+  // Subscribe to Firestore real-time Orion memories & chat threads when authenticated
+  useEffect(() => {
+    if (!cloudUser?.uid) return;
+    const uid = cloudUser.uid;
+    let unsubMemories: (() => void) | undefined;
+    let unsubThreads: (() => void) | undefined;
+
+    try {
+      unsubMemories = subscribeOrionMemories(uid, (cloudMemories) => {
+        setState((prev) => {
+          if (cloudMemories.length === 0 && (prev.orionMemories || []).length > 0) {
+            return prev;
+          }
+          const byId = new Map<string, OrionMemory>();
+          cloudMemories.forEach((m) => byId.set(m.id, m));
+          (prev.orionMemories || []).forEach((m) => {
+            if (!byId.has(m.id)) byId.set(m.id, m);
+          });
+          return {
+            ...prev,
+            orionMemories: Array.from(byId.values())
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 80),
+          };
+        });
+      });
+
+      unsubThreads = subscribeOrionChatThreads(uid, (cloudThreads) => {
+        if (cloudThreads.length === 0) return;
+        setState((prev) => {
+          const existingMap = new Map((prev.chatThreads || []).map((t) => [t.id, t]));
+          const merged: ChatThread[] = cloudThreads.map((ct) => {
+            const local = existingMap.get(ct.id);
+            return {
+              id: ct.id,
+              title: ct.title,
+              mode: ct.mode,
+              messages: local?.messages || [],
+              createdAt: ct.createdAt,
+              updatedAt: ct.updatedAt,
+            };
+          });
+          // Keep any local unsynced threads too
+          (prev.chatThreads || []).forEach((lt) => {
+            if (!merged.some((m) => m.id === lt.id)) {
+              merged.push(lt);
+            }
+          });
+          merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          return {
+            ...prev,
+            chatThreads: merged.slice(0, 40),
+            activeChatId: prev.activeChatId || merged[0]?.id,
+          };
+        });
+      });
+    } catch {
+      // Firestore error already logged via handleFirestoreError; local state stays intact
+    }
+
+    return () => {
+      unsubMemories?.();
+      unsubThreads?.();
+    };
+  }, [cloudUser?.uid]);
+
+  // Live clock + scheduled reminder checker (every 60s)
+  useEffect(() => {
+    const checkReminders = () => {
+      const current = new Date();
+      setNow(current);
+      if (!state.profile.notificationsEnabled) return;
+      const curDate = formatDateISO(current);
+      const curHHMM = `${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
+      state.missions.forEach((m) => {
+        if (
+          !m.completed &&
+          m.reminder &&
+          m.date === curDate &&
+          m.time === curHHMM &&
+          !notifiedIdsRef.current.has(m.id)
+        ) {
+          notifiedIdsRef.current.add(m.id);
+          showToast(`Lembrete agora: ${m.title}`);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification('META · Hora da missão', { body: m.title });
+          }
+        }
+      });
+    };
+
+    const id = window.setInterval(checkReminders, 60_000);
+    return () => window.clearInterval(id);
+  }, [state.missions, state.profile.notificationsEnabled]);
+
+  // Handlers
+  const handleToggleMission = (missionId: string) => {
+    const { nextState, deltaXp, deltaCoins, completedNow } = toggleMissionCompletionInState(
+      state,
+      missionId,
+      new Date().toISOString(),
+    );
+    setState(nextState);
+    if (completedNow) {
+      showToast(`+${deltaXp} XP · +${deltaCoins} moedas`);
+    } else {
+      showToast('Missão marcada como pendente');
+    }
+  };
+
+  const handleSaveMission = (
+    data: Omit<Mission, 'id' | 'completed' | 'completedAt'>,
+    existingId?: string,
+    options?: { syncToGoogleCalendar?: boolean },
+  ) => {
+    if (existingId) {
+      setState((prev) => ({
+        ...prev,
+        missions: prev.missions.map((m) => (m.id === existingId ? { ...m, ...data } : m)),
+      }));
+      showToast('Missão atualizada');
+    } else {
+      const created: Mission = {
+        ...data,
+        id: makeId('m'),
+        completed: false,
+      };
+      setState((prev) => ({
+        ...prev,
+        missions: [created, ...prev.missions],
+      }));
+      showToast('Nova missão adicionada');
+      if (options?.syncToGoogleCalendar) {
+        setCalendarAuthError(null);
+        setPendingSyncMissions([created]);
+        setCalendarModalOpen(true);
+      }
+    }
+  };
+
+  const handleDeleteMission = (missionId: string) => {
+    setState((prev) => ({
+      ...prev,
+      missions: prev.missions.filter((m) => m.id !== missionId),
+    }));
+    showToast('Missão excluída');
+  };
+
+  const handleMoveMissionToDate = (missionId: string, newDate: string) => {
+    setState((prev) => ({
+      ...prev,
+      missions: prev.missions.map((m) => (m.id === missionId ? { ...m, date: newDate } : m)),
+    }));
+    showToast('Missão movida para hoje');
+  };
+
+  const handleToggleHabit = (habitId: string) => {
+    const { nextState, completedNow } = toggleHabitForDateInState(state, habitId, todayStr);
+    setState(nextState);
+    if (completedNow) {
+      showToast(`Hábito feito · +${HABIT_REWARD.xp} XP · +${HABIT_REWARD.coins} moedas`);
+    }
+  };
+
+  const handleAddHabit = (habit: Omit<Habit, 'id' | 'completedDates'>) => {
+    setState((prev) => ({
+      ...prev,
+      habits: [...prev.habits, { ...habit, id: makeId('hab'), completedDates: [] }],
+    }));
+    showToast('Hábito adicionado');
+  };
+
+  const handleDeleteHabit = (habitId: string) => {
+    setState((prev) => ({
+      ...prev,
+      habits: prev.habits.filter((h) => h.id !== habitId),
+    }));
+    showToast('Hábito removido');
+  };
+
+  const handleSaveAttribute = (
+    data: { name: string; color: ColorToken; icon: IconKey },
+    existingId?: string,
+  ) => {
+    if (existingId) {
+      setState((prev) => ({
+        ...prev,
+        attributes: prev.attributes.map((a) => (a.id === existingId ? { ...a, ...data } : a)),
+      }));
+      showToast('Atributo atualizado');
+    } else {
+      setState((prev) => ({
+        ...prev,
+        attributes: [...prev.attributes, { ...data, id: makeId('attr'), xp: 0 }],
+      }));
+      showToast(`Atributo "${data.name}" criado`);
+    }
+  };
+
+  const handleDeleteAttribute = (attrId: string) => {
+    if (state.attributes.length <= 1) return;
+    const fallbackId = state.attributes.find((a) => a.id !== attrId)!.id;
+    setState((prev) => ({
+      ...prev,
+      attributes: prev.attributes.filter((a) => a.id !== attrId),
+      missions: prev.missions.map((m) =>
+        m.attributeId === attrId ? { ...m, attributeId: fallbackId } : m,
+      ),
+    }));
+    showToast('Atributo removido');
+  };
+
+  const handleAddReward = (reward: Omit<Reward, 'id'>) => {
+    setState((prev) => ({
+      ...prev,
+      rewards: [...prev.rewards, { ...reward, id: makeId('rew') }],
+    }));
+    showToast('Recompensa adicionada à loja');
+  };
+
+  const handleDeleteReward = (rewardId: string) => {
+    setState((prev) => ({
+      ...prev,
+      rewards: prev.rewards.filter((r) => r.id !== rewardId),
+    }));
+  };
+
+  const handleRedeemReward = (reward: Reward) => {
+    if (state.coins < reward.cost) return;
+    setState((prev) => ({
+      ...prev,
+      coins: prev.coins - reward.cost,
+      redemptions: [
+        {
+          id: makeId('red'),
+          rewardId: reward.id,
+          rewardTitle: reward.title,
+          cost: reward.cost,
+          redeemedAt: new Date().toISOString(),
+        },
+        ...prev.redemptions,
+      ],
+    }));
+    showToast(`Resgatado: ${reward.title} (−${reward.cost} moedas)`);
+  };
+
+  const mapSuggestedToMissions = (suggested: SuggestedMission[]): Mission[] =>
+    suggested.map((item) => {
+      const matchedAttr =
+        state.attributes.find(
+          (a) => a.name.toLowerCase() === item.atributo.trim().toLowerCase(),
+        ) || state.attributes[0];
+      const dur = Math.max(15, Math.min(60, item.duracaoMin || 30));
+      const diff: Difficulty = dur <= 20 ? 'P' : dur <= 40 ? 'M' : 'G';
+      return {
+        id: makeId('ai'),
+        title: item.titulo,
+        attributeId: matchedAttr?.id || 'attr-negocio',
+        date: /^\d{4}-\d{2}-\d{2}$/.test(item.data) ? item.data : todayStr,
+        time: /^\d{2}:\d{2}$/.test(item.horario) ? item.horario : '19:00',
+        durationMin: dur,
+        difficulty: diff,
+        xp: item.xp || 45,
+        coins: item.moedas || 25,
+        completed: false,
+        priority: Boolean(item.prioridade),
+        reminder: true,
+      };
+    });
+
+  const handleApplyAIMissions = (
+    suggested: SuggestedMission[],
+    options?: { syncToGoogleCalendar?: boolean },
+  ) => {
+    const newMissions = mapSuggestedToMissions(suggested);
+
+    setState((prev) => ({
+      ...prev,
+      missions: [...newMissions, ...prev.missions],
+      aiDeviationDismissedDate: todayStr,
+    }));
+    showToast(
+      `${newMissions.length} ${newMissions.length === 1 ? 'missão aplicada' : 'missões aplicadas'} na semana`,
+    );
+
+    if (options?.syncToGoogleCalendar && newMissions.length > 0) {
+      setCalendarAuthError(null);
+      setPendingSyncMissions(newMissions);
+      setCalendarModalOpen(true);
+    }
+  };
+
+  const chatThreads: ChatThread[] =
+    Array.isArray(state.chatThreads) && state.chatThreads.length > 0
+      ? state.chatThreads
+      : [createEmptyThread(state.chatMessages || [])];
+
+  const activeChatThread: ChatThread =
+    chatThreads.find((t) => t.id === state.activeChatId) || chatThreads[0];
+
+  const handleSelectChatThread = (chatId: string) => {
+    setState((prev) => ({
+      ...prev,
+      activeChatId: chatId,
+    }));
+
+    const selected = chatThreads.find((t) => t.id === chatId);
+    if (cloudUser?.uid && selected && selected.messages.length === 0) {
+      void loadChatMessagesFromCloud(cloudUser.uid, chatId)
+        .then((cloudMsgs) => {
+          if (cloudMsgs.length === 0) return;
+          setState((prev) => ({
+            ...prev,
+            chatThreads: (prev.chatThreads || []).map((t) =>
+              t.id === chatId ? { ...t, messages: cloudMsgs } : t,
+            ),
+          }));
+        })
+        .catch(() => {
+          // Ignore cloud read fallback error; local state remains usable
+        });
+    }
+  };
+
+  const handleCreateNewChat = (mode: ChatMode = 'geral') => {
+    // Reuse an already-empty top thread instead of creating duplicate blank chats
+    const emptyExisting = chatThreads.find((t) => t.messages.length === 0);
+    if (emptyExisting) {
+      setState((prev) => ({
+        ...prev,
+        activeChatId: emptyExisting.id,
+        chatThreads: (prev.chatThreads || []).map((t) =>
+          t.id === emptyExisting.id ? { ...t, mode } : t,
+        ),
+      }));
+      return;
+    }
+
+    const fresh = { ...createEmptyThread(), mode };
+    setState((prev) => ({
+      ...prev,
+      chatThreads: [fresh, ...(prev.chatThreads || [])].slice(0, 40),
+      activeChatId: fresh.id,
+      chatMessages: [],
+    }));
+  };
+
+  const handleDeleteChatThread = (chatId: string) => {
+    setState((prev) => {
+      const remaining = (prev.chatThreads || []).filter((t) => t.id !== chatId);
+      const nextThreads = remaining.length > 0 ? remaining : [createEmptyThread()];
+      const nextActive =
+        prev.activeChatId === chatId ? nextThreads[0].id : prev.activeChatId || nextThreads[0].id;
+      return {
+        ...prev,
+        chatThreads: nextThreads,
+        activeChatId: nextActive,
+      };
+    });
+
+    if (cloudUser?.uid) {
+      void deleteChatThreadFromCloud(cloudUser.uid, chatId).catch(() => {});
+    }
+    showToast('Conversa removida');
+  };
+
+  const handleUpdateActiveThreadMessages = (
+    updater: (prev: ChatMessage[]) => ChatMessage[],
+    modeHint?: ChatMode,
+    newAppendedMessages?: ChatMessage[],
+  ) => {
+    const targetId = activeChatThread.id;
+    let updatedThreadSnapshot: ChatThread | null = null;
+
+    setState((prev) => {
+      const list =
+        Array.isArray(prev.chatThreads) && prev.chatThreads.length > 0
+          ? prev.chatThreads
+          : [activeChatThread];
+      const nextList = list.map((t) => {
+        if (t.id !== targetId) return t;
+        const nextMessages = updater(t.messages || []).slice(-60);
+        const nextThread: ChatThread = {
+          ...t,
+          title: deriveChatTitle(nextMessages, t.title || 'Nova conversa'),
+          mode: modeHint || t.mode,
+          messages: nextMessages,
+          updatedAt: new Date().toISOString(),
+        };
+        updatedThreadSnapshot = nextThread;
+        return nextThread;
+      });
+
+      nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return {
+        ...prev,
+        chatThreads: nextList.slice(0, 40),
+        activeChatId: targetId,
+        chatMessages: updatedThreadSnapshot?.messages || prev.chatMessages,
+      };
+    });
+
+    if (cloudUser?.uid && updatedThreadSnapshot) {
+      const snap = updatedThreadSnapshot as ChatThread;
+      void updateChatThreadMetaInCloud(cloudUser.uid, snap)
+        .then(() => {
+          if (newAppendedMessages && newAppendedMessages.length > 0) {
+            return Promise.allSettled(
+              newAppendedMessages.map((msg) =>
+                appendChatMessageToCloud(cloudUser.uid, snap.id, msg),
+              ),
+            );
+          }
+          return undefined;
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleSaveOrionMemories = (
+    items: { content: string; category: MemoryCategory; source?: 'orion' | 'usuario' }[],
+  ): OrionMemory[] => {
+    const { nextMemories, added } = mergeUniqueMemories(state.orionMemories || [], items);
+    if (added.length === 0) return [];
+
+    setState((prev) => ({
+      ...prev,
+      orionMemories: nextMemories,
+    }));
+
+    if (cloudUser?.uid) {
+      void Promise.allSettled(
+        added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)),
+      );
+    }
+
+    if (items.some((i) => i.source === 'usuario')) {
+      showToast('Memória salva no Orion');
+    }
+    return added;
+  };
+
+  const handleDeleteOrionMemory = (memoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      orionMemories: (prev.orionMemories || []).filter((m) => m.id !== memoryId),
+    }));
+    if (cloudUser?.uid) {
+      void deleteOrionMemoryFromCloud(cloudUser.uid, memoryId).catch(() => {});
+    }
+    showToast('Memória removida');
+  };
+
+  const handleDeleteChatMissions = (missionIds: string[]) => {
+    if (!missionIds.length) return;
+    const idSet = new Set(missionIds);
+    const toRemove = state.missions.filter((m) => idSet.has(m.id));
+    if (toRemove.length === 0) {
+      showToast('Esses horários já foram removidos');
+      return;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      missions: prev.missions.filter((m) => !idSet.has(m.id)),
+    }));
+    showToast(
+      `${toRemove.length} ${toRemove.length === 1 ? 'horário removido' : 'horários removidos'} da agenda`,
+    );
+
+    const token = getCalendarAccessToken();
+    const linkedEvents = toRemove.filter((m) => Boolean(m.googleEventId));
+    if (token && linkedEvents.length > 0) {
+      void Promise.allSettled(
+        linkedEvents.map((m) => deleteMissionFromGoogleCalendar(token, m.googleEventId!)),
+      ).then(() => {
+        if (getCalendarAccessToken()) {
+          void handleRefreshGoogleEvents(token);
+        }
+      });
+    }
+  };
+
+  const handleExecuteGoogleCalendarAction = async (action: ChatActionPayload): Promise<void> => {
+    // Handle META mission deletions (plus linked Google Calendar events if present)
+    if (action.tipo === 'excluir_missoes' && action.missoesParaExcluir?.length) {
+      handleDeleteChatMissions(action.missoesParaExcluir.map((m) => m.missionId));
+      return;
+    }
+
+    // Ensure Google Calendar OAuth token (user explicitly clicked Allow in Claude-style popup!)
+    let token = getCalendarAccessToken();
+    if (!token) {
+      const authRes = await signInWithGoogleCalendar();
+      setGoogleUser(authRes.user);
+      token = authRes.accessToken;
+    }
+
+    if (action.tipo === 'adicionar_missoes' && action.missoesParaAdicionar?.length) {
+      const newMissions = mapSuggestedToMissions(action.missoesParaAdicionar);
+      const attrMap = new Map(state.attributes.map((a) => [a.id, a.name]));
+      const linkedResults = new Map<string, { eventId: string; htmlLink?: string }>();
+
+      for (const mission of newMissions) {
+        const res = await syncMissionToGoogleCalendar(
+          token,
+          mission,
+          attrMap.get(mission.attributeId) || 'META',
+        );
+        linkedResults.set(mission.id, { eventId: res.eventId, htmlLink: res.htmlLink });
+      }
+
+      const missionsWithLinks = newMissions.map((m) => {
+        const linked = linkedResults.get(m.id);
+        return linked ? { ...m, googleEventId: linked.eventId, googleEventLink: linked.htmlLink } : m;
+      });
+
+      setState((prev) => ({
+        ...prev,
+        missions: [...missionsWithLinks, ...prev.missions],
+        aiDeviationDismissedDate: todayStr,
+      }));
+      showToast(
+        `${missionsWithLinks.length} ${missionsWithLinks.length === 1 ? 'bloco salvo' : 'blocos salvos'} na rotina e no Google Calendar`,
+      );
+      void handleRefreshGoogleEvents(token);
+      return;
+    }
+
+    if (action.tipo === 'gerenciar_google_calendar') {
+      let createdCount = 0;
+      let updatedCount = 0;
+      let deletedCount = 0;
+      const deletedEventIds = new Set<string>();
+
+      for (const item of action.eventosGoogleParaCriar || []) {
+        await createDirectGoogleCalendarEvent(token, item);
+        createdCount += 1;
+      }
+
+      for (const item of action.eventosGoogleParaEditar || []) {
+        await updateDirectGoogleCalendarEvent(token, item, todayStr);
+        updatedCount += 1;
+      }
+
+      for (const item of action.eventosGoogleParaExcluir || []) {
+        await deleteMissionFromGoogleCalendar(token, item.googleEventId);
+        deletedEventIds.add(item.googleEventId);
+        deletedCount += 1;
+      }
+
+      if (deletedEventIds.size > 0) {
+        setState((prev) => ({
+          ...prev,
+          missions: prev.missions.filter(
+            (m) => !m.googleEventId || !deletedEventIds.has(m.googleEventId),
+          ),
+        }));
+      }
+
+      const summaryParts: string[] = [];
+      if (createdCount > 0) summaryParts.push(`${createdCount} criado${createdCount > 1 ? 's' : ''}`);
+      if (updatedCount > 0) summaryParts.push(`${updatedCount} atualizado${updatedCount > 1 ? 's' : ''}`);
+      if (deletedCount > 0) summaryParts.push(`${deletedCount} excluído${deletedCount > 1 ? 's' : ''}`);
+      showToast(`Google Calendar: ${summaryParts.join(', ')}`);
+      await handleRefreshGoogleEvents(token);
+    }
+  };
+
+  const handleApplyChatFreeWindows = (windows: FreeWindow[]) => {
+    const valid = windows.filter(
+      (w) =>
+        typeof w.dayOfWeek === 'number' &&
+        w.dayOfWeek >= 0 &&
+        w.dayOfWeek <= 6 &&
+        /^\d{2}:\d{2}$/.test(w.start) &&
+        /^\d{2}:\d{2}$/.test(w.end),
+    );
+    if (valid.length === 0) return;
+
+    setState((prev) => {
+      const byDay = new Map(prev.freeWindows.map((w) => [w.dayOfWeek, w]));
+      valid.forEach((w) => {
+        byDay.set(w.dayOfWeek, {
+          dayOfWeek: w.dayOfWeek,
+          start: w.start,
+          end: w.end,
+          enabled: Boolean(w.enabled),
+        });
+      });
+      return {
+        ...prev,
+        freeWindows: Array.from(byDay.values()).sort((a, b) => a.dayOfWeek - b.dayOfWeek),
+      };
+    });
+    showToast('Horários livres atualizados pelo Orion');
+  };
+
+  const handleApplyOrionAppMutations = (operations: AppMutationOperation[]): AppMutationResult => {
+    const preview = executeAppMutationsInState(state, operations, todayStr);
+    if (preview.changedCount > 0 || preview.traceSteps.length > 0) {
+      setState((prev) => executeAppMutationsInState(prev, operations, todayStr).nextState);
+      if (preview.summaryLines.length > 0) {
+        showToast(
+          preview.summaryLines.length === 1
+            ? `Orion: ${preview.summaryLines[0]}`
+            : `Orion executou ${preview.summaryLines.length} ações no app`,
+        );
+      }
+    }
+    return preview;
+  };
+
+  const handleConnectGoogleCalendarFromChat = async (): Promise<GoogleCalendarEvent[]> => {
+    setCalendarAuthError(null);
+    const { user, accessToken } = await signInWithGoogleCalendar();
+    setGoogleUser(user);
+    showToast('Google Calendar conectado');
+    setLoadingGoogleEvents(true);
+    try {
+      const events = await listUpcomingGoogleEvents(accessToken, 14);
+      setGoogleEvents(events);
+      return events;
+    } finally {
+      setLoadingGoogleEvents(false);
+    }
+  };
+
+  const handleCompleteFocusSession = (payload: {
+    missionId?: string;
+    missionTitle: string;
+    durationMin: number;
+    distractionsBlocked: number;
+    markMissionCompleted: boolean;
+  }) => {
+    const nowISO = new Date().toISOString();
+    setState((prev) => {
+      let next: AppState = {
+        ...prev,
+        totalXp: prev.totalXp + FOCUS_BONUS_REWARD.xp,
+        coins: prev.coins + FOCUS_BONUS_REWARD.coins,
+        focusSessions: [
+          {
+            id: makeId('foc'),
+            missionId: payload.missionId,
+            missionTitle: payload.missionTitle,
+            durationMin: payload.durationMin,
+            distractionsBlocked: payload.distractionsBlocked,
+            completedAt: nowISO,
+          },
+          ...prev.focusSessions,
+        ],
+      };
+
+      if (payload.markMissionCompleted && payload.missionId) {
+        const target = next.missions.find((m) => m.id === payload.missionId);
+        if (target && !target.completed) {
+          next = toggleMissionCompletionInState(next, target.id, nowISO).nextState;
+        }
+      }
+      return next;
+    });
+
+    showToast(
+      `Foco concluído · +${FOCUS_BONUS_REWARD.xp} XP · +${FOCUS_BONUS_REWARD.coins} moedas`,
+    );
+  };
+
+  const handleSaveSundayReview = (review: Omit<SundayReview, 'id' | 'createdAt'>) => {
+    setState((prev) => {
+      const filtered = prev.sundayReviews.filter((r) => r.weekStart !== review.weekStart);
+      return {
+        ...prev,
+        sundayReviews: [
+          {
+            ...review,
+            id: makeId('rev'),
+            createdAt: new Date().toISOString(),
+          },
+          ...filtered,
+        ],
+      };
+    });
+    showToast('Revisão de domingo salva no histórico');
+  };
+
+  const handleExportMissionsICS = (missionsToExport: Mission[], filenameLabel = 'meta-agenda') => {
+    const valid = missionsToExport.filter((m) => !m.completed);
+    const list = valid.length > 0 ? valid : missionsToExport;
+    if (list.length === 0) {
+      showToast('Nenhuma missão pendente para exportar');
+      return;
+    }
+    const ics = generateCustomICS(list, state.attributes);
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filenameLabel}-${todayStr}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Arquivo .ics baixado — abra para salvar no calendário do celular');
+  };
+
+  const handleExportSuggestedICS = (suggested: SuggestedMission[]) => {
+    handleExportMissionsICS(mapSuggestedToMissions(suggested), 'plano-ia-meta');
+  };
+
+  const handleRefreshGoogleEvents = async (tokenOverride?: string) => {
+    const token = tokenOverride || getCalendarAccessToken();
+    if (!token) {
+      setGoogleUser(null);
+      setCalendarAuthError('Conecte sua conta Google para carregar eventos.');
+      return;
+    }
+    setLoadingGoogleEvents(true);
+    setCalendarAuthError(null);
+    try {
+      const events = await listUpcomingGoogleEvents(token, 14);
+      setGoogleEvents(events);
+    } catch (err) {
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'Erro ao atualizar eventos do Google Calendar.',
+      );
+      if (!getCalendarAccessToken()) {
+        setGoogleUser(null);
+      }
+    } finally {
+      setLoadingGoogleEvents(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setCalendarAuthError(null);
+    try {
+      const { user, accessToken } = await signInWithGoogleCalendar();
+      setGoogleUser(user);
+      showToast('Google Calendar conectado');
+      await handleRefreshGoogleEvents(accessToken);
+    } catch (err) {
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'Não foi possível entrar com o Google.',
+      );
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOutGoogleCalendar();
+    setGoogleUser(null);
+    setGoogleEvents([]);
+    setCalendarAuthError(null);
+    showToast('Google Calendar desconectado');
+  };
+
+  const handleRequestSyncMissions = (missionsToSync: Mission[]) => {
+    if (missionsToSync.length === 0) return;
+    setCalendarAuthError(null);
+    setPendingSyncMissions(missionsToSync);
+    setCalendarModalOpen(true);
+  };
+
+  const handleConfirmSyncMissions = async (missionsToSync: Mission[]) => {
+    const token = getCalendarAccessToken();
+    if (!token) {
+      setGoogleUser(null);
+      setCalendarAuthError('Sua sessão expirou. Clique em "Entrar com Google" para continuar.');
+      return;
+    }
+
+    setSyncingCalendar(true);
+    setCalendarAuthError(null);
+    const attrMap = new Map(state.attributes.map((a) => [a.id, a.name]));
+    const syncedMap = new Map<string, { eventId: string; htmlLink?: string }>();
+    let syncedCount = 0;
+
+    try {
+      for (const mission of missionsToSync) {
+        const attrName = attrMap.get(mission.attributeId) || 'META';
+        const res = await syncMissionToGoogleCalendar(token, mission, attrName);
+        syncedMap.set(mission.id, { eventId: res.eventId, htmlLink: res.htmlLink });
+        syncedCount += 1;
+      }
+
+      setState((prev) => ({
+        ...prev,
+        missions: prev.missions.map((m) => {
+          const linked = syncedMap.get(m.id);
+          return linked
+            ? { ...m, googleEventId: linked.eventId, googleEventLink: linked.htmlLink }
+            : m;
+        }),
+      }));
+
+      setPendingSyncMissions(null);
+      setCalendarModalOpen(false);
+      showToast(
+        `${syncedCount} ${syncedCount === 1 ? 'evento vinculado' : 'eventos vinculados'} no Google Calendar`,
+      );
+      void handleRefreshGoogleEvents(token);
+    } catch (err) {
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'Erro ao enviar eventos para o Google Calendar.',
+      );
+      if (!getCalendarAccessToken()) {
+        setGoogleUser(null);
+      }
+    } finally {
+      setSyncingCalendar(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `meta-backup-${todayStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Backup JSON exportado');
+  };
+
+  const handleImportBackup = (jsonText: string) => {
+    try {
+      const parsed = validateBackupState(JSON.parse(jsonText));
+      if (!parsed) {
+        showToast('Arquivo inválido — use um backup exportado pelo META');
+        return;
+      }
+      setState(parsed);
+      showToast('Backup restaurado com sucesso');
+    } catch {
+      showToast('Não foi possível ler o arquivo JSON');
+    }
+  };
+
+  const handleResetApp = (keepStructure: boolean) => {
+    setState((prev) => createCleanSlateState(keepStructure ? prev : undefined));
+    showToast(keepStructure ? 'Exemplos limpos — pronto para começar' : 'App zerado com sucesso');
+  };
+
+  const handleSelectTab = (nextTab: TabId, skipScroll = false) => {
+    if (nextTab === activeTab) return;
+    setTabDirection(TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 1 : -1);
+    setActiveTab(nextTab);
+    if (!skipScroll && typeof window !== 'undefined' && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const openShopFromHome = () => {
+    handleSelectTab('rpg', true);
+    window.setTimeout(() => {
+      document.getElementById('loja-section')?.scrollIntoView({ behavior: 'smooth' });
+    }, 120);
+  };
+
+  const pendingMissionsForFocus = state.missions.filter((m) => !m.completed);
+  const isDarkMode = state.profile.theme === 'claude' || state.profile.theme === 'obsidian';
+  const tabAnimClass =
+    activeTab === 'chat'
+      ? 'animate-tab-fade'
+      : tabDirection === 0
+        ? 'animate-tab-fade'
+        : tabDirection > 0
+          ? 'animate-tab-right'
+          : 'animate-tab-left';
+
+  const handleToggleDarkMode = () => {
+    const nextTheme = isDarkMode ? 'sage' : 'claude';
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        theme: nextTheme,
+      },
+    }));
+    showToast(nextTheme === 'claude' ? 'Modo escuro ativado' : 'Modo claro ativado');
+  };
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <div
+      className="min-h-dvh w-full flex justify-center md:py-4 transition-colors duration-500"
+      style={{ backgroundColor: 'var(--bg-outer)' }}
+    >
+      <div
+        className="w-full max-w-[430px] min-h-dvh md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border md:shadow-[0_18px_50px_rgba(28,25,23,0.08)] relative overflow-x-clip transition-colors duration-500"
+        style={{
+          backgroundColor: 'var(--bg-app)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        {/* Offline banner (only when offline) */}
+        <AnimatePresence>
+          {!isOnline && (
+            <motion.div
+              role="status"
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.36, ease: META_EASE }}
+              className="mx-5 mt-3 rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2"
+              style={{
+                backgroundColor: 'var(--pastel-amber-bg)',
+                color: 'var(--pastel-amber-fg)',
+              }}
+            >
+              <WifiOff size={14} />
+              Modo offline · Seus dados continuam salvos localmente
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <main className="px-5 pt-4">
+          <div key={activeTab} className={tabAnimClass}>
+          {activeTab === 'home' && (
+            <HomeView
+              state={state}
+              todayStr={todayStr}
+              now={now}
+              isDarkMode={isDarkMode}
+              onToggleDarkMode={handleToggleDarkMode}
+              onOpenProfile={() => {
+                setProfileSection('general');
+                setProfileModalOpen(true);
+              }}
+              onOpenNewMission={(dateStr) => {
+                setEditingMission(null);
+                setMissionDefaultDate(dateStr || todayStr);
+                setMissionModalOpen(true);
+              }}
+              onOpenAIPlanner={(mode = 'goal') => {
+                setAiInitialMode(mode);
+                setAiModalOpen(true);
+              }}
+              onOpenFocus={(mission) => {
+                setFocusInitialMission(mission);
+                setFocusModalOpen(true);
+              }}
+              onGoToShop={openShopFromHome}
+              onGoToWeek={() => handleSelectTab('week')}
+              onToggleMission={handleToggleMission}
+              onSelectMission={(mission) => {
+                setEditingMission(mission);
+                setMissionDefaultDate(mission.date);
+                setMissionModalOpen(true);
+              }}
+              onToggleHabit={handleToggleHabit}
+              onOpenNewHabit={() => setHabitModalOpen(true)}
+              onDismissDeviationAlert={() =>
+                setState((prev) => ({ ...prev, aiDeviationDismissedDate: todayStr }))
+              }
+            />
+          )}
+
+          {activeTab === 'chat' && (
+            <ChatView
+              state={state}
+              todayStr={todayStr}
+              threads={chatThreads}
+              activeThread={activeChatThread}
+              memories={state.orionMemories || []}
+              cloudSynced={Boolean(cloudUser)}
+              cloudUserEmail={cloudUser?.email}
+              googleCalendarConnected={Boolean(googleUser)}
+              googleEvents={googleEvents}
+              alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
+              alwaysAllowAppEdits={alwaysAllowAppEdits}
+              isDarkMode={isDarkMode}
+              onToggleDarkMode={handleToggleDarkMode}
+              onSelectThread={handleSelectChatThread}
+              onCreateNewChat={handleCreateNewChat}
+              onDeleteThread={handleDeleteChatThread}
+              onUpdateActiveThreadMessages={handleUpdateActiveThreadMessages}
+              onSaveMemories={handleSaveOrionMemories}
+              onDeleteMemory={handleDeleteOrionMemory}
+              onApplyChatMissions={handleApplyAIMissions}
+              onDeleteChatMissions={handleDeleteChatMissions}
+              onApplyFreeWindows={handleApplyChatFreeWindows}
+              onApplyOrionAppMutations={handleApplyOrionAppMutations}
+              onExportSuggestedICS={handleExportSuggestedICS}
+              onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
+              onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
+              onEnableAlwaysAllowCalendar={() => {
+                setAlwaysAllowCalendarWrites(true);
+                showToast('Sempre permitir ativado para criar/editar no Calendar');
+              }}
+              onEnableAlwaysAllowAppEdits={() => {
+                setAlwaysAllowAppEdits(true);
+                showToast('Sempre permitir ativado para edições no META nesta sessão');
+              }}
+              onRevokeAlwaysAllowCalendar={() => {
+                setAlwaysAllowCalendarWrites(false);
+                setAlwaysAllowAppEdits(false);
+                showToast('Permissões automáticas revogadas');
+              }}
+              onOpenCalendarConnect={() => {
+                setCalendarAuthError(null);
+                setPendingSyncMissions(null);
+                setCalendarModalOpen(true);
+              }}
+              onOpenProfile={() => {
+                setProfileSection('general');
+                setProfileModalOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'rpg' && (
+            <RpgShopView
+              state={state}
+              onOpenNewAttribute={() => {
+                setEditingAttr(null);
+                setAttrModalOpen(true);
+              }}
+              onEditAttribute={(attr) => {
+                setEditingAttr(attr);
+                setAttrModalOpen(true);
+              }}
+              onOpenNewReward={() => setRewardModalOpen(true)}
+              onRedeemReward={handleRedeemReward}
+              onDeleteReward={handleDeleteReward}
+            />
+          )}
+
+          {activeTab === 'week' && (
+            <WeekView
+              state={state}
+              todayStr={todayStr}
+              googleConnected={Boolean(googleUser)}
+              googleEvents={googleEvents}
+              onOpenFreeWindows={() => {
+                setProfileSection('windows');
+                setProfileModalOpen(true);
+              }}
+              onOpenCalendarSync={() => {
+                setCalendarAuthError(null);
+                setPendingSyncMissions(null);
+                setCalendarModalOpen(true);
+              }}
+              onOpenNewMission={(dateStr) => {
+                setEditingMission(null);
+                setMissionDefaultDate(dateStr);
+                setMissionModalOpen(true);
+              }}
+              onToggleMission={handleToggleMission}
+              onSelectMission={(mission) => {
+                setEditingMission(mission);
+                setMissionDefaultDate(mission.date);
+                setMissionModalOpen(true);
+              }}
+              onMoveMissionToDate={handleMoveMissionToDate}
+              onOpenAIReplan={() => {
+                setAiInitialMode('replan');
+                setAiModalOpen(true);
+              }}
+              onExportWeekICS={(weekMissions) =>
+                handleExportMissionsICS(weekMissions, 'semana-meta')
+              }
+            />
+          )}
+
+          {activeTab === 'insights' && (
+            <InsightsView
+              state={state}
+              todayStr={todayStr}
+              onSaveSundayReview={handleSaveSundayReview}
+            />
+          )}
+          </div>
+        </main>
+
+        <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+        {/* Subtle Floating Toast */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast}
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={SPRING_SNAPPY}
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 max-w-[380px] px-4 py-2.5 rounded-full text-[13px] font-semibold shadow-lg whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--text-primary)',
+                color: 'var(--bg-app)',
+              }}
+            >
+              {toast}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Modals */}
+      <MissionModal
+        open={missionModalOpen}
+        initialMission={editingMission}
+        defaultDate={missionDefaultDate}
+        todayStr={todayStr}
+        attributes={state.attributes}
+        onClose={() => setMissionModalOpen(false)}
+        onSave={handleSaveMission}
+        onDelete={handleDeleteMission}
+        onStartFocus={(mission) => {
+          setFocusInitialMission(mission);
+          setFocusModalOpen(true);
+        }}
+        onSyncMissionToGoogle={(mission) => handleRequestSyncMissions([mission])}
+        onExportMissionICS={(mission) => handleExportMissionsICS([mission], 'missao-meta')}
+      />
+
+      <AIPlannerModal
+        open={aiModalOpen}
+        initialMode={aiInitialMode}
+        state={state}
+        todayStr={todayStr}
+        googleConnected={Boolean(googleUser)}
+        googleEvents={googleEvents}
+        onClose={() => setAiModalOpen(false)}
+        onApplyMissions={handleApplyAIMissions}
+        onExportSuggestedICS={handleExportSuggestedICS}
+      />
+
+      <CalendarSyncModal
+        open={calendarModalOpen}
+        googleUser={googleUser}
+        googleEvents={googleEvents}
+        loadingEvents={loadingGoogleEvents}
+        syncing={syncingCalendar}
+        authError={calendarAuthError}
+        pendingSyncMissions={pendingSyncMissions}
+        weekPendingMissions={pendingMissionsForFocus}
+        onClose={() => setCalendarModalOpen(false)}
+        onClearPendingSync={() => setPendingSyncMissions(null)}
+        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignOut={handleGoogleSignOut}
+        onRefreshEvents={() => handleRefreshGoogleEvents()}
+        onRequestSyncMissions={handleRequestSyncMissions}
+        onConfirmSyncMissions={handleConfirmSyncMissions}
+        onExportMissionsICS={handleExportMissionsICS}
+      />
+
+      <FocusModeModal
+        open={focusModalOpen}
+        initialMission={focusInitialMission}
+        availableMissions={pendingMissionsForFocus}
+        blockedDistractions={state.blockedDistractions}
+        onUpdateBlockedDistractions={(list) =>
+          setState((prev) => ({ ...prev, blockedDistractions: list }))
+        }
+        onCompleteSession={handleCompleteFocusSession}
+        onClose={() => setFocusModalOpen(false)}
+      />
+
+      <ProfileSettingsModal
+        open={profileModalOpen}
+        initialSection={profileSection}
+        state={state}
+        googleConnected={Boolean(googleUser)}
+        googleUserEmail={googleUser?.email}
+        onClose={() => setProfileModalOpen(false)}
+        onOpenCalendarSync={() => {
+          setCalendarAuthError(null);
+          setPendingSyncMissions(null);
+          setCalendarModalOpen(true);
+        }}
+        onUpdateProfile={(patch) =>
+          setState((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }))
+        }
+        onUpdateFreeWindows={(windows: FreeWindow[]) =>
+          setState((prev) => ({ ...prev, freeWindows: windows }))
+        }
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+        onResetApp={handleResetApp}
+      />
+
+      <AttributeModal
+        open={attrModalOpen}
+        initial={editingAttr}
+        canDelete={state.attributes.length > 1}
+        onClose={() => setAttrModalOpen(false)}
+        onSave={handleSaveAttribute}
+        onDelete={handleDeleteAttribute}
+      />
+
+      <RewardModal
+        open={rewardModalOpen}
+        onClose={() => setRewardModalOpen(false)}
+        onSave={handleAddReward}
+      />
+
+      <HabitModal
+        open={habitModalOpen}
+        habits={state.habits}
+        attributes={state.attributes}
+        onClose={() => setHabitModalOpen(false)}
+        onAddHabit={handleAddHabit}
+        onDeleteHabit={handleDeleteHabit}
+      />
+    </div>
+    </MotionConfig>
+  );
+}

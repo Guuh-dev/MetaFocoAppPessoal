@@ -1,0 +1,257 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="claude"], [data-theme="claude"] *, [data-theme="obsidian"], [data-theme="obsidian"] *));
+
+:root,
+[data-theme="sage"] {
+  color-scheme: light;
+  --bg-outer: #EFECE6;
+  --bg-app: #FAF8F5;
+  --bg-card: #FFFFFF;
+  --bg-card-soft: #F4F1EB;
+  --bg-hero: #D5EFE4;
+  --bg-nav-pill: #D5EFE4;
+  --border-subtle: rgba(28, 25, 23, 0.06);
+  --border-strong: rgba(28, 25, 23, 0.12);
+  --accent: #1B6B52;
+  --accent-soft: #DCEEE3;
+  --accent-fg: #FFFFFF;
+  --text-primary: #1C1917;
+  --text-secondary: #6B655E;
+  --text-muted: #9B948B;
+  --ring-track: rgba(27, 107, 82, 0.16);
+  --chart-bar-muted: #B8C9C1;
+
+  --pastel-lavender-bg: #E6E2FA;
+  --pastel-lavender-fg: #5B4FCF;
+  --pastel-amber-bg: #FBE8C8;
+  --pastel-amber-fg: #B87314;
+  --pastel-sage-bg: #DCEEE3;
+  --pastel-sage-fg: #1B6B52;
+  --pastel-rose-bg: #F9D8DC;
+  --pastel-rose-fg: #A83242;
+  --pastel-slate-bg: #DDEAF4;
+  --pastel-slate-fg: #2B648A;
+}
+
+/* Claude-inspired Warm Charcoal Dark Mode */
+[data-theme="claude"] {
+  color-scheme: dark;
+  --bg-outer: #0C0C0B;
+  --bg-app: #141413;
+  --bg-card: #1F1F1D;
+  --bg-card-soft: #282825;
+  --bg-hero: #25201D;
+  --bg-nav-pill: #2E2622;
+  --border-subtle: rgba(242, 240, 234, 0.08);
+  --border-strong: rgba(242, 240, 234, 0.16);
+  --accent: #D97757;
+  --accent-soft: #2E231E;
+  --accent-fg: #141413;
+  --text-primary: #F2F0EA;
+  --text-secondary: #A6A39B;
+  --text-muted: #76736C;
+  --ring-track: rgba(217, 119, 87, 0.22);
+  --chart-bar-muted: #3A3733;
+
+  --pastel-lavender-bg: #262334;
+  --pastel-lavender-fg: #C4B5FD;
+  --pastel-amber-bg: #30261A;
+  --pastel-amber-fg: #F3BA63;
+  --pastel-sage-bg: #1E2C24;
+  --pastel-sage-fg: #7DD3A8;
+  --pastel-rose-bg: #352023;
+  --pastel-rose-fg: #F59DA8;
+  --pastel-slate-bg: #1E2833;
+  --pastel-slate-fg: #8CC8F5;
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg-outer: #090A0A;
+  --bg-app: #111312;
+  --bg-card: #1B1F1D;
+  --bg-card-soft: #161A18;
+  --bg-hero: #162E25;
+  --bg-nav-pill: #1D3B30;
+  --border-subtle: #282E2B;
+  --border-strong: #37403C;
+  --accent: #5EEAD4;
+  --accent-soft: #1B392F;
+  --accent-fg: #0D1B16;
+  --text-primary: #F5F3EE;
+  --text-secondary: #B4B0A8;
+  --text-muted: #7F7C75;
+  --ring-track: rgba(94, 234, 212, 0.18);
+  --chart-bar-muted: #2F403A;
+
+  --pastel-lavender-bg: #292442;
+  --pastel-lavender-fg: #B8AEFF;
+  --pastel-amber-bg: #362A18;
+  --pastel-amber-fg: #F5C065;
+  --pastel-sage-bg: #1A332A;
+  --pastel-sage-fg: #6EE7B7;
+  --pastel-rose-bg: #3B1F24;
+  --pastel-rose-fg: #FDA4AF;
+  --pastel-slate-bg: #1B2C38;
+  --pastel-slate-fg: #7DD3FC;
+}
+
+[data-theme="terracotta"] {
+  --bg-outer: #EFE5D8;
+  --bg-app: #FAF4EC;
+  --bg-card: #FFFDF9;
+  --bg-card-soft: #F3E9DC;
+  --bg-hero: #F5DDD0;
+  --bg-nav-pill: #F5DDD0;
+  --border-subtle: rgba(42, 30, 26, 0.07);
+  --border-strong: rgba(42, 30, 26, 0.14);
+  --accent: #B84A2C;
+  --accent-soft: #F6E0D6;
+  --accent-fg: #FFFFFF;
+  --text-primary: #2A1E1A;
+  --text-secondary: #6E5B53;
+  --text-muted: #9E8B82;
+  --ring-track: rgba(184, 74, 44, 0.16);
+  --chart-bar-muted: #D8BFB2;
+
+  --pastel-lavender-bg: #EBE4F7;
+  --pastel-lavender-fg: #5F4BB6;
+  --pastel-amber-bg: #FBE6C2;
+  --pastel-amber-fg: #A8640E;
+  --pastel-sage-bg: #DCECD9;
+  --pastel-sage-fg: #2A6B4A;
+  --pastel-rose-bg: #F8D6D8;
+  --pastel-rose-fg: #A83242;
+  --pastel-slate-bg: #DCE8F0;
+  --pastel-slate-fg: #2B5E82;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-outer);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+  }
+
+  .font-serif-editorial {
+    font-family: 'Fraunces', Georgia, serif;
+    letter-spacing: -0.02em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal filter/action strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Clean, restrained motion keyframes (no forwards transform lock so fixed/sticky descendants stay anchored) */
+@keyframes metaTabSlideRight {
+  from {
+    opacity: 0.12;
+    transform: translate3d(22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes metaTabSlideLeft {
+  from {
+    opacity: 0.12;
+    transform: translate3d(-22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes metaTabFadeSoft {
+  from {
+    opacity: 0.12;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes metaFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes metaPopCheck {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-tab-right {
+  animation: metaTabSlideRight 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-tab-left {
+  animation: metaTabSlideLeft 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-tab-fade {
+  animation: metaTabFadeSoft 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-fade-up {
+  animation: metaFadeUp 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-pop-check {
+  animation: metaPopCheck 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes claudeDotWave {
+  0%, 80%, 100% {
+    opacity: 0.32;
+    transform: translateY(0) scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2.5px) scale(1.1);
+  }
+}
+
+.claude-dot {
+  animation: claudeDotWave 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

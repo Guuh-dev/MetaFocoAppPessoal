@@ -1,0 +1,621 @@
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Brain,
+  CalendarCheck,
+  CalendarPlus,
+  Cloud,
+  CloudOff,
+  Compass,
+  Moon,
+  Plus,
+  Search,
+  ShieldCheck,
+  SquarePen,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { ChatMode, ChatThread, MemoryCategory, OrionMemory } from '../types/meta';
+import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
+import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
+
+interface ChatSidebarDrawerProps {
+  open: boolean;
+  userName: string;
+  threads: ChatThread[];
+  activeChatId: string;
+  memories: OrionMemory[];
+  cloudSynced: boolean;
+  cloudUserEmail?: string | null;
+  googleCalendarConnected: boolean;
+  alwaysAllowCalendarWrites: boolean;
+  isDarkMode: boolean;
+  onToggleDarkMode: () => void;
+  onClose: () => void;
+  onSelectThread: (chatId: string) => void;
+  onNewChat: (mode?: ChatMode) => void;
+  onDeleteThread: (chatId: string) => void;
+  onAddMemory: (content: string, category: MemoryCategory) => void;
+  onDeleteMemory: (memoryId: string) => void;
+  onOpenCalendarConnect: () => void;
+  onOpenProfile?: () => void;
+  onRevokeAlwaysAllow: () => void;
+}
+
+const CATEGORIES: MemoryCategory[] = ['rotina', 'objetivo', 'estudo', 'preferencia', 'restricao'];
+
+function getUserInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'GU';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
+  open,
+  userName,
+  threads,
+  activeChatId,
+  memories,
+  cloudSynced,
+  cloudUserEmail,
+  googleCalendarConnected,
+  alwaysAllowCalendarWrites,
+  isDarkMode,
+  onToggleDarkMode,
+  onClose,
+  onSelectThread,
+  onNewChat,
+  onDeleteThread,
+  onAddMemory,
+  onDeleteMemory,
+  onOpenCalendarConnect,
+  onOpenProfile,
+  onRevokeAlwaysAllow,
+}) => {
+  const [section, setSection] = useState<'chats' | 'memories'>('chats');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showAllThreads, setShowAllThreads] = useState(false);
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('rotina');
+
+  const filteredThreads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.messages.some((m) => m.content.toLowerCase().includes(q)),
+    );
+  }, [threads, searchQuery]);
+
+  const filteredMemories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return memories;
+    return memories.filter((m) => m.content.toLowerCase().includes(q));
+  }, [memories, searchQuery]);
+
+  const visibleThreads =
+    searchQuery.trim() || showAllThreads ? filteredThreads : filteredThreads.slice(0, 10);
+  const hasMoreThreads = !searchQuery.trim() && !showAllThreads && filteredThreads.length > 10;
+  const initials = getUserInitials(userName);
+
+  const handleSaveManualMemory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newMemoryText.trim();
+    if (trimmed.length < 3) return;
+    onAddMemory(trimmed, newMemoryCategory);
+    setNewMemoryText('');
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Barra lateral de conversas e memória do Orion"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.34, ease: META_EASE }}
+          className="fixed inset-0 z-50 flex justify-start bg-black/50 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.aside
+            initial={{ x: '-100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '-100%' }}
+            transition={SPRING_SHEET}
+            className="w-[82%] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+        {/* ChatGPT-style Minimalist Drawer Header */}
+        <div className="px-5 pt-[max(1.1rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-2">
+          {section === 'memories' ? (
+            <button
+              type="button"
+              onClick={() => setSection('chats')}
+              className="flex items-center gap-2 text-[16px] font-semibold min-h-[40px]"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ArrowLeft size={18} />
+              <span>Memória do Orion</span>
+            </button>
+          ) : (
+            <div className="min-w-0">
+              <h2 className="text-[22px] font-semibold tracking-tight leading-none">
+                Orion
+              </h2>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                if (searchOpen) setSearchQuery('');
+              }}
+              aria-label="Buscar conversas ou memórias"
+              aria-expanded={searchOpen}
+              className="w-10 h-10 rounded-full flex items-center justify-center border transition-colors"
+              style={{
+                backgroundColor: searchOpen ? 'var(--bg-hero)' : 'var(--bg-card)',
+                borderColor: searchOpen ? 'var(--accent)' : 'var(--border-subtle)',
+                color: searchOpen ? 'var(--accent)' : 'var(--text-primary)',
+              }}
+            >
+              <Search size={18} strokeWidth={1.9} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar barra lateral"
+              className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Optional Inline Search Input */}
+        {searchOpen && (
+          <div className="px-5 pb-3">
+            <div
+              className="flex items-center gap-2 px-3.5 min-h-[40px] rounded-full border"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <Search size={15} style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  section === 'memories' ? 'Buscar memória...' : 'Buscar conversa...'
+                }
+                aria-label="Campo de busca do Orion"
+                autoFocus
+                className="flex-1 min-w-0 bg-transparent text-[13.5px] outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpar busca"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Main Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-3 pb-4">
+          {section === 'chats' ? (
+            <>
+              {/* ChatGPT-style Clean Quick Action List (no heavy boxes) */}
+              <nav aria-label="Atalhos do Orion" className="space-y-0.5 px-1">
+                <button
+                  type="button"
+                  onClick={() => setSection('memories')}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
+                    <Brain size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                    Memória permanente
+                  </span>
+                  <span
+                    className="min-w-[24px] h-[22px] px-1.5 rounded-full text-[11.5px] font-semibold flex items-center justify-center tabular-nums"
+                    style={{
+                      backgroundColor: memories.length > 0 ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                      color: memories.length > 0 ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {memories.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNewChat('grill_me');
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-[14.5px] font-medium text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Compass size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                  Grill-Me de Rotina
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNewChat('professor');
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-[14.5px] font-medium text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <BookOpen size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                  Mini Professor
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCalendarConnect();
+                  }}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
+                    {googleCalendarConnected ? (
+                      <CalendarCheck size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <CalendarPlus size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                    )}
+                    Google Calendar
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                    style={{
+                      backgroundColor: googleCalendarConnected ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                      color: googleCalendarConnected ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {googleCalendarConnected ? 'Ativo' : 'Conectar'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleDarkMode}
+                  aria-pressed={isDarkMode}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
+                    {isDarkMode ? (
+                      <Sun size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <Moon size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                    )}
+                    {isDarkMode ? 'Modo claro' : 'Modo escuro'}
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                    style={{
+                      backgroundColor: isDarkMode ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                      color: isDarkMode ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {isDarkMode ? 'Ativo' : 'Claude'}
+                  </span>
+                </button>
+
+                {alwaysAllowCalendarWrites && (
+                  <div
+                    className="mt-1 px-2.5 py-2 rounded-[12px] flex items-center justify-between gap-2 text-[12px]"
+                    style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+                  >
+                    <span className="flex items-center gap-2 font-semibold truncate">
+                      <ShieldCheck size={15} className="shrink-0" />
+                      Sempre permitir (Calendar)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRevokeAlwaysAllow}
+                      className="underline font-semibold shrink-0"
+                    >
+                      Revogar
+                    </button>
+                  </div>
+                )}
+              </nav>
+
+              {/* Hairline Divider (like ChatGPT sidebar) */}
+              <div
+                className="my-3.5 mx-2.5 h-px"
+                style={{ backgroundColor: 'var(--border-subtle)' }}
+              />
+
+              {/* Borderless Chat History List */}
+              <div className="space-y-0.5 px-1" aria-label="Histórico de conversas">
+                {visibleThreads.length === 0 ? (
+                  <p
+                    className="px-2.5 py-4 text-[13.5px]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {searchQuery.trim()
+                      ? 'Nenhuma conversa encontrada.'
+                      : 'Suas conversas com o Orion aparecerão aqui.'}
+                  </p>
+                ) : (
+                  visibleThreads.map((thread) => {
+                    const isActive = thread.id === activeChatId;
+                    return (
+                      <div
+                        key={thread.id}
+                        className="group min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-2 transition-colors"
+                        style={{
+                          backgroundColor: isActive ? 'var(--bg-card-soft)' : 'transparent',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectThread(thread.id);
+                            onClose();
+                          }}
+                          className="flex-1 min-w-0 py-2 text-left flex items-center justify-between gap-2"
+                        >
+                          <span
+                            className={`text-[14.5px] truncate ${
+                              isActive ? 'font-semibold' : 'font-normal'
+                            }`}
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {thread.title}
+                          </span>
+                          {isActive && (
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              aria-label="Conversa atual"
+                            />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteThread(thread.id)}
+                          aria-label={`Excluir conversa "${thread.title}"`}
+                          className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 opacity-45 hover:opacity-100 transition-opacity"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+
+                {hasMoreThreads && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllThreads(true)}
+                    className="w-full min-h-[40px] px-2.5 text-left text-[13.5px] font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Ver todos ({filteredThreads.length})...
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            /* Memory Management Subview */
+            <div className="px-2 space-y-3">
+              <p className="text-[12.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                O Orion lembra automaticamente dos seus horários, projetos e preferências em todos os chats.
+              </p>
+
+              {/* Add Memory Form */}
+              <form
+                onSubmit={handleSaveManualMemory}
+                className="rounded-[18px] p-3 border space-y-2"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <input
+                  type="text"
+                  value={newMemoryText}
+                  onChange={(e) => setNewMemoryText(e.target.value)}
+                  maxLength={200}
+                  placeholder="Ex.: Dormir às 23:00 e focar à tarde"
+                  aria-label="Adicionar nova memória para o Orion"
+                  className="w-full min-h-[38px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-app)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <select
+                    value={newMemoryCategory}
+                    onChange={(e) => setNewMemoryCategory(e.target.value as MemoryCategory)}
+                    aria-label="Categoria da memória"
+                    className="min-h-[34px] rounded-full px-2.5 text-[11.5px] font-semibold border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {MEMORY_CATEGORY_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={newMemoryText.trim().length < 3}
+                    className="min-h-[34px] px-3.5 rounded-full text-[12px] font-semibold flex items-center gap-1 disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    <Plus size={13} />
+                    Salvar
+                  </button>
+                </div>
+              </form>
+
+              {filteredMemories.length === 0 ? (
+                <div
+                  className="rounded-[16px] p-4 text-center text-[12.5px]"
+                  style={{ backgroundColor: 'var(--bg-card)', color: 'var(--text-secondary)' }}
+                >
+                  {searchQuery.trim()
+                    ? 'Nenhuma memória corresponde à busca.'
+                    : 'Nenhuma memória salva ainda. Converse com o Orion ou adicione acima.'}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredMemories.map((mem) => (
+                    <div
+                      key={mem.id}
+                      className="rounded-[16px] p-3 border flex items-start gap-2"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <span
+                          className="inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
+                          style={{
+                            backgroundColor: 'var(--bg-hero)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          {MEMORY_CATEGORY_LABELS[mem.category] || 'Rotina'}
+                        </span>
+                        <p className="text-[13px] leading-snug break-words">{mem.content}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMemory(mem.id)}
+                        aria-label={`Esquecer memória "${mem.content}"`}
+                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 opacity-60 hover:opacity-100"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* ChatGPT-style Sticky Bottom Bar: [✎ Novo chat] pill on left | User Avatar + sync indicator on right */}
+        <div
+          className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between gap-3"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--bg-app)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onNewChat('geral');
+              onClose();
+            }}
+            className="min-h-[44px] px-5 rounded-full font-semibold text-[14.5px] flex items-center gap-2 shadow-sm transition-transform active:scale-[0.97]"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            <SquarePen size={16} strokeWidth={2.1} />
+            Novo chat
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              if (onOpenProfile) {
+                onOpenProfile();
+              } else {
+                onOpenCalendarConnect();
+              }
+            }}
+            aria-label={
+              cloudSynced
+                ? `Conta ${userName}, nuvem Firebase ativa (${cloudUserEmail || 'sincronizado'})`
+                : `Conta ${userName}, salvo localmente`
+            }
+            title={
+              cloudSynced
+                ? `Firebase ativo · ${cloudUserEmail || 'sincronizado'}`
+                : 'Salvo no celular · Conecte Google p/ nuvem'
+            }
+            className="flex items-center gap-2 min-h-[44px] pl-2 pr-1 rounded-full transition-opacity active:opacity-80"
+          >
+            <span
+              className="text-[11px] font-medium flex items-center gap-1 max-w-[96px] truncate"
+              style={{ color: cloudSynced ? 'var(--accent)' : 'var(--text-muted)' }}
+            >
+              {cloudSynced ? <Cloud size={12} className="shrink-0" /> : <CloudOff size={12} className="shrink-0" />}
+              {cloudSynced ? 'Nuvem' : 'Local'}
+            </span>
+            <span
+              className="w-10 h-10 rounded-full p-0.5 border flex items-center justify-center shrink-0"
+              style={{ borderColor: 'var(--border-strong)' }}
+            >
+              <span
+                className="w-full h-full rounded-full flex items-center justify-center text-[13px] font-bold tracking-wide text-white"
+                style={{ backgroundColor: '#D97706' }}
+              >
+                {initials}
+              </span>
+            </span>
+          </button>
+        </div>
+          </motion.aside>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

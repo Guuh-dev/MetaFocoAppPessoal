@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "OrionMemory": {
+      "title": "OrionMemory",
+      "description": "A persistent long-term fact remembered by Orion AI about the user's routine, goals, study topics, preferences, or constraints.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Concise factual memory statement."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["rotina", "objetivo", "preferencia", "estudo", "restricao"],
+          "description": "Category of the remembered fact."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["orion", "usuario"],
+          "description": "Whether Orion extracted this memory or the user added it manually."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when memory was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when memory was last updated."
+        }
+      },
+      "required": ["userId", "content", "category", "source", "createdAt", "updatedAt"]
+    },
+    "OrionChatThread": {
+      "title": "OrionChatThread",
+      "description": "A conversation thread between the user and Orion AI shown in the chat sidebar.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Short conversation title shown in the chat sidebar."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["geral", "grill_me", "professor", "agenda"],
+          "description": "Last active Orion mode in this conversation."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of messages in this thread (0 to 500)."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Short preview of the most recent message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chat thread was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chat thread was last updated."
+        }
+      },
+      "required": ["userId", "title", "mode", "messageCount", "lastMessagePreview", "createdAt", "updatedAt"]
+    },
+    "OrionChatMessage": {
+      "title": "OrionChatMessage",
+      "description": "A single message stored inside a chat thread subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent chat thread document ID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"],
+          "description": "Sender role."
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000,
+          "description": "Message text content."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["geral", "grill_me", "professor", "agenda"],
+          "description": "Active Orion mode when the message was created."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was stored."
+        }
+      },
+      "required": ["userId", "chatId", "role", "content", "mode", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/OrionMemory" },
+      "description": "Private long-term memories that Orion uses across all chat threads."
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/OrionChatThread" },
+      "description": "Private Orion chat conversation metadata for the multi-chat sidebar."
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/OrionChatMessage" },
+      "description": "Messages belonging to a specific Orion chat thread."
+    }
+  }
+}

@@ -1,0 +1,208 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode in ['geral', 'grill_me', 'professor', 'agenda'];
+    }
+
+    function isValidMemoryCategory(category) {
+      return category is string
+        && category in ['rotina', 'objetivo', 'preferencia', 'estudo', 'restricao'];
+    }
+
+    function isValidMemorySource(source) {
+      return source is string && source in ['orion', 'usuario'];
+    }
+
+    // Validation Blueprint: OrionMemory
+    function isValidOrionMemory(data, userId) {
+      return data.keys().hasAll(['userId', 'content', 'category', 'source', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'content', 'category', 'source', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 500
+        && isValidMemoryCategory(data.category)
+        && isValidMemorySource(data.source)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: OrionChatThread
+    function isValidOrionChatThread(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'mode', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'mode', 'messageCount', 'lastMessagePreview', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && isValidMode(data.mode)
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 500
+        && data.lastMessagePreview is string
+        && data.lastMessagePreview.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: OrionChatMessage
+    function isValidOrionChatMessage(data, userId, chatId) {
+      return data.keys().hasAll(['userId', 'chatId', 'role', 'content', 'mode', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'chatId', 'role', 'content', 'mode', 'createdAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.chatId is string
+        && data.chatId == chatId
+        && isValidId(data.chatId)
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 6000
+        && isValidMode(data.mode)
+        && data.createdAt is timestamp;
+    }
+
+    // Long-term memories for Orion AI
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(memoryId)
+        && existing().userId == request.auth.uid;
+
+      allow list: if isVerifiedOwner(userId)
+        && existing().userId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(memoryId)
+        && isValidOrionMemory(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(memoryId)
+        && isValidOrionMemory(incoming(), userId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'category', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(memoryId)
+        && existing().userId == request.auth.uid;
+    }
+
+    // Multi-chat threads for Orion sidebar
+    match /users/{userId}/chats/{chatId} {
+      allow get: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId)
+        && existing().userId == request.auth.uid;
+
+      allow list: if isVerifiedOwner(userId)
+        && existing().userId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId)
+        && isValidOrionChatThread(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId)
+        && isValidOrionChatThread(incoming(), userId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Rename thread
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
+          // Action: Update thread metadata after message exchange
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mode', 'messageCount', 'lastMessagePreview', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId)
+        && existing().userId == request.auth.uid;
+
+      // Subcollection: messages inside a chat thread
+      match /messages/{messageId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.userId == request.auth.uid;
+
+        allow list: if isVerifiedOwner(userId)
+          && isValidId(chatId)
+          && existing().userId == request.auth.uid
+          && existing().chatId == chatId;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidOrionChatMessage(incoming(), userId, chatId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId))
+          && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.userId == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.userId == request.auth.uid;
+      }
+    }
+  }
+}

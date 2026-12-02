@@ -1,0 +1,6 @@
+{
+  "name": "META — Rotina & Disciplina",
+  "description": "Sistema pessoal mobile-first de execução semanal gamificada, hábitos, modo foco e planejador com IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

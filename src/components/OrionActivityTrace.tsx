@@ -1,0 +1,446 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  Brain,
+  Check,
+  ChevronRight,
+  Loader2,
+  Search,
+  Sparkles,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type { OrionTraceStep } from '../types/meta';
+import { BottomSheetModal, SmoothCollapse } from './MotionPrimitives';
+
+/**
+ * Claude-inspired 3-dot animated indicator (terracotta in dark mode, accent in light mode).
+ */
+export const ClaudeDots: React.FC<{ active?: boolean }> = ({ active = true }) => (
+  <span className="inline-flex items-center gap-[3px] shrink-0" aria-hidden="true">
+    {[0, 1, 2].map((idx) => (
+      <span
+        key={idx}
+        className={`w-[4.5px] h-[4.5px] rounded-full ${active ? 'claude-dot' : ''}`}
+        style={{
+          backgroundColor: 'var(--accent)',
+          opacity: active ? undefined : 0.72,
+          animationDelay: active ? `${idx * 180}ms` : undefined,
+        }}
+      />
+    ))}
+  </span>
+);
+
+/**
+ * Official-style colorful Google Calendar icon with optional warning/connected status badge.
+ */
+export const GoogleCalendarIconBadge: React.FC<{
+  size?: number;
+  statusBadge?: 'warning' | 'connected' | 'none';
+}> = ({ size = 38, statusBadge = 'none' }) => (
+  <span
+    className="relative inline-flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+  >
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 36 36"
+      fill="none"
+      className="rounded-[10px] shadow-xs"
+    >
+      <rect width="36" height="36" rx="9" fill="#FFFFFF" />
+      <path d="M9 10C9 8.89543 9.89543 8 11 8H25C26.1046 8 27 8.89543 27 10V13H9V10Z" fill="#4285F4" />
+      <path d="M9 13H13V23H9V13Z" fill="#4285F4" />
+      <path d="M23 13H27V23H23V13Z" fill="#FBBC04" />
+      <path d="M13 23H23V27H13V23Z" fill="#34A853" />
+      <path d="M9 23H13V27H11C9.89543 27 9 26.1046 9 25V23Z" fill="#188038" />
+      <path d="M23 23H27L23 27V23Z" fill="#EA4335" />
+      <rect x="13" y="13" width="10" height="10" fill="#FFFFFF" />
+      <text
+        x="18"
+        y="20.6"
+        textAnchor="middle"
+        fill="#1A73E8"
+        fontSize="8.5"
+        fontWeight="700"
+        fontFamily="system-ui, -apple-system, sans-serif"
+      >
+        31
+      </text>
+    </svg>
+    {statusBadge === 'warning' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{
+          backgroundColor: '#D99B26',
+          borderColor: 'var(--bg-card)',
+          color: '#1C1917',
+        }}
+      >
+        <AlertCircle size={10} strokeWidth={2.8} />
+      </span>
+    )}
+    {statusBadge === 'connected' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{
+          backgroundColor: '#1E7F5C',
+          borderColor: 'var(--bg-card)',
+          color: '#FFFFFF',
+        }}
+      >
+        <Check size={10} strokeWidth={3} />
+      </span>
+    )}
+  </span>
+);
+
+/**
+ * Claude-style single-line clickable activity trigger:
+ *   ••• Analisando objetivos e ferramentas do META >
+ * Tapping opens the Claude-style "Resumo" bottom sheet (works both live while loading and after completion).
+ */
+export const OrionTraceBar: React.FC<{
+  label: string;
+  isRunning?: boolean;
+  stepCount?: number;
+  onOpenSummary: () => void;
+}> = ({ label, isRunning = false, stepCount, onOpenSummary }) => {
+  return (
+    <button
+      type="button"
+      onClick={onOpenSummary}
+      aria-label={`Abrir resumo das etapas do Orion: ${label}`}
+      className="group inline-flex items-center gap-2 max-w-full min-h-[34px] py-1 pr-2 rounded-full text-left transition-opacity active:opacity-70"
+      style={{ color: 'var(--text-secondary)' }}
+    >
+      <ClaudeDots active={isRunning} />
+      <span className="text-[13.5px] font-medium leading-snug truncate">
+        {label}
+      </span>
+      {typeof stepCount === 'number' && stepCount > 1 && !isRunning && (
+        <span
+          className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
+          style={{
+            backgroundColor: 'var(--bg-card-soft)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          {stepCount}
+        </span>
+      )}
+      <ChevronRight
+        size={14}
+        strokeWidth={2}
+        className="shrink-0 opacity-70 transition-transform duration-300 group-hover:translate-x-0.5"
+      />
+    </button>
+  );
+};
+
+/**
+ * Claude-style inline Google Calendar connect card (works seamlessly in Light & Dark UI).
+ */
+export const OrionCalendarConnectCard: React.FC<{
+  connected: boolean;
+  connecting: boolean;
+  isDarkMode: boolean;
+  errorMessage?: string | null;
+  onConnect: () => void;
+}> = ({ connected, connecting, isDarkMode, errorMessage, onConnect }) => {
+  return (
+    <div
+      className="rounded-[20px] px-3.5 py-3 border space-y-2 transition-colors duration-300 animate-fade-up"
+      style={{
+        backgroundColor: 'var(--bg-card)',
+        borderColor: 'var(--border-strong)',
+      }}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <GoogleCalendarIconBadge
+            size={38}
+            statusBadge={connected ? 'connected' : 'warning'}
+          />
+          <div className="min-w-0">
+            <p
+              className="text-[14.5px] font-semibold leading-tight truncate"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Google Calendar
+            </p>
+            <p
+              className="text-[12.5px] leading-snug mt-0.5"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {connected
+                ? 'Acesso conectado · Orion já pode ler sua agenda.'
+                : 'O Orion precisa de acesso para continuar.'}
+            </p>
+          </div>
+        </div>
+
+        {connected ? (
+          <span
+            className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-hero)',
+              color: 'var(--accent)',
+            }}
+          >
+            <Check size={14} strokeWidth={2.6} />
+            Conectado
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={connecting}
+            onClick={onConnect}
+            className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95 disabled:opacity-60"
+            style={{
+              backgroundColor: isDarkMode ? '#F4F2EE' : '#1C1917',
+              color: isDarkMode ? '#141413' : '#FAF8F5',
+            }}
+          >
+            {connecting ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Conectando
+              </>
+            ) : (
+              'Conectar'
+            )}
+          </button>
+        )}
+      </div>
+
+      {errorMessage && (
+        <p
+          className="text-[11.5px] rounded-[12px] px-3 py-1.5"
+          style={{
+            backgroundColor: 'var(--pastel-rose-bg)',
+            color: 'var(--pastel-rose-fg)',
+          }}
+        >
+          {errorMessage}
+        </p>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Claude-style "Resumo" bottom sheet displaying Orion's full reasoning & tool execution timeline.
+ * Works identically in Light (white/cream) and Dark (Claude charcoal) themes.
+ */
+export const OrionTraceSummarySheet: React.FC<{
+  open: boolean;
+  steps: OrionTraceStep[];
+  isRunning?: boolean;
+  onClose: () => void;
+}> = ({ open, steps, isRunning = false, onClose }) => {
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  const toggleStep = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  return (
+    <BottomSheetModal
+      open={open}
+      ariaLabel="Resumo das ações do Orion"
+      onBackdropClick={onClose}
+      backdropClassName="bg-black/55 backdrop-blur-[3px]"
+      sheetClassName="w-full max-w-[430px] max-h-[82dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] px-5 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))]"
+      sheetStyle={{
+        backgroundColor: 'var(--bg-card)',
+        color: 'var(--text-primary)',
+        borderTop: '1px solid var(--border-subtle)',
+      }}
+    >
+      {/* Top Drag Handle */}
+      <div
+        className="w-10 h-1 rounded-full mx-auto mb-3"
+        style={{ backgroundColor: 'var(--border-strong)' }}
+        aria-hidden="true"
+      />
+
+      {/* Centered Claude Header: [X]   Resumo */}
+      <div className="relative flex items-center justify-center mb-5 min-h-[36px]">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar resumo"
+          className="absolute left-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-95"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <X size={21} strokeWidth={1.9} />
+        </button>
+        <h2
+          className="text-[16px] font-semibold tracking-[-0.01em]"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          Resumo
+        </h2>
+      </div>
+
+      {/* Vertical Timeline */}
+      <div className="relative pl-1 space-y-4">
+        {steps.map((step, index) => {
+          const isLast = index === steps.length - 1;
+          const hasExpandable =
+            Boolean(step.detail) || (Array.isArray(step.items) && step.items.length > 0);
+          const isExpanded = Boolean(expandedIds[step.id]);
+
+          const isThought = step.kind === 'thought';
+          const isThinking = step.kind === 'thinking';
+
+          return (
+            <div key={step.id} className="relative flex items-start gap-3.5">
+              {/* Vertical rail connecting icons */}
+              {!isLast && (
+                <span
+                  className="absolute left-[13px] top-[26px] bottom-[-18px] w-[1.5px]"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                  aria-hidden="true"
+                />
+              )}
+
+              {/* Left Node / Icon */}
+              <div className="w-[28px] shrink-0 flex items-center justify-center pt-0.5 relative z-10">
+                {isThought ? (
+                  <span
+                    className="w-2.5 h-2.5 rounded-full mt-1.5"
+                    style={{ backgroundColor: 'var(--text-muted)' }}
+                    aria-hidden="true"
+                  />
+                ) : isThinking ? (
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full mt-1.5 ${isRunning ? 'animate-pulse' : ''}`}
+                    style={{ backgroundColor: 'var(--accent)' }}
+                    aria-hidden="true"
+                  />
+                ) : step.kind === 'calendar' ? (
+                  <GoogleCalendarIconBadge
+                    size={26}
+                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                  />
+                ) : step.kind === 'memory' ? (
+                  <span
+                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <Brain size={14} strokeWidth={2} />
+                  </span>
+                ) : (
+                  <span
+                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {step.title.toLowerCase().includes('verific') ||
+                    step.title.toLowerCase().includes('inspecion') ||
+                    step.title.toLowerCase().includes('consult') ? (
+                      <Search size={14} strokeWidth={2} />
+                    ) : (
+                      <Wrench size={14} strokeWidth={2} />
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Right Content */}
+              <div className="flex-1 min-w-0">
+                {isThought ? (
+                  <p
+                    className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {step.title}
+                  </p>
+                ) : isThinking ? (
+                  <p
+                    className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {step.title}
+                  </p>
+                ) : hasExpandable ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => toggleStep(step.id)}
+                      aria-expanded={isExpanded}
+                      className="w-full min-h-[30px] flex items-center justify-between gap-2 text-left py-0.5"
+                    >
+                      <span
+                        className="text-[14.5px] font-semibold leading-snug"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {step.title}
+                      </span>
+                      <ChevronRight
+                        size={16}
+                        strokeWidth={2}
+                        className={`shrink-0 transition-transform duration-300 ${
+                          isExpanded ? 'rotate-90' : ''
+                        }`}
+                        style={{ color: 'var(--text-secondary)' }}
+                      />
+                    </button>
+
+                    <SmoothCollapse open={isExpanded}>
+                      <div
+                        className="mt-2 rounded-[14px] p-3 border space-y-1.5 text-[12.5px]"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {step.detail && <p className="leading-relaxed">{step.detail}</p>}
+                        {Array.isArray(step.items) && step.items.length > 0 && (
+                          <ul className="space-y-1 pt-0.5">
+                            {step.items.map((item, i) => (
+                              <li key={`${step.id}-item-${i}`} className="flex items-start gap-2">
+                                <Sparkles
+                                  size={11}
+                                  className="mt-1 shrink-0"
+                                  style={{ color: 'var(--accent)' }}
+                                />
+                                <span style={{ color: 'var(--text-primary)' }}>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </SmoothCollapse>
+                  </div>
+                ) : (
+                  <div className="min-h-[30px] flex items-center justify-between gap-2 py-0.5">
+                    <span
+                      className="text-[14.5px] font-semibold leading-snug"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {step.title}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </BottomSheetModal>
+  );
+};

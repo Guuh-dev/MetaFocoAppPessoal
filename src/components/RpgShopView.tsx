@@ -1,0 +1,639 @@
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Coins,
+  Crown,
+  Lock,
+  Plus,
+  ShoppingBag,
+  Trash2,
+} from 'lucide-react';
+import type { AppState, Attribute, Reward } from '../types/meta';
+import { calculateLevelProgress } from '../utils/metaEngine';
+import {
+  RANK_TIERS,
+  type RankTierInfo,
+  getRankSummary,
+  getRewardTierInfo,
+} from '../utils/rankHelpers';
+import { COLOR_STYLES, IconBadge } from './IconBadge';
+import { META_EASE, SmoothCollapse } from './MotionPrimitives';
+
+interface RpgShopViewProps {
+  state: AppState;
+  onOpenNewAttribute: () => void;
+  onEditAttribute: (attribute: Attribute) => void;
+  onOpenNewReward: () => void;
+  onRedeemReward: (reward: Reward) => void;
+  onDeleteReward: (rewardId: string) => void;
+}
+
+/**
+ * Custom vector crest emblem tailored to each RPG rank tier.
+ */
+const RankCrestSvg: React.FC<{ tier: RankTierInfo; size?: number; locked?: boolean }> = ({
+  tier,
+  size = 52,
+  locked = false,
+}) => {
+  const gradId = `crest-${tier.id}-${size}`;
+  const strokeColor = locked ? 'var(--border-strong)' : tier.primary;
+  const fillStart = locked ? 'var(--bg-card-soft)' : tier.secondary;
+  const fillEnd = locked ? 'var(--bg-card-soft)' : tier.primary;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="12" y1="6" x2="52" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={fillStart} />
+          <stop offset="100%" stopColor={fillEnd} />
+        </linearGradient>
+      </defs>
+      {/* Outer heraldic shield */}
+      <path
+        d="M32 5L54 14V31C54 45.2 44.5 54.8 32 59C19.5 54.8 10 45.2 10 31V14L32 5Z"
+        fill={`url(#${gradId})`}
+        fillOpacity={locked ? 0.45 : 0.22}
+        stroke={strokeColor}
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      {/* Inner faceted frame */}
+      <path
+        d="M32 11.5L47.5 18V30.8C47.5 41.3 40.7 48.8 32 52.3C23.3 48.8 16.5 41.3 16.5 30.8V18L32 11.5Z"
+        fill={`url(#${gradId})`}
+        fillOpacity={locked ? 0.25 : 0.88}
+      />
+      {/* Center tier emblem */}
+      {tier.id === 'bronze' && (
+        <circle cx="32" cy="31" r="6" fill="#FFFFFF" fillOpacity={locked ? 0.4 : 0.92} />
+      )}
+      {tier.id === 'prata' && (
+        <path
+          d="M32 22L38 31L32 40L26 31L32 22Z"
+          fill="#FFFFFF"
+          fillOpacity={locked ? 0.4 : 0.92}
+        />
+      )}
+      {tier.id === 'ouro' && (
+        <path
+          d="M32 20L35.2 27.6L43.4 28.3L37.1 33.7L39 41.8L32 37.4L25 41.8L26.9 33.7L20.6 28.3L28.8 27.6L32 20Z"
+          fill="#FFFFFF"
+          fillOpacity={locked ? 0.4 : 0.94}
+        />
+      )}
+      {tier.id === 'platina' && (
+        <path
+          d="M32 19L41 26.5L37.5 40.5H26.5L23 26.5L32 19Z"
+          fill="#FFFFFF"
+          fillOpacity={locked ? 0.4 : 0.92}
+        />
+      )}
+      {tier.id === 'diamante' && (
+        <path
+          d="M24 23H40L44 30L32 43L20 30L24 23Z"
+          fill="#FFFFFF"
+          fillOpacity={locked ? 0.4 : 0.94}
+        />
+      )}
+      {tier.id === 'mestre' && (
+        <path
+          d="M21 37L23.5 24L29.5 29.5L32 21L34.5 29.5L40.5 24L43 37H21Z"
+          fill="#FFFFFF"
+          fillOpacity={locked ? 0.4 : 0.96}
+        />
+      )}
+    </svg>
+  );
+};
+
+export const RpgShopView: React.FC<RpgShopViewProps> = ({
+  state,
+  onOpenNewAttribute,
+  onEditAttribute,
+  onOpenNewReward,
+  onRedeemReward,
+  onDeleteReward,
+}) => {
+  const [showRedemptions, setShowRedemptions] = useState(false);
+  const globalLevel = calculateLevelProgress(state.totalXp);
+  const rankSummary = getRankSummary(globalLevel.level);
+  const [inspectedRankId, setInspectedRankId] = useState<RankTierInfo['id']>(
+    rankSummary.current.id,
+  );
+
+  useEffect(() => {
+    setInspectedRankId(rankSummary.current.id);
+  }, [rankSummary.current.id]);
+
+  const inspectedRank =
+    RANK_TIERS.find((r) => r.id === inspectedRankId) || rankSummary.current;
+
+  const affordableCount = state.rewards.filter((r) => state.coins >= r.cost).length;
+  const closestLockedReward = state.rewards
+    .filter((r) => state.coins < r.cost)
+    .sort((a, b) => a.cost - b.cost)[0];
+
+  return (
+    <div className="space-y-6 pb-28">
+      {/* Header */}
+      <header className="flex items-center justify-between gap-3 pt-2">
+        <h1
+          className="font-serif-editorial text-[30px] font-semibold leading-tight"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          RPG & Loja
+        </h1>
+
+        <div
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-bold tabular-nums shrink-0"
+          style={{
+            backgroundColor: 'var(--pastel-amber-bg)',
+            color: 'var(--pastel-amber-fg)',
+          }}
+        >
+          <Coins size={15} strokeWidth={2.2} aria-hidden="true" />
+          <span>{state.coins.toLocaleString('pt-BR')} moedas</span>
+        </div>
+      </header>
+
+      {/* Decorated Rank Showcase & Progression Track */}
+      <section
+        aria-label="Rank e evolução geral"
+        className="rounded-[24px] p-5 border space-y-4 relative overflow-hidden animate-fade-up"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: rankSummary.current.border,
+          boxShadow: '0 2px 10px rgba(28, 25, 23, 0.04)',
+          animationDelay: '60ms',
+        }}
+      >
+        {/* Subtle decorative corner glow matching current rank tier */}
+        <div
+          className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full opacity-35 blur-2xl"
+          style={{ backgroundColor: rankSummary.current.secondary }}
+          aria-hidden="true"
+        />
+
+        <div className="relative flex items-center gap-3.5">
+          <RankCrestSvg tier={rankSummary.current} size={56} />
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <p
+                className="text-[11.5px] font-semibold tracking-wide"
+                style={{ color: rankSummary.current.primary }}
+              >
+                Rank atual · {rankSummary.current.tagline}
+              </p>
+            </div>
+            <p
+              className="font-serif-editorial text-[22px] font-semibold leading-tight tabular-nums mt-0.5"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {rankSummary.current.name} · Nível {globalLevel.level}
+            </p>
+            <p className="text-[12.5px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              {globalLevel.currentXpInLevel.toLocaleString('pt-BR')} /{' '}
+              {globalLevel.xpForNextLevel.toLocaleString('pt-BR')} XP ·{' '}
+              {state.lifetimeCompleted}{' '}
+              {state.lifetimeCompleted === 1 ? 'missão concluída' : 'missões concluídas'}
+            </p>
+          </div>
+        </div>
+
+        {/* XP Bar */}
+        <div className="space-y-1.5">
+          <div
+            className="h-2.5 w-full rounded-full overflow-hidden"
+            style={{ backgroundColor: 'var(--bg-card-soft)' }}
+          >
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{
+                width: `${Math.max(3, globalLevel.progressPercent)}%`,
+                background: `linear-gradient(90deg, ${rankSummary.current.primary}, ${rankSummary.current.secondary})`,
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+            <span>{globalLevel.progressPercent}% do nível</span>
+            <span>
+              {rankSummary.next
+                ? `Faltam ${rankSummary.levelsToNext} ${rankSummary.levelsToNext === 1 ? 'nível' : 'níveis'} para ${rankSummary.next.name}`
+                : 'Rank máximo alcançado'}
+            </span>
+          </div>
+        </div>
+
+        {/* 6-Tier Rank Progression Ladder */}
+        <div
+          className="pt-3 border-t space-y-2.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center justify-between text-[12px]">
+            <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+              <Crown size={13} style={{ color: rankSummary.current.primary }} />
+              Trilha de Ranks
+            </span>
+            <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {inspectedRank.name} · Nv. {inspectedRank.minLevel}+
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {RANK_TIERS.map((tier, idx) => {
+              const unlocked = idx <= rankSummary.currentIndex;
+              const isCurrent = tier.id === rankSummary.current.id;
+              const isInspected = tier.id === inspectedRank.id;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setInspectedRankId(tier.id)}
+                  aria-label={`Rank ${tier.name}, a partir do nível ${tier.minLevel}`}
+                  aria-pressed={isInspected}
+                  className="rounded-[16px] py-2.5 px-2 flex flex-col items-center gap-1 border transition-all duration-200 active:scale-95"
+                  style={{
+                    backgroundColor: isInspected
+                      ? tier.surface
+                      : isCurrent
+                        ? 'var(--bg-card-soft)'
+                        : 'transparent',
+                    borderColor: isInspected
+                      ? tier.primary
+                      : isCurrent
+                        ? tier.border
+                        : 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="relative">
+                    <RankCrestSvg tier={tier} size={32} locked={!unlocked} />
+                    {!unlocked && (
+                      <span
+                        className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <Lock size={9} />
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className="text-[11.5px] font-semibold leading-tight text-center"
+                    style={{
+                      color: unlocked ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {tier.name}
+                  </span>
+                  <span
+                    className="text-[10px] tabular-nums"
+                    style={{
+                      color: isInspected ? tier.primary : 'var(--text-muted)',
+                    }}
+                  >
+                    Nv. {tier.minLevel}+
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.p
+              key={inspectedRank.id}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.3, ease: META_EASE }}
+              className="text-[12px]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <strong style={{ color: inspectedRank.primary }}>{inspectedRank.name}:</strong>{' '}
+              {inspectedRank.tagline} (desbloqueado no nível {inspectedRank.minLevel}).
+            </motion.p>
+          </AnimatePresence>
+        </div>
+      </section>
+
+      {/* Attributes Section */}
+      <section
+        aria-label="Seus Atributos"
+        className="space-y-3 animate-fade-up"
+        style={{ animationDelay: '130ms' }}
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+            Seus Atributos
+          </h2>
+          <button
+            type="button"
+            onClick={onOpenNewAttribute}
+            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold"
+            style={{ color: 'var(--accent)' }}
+          >
+            <Plus size={15} strokeWidth={2.2} />
+            Atributo
+          </button>
+        </div>
+
+        <div className="space-y-2.5">
+          {state.attributes.map((attr) => {
+            const prog = calculateLevelProgress(attr.xp);
+            const colorStyle = COLOR_STYLES[attr.color] || COLOR_STYLES.sage;
+
+            return (
+              <button
+                key={attr.id}
+                type="button"
+                onClick={() => onEditAttribute(attr)}
+                className="w-full rounded-[20px] p-4 border flex items-center gap-3.5 text-left transition-transform active:scale-[0.99]"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                  boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+                }}
+              >
+                <IconBadge icon={attr.icon} color={attr.color} />
+
+                <div className="flex-1 min-w-0">
+                  <p className="text-[15.5px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                    {attr.name}
+                  </p>
+                  <p
+                    className="text-[12.5px] tabular-nums mt-0.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Nv. {prog.level} · {prog.currentXpInLevel}/{prog.xpForNextLevel} XP
+                  </p>
+                  <div
+                    className="h-1.5 w-full rounded-full overflow-hidden mt-2"
+                    style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(4, prog.progressPercent)}%`,
+                        backgroundColor: colorStyle.fg,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  className="flex items-center gap-1 shrink-0 text-[15px] font-bold tabular-nums"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span>Nv. {prog.level}</span>
+                  <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Decorated Reward Shop Section */}
+      <section
+        id="loja-section"
+        aria-label="Loja de Recompensas"
+        className="space-y-3 animate-fade-up"
+        style={{ animationDelay: '200ms' }}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ShoppingBag size={18} style={{ color: 'var(--pastel-amber-fg)' }} aria-hidden="true" />
+            <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Loja de Recompensas
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenNewReward}
+            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold"
+            style={{ color: 'var(--accent)' }}
+          >
+            <Plus size={15} strokeWidth={2.2} />
+            Recompensa
+          </button>
+        </div>
+
+        {/* Shop Status Strip */}
+        <div
+          className="rounded-[20px] p-4 flex items-center justify-between gap-3 border"
+          style={{
+            backgroundColor: 'var(--pastel-amber-bg)',
+            borderColor: 'rgba(184, 115, 20, 0.22)',
+          }}
+        >
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-bold" style={{ color: 'var(--pastel-amber-fg)' }}>
+              {affordableCount > 0
+                ? `${affordableCount} ${affordableCount === 1 ? 'recompensa liberada' : 'recompensas liberadas'} para resgate`
+                : 'Troque disciplina por lazer sem culpa'}
+            </p>
+            <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {affordableCount > 0
+                ? 'Você conquistou esse descanso com sua constância.'
+                : closestLockedReward
+                  ? `Faltam ${closestLockedReward.cost - state.coins} moedas para "${closestLockedReward.title}".`
+                  : 'Adicione seus prêmios pessoais abaixo.'}
+            </p>
+          </div>
+          <div
+            className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'var(--bg-card)', color: 'var(--pastel-amber-fg)' }}
+            aria-hidden="true"
+          >
+            <Coins size={20} strokeWidth={2} />
+          </div>
+        </div>
+
+        {state.rewards.length === 0 ? (
+          <div
+            className="rounded-[20px] p-5 border text-center text-[13px]"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Cadastre seus lazeres favoritos para resgatar sem culpa usando suas moedas.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {state.rewards.map((reward) => {
+              const tier = getRewardTierInfo(reward.cost, state.coins);
+
+              return (
+                <div
+                  key={reward.id}
+                  className="rounded-[22px] p-4 border space-y-3 relative overflow-hidden"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: tier.canAfford ? 'var(--accent)' : 'var(--border-subtle)',
+                    boxShadow: tier.canAfford
+                      ? '0 4px 14px rgba(27, 107, 82, 0.08)'
+                      : '0 1px 4px rgba(28, 25, 23, 0.03)',
+                  }}
+                >
+                  <div className="flex items-start gap-3">
+                    <IconBadge icon={reward.icon} color="amber" />
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11.5px] font-semibold tabular-nums" style={{ color: tier.accent }}>
+                          {tier.label} · {reward.cost} moedas
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteReward(reward.id)}
+                          aria-label={`Remover recompensa "${reward.title}"`}
+                          className="w-8 h-8 -mr-1.5 -mt-1 rounded-full flex items-center justify-center transition-colors"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      <p
+                        className="text-[15px] font-semibold leading-snug"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {reward.title}
+                      </p>
+                      <p
+                        className="text-[12.5px] mt-0.5 line-clamp-2"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {reward.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Progress toward reward + Redeem CTA */}
+                  <div className="flex items-center gap-3 pt-1">
+                    <div className="flex-1 space-y-1">
+                      <div
+                        className="h-1.5 w-full rounded-full overflow-hidden"
+                        style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${Math.max(4, tier.progressPercent)}%`,
+                            backgroundColor: tier.canAfford
+                              ? 'var(--accent)'
+                              : 'var(--pastel-amber-fg)',
+                          }}
+                        />
+                      </div>
+                      <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {tier.canAfford
+                          ? 'Disponível para resgate'
+                          : `${tier.progressPercent}% · faltam ${tier.missingCoins} moedas`}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!tier.canAfford}
+                      onClick={() => onRedeemReward(reward)}
+                      aria-label={
+                        tier.canAfford
+                          ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
+                          : `Faltam ${tier.missingCoins} moedas para "${reward.title}"`
+                      }
+                      className="min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 transition-transform active:scale-95 disabled:opacity-55 disabled:cursor-not-allowed"
+                      style={{
+                        backgroundColor: tier.canAfford ? 'var(--accent)' : 'var(--bg-card-soft)',
+                        color: tier.canAfford ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {tier.canAfford ? 'Resgatar' : `${reward.cost}m`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Recent Redemptions */}
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => setShowRedemptions((v) => !v)}
+            aria-expanded={showRedemptions}
+            className="w-full min-h-[40px] flex items-center justify-between px-2 text-[13px] font-semibold"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span>Últimos resgates ({state.redemptions.length})</span>
+            {showRedemptions ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+
+          <SmoothCollapse open={showRedemptions}>
+            <div className="space-y-2 mt-1.5">
+              {state.redemptions.length === 0 ? (
+                <p
+                  className="text-[13px] px-2 py-2"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Nenhum resgate ainda. Conclua missões para ganhar moedas!
+                </p>
+              ) : (
+                state.redemptions.slice(0, 10).map((item) => {
+                  const dt = new Date(item.redeemedAt);
+                  const dateLabel = dt.toLocaleDateString('pt-BR', {
+                    day: '2-digit',
+                    month: 'short',
+                  });
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-[16px] px-4 py-3 border flex items-center justify-between gap-3"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <p
+                          className="text-[13.5px] font-medium truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {item.rewardTitle}
+                        </p>
+                        <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                          Resgatado em {dateLabel}
+                        </p>
+                      </div>
+                      <span
+                        className="text-[12.5px] font-semibold tabular-nums shrink-0"
+                        style={{ color: 'var(--pastel-amber-fg)' }}
+                      >
+                        −{item.cost} moedas
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </SmoothCollapse>
+        </div>
+      </section>
+    </div>
+  );
+};
