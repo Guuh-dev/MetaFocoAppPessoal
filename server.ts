@@ -19,8 +19,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const PRIMARY_MODEL = 'gemini-3.1-flash-lite';
-const FALLBACK_MODEL = 'gemini-4-hydrogen';
+const PRIMARY_MODEL = 'gemini-3.6-flash';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const PER_ATTEMPT_TIMEOUT_MS = 16_000;
 
 const modelCooldownUntil = new Map<string, number>();
@@ -138,14 +138,14 @@ async function generateStructuredJsonWithRetry<T>(
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
 ): Promise<T> {
   const candidates: { model: string; thinkingLevel: ThinkingLevel; delayMs: number }[] = [
-    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 600 },
-    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 1200 },
-    { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.LOW, delayMs: 1500 },
-    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
+    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
+    { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 500 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
   ];
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
-  const attempts = activeCandidates.length > 0 ? activeCandidates : [candidates[0]];
+  const attempts = activeCandidates.length > 0 ? activeCandidates : candidates;
 
   let lastError: unknown;
   for (let idx = 0; idx < attempts.length; idx++) {
@@ -171,6 +171,8 @@ async function generateStructuredJsonWithRetry<T>(
       const raw = err instanceof Error ? err.message : String(err);
       if (isQuotaError(raw)) {
         recordQuotaCooldown(model, raw);
+      } else if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
+        modelCooldownUntil.set(model, Date.now() + 120_000);
       }
       const isLast = idx === attempts.length - 1;
       if (isLast || isAuthError(raw)) {
