@@ -47,6 +47,7 @@ import { ChatSidebarDrawer } from './ChatSidebarDrawer';
 import { OrionPermissionModal } from './OrionPermissionModal';
 import {
   OrionCalendarConnectCard,
+  OrionInlineActionCard,
   OrionTraceBar,
   OrionTraceSummarySheet,
 } from './OrionActivityTrace';
@@ -1087,6 +1088,38 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         />
                       )}
 
+                      {/* Claude-style Inline Mini-Popup Card for META App actions (delete/edit) */}
+                      {Array.isArray(msg.operacoesAppPropostas) &&
+                        msg.operacoesAppPropostas.length > 0 &&
+                        (appDescriptor || msg.operacoesAppStatus === 'aplicado') && (
+                          <OrionInlineActionCard
+                            title={
+                              appDescriptor?.isDestructive
+                                ? 'App META · Excluir itens'
+                                : 'App META · Alterar rotina'
+                            }
+                            subtitle={
+                              msg.operacoesAppStatus === 'aplicado'
+                                ? msg.resumoExecucaoApp?.[0] || 'Alterações aplicadas no META.'
+                                : msg.operacoesAppStatus === 'recusado'
+                                  ? 'Permissão recusada. Toque para revisar.'
+                                  : 'O Orion precisa de permissão para continuar.'
+                            }
+                            status={
+                              msg.operacoesAppStatus === 'aplicado'
+                                ? 'applied'
+                                : msg.operacoesAppStatus === 'recusado'
+                                  ? 'declined'
+                                  : 'pending'
+                            }
+                            isDestructive={Boolean(appDescriptor?.isDestructive)}
+                            isDarkMode={isDarkMode}
+                            onAction={() =>
+                              openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
+                            }
+                          />
+                        )}
+
                       {/* Memory Saved Pill (ChatGPT-style subtle notification) */}
                       {Array.isArray(msg.memoriasSalvas) && msg.memoriasSalvas.length > 0 && (
                         <button
@@ -1122,144 +1155,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           {renderMessageBody(msg.content)}
                         </div>
                       </div>
-
-                      {/* Structured Action Card: Permission-Gated META App Edits / Reorganizations / Deletions */}
-                      {Array.isArray(msg.operacoesAppPropostas) &&
-                        msg.operacoesAppPropostas.length > 0 &&
-                        (appDescriptor || msg.operacoesAppStatus === 'aplicado') && (
-                          <div
-                            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
-                            style={{
-                              backgroundColor: 'var(--bg-card)',
-                              borderColor:
-                                appDescriptor?.isDestructive && msg.operacoesAppStatus !== 'aplicado'
-                                  ? 'var(--pastel-rose-fg)'
-                                  : 'var(--border-strong)',
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-[13px] font-semibold flex items-center gap-1.5">
-                                <SlidersHorizontal size={14} style={{ color: 'var(--accent)' }} />
-                                {msg.operacoesAppStatus === 'aplicado'
-                                  ? 'Alterações no app META'
-                                  : appDescriptor?.headline || 'Alterações propostas no META'}
-                              </p>
-                              {appDescriptor && msg.operacoesAppStatus !== 'aplicado' && (
-                                <span
-                                  className="text-[11px] font-semibold tabular-nums shrink-0"
-                                  style={{ color: 'var(--text-secondary)' }}
-                                >
-                                  {appDescriptor.operationCount}{' '}
-                                  {appDescriptor.operationCount === 1 ? 'ação' : 'ações'}
-                                </span>
-                              )}
-                            </div>
-
-                            {msg.operacoesAppStatus === 'aplicado' &&
-                            Array.isArray(msg.resumoExecucaoApp) &&
-                            msg.resumoExecucaoApp.length > 0 ? (
-                              <div className="space-y-1.5">
-                                {msg.resumoExecucaoApp.map((line, idx) => (
-                                  <div
-                                    key={`${line}-${idx}`}
-                                    className="rounded-[12px] px-3 py-2 text-[12.5px] font-medium"
-                                    style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                                  >
-                                    {line}
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              appDescriptor && (
-                                <div className="space-y-1.5">
-                                  {appDescriptor.details.map((d, idx) => (
-                                    <div
-                                      key={`${d.title}-${idx}`}
-                                      className="rounded-[12px] px-3 py-2 text-[12.5px] flex items-center justify-between gap-2"
-                                      style={{
-                                        backgroundColor: d.isDelete
-                                          ? 'var(--pastel-rose-bg)'
-                                          : 'var(--bg-card-soft)',
-                                      }}
-                                    >
-                                      <div className="min-w-0">
-                                        <p className="font-semibold truncate">{d.title}</p>
-                                        <p
-                                          className="text-[11px] truncate"
-                                          style={{ color: 'var(--text-secondary)' }}
-                                        >
-                                          {d.subtitle}
-                                        </p>
-                                      </div>
-                                      <span
-                                        className="text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0"
-                                        style={{
-                                          backgroundColor: d.isDelete
-                                            ? 'var(--pastel-rose-bg)'
-                                            : 'var(--bg-hero)',
-                                          color: d.isDelete
-                                            ? 'var(--pastel-rose-fg)'
-                                            : 'var(--accent)',
-                                        }}
-                                      >
-                                        {d.actionLabel}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )
-                            )}
-
-                            {msg.operacoesAppStatus === 'aplicado' ? (
-                              <div
-                                className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                <ShieldCheck size={15} />
-                                Aplicado no app META
-                              </div>
-                            ) : msg.operacoesAppStatus === 'recusado' ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className="flex items-center gap-1.5 text-[12px] font-semibold"
-                                  style={{ color: 'var(--text-secondary)' }}
-                                >
-                                  <XCircle size={14} />
-                                  Permissão recusada
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
-                                  }
-                                  className="text-[12px] font-semibold underline"
-                                  style={{ color: 'var(--accent)' }}
-                                >
-                                  Revisar novamente
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
-                                }
-                                className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                                style={{
-                                  backgroundColor: appDescriptor?.isDestructive
-                                    ? 'var(--pastel-rose-bg)'
-                                    : 'var(--accent)',
-                                  color: appDescriptor?.isDestructive
-                                    ? 'var(--pastel-rose-fg)'
-                                    : 'var(--accent-fg)',
-                                }}
-                              >
-                                <ShieldCheck size={14} />
-                                Abrir permissão para aplicar
-                              </button>
-                            )}
-                          </div>
-                        )}
 
                       {/* Structured Action Card: Direct Google Calendar Create / Edit / Delete */}
                       {acao?.tipo === 'gerenciar_google_calendar' && calDescriptor && (
@@ -1601,30 +1496,76 @@ export const ChatView: React.FC<ChatViewProps> = ({
               );
             })}
 
-            {(loading || (pendingPermission?.kind === 'app' && pendingPermission.stagedMessage)) && (
-              <div className="pl-0.5 py-1 animate-fade-up">
-                <OrionTraceBar
-                  label={
-                    pendingPermission?.kind === 'app' && pendingPermission.stagedMessage
-                      ? 'Aguardando sua permissão para continuar...'
-                      : liveTraceSteps[liveStepIndex]?.title ||
-                        'Analisando ferramentas e rotina do META...'
-                  }
-                  isRunning={true}
-                  onOpenSummary={() =>
-                    setTraceSheetState({
-                      open: true,
-                      steps:
-                        pendingPermission?.kind === 'app' &&
-                        pendingPermission.stagedMessage?.etapasPensamento
-                          ? pendingPermission.stagedMessage.etapasPensamento
-                          : liveTraceSteps,
-                      isRunning: true,
-                    })
-                  }
-                />
-              </div>
-            )}
+            {(loading || (pendingPermission?.kind === 'app' && pendingPermission.stagedMessage)) && (() => {
+              const stagedAppDesc =
+                pendingPermission?.kind === 'app' && pendingPermission.operations.length > 0
+                  ? buildAppPermissionDescriptor(pendingPermission.operations, state, todayStr)
+                  : null;
+              const lastUserText =
+                [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+              const liveMentionsCalendar =
+                loading &&
+                !googleCalendarConnected &&
+                (/google\s*calendar|calend[aá]rio/i.test(lastUserText) ||
+                  detectCalendarIntentInPrompt(lastUserText));
+
+              return (
+                <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
+                  <OrionTraceBar
+                    label={
+                      pendingPermission?.kind === 'app' && pendingPermission.stagedMessage
+                        ? 'Aguardando sua permissão para continuar...'
+                        : liveTraceSteps[liveStepIndex]?.title ||
+                          'Analisando ferramentas e rotina do META...'
+                    }
+                    isRunning={true}
+                    onOpenSummary={() =>
+                      setTraceSheetState({
+                        open: true,
+                        steps:
+                          pendingPermission?.kind === 'app' &&
+                          pendingPermission.stagedMessage?.etapasPensamento
+                            ? pendingPermission.stagedMessage.etapasPensamento
+                            : liveTraceSteps,
+                        isRunning: true,
+                      })
+                    }
+                  />
+
+                  {liveMentionsCalendar && (
+                    <OrionCalendarConnectCard
+                      connected={googleCalendarConnected}
+                      connecting={connectingCalendarInline}
+                      isDarkMode={isDarkMode}
+                      errorMessage={inlineCalendarError}
+                      onConnect={() => void handleInlineGoogleCalendarConnect()}
+                    />
+                  )}
+
+                  {pendingPermission?.kind === 'app' && pendingPermission.stagedMessage && (
+                    <OrionInlineActionCard
+                      title={
+                        stagedAppDesc?.isDestructive
+                          ? 'App META · Excluir itens'
+                          : 'App META · Alterar rotina'
+                      }
+                      subtitle="O Orion precisa de permissão para continuar."
+                      status="pending"
+                      isDestructive={Boolean(stagedAppDesc?.isDestructive)}
+                      isDarkMode={isDarkMode}
+                      onAction={() =>
+                        openAppPermissionPopup(
+                          pendingPermission.messageId,
+                          pendingPermission.operations,
+                          pendingPermission.stagedMessage,
+                          pendingPermission.resolvedMode,
+                        )
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })()}
 
             {error && (
               <div

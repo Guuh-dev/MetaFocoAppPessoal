@@ -233,6 +233,139 @@ export const OrionCalendarConnectCard: React.FC<{
 };
 
 /**
+ * Claude-style compact inline mini-popup card placed directly below OrionTraceBar
+ * for META app actions (delete, edit, reorganize) — matches Screenshot 2 ("Conectar" card).
+ */
+export const OrionInlineActionCard: React.FC<{
+  title: string;
+  subtitle: string;
+  status: 'pending' | 'applied' | 'declined';
+  isDestructive?: boolean;
+  isDarkMode: boolean;
+  actionLabel?: string;
+  onAction: () => void;
+}> = ({
+  title,
+  subtitle,
+  status,
+  isDestructive = false,
+  isDarkMode,
+  actionLabel,
+  onAction,
+}) => {
+  const badgeStatus =
+    status === 'applied' ? 'connected' : status === 'pending' ? 'warning' : 'none';
+
+  return (
+    <div
+      className="rounded-[20px] px-3.5 py-3 border transition-colors duration-300 animate-fade-up"
+      style={{
+        backgroundColor: 'var(--bg-card)',
+        borderColor: 'var(--border-strong)',
+      }}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span
+            className="relative inline-flex items-center justify-center shrink-0 w-[38px] h-[38px] rounded-[10px] border"
+            style={{
+              backgroundColor: isDarkMode ? '#242422' : '#F3F2EE',
+              borderColor: isDarkMode ? '#32322F' : '#E4E1D9',
+              color: isDestructive ? '#F49790' : 'var(--text-primary)',
+            }}
+            aria-hidden="true"
+          >
+            {isDestructive ? (
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 6h18" />
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+              </svg>
+            ) : (
+              <Wrench size={17} strokeWidth={2} />
+            )}
+
+            {badgeStatus === 'warning' && (
+              <span
+                className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+                style={{
+                  backgroundColor: '#D99B26',
+                  borderColor: 'var(--bg-card)',
+                  color: '#1C1917',
+                }}
+              >
+                <AlertCircle size={10} strokeWidth={2.8} />
+              </span>
+            )}
+            {badgeStatus === 'connected' && (
+              <span
+                className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+                style={{
+                  backgroundColor: '#1E7F5C',
+                  borderColor: 'var(--bg-card)',
+                  color: '#FFFFFF',
+                }}
+              >
+                <Check size={10} strokeWidth={3} />
+              </span>
+            )}
+          </span>
+
+          <div className="min-w-0">
+            <p
+              className="text-[14.5px] font-semibold leading-tight truncate"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {title}
+            </p>
+            <p
+              className="text-[12.5px] leading-snug mt-0.5 truncate"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {subtitle}
+            </p>
+          </div>
+        </div>
+
+        {status === 'applied' ? (
+          <span
+            className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-hero)',
+              color: 'var(--accent)',
+            }}
+          >
+            <Check size={14} strokeWidth={2.6} />
+            Aplicado
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={onAction}
+            className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95"
+            style={{
+              backgroundColor: isDarkMode ? '#F4F2EE' : '#1C1917',
+              color: isDarkMode ? '#141413' : '#FAF8F5',
+            }}
+          >
+            {actionLabel || (status === 'declined' ? 'Revisar' : 'Permitir')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/**
  * Claude-style "Resumo" bottom sheet displaying Orion's full reasoning & tool execution timeline.
  * Works identically in Light (white/cream) and Dark (Claude charcoal) themes.
  */
