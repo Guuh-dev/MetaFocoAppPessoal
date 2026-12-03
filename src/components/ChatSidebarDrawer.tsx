@@ -126,7 +126,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.34, ease: META_EASE }}
-          className="fixed inset-0 z-50 flex justify-start bg-black/50 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex justify-start bg-black/50"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -333,7 +333,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                       color: isDarkMode ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
                   >
-                    {isDarkMode ? 'Ativo' : 'Claude'}
+                    {isDarkMode ? 'Ativo' : 'Desativado'}
                   </span>
                 </button>
 

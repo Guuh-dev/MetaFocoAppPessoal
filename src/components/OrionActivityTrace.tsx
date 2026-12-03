@@ -386,7 +386,7 @@ export const OrionTraceSummarySheet: React.FC<{
       open={open}
       ariaLabel="Resumo das ações do Orion"
       onBackdropClick={onClose}
-      backdropClassName="bg-black/55 backdrop-blur-[3px]"
+      backdropClassName="bg-black/55"
       sheetClassName="w-full max-w-[430px] max-h-[82dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] px-5 pt-3 pb-[max(1.75rem,env(safe-area-inset-bottom))]"
       sheetStyle={{
         backgroundColor: 'var(--bg-card)',

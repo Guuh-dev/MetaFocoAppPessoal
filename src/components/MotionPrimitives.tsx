@@ -41,7 +41,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   open,
   ariaLabel,
   onBackdropClick,
-  backdropClassName = 'bg-black/45 backdrop-blur-[2px]',
+  backdropClassName = 'bg-black/55',
   sheetClassName = 'w-full max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4',
   sheetStyle = { backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' },
   children,

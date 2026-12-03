@@ -34,7 +34,7 @@ interface ProfileSettingsModalProps {
 }
 
 const THEMES: { id: ThemeId; name: string; subtitle: string; swatchBg: string; swatchAccent: string }[] = [
-  { id: 'claude', name: 'Escuro · Claude', subtitle: 'Carvão quente e terracota', swatchBg: '#141413', swatchAccent: '#D97757' },
+  { id: 'claude', name: 'Modo escuro', subtitle: 'Carvão quente e terracota', swatchBg: '#141413', swatchAccent: '#D97757' },
   { id: 'sage', name: 'Sálvia & Creme', subtitle: 'Claro editorial padrão', swatchBg: '#FAF8F5', swatchAccent: '#1B6B52' },
   { id: 'obsidian', name: 'Obsidiana & Esmeralda', subtitle: 'Escuro com destaque verde', swatchBg: '#111312', swatchAccent: '#5EEAD4' },
   { id: 'terracotta', name: 'Terracota & Areia', subtitle: 'Claro quente', swatchBg: '#FAF4EC', swatchAccent: '#B84A2C' },
@@ -242,14 +242,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold">Modo escuro</p>
                   <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                    Estilo Claude em carvão quente
+                    Tema escuro em carvão quente
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-label="Alternar modo escuro estilo Claude"
+                aria-label="Alternar modo escuro"
                 aria-checked={state.profile.theme === 'claude' || state.profile.theme === 'obsidian'}
                 onClick={() => {
                   const currentlyDark =

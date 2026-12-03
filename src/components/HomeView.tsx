@@ -130,7 +130,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             type="button"
             onClick={onToggleDarkMode}
             aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}
-            title={isDarkMode ? 'Modo claro' : 'Modo escuro (Claude)'}
+            title={isDarkMode ? 'Modo claro' : 'Modo escuro'}
             className="w-10 h-10 rounded-full flex items-center justify-center border transition-transform active:scale-95"
             style={{
               backgroundColor: 'var(--bg-card)',
