@@ -5,6 +5,7 @@ import type {
   AppState,
   ChatMessage,
   ChatMode,
+  GmailMessageSummary,
   GoogleCalendarEvent,
 } from '../types/meta';
 import {
@@ -127,6 +128,8 @@ export async function requestOrionChat(params: {
   todayStr?: string;
   calendarEvents?: GoogleCalendarEvent[];
   googleConnected?: boolean;
+  gmailConnected?: boolean;
+  gmailMessages?: GmailMessageSummary[];
 }): Promise<AIChatResponse> {
   const now = new Date();
   const todayDate = params.todayStr || formatDateISO(now);
@@ -162,6 +165,8 @@ export async function requestOrionChat(params: {
     todayDate,
     currentTime,
     googleConnected: Boolean(params.googleConnected),
+    gmailConnected: Boolean(params.gmailConnected),
+    gmailMessages: (params.gmailMessages || []).slice(0, 12),
     appSummary: {
       level: levelInfo.level,
       rank: rankInfo.current.name,

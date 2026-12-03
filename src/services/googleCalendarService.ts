@@ -18,7 +18,11 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebaseClient';
 
-export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
+export const SCOPES = [
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+];
 
 const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));

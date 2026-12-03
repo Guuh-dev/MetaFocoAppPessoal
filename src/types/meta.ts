@@ -241,7 +241,7 @@ export interface GoogleCalendarDeleteItem {
 
 export interface OrionTraceStep {
   id: string;
-  kind: 'thought' | 'tool' | 'calendar' | 'memory' | 'thinking';
+  kind: 'thought' | 'tool' | 'calendar' | 'gmail' | 'whatsapp' | 'web' | 'memory' | 'thinking';
   title: string;
   detail?: string;
   items?: string[];
@@ -314,6 +314,52 @@ export interface ChatActionPayload {
   recusado?: boolean;
 }
 
+export interface GmailMessageSummary {
+  id: string;
+  threadId?: string;
+  from: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  unread?: boolean;
+}
+
+export interface WhatsAppMessageSummary {
+  id: string;
+  chatJid: string;
+  senderName: string;
+  fromMe: boolean;
+  text: string;
+  timestamp: string;
+}
+
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface GmailActionPayload {
+  tipo: 'nenhuma' | 'enviar_email' | 'arquivar_email' | 'marcar_lido';
+  para?: string;
+  assunto?: string;
+  corpo?: string;
+  messageId?: string;
+  motivo?: string;
+  aplicado?: boolean;
+  recusado?: boolean;
+}
+
+export interface WhatsAppActionPayload {
+  tipo: 'nenhuma' | 'enviar_mensagem';
+  para?: string; // phone or JID
+  nomeContato?: string;
+  mensagem?: string;
+  motivo?: string;
+  aplicado?: boolean;
+  recusado?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -323,9 +369,14 @@ export interface ChatMessage {
   grillMeProgresso?: number;
   sugestoesRapidas?: string[];
   acao?: ChatActionPayload;
+  acaoGmail?: GmailActionPayload;
+  acaoWhatsApp?: WhatsAppActionPayload;
   memoriasSalvas?: string[];
   etapasPensamento?: OrionTraceStep[];
   precisaConectarGoogleCalendar?: boolean;
+  precisaConectarGmail?: boolean;
+  precisaConectarWhatsApp?: boolean;
+  pesquisaWebRealizada?: string;
   resumoExecucaoApp?: string[];
   operacoesAppPropostas?: AppMutationOperation[];
   operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado';
@@ -338,7 +389,12 @@ export interface AIChatResponse {
   grillMeProgresso?: number;
   sugestoesRapidas?: string[];
   acao?: Omit<ChatActionPayload, 'aplicado' | 'recusado'>;
+  acaoGmail?: Omit<GmailActionPayload, 'aplicado' | 'recusado'>;
+  acaoWhatsApp?: Omit<WhatsAppActionPayload, 'aplicado' | 'recusado'>;
   operacoesApp?: AppMutationOperation[];
   precisaConectarGoogleCalendar?: boolean;
+  precisaConectarGmail?: boolean;
+  precisaConectarWhatsApp?: boolean;
+  pesquisaWebRealizada?: string;
   memoriasParaSalvar?: { content: string; category: MemoryCategory }[];
 }

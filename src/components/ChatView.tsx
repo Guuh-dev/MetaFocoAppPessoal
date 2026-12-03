@@ -26,11 +26,14 @@ import type {
   ChatMode,
   ChatThread,
   FreeWindow,
+  GmailActionPayload,
+  GmailMessageSummary,
   GoogleCalendarEvent,
   MemoryCategory,
   OrionMemory,
   OrionTraceStep,
   SuggestedMission,
+  WhatsAppActionPayload,
 } from '../types/meta';
 import { DAY_NAMES_SHORT } from '../utils/metaEngine';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
@@ -43,13 +46,23 @@ import {
   resolveAppOperationsWithFallback,
 } from '../utils/orionAppActions';
 import { requestOrionChat } from '../services/aiService';
+import { getCalendarAccessToken } from '../services/googleCalendarService';
+import {
+  fetchRecentGmailMessages,
+  modifyGmailMessage,
+  sendGmailMessage,
+} from '../services/gmailService';
+import { fetchWhatsAppStatus, sendWhatsAppMessage } from '../services/whatsappService';
 import { ChatSidebarDrawer } from './ChatSidebarDrawer';
 import { OrionPermissionModal } from './OrionPermissionModal';
+import { WhatsAppConnectModal } from './WhatsAppConnectModal';
 import {
   OrionCalendarConnectCard,
+  OrionGmailConnectCard,
   OrionInlineActionCard,
   OrionTraceBar,
   OrionTraceSummarySheet,
+  OrionWhatsAppConnectCard,
 } from './OrionActivityTrace';
 
 interface ChatViewProps {
@@ -270,13 +283,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
     isRunning: boolean;
   }>({ open: false, steps: [], isRunning: false });
 
-  // Inline Google Calendar connect card state (Claude-style)
+  // Inline Google Calendar, Gmail & WhatsApp connect card state (Claude-style)
   const [connectingCalendarInline, setConnectingCalendarInline] = useState(false);
   const [inlineCalendarError, setInlineCalendarError] = useState<string | null>(null);
+  const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
+  const [whatsappConnected, setWhatsappConnected] = useState(false);
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
 
-  // Claude Desktop-style permission popup state (supports both Google Calendar & META App edits/deletions)
+  // Claude Desktop-style permission popup state (Calendar, META App, Gmail, WhatsApp)
   const [pendingPermission, setPendingPermission] = useState<
     | { kind: 'calendar'; messageId: string; action: ChatActionPayload }
+    | { kind: 'gmail'; messageId: string; gmailAction: GmailActionPayload }
+    | { kind: 'whatsapp'; messageId: string; whatsappAction: WhatsAppActionPayload }
     | {
         kind: 'app';
         messageId: string;
@@ -291,6 +309,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    void fetchWhatsAppStatus()
+      .then((s) => setWhatsappConnected(s.status === 'connected'))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setActiveMode(activeThread.mode || 'geral');
@@ -431,6 +455,74 @@ export const ChatView: React.FC<ChatViewProps> = ({
       return;
     }
 
+    if (pendingPermission.kind === 'gmail') {
+      const { messageId, gmailAction } = pendingPermission;
+      setExecutingPermission(true);
+      setPermissionError(null);
+      try {
+        const token = getCalendarAccessToken();
+        if (!token) {
+          throw new Error('Sessão do Gmail expirada. Reconecte sua conta Google.');
+        }
+        if (gmailAction.tipo === 'enviar_email') {
+          if (!gmailAction.para || !gmailAction.corpo) {
+            throw new Error('Destinatário ou conteúdo do e-mail ausente.');
+          }
+          await sendGmailMessage(token, {
+            to: gmailAction.para,
+            subject: gmailAction.assunto || '(Sem assunto)',
+            body: gmailAction.corpo,
+          });
+        } else if (gmailAction.tipo === 'arquivar_email' && gmailAction.messageId) {
+          await modifyGmailMessage(token, gmailAction.messageId, 'archive');
+        } else if (gmailAction.tipo === 'marcar_lido' && gmailAction.messageId) {
+          await modifyGmailMessage(token, gmailAction.messageId, 'mark_read');
+        }
+        onUpdateActiveThreadMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId && m.acaoGmail
+              ? { ...m, acaoGmail: { ...m.acaoGmail, aplicado: true, recusado: false } }
+              : m,
+          ),
+        );
+        setPendingPermission(null);
+      } catch (err) {
+        setPermissionError(
+          err instanceof Error ? err.message : 'Não foi possível concluir esta ação no Gmail.',
+        );
+      } finally {
+        setExecutingPermission(false);
+      }
+      return;
+    }
+
+    if (pendingPermission.kind === 'whatsapp') {
+      const { messageId, whatsappAction } = pendingPermission;
+      setExecutingPermission(true);
+      setPermissionError(null);
+      try {
+        if (!whatsappAction.para || !whatsappAction.mensagem) {
+          throw new Error('Contato ou mensagem do WhatsApp ausente.');
+        }
+        await sendWhatsAppMessage(whatsappAction.para, whatsappAction.mensagem);
+        onUpdateActiveThreadMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId && m.acaoWhatsApp
+              ? { ...m, acaoWhatsApp: { ...m.acaoWhatsApp, aplicado: true, recusado: false } }
+              : m,
+          ),
+        );
+        setPendingPermission(null);
+      } catch (err) {
+        setPermissionError(
+          err instanceof Error ? err.message : 'Não foi possível enviar a mensagem no WhatsApp.',
+        );
+      } finally {
+        setExecutingPermission(false);
+      }
+      return;
+    }
+
     const { messageId, action } = pendingPermission;
     setExecutingPermission(true);
     setPermissionError(null);
@@ -499,6 +591,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }),
           );
         }
+      } else if (pendingPermission.kind === 'gmail') {
+        onUpdateActiveThreadMessages((prev) =>
+          prev.map((m) =>
+            m.id === pendingPermission.messageId && m.acaoGmail
+              ? { ...m, acaoGmail: { ...m.acaoGmail, recusado: true } }
+              : m,
+          ),
+        );
+      } else if (pendingPermission.kind === 'whatsapp') {
+        onUpdateActiveThreadMessages((prev) =>
+          prev.map((m) =>
+            m.id === pendingPermission.messageId && m.acaoWhatsApp
+              ? { ...m, acaoWhatsApp: { ...m.acaoWhatsApp, recusado: true } }
+              : m,
+          ),
+        );
       } else {
         markActionState(pendingPermission.messageId, { recusado: true });
       }
@@ -572,6 +680,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setLoading(true);
 
     try {
+      let activeGmailMessages = gmailMessages;
+      const googleToken = isGoogleConnectedNow ? getCalendarAccessToken() : null;
+      if (
+        isGoogleConnectedNow &&
+        googleToken &&
+        (/\bgmail\b|e-?mail|caixa de entrada|correio/i.test(text) || activeGmailMessages.length === 0)
+      ) {
+        try {
+          const fetched = await fetchRecentGmailMessages(googleToken, 10);
+          activeGmailMessages = fetched;
+          setGmailMessages(fetched);
+        } catch {
+          // Non-fatal: keep existing cached Gmail messages
+        }
+      }
+
       const response = await requestOrionChat({
         messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
         preferredMode: targetMode,
@@ -579,6 +703,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         todayStr,
         calendarEvents: currentCalendarEvents,
         googleConnected: isGoogleConnectedNow,
+        gmailConnected: isGoogleConnectedNow,
+        gmailMessages: activeGmailMessages,
       });
 
       const resolvedMode: ChatMode =
@@ -638,6 +764,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
           (response.acao?.tipo === 'gerenciar_google_calendar' && !isGoogleConnectedNow) ||
           (/google\s*calendar/i.test(text) && !isGoogleConnectedNow));
 
+      const needsGmailConnect =
+        !isGoogleConnectedNow &&
+        (Boolean(response.precisaConectarGmail) ||
+          (/\bgmail\b|e-?mail|caixa de entrada/i.test(text) && !isGoogleConnectedNow));
+
+      const needsWhatsAppConnect =
+        !whatsappConnected &&
+        (Boolean(response.precisaConectarWhatsApp) ||
+          (/\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(text) && !whatsappConnected));
+
       const validAction: ChatActionPayload | undefined =
         response.acao && response.acao.tipo !== 'nenhuma'
           ? {
@@ -646,6 +782,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               aplicado: false,
               recusado: false,
             }
+          : undefined;
+
+      const validGmailAction: GmailActionPayload | undefined =
+        response.acaoGmail && response.acaoGmail.tipo !== 'nenhuma'
+          ? { ...response.acaoGmail, aplicado: false, recusado: false }
+          : undefined;
+
+      const validWhatsAppAction: WhatsAppActionPayload | undefined =
+        response.acaoWhatsApp && response.acaoWhatsApp.tipo === 'enviar_mensagem'
+          ? { ...response.acaoWhatsApp, aplicado: false, recusado: false }
           : undefined;
 
       // 3. Build rich Claude-style trace steps for the "Resumo" bottom sheet
@@ -676,6 +822,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ...appMutationResult.traceSteps,
       ];
 
+      if (response.pesquisaWebRealizada) {
+        finalTraceSteps.push({
+          id: `web-${Date.now().toString(36)}`,
+          kind: 'web',
+          title: 'Pesquisou na web (gratuito)',
+          detail: response.pesquisaWebRealizada,
+          status: 'done',
+        });
+      }
+
       if (appPermDescriptor && !shouldAutoApplyAppOps) {
         finalTraceSteps.push({
           id: `app-perm-${Date.now().toString(36)}`,
@@ -705,6 +861,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
 
+      if (needsGmailConnect) {
+        finalTraceSteps.push({
+          id: `gmail-auth-${Date.now().toString(36)}`,
+          kind: 'gmail',
+          title: 'Solicitou acesso ao Gmail',
+          detail: 'Toque em Conectar para o Orion ler ou organizar seus e-mails.',
+          status: 'needs_auth',
+        });
+      } else if (validGmailAction) {
+        finalTraceSteps.push({
+          id: `gmail-action-${Date.now().toString(36)}`,
+          kind: 'gmail',
+          title: 'Preparou ação no Gmail',
+          detail: validGmailAction.motivo || 'Aguardando confirmação para executar no Gmail.',
+          status: 'done',
+        });
+      }
+
+      if (needsWhatsAppConnect) {
+        finalTraceSteps.push({
+          id: `wa-auth-${Date.now().toString(36)}`,
+          kind: 'whatsapp',
+          title: 'Solicitou conexão do WhatsApp (QR Code)',
+          detail: 'Toque em Conectar para parear seu WhatsApp gratuitamente.',
+          status: 'needs_auth',
+        });
+      } else if (validWhatsAppAction) {
+        finalTraceSteps.push({
+          id: `wa-action-${Date.now().toString(36)}`,
+          kind: 'whatsapp',
+          title: 'Preparou envio no WhatsApp',
+          detail: `Mensagem para ${validWhatsAppAction.nomeContato || validWhatsAppAction.para}`,
+          status: 'done',
+        });
+      }
+
       if (savedMemoryTexts && savedMemoryTexts.length > 0) {
         finalTraceSteps.push({
           id: `mem-${Date.now().toString(36)}`,
@@ -726,9 +918,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ? response.sugestoesRapidas.slice(0, 3)
           : undefined,
         acao: validAction,
+        acaoGmail: validGmailAction,
+        acaoWhatsApp: validWhatsAppAction,
         memoriasSalvas: savedMemoryTexts,
         etapasPensamento: finalTraceSteps,
         precisaConectarGoogleCalendar: needsGoogleConnect,
+        precisaConectarGmail: needsGmailConnect,
+        precisaConectarWhatsApp: needsWhatsAppConnect,
+        pesquisaWebRealizada: response.pesquisaWebRealizada,
         resumoExecucaoApp:
           appMutationResult.summaryLines.length > 0 ? appMutationResult.summaryLines : undefined,
         operacoesAppPropostas: appPermDescriptor ? proposedAppOps : undefined,
@@ -779,6 +976,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
               openPermissionPopup(assistantMsg.id, validAction);
             }
           }
+        } else if (validGmailAction && isGoogleConnectedNow) {
+          setPermissionError(null);
+          setPendingPermission({
+            kind: 'gmail',
+            messageId: assistantMsg.id,
+            gmailAction: validGmailAction,
+          });
+        } else if (validWhatsAppAction && whatsappConnected) {
+          setPermissionError(null);
+          setPendingPermission({
+            kind: 'whatsapp',
+            messageId: assistantMsg.id,
+            whatsappAction: validWhatsAppAction,
+          });
         }
       }
     } catch (err) {
@@ -1085,6 +1296,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           isDarkMode={isDarkMode}
                           errorMessage={inlineCalendarError}
                           onConnect={() => void handleInlineGoogleCalendarConnect()}
+                        />
+                      )}
+
+                      {/* Claude-style Inline Gmail Connect Card */}
+                      {msg.precisaConectarGmail && (
+                        <OrionGmailConnectCard
+                          connected={googleCalendarConnected}
+                          connecting={connectingCalendarInline}
+                          isDarkMode={isDarkMode}
+                          errorMessage={inlineCalendarError}
+                          onConnect={() => void handleInlineGoogleCalendarConnect()}
+                        />
+                      )}
+
+                      {/* Claude-style Inline WhatsApp QR Connect Card */}
+                      {msg.precisaConectarWhatsApp && (
+                        <OrionWhatsAppConnectCard
+                          connected={whatsappConnected}
+                          isDarkMode={isDarkMode}
+                          onConnect={() => setWhatsappModalOpen(true)}
                         />
                       )}
 
@@ -1508,6 +1739,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 !googleCalendarConnected &&
                 (/google\s*calendar|calend[aá]rio/i.test(lastUserText) ||
                   detectCalendarIntentInPrompt(lastUserText));
+              const liveMentionsGmail =
+                loading &&
+                !googleCalendarConnected &&
+                /\bgmail\b|e-?mail|caixa de entrada/i.test(lastUserText);
+              const liveMentionsWhatsApp =
+                loading &&
+                !whatsappConnected &&
+                /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(lastUserText);
 
               return (
                 <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
@@ -1539,6 +1778,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       isDarkMode={isDarkMode}
                       errorMessage={inlineCalendarError}
                       onConnect={() => void handleInlineGoogleCalendarConnect()}
+                    />
+                  )}
+
+                  {liveMentionsGmail && (
+                    <OrionGmailConnectCard
+                      connected={googleCalendarConnected}
+                      connecting={connectingCalendarInline}
+                      isDarkMode={isDarkMode}
+                      errorMessage={inlineCalendarError}
+                      onConnect={() => void handleInlineGoogleCalendarConnect()}
+                    />
+                  )}
+
+                  {liveMentionsWhatsApp && (
+                    <OrionWhatsAppConnectCard
+                      connected={whatsappConnected}
+                      isDarkMode={isDarkMode}
+                      onConnect={() => setWhatsappModalOpen(true)}
                     />
                   )}
 
@@ -1764,11 +2021,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
       />
 
-      {/* Claude Desktop-style Tool Permission Popup (META App & Google Calendar · Dark & Light UI) */}
+      {/* Claude Desktop-style Tool Permission Popup (META App, Calendar, Gmail & WhatsApp) */}
       <OrionPermissionModal
         open={Boolean(pendingPermission)}
         action={pendingPermission?.kind === 'calendar' ? pendingPermission.action : null}
         appOperations={pendingPermission?.kind === 'app' ? pendingPermission.operations : null}
+        gmailAction={pendingPermission?.kind === 'gmail' ? pendingPermission.gmailAction : null}
+        whatsappAction={
+          pendingPermission?.kind === 'whatsapp' ? pendingPermission.whatsappAction : null
+        }
         appState={state}
         todayStr={todayStr}
         googleConnected={googleCalendarConnected}
@@ -1778,6 +2039,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onAllowOnce={() => void executeApprovedPermission(false)}
         onAlwaysAllow={() => void executeApprovedPermission(true)}
         onDecline={handleDeclinePermission}
+      />
+
+      {/* WhatsApp QR Code Connection Modal (Free Baileys Bridge) */}
+      <WhatsAppConnectModal
+        open={whatsappModalOpen}
+        onClose={() => setWhatsappModalOpen(false)}
+        onConnected={() => setWhatsappConnected(true)}
+        onDisconnected={() => setWhatsappConnected(false)}
       />
 
       {/* Claude-style "Resumo" Activity Timeline Sheet (Light & Dark UI) */}

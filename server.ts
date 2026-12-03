@@ -4,6 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  connectWhatsAppSocket,
+  disconnectWhatsAppSocket,
+  getWhatsAppMessages,
+  getWhatsAppStatus,
+  runFreeWebSearch,
+  sendWhatsAppText,
+  shouldTriggerWebSearch,
+  tryRestoreWhatsAppOnBoot,
+} from './serverIntegrations.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -211,6 +221,52 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, aiConfigured: Boolean(getGeminiClient()) });
+  });
+
+  tryRestoreWhatsAppOnBoot();
+
+  app.get('/api/tools/web-search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    if (!q.trim()) {
+      res.status(400).json({ error: 'Parâmetro q obrigatório.' });
+      return;
+    }
+    const results = await runFreeWebSearch(q, 5);
+    res.json({ query: q, results });
+  });
+
+  app.get('/api/whatsapp/status', (_req, res) => {
+    res.json(getWhatsAppStatus());
+  });
+
+  app.post('/api/whatsapp/connect', async (_req, res) => {
+    const snapshot = await connectWhatsAppSocket();
+    res.json(snapshot);
+  });
+
+  app.post('/api/whatsapp/disconnect', async (_req, res) => {
+    await disconnectWhatsAppSocket();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/whatsapp/messages', (_req, res) => {
+    res.json({ messages: getWhatsAppMessages() });
+  });
+
+  app.post('/api/whatsapp/send', async (req, res) => {
+    const { to, text } = req.body ?? {};
+    if (typeof to !== 'string' || typeof text !== 'string') {
+      res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
+      return;
+    }
+    try {
+      await sendWhatsAppText(to, text);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erro ao enviar mensagem no WhatsApp.',
+      });
+    }
   });
 
   app.post('/api/ai/plan', async (req, res) => {
@@ -464,6 +520,8 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       sundayReviewsCount = 0,
       latestSundayReview = null,
       calendarEvents = [],
+      gmailConnected = false,
+      gmailMessages = [],
     } = req.body ?? {};
 
     if (!Array.isArray(messages) || messages.length === 0 || typeof todayDate !== 'string') {
@@ -625,6 +683,52 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .join('\n');
 
     const googleCalendarSkill = loadSkillMarkdown('google-calendar');
+    const integrationsSkill = loadSkillMarkdown('integrations');
+
+    const waStatusNow = getWhatsAppStatus();
+    const whatsappConnected = waStatusNow.status === 'connected';
+    const waRecent = waStatusNow.recentMessages || [];
+
+    const lastUserMessage = [...messages]
+      .reverse()
+      .find((m: { role: string; content: string }) => m.role === 'user');
+    const lastUserText = String(lastUserMessage?.content || '');
+    const webResults = shouldTriggerWebSearch(lastUserText, preferredMode)
+      ? await runFreeWebSearch(lastUserText, 5)
+      : [];
+
+    const gmailText =
+      gmailConnected && Array.isArray(gmailMessages) && gmailMessages.length > 0
+        ? gmailMessages
+            .slice(0, 12)
+            .map(
+              (g: { id: string; from: string; subject: string; date: string; snippet: string; unread?: boolean }) =>
+                `- [gmailId=${g.id}]${g.unread ? ' (NÃO LIDO)' : ''} De: ${g.from} | Assunto: "${g.subject}" | ${g.date} | Trecho: ${String(g.snippet || '').slice(0, 140)}`,
+            )
+            .join('\n')
+        : gmailConnected
+          ? 'Gmail conectado, caixa de entrada sem e-mails recentes.'
+          : 'Gmail NÃO conectado nesta sessão.';
+
+    const whatsappText =
+      whatsappConnected && waRecent.length > 0
+        ? waRecent
+            .slice(0, 15)
+            .map(
+              (w) =>
+                `- [jid=${w.chatJid}] ${w.fromMe ? 'Você' : w.senderName}: "${w.text.slice(0, 180)}" (${w.timestamp.slice(0, 16)})`,
+            )
+            .join('\n')
+        : whatsappConnected
+          ? 'WhatsApp conectado, aguardando mensagens recentes.'
+          : 'WhatsApp NÃO conectado nesta sessão.';
+
+    const webSearchText =
+      webResults.length > 0
+        ? webResults
+            .map((r, i) => `${i + 1}. ${r.title} (${r.url})\n   ${r.snippet}`)
+            .join('\n')
+        : 'Nenhuma pesquisa web executada neste turno.';
 
     const systemInstruction = `Você é **Orion**, o mentor pessoal de disciplina, estudos, agenda e operador direto do app META para ${userName} (sempre em Português do Brasil, tom humano, inteligente, direto e acolhedor).
 
@@ -662,12 +766,15 @@ CONEXÃO INLINE DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\`):
 SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
 ${googleCalendarSkill}
 
+SKILL INTEGRAÇÕES GRATUITAS (WEB SEARCH, GMAIL E WHATSAPP):
+${integrationsSkill}
+
 ESCOPO PERMITIDO:
 1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões com permissão).
 2. **Entrevista "Grill-Me" de Rotina Perfeita** (\`modoAtual = "grill_me"\`, \`grillMeProgresso\` 15..100).
-3. **Dicas de Rotina, Foco e Disciplina** e **Mini Professor nos Assuntos de Estudo**.
-4. **Gestão de Google Calendar** (\`precisaConectarGoogleCalendar\` ou \`acao.tipo = "gerenciar_google_calendar"\`).
-Se o pedido for totalmente fora desses 4 pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
+3. **Dicas de Rotina, Foco e Disciplina**, **Mini Professor nos Assuntos de Estudo** e **Pesquisa Web gratuita**.
+4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
+Se o pedido for totalmente fora desses pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
 
 REGRAS DE FORMATO:
 - Responda sempre em JSON seguindo o schema.
@@ -681,6 +788,8 @@ REGRAS DE FORMATO:
 - Data de hoje: ${todayDate} | Hora local: ${currentTime || 'agora'}
 - Modo selecionado: ${preferredMode}
 - Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
+- Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
+- WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
 - Resumo de Progresso no App: ${appSummaryText}
 - Sessões de foco registradas: ${focusSessionsCount} | Distrações anotadas: ${blockedDistractionsCount} | Revisões de domingo: ${sundayReviewsCount}
 - Memórias Permanentes sobre ${userName}:
@@ -700,6 +809,12 @@ ${distractionsText}
 ${rewardsText}
 - Eventos atuais do Google Calendar:
 ${calendarText}
+- E-mails recentes no Gmail:
+${gmailText}
+- Mensagens recentes no WhatsApp:
+${whatsappText}
+- Resultados da Pesquisa Web gratuita:
+${webSearchText}
 
 Histórico desta conversa:
 ${transcript}
@@ -735,6 +850,50 @@ Responda como Orion à última mensagem de ${userName}.`;
                 type: Type.BOOLEAN,
                 description:
                   'True se o usuário pediu para acessar/ver/editar/sincronizar o Google Calendar mas googleConnected for NÃO.',
+              },
+              precisaConectarGmail: {
+                type: Type.BOOLEAN,
+                description:
+                  'True se o usuário pediu para ler/organizar/enviar e-mails no Gmail mas gmailConnected for NÃO.',
+              },
+              precisaConectarWhatsApp: {
+                type: Type.BOOLEAN,
+                description:
+                  'True se o usuário pediu para ler/enviar mensagens no WhatsApp mas whatsappConnected for NÃO.',
+              },
+              pesquisaWebRealizada: {
+                type: Type.STRING,
+                description:
+                  'Consulta resumida caso você tenha usado os resultados de Pesquisa Web gratuita.',
+              },
+              acaoGmail: {
+                type: Type.OBJECT,
+                properties: {
+                  tipo: {
+                    type: Type.STRING,
+                    enum: ['nenhuma', 'enviar_email', 'arquivar_email', 'marcar_lido'],
+                  },
+                  para: { type: Type.STRING },
+                  assunto: { type: Type.STRING },
+                  corpo: { type: Type.STRING },
+                  messageId: { type: Type.STRING },
+                  motivo: { type: Type.STRING },
+                },
+                required: ['tipo'],
+              },
+              acaoWhatsApp: {
+                type: Type.OBJECT,
+                properties: {
+                  tipo: {
+                    type: Type.STRING,
+                    enum: ['nenhuma', 'enviar_mensagem'],
+                  },
+                  para: { type: Type.STRING },
+                  nomeContato: { type: Type.STRING },
+                  mensagem: { type: Type.STRING },
+                  motivo: { type: Type.STRING },
+                },
+                required: ['tipo'],
               },
               sugestoesRapidas: {
                 type: Type.ARRAY,
@@ -1008,7 +1167,11 @@ Responda como Orion à última mensagem de ${userName}.`;
         },
       });
 
-      res.json(parsed);
+      const responsePayload =
+        webResults.length > 0 && !(parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada
+          ? { ...(parsed as Record<string, unknown>), pesquisaWebRealizada: lastUserText.slice(0, 80) }
+          : parsed;
+      res.json(responsePayload);
     } catch (err) {
       const { status, message } = formatGeminiError(err);
       res.status(status).json({ error: message });

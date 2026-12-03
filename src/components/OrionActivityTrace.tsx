@@ -99,6 +99,89 @@ export const GoogleCalendarIconBadge: React.FC<{
 );
 
 /**
+ * Official-style colorful Gmail icon with optional warning/connected status badge.
+ */
+export const GmailIconBadge: React.FC<{
+  size?: number;
+  statusBadge?: 'warning' | 'connected' | 'none';
+}> = ({ size = 38, statusBadge = 'none' }) => (
+  <span
+    className="relative inline-flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+  >
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" className="rounded-[10px] shadow-xs">
+      <rect width="36" height="36" rx="9" fill="#FFFFFF" />
+      <path d="M8 13.5V25C8 25.8 8.7 26.5 9.5 26.5H12.5V17.5L8 13.5Z" fill="#4285F4" />
+      <path d="M28 13.5V25C28 25.8 27.3 26.5 26.5 26.5H23.5V17.5L28 13.5Z" fill="#34A853" />
+      <path d="M23.5 17.5V11L18 15.2L12.5 11V17.5L18 21.7L23.5 17.5Z" fill="#EA4335" />
+      <path d="M8 13.5L12.5 17.5V11L10.3 9.4C9 8.4 8 9.2 8 10.8V13.5Z" fill="#C5221F" />
+      <path d="M28 13.5L23.5 17.5V11L25.7 9.4C27 8.4 28 9.2 28 10.8V13.5Z" fill="#FBBC04" />
+    </svg>
+    {statusBadge === 'warning' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{ backgroundColor: '#D99B26', borderColor: 'var(--bg-card)', color: '#1C1917' }}
+      >
+        <AlertCircle size={10} strokeWidth={2.8} />
+      </span>
+    )}
+    {statusBadge === 'connected' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{ backgroundColor: '#1E7F5C', borderColor: 'var(--bg-card)', color: '#FFFFFF' }}
+      >
+        <Check size={10} strokeWidth={3} />
+      </span>
+    )}
+  </span>
+);
+
+/**
+ * Official-style WhatsApp icon with optional warning/connected status badge.
+ */
+export const WhatsAppIconBadge: React.FC<{
+  size?: number;
+  statusBadge?: 'warning' | 'connected' | 'none';
+}> = ({ size = 38, statusBadge = 'none' }) => (
+  <span
+    className="relative inline-flex items-center justify-center shrink-0"
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+  >
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" className="rounded-[10px] shadow-xs">
+      <rect width="36" height="36" rx="9" fill="#25D366" />
+      <path
+        d="M18 8.5C12.75 8.5 8.5 12.75 8.5 18C8.5 19.83 9.02 21.54 9.93 22.99L8.75 27.25L13.14 26.1C14.55 26.92 16.22 27.5 18 27.5C23.25 27.5 27.5 23.25 27.5 18C27.5 12.75 23.25 8.5 18 8.5Z"
+        stroke="#FFFFFF"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.7 14.3C14.4 14.3 14.1 14.4 13.8 14.8C13.5 15.2 12.8 15.8 12.8 17.1C12.8 18.4 13.8 19.7 13.9 19.9C14.1 20.1 15.8 22.8 18.5 23.8C20.7 24.7 21.2 24.5 21.7 24.4C22.2 24.4 23.2 23.8 23.4 23.1C23.6 22.5 23.6 22 23.5 21.8C23.4 21.7 23.2 21.6 22.8 21.4C22.5 21.2 20.9 20.5 20.6 20.4C20.3 20.2 20.1 20.2 19.9 20.5C19.7 20.8 19.1 21.4 19 21.6C18.8 21.8 18.6 21.8 18.3 21.6C17.9 21.5 16.9 21.1 15.7 20C14.8 19.2 14.2 18.2 14 17.8C13.8 17.5 14 17.3 14.2 17.1C14.4 16.9 14.6 16.6 14.7 16.4C14.9 16.2 14.9 16 15 15.8C15.1 15.6 15.1 15.4 15 15.2C14.9 15 14.4 14.3 14.7 14.3Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+    {statusBadge === 'warning' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{ backgroundColor: '#D99B26', borderColor: 'var(--bg-card)', color: '#1C1917' }}
+      >
+        <AlertCircle size={10} strokeWidth={2.8} />
+      </span>
+    )}
+    {statusBadge === 'connected' && (
+      <span
+        className="absolute -bottom-1 -right-1 w-[17px] h-[17px] rounded-full flex items-center justify-center border-2"
+        style={{ backgroundColor: '#1E7F5C', borderColor: 'var(--bg-card)', color: '#FFFFFF' }}
+      >
+        <Check size={10} strokeWidth={3} />
+      </span>
+    )}
+  </span>
+);
+
+/**
  * Claude-style single-line clickable activity trigger:
  *   ••• Analisando objetivos e ferramentas do META >
  * Tapping opens the Claude-style "Resumo" bottom sheet (works both live while loading and after completion).
@@ -231,6 +314,118 @@ export const OrionCalendarConnectCard: React.FC<{
     </div>
   );
 };
+
+/**
+ * Claude-style inline Gmail connect card (matches Screenshot 2).
+ */
+export const OrionGmailConnectCard: React.FC<{
+  connected: boolean;
+  connecting: boolean;
+  isDarkMode: boolean;
+  errorMessage?: string | null;
+  onConnect: () => void;
+}> = ({ connected, connecting, isDarkMode, errorMessage, onConnect }) => (
+  <div
+    className="rounded-[20px] px-3.5 py-3 border space-y-2 transition-colors duration-300 animate-fade-up"
+    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+  >
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <GmailIconBadge size={38} statusBadge={connected ? 'connected' : 'warning'} />
+        <div className="min-w-0">
+          <p className="text-[14.5px] font-semibold leading-tight truncate" style={{ color: 'var(--text-primary)' }}>
+            Gmail
+          </p>
+          <p className="text-[12.5px] leading-snug mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            {connected ? 'Acesso conectado · Orion já pode ler seus e-mails.' : 'O Orion precisa de acesso para continuar.'}
+          </p>
+        </div>
+      </div>
+
+      {connected ? (
+        <span
+          className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+          style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+        >
+          <Check size={14} strokeWidth={2.6} />
+          Conectado
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={connecting}
+          onClick={onConnect}
+          className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95 disabled:opacity-60"
+          style={{
+            backgroundColor: isDarkMode ? '#F4F2EE' : '#1C1917',
+            color: isDarkMode ? '#141413' : '#FAF8F5',
+          }}
+        >
+          {connecting ? <Loader2 size={14} className="animate-spin" /> : null}
+          {connecting ? 'Conectando' : 'Conectar'}
+        </button>
+      )}
+    </div>
+    {errorMessage && (
+      <p
+        className="text-[11.5px] rounded-[12px] px-3 py-1.5"
+        style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
+      >
+        {errorMessage}
+      </p>
+    )}
+  </div>
+);
+
+/**
+ * Claude-style inline WhatsApp QR connect card.
+ */
+export const OrionWhatsAppConnectCard: React.FC<{
+  connected: boolean;
+  isDarkMode: boolean;
+  onConnect: () => void;
+}> = ({ connected, isDarkMode, onConnect }) => (
+  <div
+    className="rounded-[20px] px-3.5 py-3 border transition-colors duration-300 animate-fade-up"
+    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
+  >
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <WhatsAppIconBadge size={38} statusBadge={connected ? 'connected' : 'warning'} />
+        <div className="min-w-0">
+          <p className="text-[14.5px] font-semibold leading-tight truncate" style={{ color: 'var(--text-primary)' }}>
+            WhatsApp
+          </p>
+          <p className="text-[12.5px] leading-snug mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            {connected ? 'Sessão ativa · Orion conectado ao seu WhatsApp.' : 'Conecte via QR Code grátis para continuar.'}
+          </p>
+        </div>
+      </div>
+
+      {connected ? (
+        <span
+          className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+          style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+        >
+          <Check size={14} strokeWidth={2.6} />
+          Conectado
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={onConnect}
+          className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95"
+          style={{
+            backgroundColor: isDarkMode ? '#F4F2EE' : '#1C1917',
+            color: isDarkMode ? '#141413' : '#FAF8F5',
+          }}
+        >
+          Conectar
+        </button>
+      )}
+    </div>
+  </div>
+);
 
 /**
  * Claude-style compact inline mini-popup card placed directly below OrionTraceBar
@@ -461,6 +656,27 @@ export const OrionTraceSummarySheet: React.FC<{
                     size={26}
                     statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
                   />
+                ) : step.kind === 'gmail' ? (
+                  <GmailIconBadge
+                    size={26}
+                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                  />
+                ) : step.kind === 'whatsapp' ? (
+                  <WhatsAppIconBadge
+                    size={26}
+                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                  />
+                ) : step.kind === 'web' ? (
+                  <span
+                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <Search size={14} strokeWidth={2} />
+                  </span>
                 ) : step.kind === 'memory' ? (
                   <span
                     className="w-7 h-7 rounded-[9px] border flex items-center justify-center"

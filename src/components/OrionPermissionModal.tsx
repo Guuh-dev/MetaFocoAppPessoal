@@ -9,7 +9,13 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import type { AppMutationOperation, AppState, ChatActionPayload } from '../types/meta';
+import type {
+  AppMutationOperation,
+  AppState,
+  ChatActionPayload,
+  GmailActionPayload,
+  WhatsAppActionPayload,
+} from '../types/meta';
 import { buildCalendarPermissionDescriptor } from '../utils/orionMemoryHelpers';
 import { buildAppPermissionDescriptor } from '../utils/orionAppActions';
 import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
@@ -18,6 +24,8 @@ interface OrionPermissionModalProps {
   open: boolean;
   action: ChatActionPayload | null;
   appOperations?: AppMutationOperation[] | null;
+  gmailAction?: GmailActionPayload | null;
+  whatsappAction?: WhatsAppActionPayload | null;
   appState?: AppState;
   todayStr?: string;
   googleConnected: boolean;
@@ -30,7 +38,7 @@ interface OrionPermissionModalProps {
 }
 
 interface UnifiedPermissionDescriptor {
-  scope: 'calendar' | 'app';
+  scope: 'calendar' | 'app' | 'gmail' | 'whatsapp';
   headline: string;
   targetPill: string;
   isDestructive: boolean;
@@ -47,12 +55,14 @@ interface UnifiedPermissionDescriptor {
 
 /**
  * Pixel-faithful Claude mobile tool-permission bottom sheet (Dark & Light UI)
- * for both META app actions (delete, edit, reorganize) and Google Calendar actions.
+ * for META app, Google Calendar, Gmail, and WhatsApp actions.
  */
 export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
   open,
   action,
   appOperations,
+  gmailAction,
+  whatsappAction,
   appState,
   todayStr,
   googleConnected,
@@ -74,6 +84,52 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
       if (appDesc) {
         descriptor = appDesc;
       }
+    } else if (gmailAction && gmailAction.tipo !== 'nenhuma') {
+      const actionMap: Record<string, string> = {
+        enviar_email: 'Enviar',
+        arquivar_email: 'Arquivar',
+        marcar_lido: 'Marcar lido',
+      };
+      descriptor = {
+        scope: 'gmail',
+        headline:
+          gmailAction.tipo === 'enviar_email'
+            ? 'O Orion quer enviar um e-mail'
+            : 'O Orion quer organizar seu Gmail',
+        targetPill: 'Gmail',
+        isDestructive: gmailAction.tipo === 'arquivar_email',
+        canAlwaysAllow: false,
+        details: [
+          {
+            actionLabel: actionMap[gmailAction.tipo] || 'Gmail',
+            title:
+              gmailAction.tipo === 'enviar_email'
+                ? `${gmailAction.assunto || 'E-mail'} → ${gmailAction.para || ''}`
+                : gmailAction.motivo || 'Atualizar e-mail no Gmail',
+            subtitle:
+              gmailAction.corpo?.slice(0, 140) ||
+              gmailAction.motivo ||
+              'Ação solicitada no seu Gmail.',
+            isDelete: false,
+          },
+        ],
+      };
+    } else if (whatsappAction && whatsappAction.tipo === 'enviar_mensagem') {
+      descriptor = {
+        scope: 'whatsapp',
+        headline: 'O Orion quer enviar uma mensagem',
+        targetPill: 'WhatsApp',
+        isDestructive: false,
+        canAlwaysAllow: false,
+        details: [
+          {
+            actionLabel: 'Enviar',
+            title: whatsappAction.nomeContato || whatsappAction.para || 'Contato WhatsApp',
+            subtitle: whatsappAction.mensagem || whatsappAction.motivo || 'Mensagem no WhatsApp',
+            isDelete: false,
+          },
+        ],
+      };
     } else if (action) {
       const calDesc = buildCalendarPermissionDescriptor(action);
       if (calDesc) {
@@ -96,7 +152,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
     if (open) {
       setShowDetails(hasDetails);
     }
-  }, [open, action, appOperations, hasDetails]);
+  }, [open, action, appOperations, gmailAction, whatsappAction, hasDetails]);
 
   const updateScrollCue = useCallback(() => {
     const el = scrollListRef.current;
@@ -182,9 +238,18 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
         errorFg: '#B83A33',
       };
 
+  const isGmailScope = descriptor?.scope === 'gmail';
+  const isWhatsAppScope = descriptor?.scope === 'whatsapp';
+
   const primaryLabel = executing
-    ? 'Aplicando…'
-    : isAppScope || googleConnected
+    ? isAppScope
+      ? 'Aplicando…'
+      : isGmailScope
+        ? 'Aplicando no Gmail…'
+        : isWhatsAppScope
+          ? 'Enviando no WhatsApp…'
+          : 'Aplicando…'
+    : isAppScope || isGmailScope || isWhatsAppScope || googleConnected
       ? 'Permitir uma vez'
       : 'Conectar e permitir';
 
@@ -192,11 +257,25 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
     ? 'Sempre permitir para o META'
     : 'Sempre permitir para Google Calendar';
 
-  const accessLabel = isAppScope ? 'O Orion quer alterar' : 'O Orion quer acessar';
-  const scopeTitle = isAppScope ? 'App META' : 'Google Calendar';
+  const accessLabel = isAppScope
+    ? 'O Orion quer alterar'
+    : isWhatsAppScope
+      ? 'O Orion quer enviar'
+      : 'O Orion quer acessar';
+  const scopeTitle = isAppScope
+    ? 'App META'
+    : isGmailScope
+      ? 'Gmail'
+      : isWhatsAppScope
+        ? 'WhatsApp'
+        : 'Google Calendar';
   const scopeSubtitle = isAppScope
     ? 'Criar, atualizar ou excluir itens da rotina'
-    : 'Criar, atualizar ou excluir eventos';
+    : isGmailScope
+      ? 'Ler, organizar ou enviar e-mails'
+      : isWhatsAppScope
+        ? 'Enviar mensagem pelo seu WhatsApp'
+        : 'Criar, atualizar ou excluir eventos';
 
   const hasMixedActions =
     descriptor !== null &&
