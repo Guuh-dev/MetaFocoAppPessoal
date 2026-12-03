@@ -3,6 +3,7 @@ import type { WhatsAppMessageSummary } from '../types/meta';
 export interface WhatsAppStatusResponse {
   status: 'disconnected' | 'connecting' | 'qr' | 'connected';
   qrDataUrl?: string | null;
+  pairingCode?: string | null;
   phoneNumber?: string | null;
   name?: string | null;
   error?: string | null;
@@ -17,8 +18,12 @@ export async function fetchWhatsAppStatus(): Promise<WhatsAppStatusResponse> {
   return (await res.json()) as WhatsAppStatusResponse;
 }
 
-export async function connectWhatsApp(): Promise<WhatsAppStatusResponse> {
-  const res = await fetch('/api/whatsapp/connect', { method: 'POST' });
+export async function connectWhatsApp(phoneNumber?: string): Promise<WhatsAppStatusResponse> {
+  const res = await fetch('/api/whatsapp/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(phoneNumber ? { phoneNumber } : {}),
+  });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error || `Erro ao iniciar WhatsApp (${res.status})`);

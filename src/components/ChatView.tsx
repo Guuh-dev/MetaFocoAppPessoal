@@ -822,12 +822,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ...appMutationResult.traceSteps,
       ];
 
-      if (response.pesquisaWebRealizada) {
+      if (response.pesquisaWebRealizada || (response.webSearchResults && response.webSearchResults.length > 0)) {
+        const qLabel = response.pesquisaWebRealizada || text.slice(0, 70);
         finalTraceSteps.push({
           id: `web-${Date.now().toString(36)}`,
           kind: 'web',
-          title: 'Pesquisou na web (gratuito)',
-          detail: response.pesquisaWebRealizada,
+          title: `Pesquisou “${qLabel}”`,
+          detail: qLabel,
+          sources: response.webSearchResults,
           status: 'done',
         });
       }
@@ -926,6 +928,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         precisaConectarGmail: needsGmailConnect,
         precisaConectarWhatsApp: needsWhatsAppConnect,
         pesquisaWebRealizada: response.pesquisaWebRealizada,
+        webSearchResults: response.webSearchResults,
         resumoExecucaoApp:
           appMutationResult.summaryLines.length > 0 ? appMutationResult.summaryLines : undefined,
         operacoesAppPropostas: appPermDescriptor ? proposedAppOps : undefined,

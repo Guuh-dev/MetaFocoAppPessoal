@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Brain,
   Check,
   ChevronRight,
+  Globe,
   Loader2,
   Search,
   Sparkles,
@@ -560,9 +562,20 @@ export const OrionInlineActionCard: React.FC<{
   );
 };
 
+function extractDomainLabel(rawUrl: string): { hostname: string; shortName: string } {
+  try {
+    const u = new URL(rawUrl);
+    const hostname = u.hostname.replace(/^www\./i, '');
+    const shortName = hostname.split('.')[0] || hostname;
+    return { hostname, shortName };
+  } catch {
+    return { hostname: '', shortName: 'web' };
+  }
+}
+
 /**
- * Claude-style "Resumo" bottom sheet displaying Orion's full reasoning & tool execution timeline.
- * Works identically in Light (white/cream) and Dark (Claude charcoal) themes.
+ * Claude-style "Resumo" bottom sheet displaying Orion's full reasoning & tool execution timeline,
+ * with drill-down "Pesquisou ..." website sources list matching Claude mobile UI.
  */
 export const OrionTraceSummarySheet: React.FC<{
   open: boolean;
@@ -571,6 +584,13 @@ export const OrionTraceSummarySheet: React.FC<{
   onClose: () => void;
 }> = ({ open, steps, isRunning = false, onClose }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [activeSourcesStep, setActiveSourcesStep] = useState<OrionTraceStep | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setActiveSourcesStep(null);
+    }
+  }, [open]);
 
   const toggleStep = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -596,200 +616,285 @@ export const OrionTraceSummarySheet: React.FC<{
         aria-hidden="true"
       />
 
-      {/* Centered Claude Header: [X]   Resumo */}
-      <div className="relative flex items-center justify-center mb-5 min-h-[36px]">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Fechar resumo"
-          className="absolute left-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-95"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          <X size={21} strokeWidth={1.9} />
-        </button>
-        <h2
-          className="text-[16px] font-semibold tracking-[-0.01em]"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          Resumo
-        </h2>
-      </div>
+      {activeSourcesStep ? (
+        <div className="space-y-2">
+          {/* Sub-view Header: [←]  Pesquisou "..." */}
+          <div className="relative flex items-center justify-center mb-3 min-h-[36px] px-9">
+            <button
+              type="button"
+              onClick={() => setActiveSourcesStep(null)}
+              aria-label="Voltar para o resumo"
+              className="absolute left-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-95"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ArrowLeft size={20} strokeWidth={1.9} />
+            </button>
+            <h2
+              className="text-[15.5px] font-semibold leading-snug text-center line-clamp-2"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {activeSourcesStep.title}
+            </h2>
+          </div>
 
-      {/* Vertical Timeline */}
-      <div className="relative pl-1 space-y-4">
-        {steps.map((step, index) => {
-          const isLast = index === steps.length - 1;
-          const hasExpandable =
-            Boolean(step.detail) || (Array.isArray(step.items) && step.items.length > 0);
-          const isExpanded = Boolean(expandedIds[step.id]);
-
-          const isThought = step.kind === 'thought';
-          const isThinking = step.kind === 'thinking';
-
-          return (
-            <div key={step.id} className="relative flex items-start gap-3.5">
-              {/* Vertical rail connecting icons */}
-              {!isLast && (
-                <span
-                  className="absolute left-[13px] top-[26px] bottom-[-18px] w-[1.5px]"
-                  style={{ backgroundColor: 'var(--border-strong)' }}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* Left Node / Icon */}
-              <div className="w-[28px] shrink-0 flex items-center justify-center pt-0.5 relative z-10">
-                {isThought ? (
-                  <span
-                    className="w-2.5 h-2.5 rounded-full mt-1.5"
-                    style={{ backgroundColor: 'var(--text-muted)' }}
-                    aria-hidden="true"
-                  />
-                ) : isThinking ? (
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full mt-1.5 ${isRunning ? 'animate-pulse' : ''}`}
-                    style={{ backgroundColor: 'var(--accent)' }}
-                    aria-hidden="true"
-                  />
-                ) : step.kind === 'calendar' ? (
-                  <GoogleCalendarIconBadge
-                    size={26}
-                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
-                  />
-                ) : step.kind === 'gmail' ? (
-                  <GmailIconBadge
-                    size={26}
-                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
-                  />
-                ) : step.kind === 'whatsapp' ? (
-                  <WhatsAppIconBadge
-                    size={26}
-                    statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
-                  />
-                ) : step.kind === 'web' ? (
-                  <span
-                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
-                    style={{
-                      backgroundColor: 'var(--bg-card-soft)',
-                      borderColor: 'var(--border-strong)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    <Search size={14} strokeWidth={2} />
-                  </span>
-                ) : step.kind === 'memory' ? (
-                  <span
-                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
-                    style={{
-                      backgroundColor: 'var(--bg-card-soft)',
-                      borderColor: 'var(--border-strong)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    <Brain size={14} strokeWidth={2} />
-                  </span>
-                ) : (
-                  <span
-                    className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
-                    style={{
-                      backgroundColor: 'var(--bg-card-soft)',
-                      borderColor: 'var(--border-strong)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    {step.title.toLowerCase().includes('verific') ||
-                    step.title.toLowerCase().includes('inspecion') ||
-                    step.title.toLowerCase().includes('consult') ? (
-                      <Search size={14} strokeWidth={2} />
-                    ) : (
-                      <Wrench size={14} strokeWidth={2} />
-                    )}
-                  </span>
-                )}
-              </div>
-
-              {/* Right Content */}
-              <div className="flex-1 min-w-0">
-                {isThought ? (
+          {/* Website Sources List (exact Claude layout: title + favicon + domain) */}
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {(activeSourcesStep.sources || []).map((src, idx) => {
+              const { hostname, shortName } = extractDomainLabel(src.url);
+              return (
+                <a
+                  key={`${src.url}-${idx}`}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block py-3.5 transition-opacity active:opacity-70"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                   <p
-                    className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
+                    className="text-[14.5px] font-medium leading-snug line-clamp-2"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    {step.title}
+                    {src.title}
                   </p>
-                ) : isThinking ? (
-                  <p
-                    className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {step.title}
-                  </p>
-                ) : hasExpandable ? (
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => toggleStep(step.id)}
-                      aria-expanded={isExpanded}
-                      className="w-full min-h-[30px] flex items-center justify-between gap-2 text-left py-0.5"
-                    >
+                  <div className="flex items-center gap-2 mt-1.5">
+                    {hostname ? (
+                      <img
+                        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=32`}
+                        alt=""
+                        className="w-4 h-4 rounded-[4px] shrink-0 bg-white"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Globe size={14} className="shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                    )}
+                    <span className="text-[12.5px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {shortName}
+                    </span>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Centered Claude Header: [X]   Resumo */}
+          <div className="relative flex items-center justify-center mb-5 min-h-[36px]">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar resumo"
+              className="absolute left-0 w-9 h-9 rounded-full flex items-center justify-center transition-colors active:scale-95"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <X size={21} strokeWidth={1.9} />
+            </button>
+            <h2
+              className="text-[16px] font-semibold tracking-[-0.01em]"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Resumo
+            </h2>
+          </div>
+
+          {/* Vertical Timeline */}
+          <div className="relative pl-1 space-y-4">
+            {steps.map((step, index) => {
+              const isLast = index === steps.length - 1;
+              const hasSources = Array.isArray(step.sources) && step.sources.length > 0;
+              const hasExpandable =
+                !hasSources &&
+                (Boolean(step.detail) || (Array.isArray(step.items) && step.items.length > 0));
+              const isExpanded = Boolean(expandedIds[step.id]);
+
+              const isThought = step.kind === 'thought';
+              const isThinking = step.kind === 'thinking';
+
+              return (
+                <div key={step.id} className="relative flex items-start gap-3.5">
+                  {/* Vertical rail connecting icons */}
+                  {!isLast && (
+                    <span
+                      className="absolute left-[13px] top-[26px] bottom-[-18px] w-[1.5px]"
+                      style={{ backgroundColor: 'var(--border-strong)' }}
+                      aria-hidden="true"
+                    />
+                  )}
+
+                  {/* Left Node / Icon */}
+                  <div className="w-[28px] shrink-0 flex items-center justify-center pt-0.5 relative z-10">
+                    {isThought ? (
                       <span
-                        className="text-[14.5px] font-semibold leading-snug"
+                        className="w-2.5 h-2.5 rounded-full mt-1.5"
+                        style={{ backgroundColor: 'var(--text-muted)' }}
+                        aria-hidden="true"
+                      />
+                    ) : isThinking ? (
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full mt-1.5 ${isRunning ? 'animate-pulse' : ''}`}
+                        style={{ backgroundColor: 'var(--accent)' }}
+                        aria-hidden="true"
+                      />
+                    ) : step.kind === 'calendar' ? (
+                      <GoogleCalendarIconBadge
+                        size={26}
+                        statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                      />
+                    ) : step.kind === 'gmail' ? (
+                      <GmailIconBadge
+                        size={26}
+                        statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                      />
+                    ) : step.kind === 'whatsapp' ? (
+                      <WhatsAppIconBadge
+                        size={26}
+                        statusBadge={step.status === 'needs_auth' ? 'warning' : 'none'}
+                      />
+                    ) : step.kind === 'web' ? (
+                      <span
+                        className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <Globe size={14} strokeWidth={2} />
+                      </span>
+                    ) : step.kind === 'memory' ? (
+                      <span
+                        className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        <Brain size={14} strokeWidth={2} />
+                      </span>
+                    ) : (
+                      <span
+                        className="w-7 h-7 rounded-[9px] border flex items-center justify-center"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {step.title.toLowerCase().includes('verific') ||
+                        step.title.toLowerCase().includes('inspecion') ||
+                        step.title.toLowerCase().includes('consult') ? (
+                          <Search size={14} strokeWidth={2} />
+                        ) : (
+                          <Wrench size={14} strokeWidth={2} />
+                        )}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right Content */}
+                  <div className="flex-1 min-w-0">
+                    {isThought ? (
+                      <p
+                        className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
                         style={{ color: 'var(--text-primary)' }}
                       >
                         {step.title}
-                      </span>
-                      <ChevronRight
-                        size={16}
-                        strokeWidth={2}
-                        className={`shrink-0 transition-transform duration-300 ${
-                          isExpanded ? 'rotate-90' : ''
-                        }`}
+                      </p>
+                    ) : isThinking ? (
+                      <p
+                        className="font-serif-editorial text-[15px] leading-[1.45] pt-0.5"
                         style={{ color: 'var(--text-secondary)' }}
-                      />
-                    </button>
-
-                    <SmoothCollapse open={isExpanded}>
-                      <div
-                        className="mt-2 rounded-[14px] p-3 border space-y-1.5 text-[12.5px]"
-                        style={{
-                          backgroundColor: 'var(--bg-card-soft)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-secondary)',
-                        }}
                       >
-                        {step.detail && <p className="leading-relaxed">{step.detail}</p>}
-                        {Array.isArray(step.items) && step.items.length > 0 && (
-                          <ul className="space-y-1 pt-0.5">
-                            {step.items.map((item, i) => (
-                              <li key={`${step.id}-item-${i}`} className="flex items-start gap-2">
-                                <Sparkles
-                                  size={11}
-                                  className="mt-1 shrink-0"
-                                  style={{ color: 'var(--accent)' }}
-                                />
-                                <span style={{ color: 'var(--text-primary)' }}>{item}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                        {step.title}
+                      </p>
+                    ) : hasSources ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSourcesStep(step)}
+                        className="w-full min-h-[30px] flex items-center justify-between gap-2 text-left py-0.5 transition-opacity active:opacity-70"
+                      >
+                        <span
+                          className="text-[14.5px] font-semibold leading-snug"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {step.title}
+                        </span>
+                        <ChevronRight
+                          size={16}
+                          strokeWidth={2}
+                          className="shrink-0"
+                          style={{ color: 'var(--text-secondary)' }}
+                        />
+                      </button>
+                    ) : hasExpandable ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => toggleStep(step.id)}
+                          aria-expanded={isExpanded}
+                          className="w-full min-h-[30px] flex items-center justify-between gap-2 text-left py-0.5"
+                        >
+                          <span
+                            className="text-[14.5px] font-semibold leading-snug"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {step.title}
+                          </span>
+                          <ChevronRight
+                            size={16}
+                            strokeWidth={2}
+                            className={`shrink-0 transition-transform duration-300 ${
+                              isExpanded ? 'rotate-90' : ''
+                            }`}
+                            style={{ color: 'var(--text-secondary)' }}
+                          />
+                        </button>
+
+                        <SmoothCollapse open={isExpanded}>
+                          <div
+                            className="mt-2 rounded-[14px] p-3 border space-y-1.5 text-[12.5px]"
+                            style={{
+                              backgroundColor: 'var(--bg-card-soft)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            {step.detail && <p className="leading-relaxed">{step.detail}</p>}
+                            {Array.isArray(step.items) && step.items.length > 0 && (
+                              <ul className="space-y-1 pt-0.5">
+                                {step.items.map((item, i) => (
+                                  <li key={`${step.id}-item-${i}`} className="flex items-start gap-2">
+                                    <Sparkles
+                                      size={11}
+                                      className="mt-1 shrink-0"
+                                      style={{ color: 'var(--accent)' }}
+                                    />
+                                    <span style={{ color: 'var(--text-primary)' }}>{item}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </SmoothCollapse>
                       </div>
-                    </SmoothCollapse>
+                    ) : (
+                      <div className="min-h-[30px] flex items-center justify-between gap-2 py-0.5">
+                        <span
+                          className="text-[14.5px] font-semibold leading-snug"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {step.title}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="min-h-[30px] flex items-center justify-between gap-2 py-0.5">
-                    <span
-                      className="text-[14.5px] font-semibold leading-snug"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {step.title}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </BottomSheetModal>
   );
 };

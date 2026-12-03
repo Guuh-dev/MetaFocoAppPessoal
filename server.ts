@@ -239,8 +239,9 @@ async function startServer() {
     res.json(getWhatsAppStatus());
   });
 
-  app.post('/api/whatsapp/connect', async (_req, res) => {
-    const snapshot = await connectWhatsAppSocket();
+  app.post('/api/whatsapp/connect', async (req, res) => {
+    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined;
+    const snapshot = await connectWhatsAppSocket(phoneNumber);
     res.json(snapshot);
   });
 
@@ -694,7 +695,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .find((m: { role: string; content: string }) => m.role === 'user');
     const lastUserText = String(lastUserMessage?.content || '');
     const webResults = shouldTriggerWebSearch(lastUserText, preferredMode)
-      ? await runFreeWebSearch(lastUserText, 5)
+      ? await runFreeWebSearch(lastUserText, 10)
       : [];
 
     const gmailText =
@@ -1168,8 +1169,14 @@ Responda como Orion à última mensagem de ${userName}.`;
       });
 
       const responsePayload =
-        webResults.length > 0 && !(parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada
-          ? { ...(parsed as Record<string, unknown>), pesquisaWebRealizada: lastUserText.slice(0, 80) }
+        webResults.length > 0
+          ? {
+              ...(parsed as Record<string, unknown>),
+              pesquisaWebRealizada:
+                (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
+                lastUserText.slice(0, 80),
+              webSearchResults: webResults,
+            }
           : parsed;
       res.json(responsePayload);
     } catch (err) {

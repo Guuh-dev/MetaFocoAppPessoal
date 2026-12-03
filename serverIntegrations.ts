@@ -32,6 +32,7 @@ export interface WhatsAppMessageItem {
 export interface WhatsAppStatusSnapshot {
   status: 'disconnected' | 'connecting' | 'qr' | 'connected';
   qrDataUrl: string | null;
+  pairingCode: string | null;
   phoneNumber: string | null;
   name: string | null;
   error: string | null;
@@ -77,7 +78,7 @@ export function shouldTriggerWebSearch(prompt: string, mode: string): boolean {
   return false;
 }
 
-export async function runFreeWebSearch(query: string, limit = 5): Promise<WebSearchResult[]> {
+export async function runFreeWebSearch(query: string, limit = 10): Promise<WebSearchResult[]> {
   const cleanQuery = query.trim().slice(0, 220);
   if (!cleanQuery) return [];
 
@@ -191,6 +192,7 @@ export async function runFreeWebSearch(query: string, limit = 5): Promise<WebSea
 let waSocket: WASocket | null = null;
 let waStatus: WhatsAppStatusSnapshot['status'] = 'disconnected';
 let waQrDataUrl: string | null = null;
+let waPairingCode: string | null = null;
 let waPhoneNumber: string | null = null;
 let waName: string | null = null;
 let waError: string | null = null;
@@ -210,6 +212,7 @@ export function getWhatsAppStatus(): WhatsAppStatusSnapshot {
   return {
     status: waStatus,
     qrDataUrl: waQrDataUrl,
+    pairingCode: waPairingCode,
     phoneNumber: waPhoneNumber,
     name: waName,
     error: waError,
@@ -221,11 +224,13 @@ export function getWhatsAppMessages(): WhatsAppMessageItem[] {
   return [...waMessages];
 }
 
-export async function connectWhatsAppSocket(): Promise<WhatsAppStatusSnapshot> {
+export async function connectWhatsAppSocket(phoneNumber?: string): Promise<WhatsAppStatusSnapshot> {
   if (waStatus === 'connected' && waSocket) {
     return getWhatsAppStatus();
   }
-  if (waConnectingPromise) {
+  const cleanDigits = phoneNumber ? phoneNumber.replace(/\D/g, '') : '';
+
+  if (waConnectingPromise && !cleanDigits) {
     return waConnectingPromise;
   }
 
@@ -233,8 +238,19 @@ export async function connectWhatsAppSocket(): Promise<WhatsAppStatusSnapshot> {
     try {
       waStatus = 'connecting';
       waError = null;
+      waPairingCode = null;
       if (!fs.existsSync(WA_AUTH_DIR)) {
         fs.mkdirSync(WA_AUTH_DIR, { recursive: true });
+      }
+
+      // If switching to pairing code with a phone number and not yet registered, reset stale unauthenticated creds
+      if (cleanDigits && waSocket) {
+        try {
+          waSocket.end(undefined);
+        } catch {
+          // ignore
+        }
+        waSocket = null;
       }
 
       const { state, saveCreds } = await useMultiFileAuthState(WA_AUTH_DIR);
@@ -285,17 +301,38 @@ export async function connectWhatsAppSocket(): Promise<WhatsAppStatusSnapshot> {
 
       await new Promise<void>((resolve) => {
         let settled = false;
+        let pairingRequested = false;
         const finish = () => {
           if (!settled) {
             settled = true;
             resolve();
           }
         };
-        const timer = setTimeout(finish, 8000);
+        const timer = setTimeout(finish, 9000);
 
         sock.ev.on('connection.update', async (update) => {
           const { connection, lastDisconnect, qr } = update;
+
           if (qr) {
+            if (cleanDigits && !state.creds.registered && !pairingRequested) {
+              pairingRequested = true;
+              try {
+                const code = await sock.requestPairingCode(cleanDigits);
+                waPairingCode = code;
+                waQrDataUrl = null;
+                waStatus = 'qr';
+                waError = null;
+              } catch (err) {
+                waError =
+                  err instanceof Error
+                    ? `Falha ao gerar código para +${cleanDigits}: ${err.message}`
+                    : 'Falha ao gerar código de pareamento.';
+              }
+              clearTimeout(timer);
+              finish();
+              return;
+            }
+
             try {
               waQrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 1 });
               waStatus = 'qr';
@@ -310,6 +347,7 @@ export async function connectWhatsAppSocket(): Promise<WhatsAppStatusSnapshot> {
           if (connection === 'open') {
             waStatus = 'connected';
             waQrDataUrl = null;
+            waPairingCode = null;
             waError = null;
             const rawId = sock.user?.id || '';
             waPhoneNumber = rawId.split(':')[0]?.split('@')[0] || null;
@@ -323,6 +361,7 @@ export async function connectWhatsAppSocket(): Promise<WhatsAppStatusSnapshot> {
             if (loggedOut) {
               waStatus = 'disconnected';
               waQrDataUrl = null;
+              waPairingCode = null;
               waPhoneNumber = null;
               waName = null;
               waSocket = null;

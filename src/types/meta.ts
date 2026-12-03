@@ -245,6 +245,7 @@ export interface OrionTraceStep {
   title: string;
   detail?: string;
   items?: string[];
+  sources?: WebSearchResultItem[];
   status: 'running' | 'done' | 'needs_auth';
 }
 
@@ -377,6 +378,7 @@ export interface ChatMessage {
   precisaConectarGmail?: boolean;
   precisaConectarWhatsApp?: boolean;
   pesquisaWebRealizada?: string;
+  webSearchResults?: WebSearchResultItem[];
   resumoExecucaoApp?: string[];
   operacoesAppPropostas?: AppMutationOperation[];
   operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado';
@@ -396,5 +398,6 @@ export interface AIChatResponse {
   precisaConectarGmail?: boolean;
   precisaConectarWhatsApp?: boolean;
   pesquisaWebRealizada?: string;
+  webSearchResults?: WebSearchResultItem[];
   memoriasParaSalvar?: { content: string; category: MemoryCategory }[];
 }
