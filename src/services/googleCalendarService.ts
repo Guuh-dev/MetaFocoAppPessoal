@@ -15,6 +15,7 @@ import {
   isValidGoogleColorId,
   normalizeGoogleCalendarItem,
 } from '../utils/calendarHelpers';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebaseClient';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
@@ -26,6 +27,101 @@ provider.setCustomParameters({ prompt: 'select_account consent' });
 // Keep access token strictly in memory — never in localStorage or sessionStorage.
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+
+interface GoogleTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GoogleOAuth2Namespace {
+  initTokenClient: (config: {
+    client_id: string;
+    scope: string;
+    callback: (response: GoogleTokenResponse) => void;
+    error_callback?: (error: { type?: string; message?: string }) => void;
+  }) => { requestAccessToken: (overrideConfig?: { prompt?: string }) => void };
+}
+
+function getGoogleOAuth2(): GoogleOAuth2Namespace | null {
+  const g = (window as unknown as { google?: { accounts?: { oauth2?: GoogleOAuth2Namespace } } })
+    .google;
+  return g?.accounts?.oauth2 || null;
+}
+
+function loadGoogleIdentityServices(timeoutMs = 8000): Promise<GoogleOAuth2Namespace> {
+  const existing = getGoogleOAuth2();
+  if (existing) return Promise.resolve(existing);
+
+  return new Promise((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]',
+    );
+    const timer = window.setTimeout(() => {
+      reject(new Error('GIS_LOAD_TIMEOUT'));
+    }, timeoutMs);
+
+    const handleReady = () => {
+      const oauth2 = getGoogleOAuth2();
+      if (oauth2) {
+        window.clearTimeout(timer);
+        resolve(oauth2);
+      } else {
+        window.clearTimeout(timer);
+        reject(new Error('GIS_UNAVAILABLE'));
+      }
+    };
+
+    if (existingScript) {
+      existingScript.addEventListener('load', handleReady, { once: true });
+      existingScript.addEventListener(
+        'error',
+        () => {
+          window.clearTimeout(timer);
+          reject(new Error('GIS_LOAD_ERROR'));
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = handleReady;
+    script.onerror = () => {
+      window.clearTimeout(timer);
+      reject(new Error('GIS_LOAD_ERROR'));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+async function requestCalendarTokenViaGIS(clientId: string): Promise<string> {
+  const oauth2 = await loadGoogleIdentityServices();
+  return new Promise((resolve, reject) => {
+    try {
+      const client = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPES.join(' '),
+        callback: (resp) => {
+          if (resp.access_token) {
+            resolve(resp.access_token);
+          } else {
+            reject(new Error(resp.error_description || resp.error || 'GIS_NO_TOKEN'));
+          }
+        },
+        error_callback: (err) => {
+          reject(new Error(err?.message || err?.type || 'GIS_POPUP_ERROR'));
+        },
+      });
+      client.requestAccessToken({ prompt: 'consent' });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
 
 export interface GoogleCalendarUser {
   uid: string;
@@ -84,6 +180,37 @@ export async function signInWithGoogleCalendar(): Promise<{
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     const msg = err instanceof Error ? err.message : '';
+
+    // Fallback via Google Identity Services when Firebase popup fails inside embedded iframes
+    if (
+      (code === 'auth/internal-error' || code === 'auth/popup-blocked') &&
+      firebaseConfig.oAuthClientId
+    ) {
+      try {
+        const gisToken = await requestCalendarTokenViaGIS(firebaseConfig.oAuthClientId);
+        cachedAccessToken = gisToken;
+        const currentUser = auth.currentUser
+          ? toPublicUser(auth.currentUser)
+          : {
+              uid: 'google-calendar-oauth',
+              displayName: 'Google Calendar',
+              email: null,
+              photoURL: null,
+            };
+        return {
+          user: currentUser,
+          accessToken: gisToken,
+        };
+      } catch {
+        // Fall through to friendly iframe/popup guidance below
+      }
+    }
+
+    if (code === 'auth/internal-error') {
+      throw new Error(
+        'O login do Google foi bloqueado dentro do painel lateral (iframe). Toque no ícone ↗ no canto superior direito do Preview para abrir em nova aba e clique em Conectar.',
+      );
+    }
     if (code === 'auth/popup-closed-by-user') {
       throw new Error(
         'Login cancelado ou bloqueado (Erro 403). Se aparecer "acesso bloqueado", escolha a conta Google dona do projeto ou use o botão direto do calendário abaixo.',
@@ -91,7 +218,7 @@ export async function signInWithGoogleCalendar(): Promise<{
     }
     if (code === 'auth/popup-blocked') {
       throw new Error(
-        'O navegador bloqueou a janela do Google. Permita pop-ups ou use a exportação direta para o calendário abaixo.',
+        'O navegador bloqueou a janela do Google. Permita pop-ups, abra o Preview em nova aba (↗) ou use a exportação direta abaixo.',
       );
     }
     if (code === 'auth/unauthorized-domain') {
