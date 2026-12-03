@@ -246,6 +246,9 @@ export async function requestOrionChat(params: {
       endTime: e.endTime,
       allDay: Boolean(e.allDay),
       fromMeta: Boolean(e.fromMeta),
+      colorId: e.colorId,
+      location: e.location,
+      description: e.description ? e.description.slice(0, 240) : undefined,
     })),
   };
 

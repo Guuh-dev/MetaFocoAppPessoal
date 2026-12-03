@@ -16,8 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import type { GoogleCalendarEvent, Mission } from '../types/meta';
-import type { GoogleCalendarUser } from '../services/googleCalendarService';
-import { buildGoogleCalendarTemplateUrl } from '../utils/calendarHelpers';
+import {
+  getCalendarAccessToken,
+  type GoogleCalendarUser,
+} from '../services/googleCalendarService';
+import {
+  buildGoogleCalendarTemplateUrl,
+  GOOGLE_CALENDAR_COLORS,
+  isValidGoogleColorId,
+} from '../utils/calendarHelpers';
 import { BottomSheetModal } from './MotionPrimitives';
 
 interface CalendarSyncModalProps {
@@ -112,6 +119,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
 }) => {
   const [signingIn, setSigningIn] = useState(false);
   const [show403Help, setShow403Help] = useState(false);
+  const [showColorLegend, setShowColorLegend] = useState(false);
 
   const handleSignInClick = async () => {
     setSigningIn(true);
@@ -122,6 +130,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
     }
   };
 
+  const hasActiveToken = Boolean(googleUser && getCalendarAccessToken());
   const isConfirmationMode = Boolean(pendingSyncMissions && pendingSyncMissions.length > 0);
   const newCount = (pendingSyncMissions || []).filter((m) => !m.googleEventId).length;
   const updateCount = (pendingSyncMissions || []).filter((m) => Boolean(m.googleEventId)).length;
@@ -342,22 +351,24 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                   <h3 className="text-[15px] font-semibold">Google Calendar</h3>
                   <p className="text-[12px] mt-0.5 leading-snug" style={{ color: 'var(--text-secondary)' }}>
                     {googleUser
-                      ? `Conectado como ${googleUser.email || googleUser.displayName || 'Conta Google'}`
+                      ? hasActiveToken
+                        ? `Conectado como ${googleUser.email || googleUser.displayName || 'Conta Google'}`
+                        : `Conta ${googleUser.email || googleUser.displayName || 'Google'} precisa renovar a permissão da agenda nesta sessão.`
                       : 'Veja seus compromissos reais na aba Semana e envie missões direto para sua agenda.'}
                   </p>
                 </div>
                 {googleUser && (
                   <span
                     className="inline-flex items-center gap-1 text-[11.5px] font-semibold shrink-0"
-                    style={{ color: 'var(--accent)' }}
+                    style={{ color: hasActiveToken ? 'var(--accent)' : 'var(--pastel-amber-fg)' }}
                   >
-                    <Check size={13} strokeWidth={2.8} />
-                    Ativo
+                    {hasActiveToken && <Check size={13} strokeWidth={2.8} />}
+                    {hasActiveToken ? 'Ativo' : 'Reconectar'}
                   </span>
                 )}
               </div>
 
-              {!googleUser ? (
+              {!googleUser || !hasActiveToken ? (
                 <div className="space-y-2.5">
                   <GoogleSignInButton onClick={() => void handleSignInClick()} loading={signingIn} />
 
@@ -427,6 +438,55 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                     </button>
                   </div>
 
+                  {googleEvents.length > 0 && (
+                    <div className="space-y-1.5 max-h-[168px] overflow-y-auto pr-0.5">
+                      {googleEvents.slice(0, 6).map((ev) => {
+                        const colorInfo = isValidGoogleColorId(ev.colorId)
+                          ? GOOGLE_CALENDAR_COLORS[ev.colorId]
+                          : undefined;
+                        return (
+                          <div
+                            key={ev.id}
+                            className="rounded-[12px] px-3 py-2 border flex items-center justify-between gap-2"
+                            style={{
+                              backgroundColor: 'var(--bg-card-soft)',
+                              borderColor: 'var(--border-subtle)',
+                            }}
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: colorInfo ? colorInfo.hex : 'var(--border-strong)' }}
+                                title={colorInfo ? `${colorInfo.name} (${colorInfo.category})` : 'Sem cor'}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-[12.5px] font-medium truncate">{ev.summary}</p>
+                                <p className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
+                                  {ev.allDay
+                                    ? `${ev.date} · Dia todo`
+                                    : `${ev.date} · ${ev.startTime || ''}${ev.endTime ? `–${ev.endTime}` : ''}`}
+                                  {ev.location ? ` · ${ev.location}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {colorInfo && (
+                              <span
+                                className="text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: `${colorInfo.hex}22`,
+                                  color: colorInfo.hex,
+                                }}
+                              >
+                                {colorInfo.name}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     disabled={weekPendingMissions.length === 0}
@@ -452,6 +512,43 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                   </button>
                 </div>
               )}
+
+              {/* Compact Google Calendar 11-color legend */}
+              <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowColorLegend((v) => !v)}
+                  aria-expanded={showColorLegend}
+                  className="w-full min-h-[32px] flex items-center justify-between text-[12px] font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <span>Paleta de cores do Orion no Google Calendar (11 categorias)</span>
+                  {showColorLegend ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+                {showColorLegend && (
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    {Object.values(GOOGLE_CALENDAR_COLORS).map((c) => (
+                      <div
+                        key={c.id}
+                        className="rounded-[10px] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
+                        style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c.hex }}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <span className="font-semibold">{c.name}</span>
+                          <span className="block text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                            {c.category}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </section>
 
             {/* Native Phone Calendar (.ics) Section */}

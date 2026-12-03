@@ -10,7 +10,11 @@ import type {
   GoogleCalendarUpdateItem,
   Mission,
 } from '../types/meta';
-import { buildGoogleEventPayload, normalizeGoogleCalendarItem } from '../utils/calendarHelpers';
+import {
+  buildGoogleEventPayload,
+  isValidGoogleColorId,
+  normalizeGoogleCalendarItem,
+} from '../utils/calendarHelpers';
 import { auth } from './firebaseClient';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
@@ -127,8 +131,11 @@ function getBrowserTimeZone(): string {
 
 export async function listUpcomingGoogleEvents(
   accessToken: string,
-  daysAhead = 14,
+  options: number | { daysAhead?: number; query?: string } = 14,
 ): Promise<GoogleCalendarEvent[]> {
+  const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? 14;
+  const query = typeof options === 'object' ? options.query?.trim() : undefined;
+
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const end = new Date(start);
@@ -141,6 +148,9 @@ export async function listUpcomingGoogleEvents(
     orderBy: 'startTime',
     maxResults: '50',
   });
+  if (query) {
+    params.set('q', query);
+  }
 
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
@@ -167,6 +177,45 @@ export async function listUpcomingGoogleEvents(
   return items
     .map(normalizeGoogleCalendarItem)
     .filter((evt: GoogleCalendarEvent | null): evt is GoogleCalendarEvent => Boolean(evt));
+}
+
+export interface RawGoogleCalendarEvent {
+  id?: string;
+  summary?: string;
+  description?: string;
+  location?: string;
+  colorId?: string;
+  htmlLink?: string;
+  start?: { dateTime?: string; date?: string; timeZone?: string };
+  end?: { dateTime?: string; date?: string; timeZone?: string };
+}
+
+export async function getGoogleCalendarEvent(
+  accessToken: string,
+  googleEventId: string,
+): Promise<RawGoogleCalendarEvent> {
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(googleEventId)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+
+  if (res.status === 401) {
+    cachedAccessToken = null;
+    throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      data?.error?.message || 'Não foi possível carregar os detalhes do evento no Google Calendar.',
+    );
+  }
+
+  return data as RawGoogleCalendarEvent;
 }
 
 export async function syncMissionToGoogleCalendar(
@@ -252,7 +301,14 @@ function addMinutesToDateTimeLocal(dateStr: string, timeStr: string, durationMin
 } {
   const [y, m, d] = dateStr.split('-').map(Number);
   const [hh, mm] = (timeStr || '09:00').split(':').map(Number);
-  const start = new Date(y, (m || 1) - 1, d || 1, hh || 9, mm || 0, 0);
+  const start = new Date(
+    y,
+    (m || 1) - 1,
+    d || 1,
+    Number.isFinite(hh) ? hh : 9,
+    Number.isFinite(mm) ? mm : 0,
+    0,
+  );
   const end = new Date(start.getTime() + Math.max(15, Math.min(360, durationMin || 30)) * 60_000);
   const pad = (n: number) => String(n).padStart(2, '0');
   const fmt = (dt: Date) =>
@@ -260,16 +316,88 @@ function addMinutesToDateTimeLocal(dateStr: string, timeStr: string, durationMin
   return { startDateTime: fmt(start), endDateTime: fmt(end) };
 }
 
+function addOneDayDateString(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + 1);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
+
+function extractExistingDateTimeParts(existing: RawGoogleCalendarEvent): {
+  date?: string;
+  time?: string;
+  durationMin?: number;
+  allDay?: boolean;
+} {
+  if (existing.start?.date) {
+    return {
+      date: existing.start.date.slice(0, 10),
+      allDay: true,
+    };
+  }
+  if (existing.start?.dateTime) {
+    const startDt = new Date(existing.start.dateTime);
+    if (!Number.isNaN(startDt.getTime())) {
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const date = `${startDt.getFullYear()}-${pad(startDt.getMonth() + 1)}-${pad(startDt.getDate())}`;
+      const time = `${pad(startDt.getHours())}:${pad(startDt.getMinutes())}`;
+      let durationMin: number | undefined;
+      if (existing.end?.dateTime) {
+        const endDt = new Date(existing.end.dateTime);
+        if (!Number.isNaN(endDt.getTime())) {
+          const diffMin = Math.round((endDt.getTime() - startDt.getTime()) / 60_000);
+          if (diffMin > 0) durationMin = diffMin;
+        }
+      }
+      return { date, time, durationMin, allDay: false };
+    }
+  }
+  return {};
+}
+
 export async function createDirectGoogleCalendarEvent(
   accessToken: string,
   item: GoogleCalendarCreateItem,
 ): Promise<{ eventId: string; htmlLink?: string }> {
   const timeZone = getBrowserTimeZone();
-  const { startDateTime, endDateTime } = addMinutesToDateTimeLocal(
-    item.data,
-    item.horario,
-    item.duracaoMin,
-  );
+  const reminderMinutes =
+    typeof item.lembreteMinutos === 'number' &&
+    Number.isFinite(item.lembreteMinutos) &&
+    item.lembreteMinutos >= 0
+      ? Math.min(40320, Math.round(item.lembreteMinutos))
+      : 15;
+
+  const body: Record<string, unknown> = {
+    summary: item.titulo,
+    description: item.descricao || 'Criado pelo Orion (META — Rotina & Disciplina)',
+    reminders: {
+      useDefault: false,
+      overrides: [{ method: 'popup', minutes: reminderMinutes }],
+    },
+  };
+
+  if (item.diaTodo) {
+    body.start = { date: item.data };
+    body.end = { date: addOneDayDateString(item.data) };
+  } else {
+    const { startDateTime, endDateTime } = addMinutesToDateTimeLocal(
+      item.data,
+      item.horario,
+      item.duracaoMin,
+    );
+    body.start = { dateTime: startDateTime, timeZone };
+    body.end = { dateTime: endDateTime, timeZone };
+  }
+
+  if (isValidGoogleColorId(item.colorId)) {
+    body.colorId = item.colorId;
+  }
+  if (item.local?.trim()) {
+    body.location = item.local.trim();
+  }
+  if (Array.isArray(item.recorrencia) && item.recorrencia.length > 0) {
+    body.recurrence = item.recorrencia.filter((r) => typeof r === 'string' && r.trim().length > 0);
+  }
 
   const res = await fetch(
     'https://www.googleapis.com/calendar/v3/calendars/primary/events',
@@ -279,16 +407,7 @@ export async function createDirectGoogleCalendarEvent(
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        summary: item.titulo,
-        description: item.descricao || 'Criado pelo Orion (META — Rotina & Disciplina)',
-        start: { dateTime: startDateTime, timeZone },
-        end: { dateTime: endDateTime, timeZone },
-        reminders: {
-          useDefault: false,
-          overrides: [{ method: 'popup', minutes: 15 }],
-        },
-      }),
+      body: JSON.stringify(body),
     },
   );
 
@@ -320,16 +439,55 @@ export async function updateDirectGoogleCalendarEvent(
   if (item.novoTitulo) {
     patchBody.summary = item.novoTitulo;
   }
+  if (typeof item.novaDescricao === 'string' && item.novaDescricao.trim()) {
+    patchBody.description = item.novaDescricao;
+  }
+  if (isValidGoogleColorId(item.colorId)) {
+    patchBody.colorId = item.colorId;
+  }
+  if (typeof item.novoLocal === 'string' && item.novoLocal.trim()) {
+    patchBody.location = item.novoLocal.trim();
+  }
+  if (
+    typeof item.lembreteMinutos === 'number' &&
+    Number.isFinite(item.lembreteMinutos) &&
+    item.lembreteMinutos >= 0
+  ) {
+    patchBody.reminders = {
+      useDefault: false,
+      overrides: [{ method: 'popup', minutes: Math.min(40320, Math.round(item.lembreteMinutos)) }],
+    };
+  }
+
   if (item.novaData || item.novoHorario || item.novaDuracaoMin) {
-    const targetDate = item.novaData || fallbackDate;
-    const targetTime = item.novoHorario || '09:00';
-    const { startDateTime, endDateTime } = addMinutesToDateTimeLocal(
-      targetDate,
-      targetTime,
-      item.novaDuracaoMin || 45,
-    );
-    patchBody.start = { dateTime: startDateTime, timeZone };
-    patchBody.end = { dateTime: endDateTime, timeZone };
+    let existingParts: ReturnType<typeof extractExistingDateTimeParts> = {};
+    if (!item.novaData || !item.novoHorario || !item.novaDuracaoMin) {
+      try {
+        const existing = await getGoogleCalendarEvent(accessToken, item.googleEventId);
+        existingParts = extractExistingDateTimeParts(existing);
+      } catch (err) {
+        // Re-throw 401 expiration immediately; otherwise fall back gracefully.
+        if (err instanceof Error && err.message.includes('expirou')) {
+          throw err;
+        }
+      }
+    }
+
+    const targetDate = item.novaData || existingParts.date || fallbackDate;
+    if (existingParts.allDay && !item.novoHorario && !item.novaDuracaoMin) {
+      patchBody.start = { date: targetDate };
+      patchBody.end = { date: addOneDayDateString(targetDate) };
+    } else {
+      const targetTime = item.novoHorario || existingParts.time || '09:00';
+      const targetDuration = item.novaDuracaoMin || existingParts.durationMin || 45;
+      const { startDateTime, endDateTime } = addMinutesToDateTimeLocal(
+        targetDate,
+        targetTime,
+        targetDuration,
+      );
+      patchBody.start = { dateTime: startDateTime, timeZone };
+      patchBody.end = { dateTime: endDateTime, timeZone };
+    }
   }
 
   const res = await fetch(

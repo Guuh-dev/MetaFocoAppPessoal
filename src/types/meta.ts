@@ -56,6 +56,9 @@ export interface GoogleCalendarEvent {
   allDay?: boolean;
   htmlLink?: string;
   fromMeta?: boolean;
+  colorId?: string;
+  description?: string;
+  location?: string;
 }
 
 export interface Habit {
@@ -207,6 +210,11 @@ export interface GoogleCalendarCreateItem {
   horario: string; // HH:MM
   duracaoMin: number;
   descricao?: string;
+  colorId?: string;
+  local?: string;
+  lembreteMinutos?: number;
+  diaTodo?: boolean;
+  recorrencia?: string[];
 }
 
 export interface GoogleCalendarUpdateItem {
@@ -216,6 +224,10 @@ export interface GoogleCalendarUpdateItem {
   novaData?: string; // YYYY-MM-DD
   novoHorario?: string; // HH:MM
   novaDuracaoMin?: number;
+  novaDescricao?: string;
+  colorId?: string;
+  novoLocal?: string;
+  lembreteMinutos?: number;
   motivo?: string;
 }
 

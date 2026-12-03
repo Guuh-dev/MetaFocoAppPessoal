@@ -6,7 +6,11 @@ import {
   buildLocalDateTimeString,
   detectCalendarIntentInPrompt,
   generateCustomICS,
+  GOOGLE_CALENDAR_COLORS,
+  isValidGoogleColorId,
   normalizeGoogleCalendarItem,
+  resolveColorIdForCategory,
+  resolveMissionColorId,
 } from './calendarHelpers';
 import type { Mission } from '../types/meta';
 
@@ -26,7 +30,7 @@ const sampleMission: Mission = {
   notes: 'Focar em postura',
 };
 
-test('buildGoogleEventPayload creates valid Google Calendar v3 event with timezone and reminder', () => {
+test('buildGoogleEventPayload creates valid Google Calendar v3 event with timezone, reminder, and colorId', () => {
   const payload = buildGoogleEventPayload(sampleMission, 'Saúde', 'America/Sao_Paulo');
   assert.equal(payload.summary, '[META] Treino de força + mobilidade');
   assert.equal(payload.start.dateTime, '2026-12-03T19:30:00');
@@ -34,12 +38,57 @@ test('buildGoogleEventPayload creates valid Google Calendar v3 event with timezo
   assert.equal(payload.start.timeZone, 'America/Sao_Paulo');
   assert.equal(payload.reminders?.overrides?.[0]?.minutes, 15);
   assert.equal(payload.extendedProperties?.private?.metaMissionId, 'm-cal-1');
+  // sampleMission has priority: true -> Tomato ('11')
+  assert.equal(payload.colorId, '11');
+
+  const regularStudyMission: Mission = { ...sampleMission, priority: false, title: 'Estudar TypeScript' };
+  const studyPayload = buildGoogleEventPayload(regularStudyMission, 'Estudos', 'America/Sao_Paulo');
+  assert.equal(studyPayload.colorId, '7');
 });
 
-test('normalizeGoogleCalendarItem handles timed and all-day events cleanly', () => {
+test('GOOGLE_CALENDAR_COLORS and isValidGoogleColorId cover all 11 official Google Calendar colorIds', () => {
+  assert.equal(Object.keys(GOOGLE_CALENDAR_COLORS).length, 11);
+  for (let i = 1; i <= 11; i += 1) {
+    const id = String(i);
+    assert.equal(isValidGoogleColorId(id), true);
+    const info = GOOGLE_CALENDAR_COLORS[id as keyof typeof GOOGLE_CALENDAR_COLORS];
+    assert.ok(info.name.length > 0);
+    assert.match(info.hex, /^#[0-9A-F]{6}$/i);
+    assert.ok(info.category.length > 0);
+  }
+  assert.equal(isValidGoogleColorId('0'), false);
+  assert.equal(isValidGoogleColorId('12'), false);
+  assert.equal(isValidGoogleColorId(''), false);
+  assert.equal(isValidGoogleColorId(undefined), false);
+  assert.equal(isValidGoogleColorId(null), false);
+});
+
+test('resolveColorIdForCategory and resolveMissionColorId map categories accurately', () => {
+  assert.equal(resolveColorIdForCategory('Daily Standup Trabalho'), '9');
+  assert.equal(resolveColorIdForCategory('Deep Work Projeto Orion'), '3');
+  assert.equal(resolveColorIdForCategory('Estudar Inglês e Leitura'), '7');
+  assert.equal(resolveColorIdForCategory('Treino de Academia Saúde'), '10');
+  assert.equal(resolveColorIdForCategory('Almoço em Família Pessoal'), '2');
+  assert.equal(resolveColorIdForCategory('Descanso e Filme Lazer'), '5');
+  assert.equal(resolveColorIdForCategory('Pagar Contas Financeiro'), '6');
+  assert.equal(resolveColorIdForCategory('Entrega Final Urgente Prazo'), '11');
+  assert.equal(resolveColorIdForCategory('Consulta Dentista'), '4');
+  assert.equal(resolveColorIdForCategory('Rotina Semanal Manutenção'), '1');
+  assert.equal(resolveColorIdForCategory('Logística Administrativo'), '8');
+
+  assert.equal(resolveMissionColorId('Custom', 'sage'), '10');
+  assert.equal(resolveMissionColorId('Saúde', 'lavender'), '10');
+  assert.equal(resolveMissionColorId('Código', 'amber'), '3');
+  assert.equal(resolveMissionColorId('Programação', 'amber'), '3');
+});
+
+test('normalizeGoogleCalendarItem handles timed and all-day events and preserves colorId, description, location', () => {
   const timed = normalizeGoogleCalendarItem({
     id: 'evt-1',
-    summary: 'Reunião de alinhamento',
+    summary: '💼 Reunião de alinhamento',
+    description: 'Alinhar roadmap da semana',
+    location: 'Google Meet',
+    colorId: '9',
     start: { dateTime: '2026-12-03T14:00:00-03:00' },
     end: { dateTime: '2026-12-03T15:00:00-03:00' },
   });
@@ -47,16 +96,29 @@ test('normalizeGoogleCalendarItem handles timed and all-day events cleanly', () 
   assert.equal(timed.id, 'evt-1');
   assert.equal(timed.allDay, false);
   assert.equal(timed.fromMeta, false);
+  assert.equal(timed.colorId, '9');
+  assert.equal(timed.description, 'Alinhar roadmap da semana');
+  assert.equal(timed.location, 'Google Meet');
 
   const allDay = normalizeGoogleCalendarItem({
     id: 'evt-2',
     summary: 'Feriado local',
+    colorId: '99', // invalid colorId should be dropped
     start: { date: '2026-12-04' },
     end: { date: '2026-12-05' },
   });
   assert.ok(allDay);
   assert.equal(allDay.date, '2026-12-04');
   assert.equal(allDay.allDay, true);
+  assert.equal(allDay.colorId, undefined);
+
+  assert.equal(
+    normalizeGoogleCalendarItem({
+      id: 'bad-date',
+      start: { date: 'invalid-date' },
+    }),
+    null,
+  );
 });
 
 test('detectCalendarIntentInPrompt identifies Portuguese calendar requests accurately', () => {

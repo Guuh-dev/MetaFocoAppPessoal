@@ -40,6 +40,8 @@ interface UnifiedPermissionDescriptor {
     title: string;
     subtitle: string;
     isDelete: boolean;
+    colorHex?: string;
+    colorName?: string;
   }[];
 }
 
@@ -310,10 +312,18 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span
-                          className="text-[14.5px] font-semibold leading-snug"
+                          className="text-[14.5px] font-semibold leading-snug inline-flex items-center gap-2"
                           style={{ color: palette.detailTitle }}
                         >
-                          {item.title}
+                          {item.colorHex && (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 inline-block"
+                              style={{ backgroundColor: item.colorHex }}
+                              title={item.colorName}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{item.title}</span>
                         </span>
                         {hasMixedActions && (
                           <span

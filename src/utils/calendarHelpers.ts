@@ -1,16 +1,135 @@
-import type { Attribute, GoogleCalendarEvent, Mission } from '../types/meta';
+import type { Attribute, ColorToken, GoogleCalendarEvent, Mission } from '../types/meta';
+
+export type GoogleCalendarColorId =
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | '10'
+  | '11';
+
+export interface GoogleCalendarColorInfo {
+  id: GoogleCalendarColorId;
+  name: string;
+  hex: string;
+  category: string;
+}
+
+export const GOOGLE_CALENDAR_COLORS: Record<GoogleCalendarColorId, GoogleCalendarColorInfo> = {
+  '1': { id: '1', name: 'Lavanda', hex: '#7986CB', category: 'Rotina / Manutenção' },
+  '2': { id: '2', name: 'Sálvia', hex: '#33B679', category: 'Pessoal / Família' },
+  '3': { id: '3', name: 'Uva', hex: '#8E24AA', category: 'Foco Profundo / Projetos' },
+  '4': { id: '4', name: 'Flamingo', hex: '#E67C73', category: 'Social / Consultas' },
+  '5': { id: '5', name: 'Banana', hex: '#F6BF26', category: 'Lazer / Descanso' },
+  '6': { id: '6', name: 'Tangerina', hex: '#F4511E', category: 'Financeiro / Burocracia' },
+  '7': { id: '7', name: 'Pavão', hex: '#039BE5', category: 'Estudos / Leitura' },
+  '8': { id: '8', name: 'Grafite', hex: '#616161', category: 'Administrativo / Neutro' },
+  '9': { id: '9', name: 'Mirtilo', hex: '#3F51B5', category: 'Trabalho / Reuniões' },
+  '10': { id: '10', name: 'Manjericão', hex: '#0B8043', category: 'Saúde / Treino' },
+  '11': { id: '11', name: 'Tomate', hex: '#D50000', category: 'Prazos / Urgente' },
+};
+
+export function isValidGoogleColorId(id?: string | null): id is GoogleCalendarColorId {
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(GOOGLE_CALENDAR_COLORS, id);
+}
+
+function matchCategoryColorId(text?: string): GoogleCalendarColorId | null {
+  const normalized = (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (!normalized.trim()) return null;
+
+  if (/(prazo|urgente|deadline|prova|entrega\s*final|critico|imediato)/i.test(normalized)) {
+    return '11';
+  }
+  if (/(saude|treino|academia|corrida|exercicio|musculacao|alongamento|terapia|sono|corpo)/i.test(normalized)) {
+    return '10';
+  }
+  if (/(trabalho|reuniao|daily|call|cliente|escritorio|carreira|negocio|vendas|empresa)/i.test(normalized)) {
+    return '9';
+  }
+  if (/(estudo|estudar|leitura|ler|curso|aula|idioma|ingles|faculdade|revisao|mente)/i.test(normalized)) {
+    return '7';
+  }
+  if (/(financeiro|financas|conta|boleto|banco|imposto|orcamento|investimento|burocracia)/i.test(normalized)) {
+    return '6';
+  }
+  if (/(lazer|descanso|hobby|filme|serie|jogo|pausa|tempo\s*livre|musica)/i.test(normalized)) {
+    return '5';
+  }
+  if (/(pessoal|familia|casa|filho|pais|relacionamento)/i.test(normalized)) {
+    return '2';
+  }
+  if (/(consulta|medico|dentista|social|jantar|almoco|encontro|cafe|aniversario\s*amigo)/i.test(normalized)) {
+    return '4';
+  }
+  if (/(foco|deep\s*work|projeto|codigo|programacao|criacao|meta|estrategia)/i.test(normalized)) {
+    return '3';
+  }
+  if (/(rotina|manutencao|limpeza|organizacao|checklist|semanal|habito)/i.test(normalized)) {
+    return '1';
+  }
+  if (/(admin|administrativo|logistica|deslocamento|transporte|neutro)/i.test(normalized)) {
+    return '8';
+  }
+  return null;
+}
+
+export function resolveColorIdForCategory(text?: string): GoogleCalendarColorId {
+  return matchCategoryColorId(text) ?? '3';
+}
+
+const COLOR_TOKEN_TO_GOOGLE_COLOR: Record<ColorToken, GoogleCalendarColorId> = {
+  lavender: '3',
+  amber: '6',
+  sage: '10',
+  rose: '11',
+  slate: '8',
+};
+
+export function resolveMissionColorId(
+  attributeName?: string,
+  attributeColor?: string,
+): GoogleCalendarColorId {
+  const matched = matchCategoryColorId(attributeName);
+  if (matched) {
+    return matched;
+  }
+  if (attributeColor && attributeColor in COLOR_TOKEN_TO_GOOGLE_COLOR) {
+    return COLOR_TOKEN_TO_GOOGLE_COLOR[attributeColor as ColorToken];
+  }
+  return '3';
+}
 
 export interface GoogleCalendarEventBody {
   summary: string;
   description: string;
-  start: {
-    dateTime: string;
-    timeZone: string;
-  };
-  end: {
-    dateTime: string;
-    timeZone: string;
-  };
+  colorId?: string;
+  location?: string;
+  recurrence?: string[];
+  start:
+    | {
+        dateTime: string;
+        timeZone: string;
+      }
+    | {
+        date: string;
+      };
+  end:
+    | {
+        dateTime: string;
+        timeZone: string;
+      }
+    | {
+        date: string;
+      };
   reminders?: {
     useDefault: boolean;
     overrides?: { method: 'popup'; minutes: number }[];
@@ -19,6 +138,17 @@ export interface GoogleCalendarEventBody {
     private?: {
       metaMissionId: string;
     };
+  };
+}
+
+export interface GoogleCalendarTimedEventBody extends GoogleCalendarEventBody {
+  start: {
+    dateTime: string;
+    timeZone: string;
+  };
+  end: {
+    dateTime: string;
+    timeZone: string;
   };
 }
 
@@ -48,21 +178,27 @@ export function buildGoogleEventPayload(
   mission: Mission,
   attributeName: string,
   timeZone = 'America/Sao_Paulo',
-): GoogleCalendarEventBody {
+  attributeColor?: string,
+): GoogleCalendarTimedEventBody {
   const startTime = mission.time && /^\d{2}:\d{2}$/.test(mission.time) ? mission.time : '19:00';
   const duration = Math.max(15, Math.min(240, mission.durationMin || 30));
+  const colorId = mission.priority
+    ? '11'
+    : resolveMissionColorId(`${attributeName} ${mission.title}`, attributeColor);
 
   const descParts = [
-    `Atributo: ${attributeName}`,
-    `Recompensa META: +${mission.xp} XP · +${mission.coins} moedas`,
-    mission.priority ? 'Prioridade: Alta' : null,
-    mission.notes ? `Notas: ${mission.notes}` : null,
-    'Criado pelo app META — Rotina & Disciplina',
+    `🎯 Objetivo: ${mission.title}`,
+    `🏷️ Atributo: ${attributeName}`,
+    `🏆 Recompensa META: +${mission.xp} XP · +${mission.coins} moedas`,
+    mission.priority ? '🚨 Prioridade: Alta' : null,
+    mission.notes ? `📝 Notas: ${mission.notes}` : null,
+    '✨ Criado pelo app META — Rotina & Disciplina',
   ].filter(Boolean);
 
   return {
     summary: `[META] ${mission.title}`,
     description: descParts.join('\n'),
+    colorId,
     start: {
       dateTime: buildLocalDateTimeString(mission.date, startTime, 0),
       timeZone,
@@ -91,6 +227,9 @@ export function buildGoogleEventPayload(
 export function normalizeGoogleCalendarItem(raw: {
   id?: string;
   summary?: string;
+  description?: string;
+  location?: string;
+  colorId?: string;
   htmlLink?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
@@ -98,7 +237,12 @@ export function normalizeGoogleCalendarItem(raw: {
 }): GoogleCalendarEvent | null {
   if (!raw.id || !raw.start) return null;
 
+  const colorId = isValidGoogleColorId(raw.colorId) ? raw.colorId : undefined;
+  const description = typeof raw.description === 'string' && raw.description.trim() ? raw.description : undefined;
+  const location = typeof raw.location === 'string' && raw.location.trim() ? raw.location : undefined;
+
   if (raw.start.date) {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(raw.start.date)) return null;
     return {
       id: raw.id,
       summary: raw.summary || 'Compromisso',
@@ -106,6 +250,9 @@ export function normalizeGoogleCalendarItem(raw: {
       allDay: true,
       htmlLink: raw.htmlLink,
       fromMeta: Boolean(raw.extendedProperties?.private?.metaMissionId),
+      colorId,
+      description,
+      location,
     };
   }
 
@@ -130,6 +277,9 @@ export function normalizeGoogleCalendarItem(raw: {
       allDay: false,
       htmlLink: raw.htmlLink,
       fromMeta: Boolean(raw.extendedProperties?.private?.metaMissionId),
+      colorId,
+      description,
+      location,
     };
   }
 

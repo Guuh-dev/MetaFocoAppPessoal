@@ -4,6 +4,7 @@ import type {
   MemoryCategory,
   OrionMemory,
 } from '../types/meta';
+import { GOOGLE_CALENDAR_COLORS, isValidGoogleColorId } from './calendarHelpers';
 
 export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
   rotina: 'Rotina',
@@ -100,6 +101,8 @@ export interface CalendarPermissionDescriptor {
     title: string;
     subtitle: string;
     isDelete: boolean;
+    colorHex?: string;
+    colorName?: string;
   }[];
 }
 
@@ -113,19 +116,39 @@ export function buildCalendarPermissionDescriptor(
 
   if (acao.tipo === 'gerenciar_google_calendar') {
     (acao.eventosGoogleParaCriar || []).forEach((ev) => {
+      const colorInfo = isValidGoogleColorId(ev.colorId)
+        ? GOOGLE_CALENDAR_COLORS[ev.colorId]
+        : undefined;
+      const metaParts = [
+        ev.diaTodo ? `${ev.data} (dia todo)` : `${ev.data} às ${ev.horario} · ${ev.duracaoMin} min`,
+        colorInfo ? `Cor: ${colorInfo.name}` : null,
+        ev.local ? `Local: ${ev.local}` : null,
+        Number.isFinite(ev.lembreteMinutos) ? `Lembrete: ${ev.lembreteMinutos} min` : null,
+        ev.recorrencia?.length ? 'Recorrente' : null,
+      ].filter(Boolean);
+
       details.push({
         actionLabel: 'Criar',
         title: ev.titulo,
-        subtitle: `${ev.data} às ${ev.horario} · ${ev.duracaoMin} min`,
+        subtitle: metaParts.join(' · '),
         isDelete: false,
+        colorHex: colorInfo?.hex,
+        colorName: colorInfo?.name,
       });
     });
     (acao.eventosGoogleParaEditar || []).forEach((ev) => {
+      const colorInfo = isValidGoogleColorId(ev.colorId)
+        ? GOOGLE_CALENDAR_COLORS[ev.colorId]
+        : undefined;
       const changes = [
         ev.novoTitulo ? `Novo nome: ${ev.novoTitulo}` : null,
         ev.novaData ? `Data: ${ev.novaData}` : null,
         ev.novoHorario ? `Horário: ${ev.novoHorario}` : null,
         ev.novaDuracaoMin ? `${ev.novaDuracaoMin} min` : null,
+        colorInfo ? `Cor: ${colorInfo.name}` : null,
+        ev.novoLocal ? `Local: ${ev.novoLocal}` : null,
+        Number.isFinite(ev.lembreteMinutos) ? `Lembrete: ${ev.lembreteMinutos} min` : null,
+        ev.novaDescricao ? 'Descrição atualizada' : null,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -134,6 +157,8 @@ export function buildCalendarPermissionDescriptor(
         title: ev.tituloAtual,
         subtitle: changes || ev.motivo || 'Atualizar evento no Google Calendar',
         isDelete: false,
+        colorHex: colorInfo?.hex,
+        colorName: colorInfo?.name,
       });
     });
     (acao.eventosGoogleParaExcluir || []).forEach((ev) => {

@@ -15,6 +15,31 @@ const PER_ATTEMPT_TIMEOUT_MS = 16_000;
 
 const modelCooldownUntil = new Map<string, number>();
 
+const GOOGLE_COLOR_NAMES: Record<string, string> = {
+  '1': 'Lavanda',
+  '2': 'Sálvia',
+  '3': 'Uva',
+  '4': 'Flamingo',
+  '5': 'Banana',
+  '6': 'Tangerina',
+  '7': 'Pavão',
+  '8': 'Grafite',
+  '9': 'Mirtilo',
+  '10': 'Manjericão',
+  '11': 'Tomate',
+};
+
+function loadSkillMarkdown(skillName: string): string {
+  try {
+    const skillPath = path.resolve(__dirname, 'skills', skillName, 'skill.md');
+    const content = fs.readFileSync(skillPath, 'utf-8').trim();
+    if (content) return content;
+  } catch {
+    // Fallback if skill file is unavailable
+  }
+  return 'Use colorId "1" a "11" no Google Calendar, prefixe títulos com emoji relevante e escreva descrições estruturadas com objetivo e checklist.';
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -562,10 +587,22 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                 startTime?: string;
                 endTime?: string;
                 allDay?: boolean;
-              }) =>
-                e.allDay
-                  ? `- [googleEventId=${e.id || 'sem-id'}] ${e.date} (dia todo): ${e.summary}`
-                  : `- [googleEventId=${e.id || 'sem-id'}] ${e.date} ${e.startTime || ''}${e.endTime ? `–${e.endTime}` : ''}: ${e.summary}`,
+                colorId?: string;
+                location?: string;
+                description?: string;
+              }) => {
+                const colorLabel = e.colorId
+                  ? `colorId=${e.colorId} (${GOOGLE_COLOR_NAMES[e.colorId] || 'Cor'})`
+                  : 'colorId=sem-cor';
+                const timeLabel = e.allDay
+                  ? `${e.date} (dia todo)`
+                  : `${e.date} ${e.startTime || ''}${e.endTime ? `–${e.endTime}` : ''}`;
+                const locLabel = e.location ? ` | local="${e.location}"` : '';
+                const descSnippet = e.description
+                  ? ` | desc="${String(e.description).replace(/\s+/g, ' ').slice(0, 140)}"`
+                  : '';
+                return `- [googleEventId=${e.id || 'sem-id'} | ${colorLabel}] ${timeLabel}: ${e.summary}${locLabel}${descSnippet}`;
+              },
             )
             .join('\n')
         : googleConnected
@@ -586,6 +623,8 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         `${m.role === 'user' ? userName : 'Orion'}: ${String(m.content || '').slice(0, 1400)}`,
       )
       .join('\n');
+
+    const googleCalendarSkill = loadSkillMarkdown('google-calendar');
 
     const systemInstruction = `Você é **Orion**, o mentor pessoal de disciplina, estudos, agenda e operador direto do app META para ${userName} (sempre em Português do Brasil, tom humano, inteligente, direto e acolhedor).
 
@@ -618,7 +657,10 @@ CONEXÃO INLINE DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\`):
   * Defina \`precisaConectarGoogleCalendar: true\`.
   * O app exibirá automaticamente um cartão elegante estilo Claude com o ícone do Google Calendar e o botão **"Conectar"** direto no chat!
   * Na sua \`resposta\`, seja breve e natural: avise que precisa do acesso ao Google Calendar para continuar e peça para tocar em **Conectar** no cartão acima (sem inventar eventos que você não viu!).
-- Se \`googleConnected\` for **SIM** e ${userName} pedir para criar, editar ou excluir eventos no Google Calendar, use \`acao.tipo = "gerenciar_google_calendar"\` (o app abrirá o pop-up de permissão estilo Claude).
+- Se \`googleConnected\` for **SIM** e ${userName} pedir para criar, editar, colorir, decorar, organizar ou excluir eventos no Google Calendar, use \`acao.tipo = "gerenciar_google_calendar"\` (o app abrirá o pop-up de permissão estilo Claude).
+
+SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
+${googleCalendarSkill}
 
 ESCOPO PERMITIDO:
 1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões com permissão).
@@ -905,6 +947,17 @@ Responda como Orion à última mensagem de ${userName}.`;
                         horario: { type: Type.STRING },
                         duracaoMin: { type: Type.INTEGER },
                         descricao: { type: Type.STRING },
+                        colorId: {
+                          type: Type.STRING,
+                          enum: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+                        },
+                        local: { type: Type.STRING },
+                        lembreteMinutos: { type: Type.INTEGER },
+                        diaTodo: { type: Type.BOOLEAN },
+                        recorrencia: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
                       },
                       required: ['titulo', 'data', 'horario', 'duracaoMin'],
                     },
@@ -920,6 +973,13 @@ Responda como Orion à última mensagem de ${userName}.`;
                         novaData: { type: Type.STRING },
                         novoHorario: { type: Type.STRING },
                         novaDuracaoMin: { type: Type.INTEGER },
+                        novaDescricao: { type: Type.STRING },
+                        colorId: {
+                          type: Type.STRING,
+                          enum: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+                        },
+                        novoLocal: { type: Type.STRING },
+                        lembreteMinutos: { type: Type.INTEGER },
                         motivo: { type: Type.STRING },
                       },
                       required: ['googleEventId', 'tituloAtual'],
