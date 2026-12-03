@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Award, CalendarDays, LayoutGrid, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
 import { SPRING_SNAPPY } from './MotionPrimitives';
@@ -22,15 +22,18 @@ const TABS: {
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) => {
+  const prefersReducedMotion = useReducedMotion();
+  const pillTransition = prefersReducedMotion ? { duration: 0.08 } : SPRING_SNAPPY;
+
   return (
     <nav
       aria-label="Navegação principal"
       className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none"
     >
       <div
-        className="w-full max-w-[430px] pointer-events-auto border-t md:border-x md:border-b md:mb-4 md:rounded-b-[36px] backdrop-blur-md px-1.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] transition-colors duration-200"
+        className="w-full max-w-[430px] pointer-events-auto border-t md:border-x md:border-b md:mb-4 md:rounded-b-[36px] px-1.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] transition-colors duration-200"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-app) 94%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-app) 96%, transparent)',
           borderColor: 'var(--border-subtle)',
         }}
       >
@@ -43,8 +46,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                whileTap={{ scale: 0.92 }}
-                transition={SPRING_SNAPPY}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+                transition={pillTransition}
                 aria-current={isActive ? 'page' : undefined}
                 className="flex flex-col items-center justify-center min-h-[48px] gap-1 rounded-2xl transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
@@ -56,7 +59,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
                   {isActive && (
                     <motion.span
                       layoutId="bottom-nav-active-pill"
-                      transition={SPRING_SNAPPY}
+                      transition={pillTransition}
                       className="absolute inset-0 rounded-full"
                       style={{ backgroundColor: 'var(--bg-nav-pill)' }}
                       aria-hidden="true"
@@ -64,8 +67,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
                   )}
                   <motion.span
                     className="relative z-10 flex items-center justify-center"
-                    animate={{ y: isActive ? -0.5 : 0, scale: isActive ? 1.04 : 1 }}
-                    transition={SPRING_SNAPPY}
+                    animate={
+                      prefersReducedMotion
+                        ? undefined
+                        : { y: isActive ? -0.5 : 0, scale: isActive ? 1.05 : 1 }
+                    }
+                    transition={pillTransition}
                   >
                     <Icon size={19} strokeWidth={isActive ? 2.15 : 1.75} />
                   </motion.span>

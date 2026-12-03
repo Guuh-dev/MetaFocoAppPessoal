@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { WifiOff } from 'lucide-react';
+import { Crown, WifiOff } from 'lucide-react';
 import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
 import type {
   AppMutationOperation,
@@ -32,11 +32,13 @@ import type {
 import {
   FOCUS_BONUS_REWARD,
   HABIT_REWARD,
+  calculateLevelProgress,
   formatDateISO,
   toggleHabitForDateInState,
   toggleMissionCompletionInState,
   validateBackupState,
 } from './utils/metaEngine';
+import { getRankSummary } from './utils/rankHelpers';
 import { generateCustomICS } from './utils/calendarHelpers';
 import {
   deriveChatTitle,
@@ -180,6 +182,13 @@ export default function App() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [levelUpBanner, setLevelUpBanner] = useState<{
+    level: number;
+    rankName: string;
+    rankColor: string;
+    isRankUp: boolean;
+  } | null>(null);
+  const levelUpTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const isOnline = useOnlineStatus();
   const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() =>
@@ -230,6 +239,22 @@ export default function App() {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  };
+
+  const checkAndTriggerLevelUp = (prevXp: number, nextXp: number) => {
+    const prevLvl = calculateLevelProgress(prevXp).level;
+    const nextLvl = calculateLevelProgress(nextXp).level;
+    if (nextLvl <= prevLvl) return;
+    const prevRank = getRankSummary(prevLvl).current;
+    const nextRank = getRankSummary(nextLvl).current;
+    setLevelUpBanner({
+      level: nextLvl,
+      rankName: nextRank.name,
+      rankColor: nextRank.primary,
+      isRankUp: nextRank.id !== prevRank.id,
+    });
+    if (levelUpTimerRef.current) window.clearTimeout(levelUpTimerRef.current);
+    levelUpTimerRef.current = window.setTimeout(() => setLevelUpBanner(null), 4200);
   };
 
   // Persist state to localStorage
@@ -386,6 +411,7 @@ export default function App() {
     setState(nextState);
     if (completedNow) {
       showToast(`+${deltaXp} XP · +${deltaCoins} moedas`);
+      checkAndTriggerLevelUp(state.totalXp, nextState.totalXp);
     } else {
       showToast('Missão marcada como pendente');
     }
@@ -442,6 +468,7 @@ export default function App() {
     setState(nextState);
     if (completedNow) {
       showToast(`Hábito feito · +${HABIT_REWARD.xp} XP · +${HABIT_REWARD.coins} moedas`);
+      checkAndTriggerLevelUp(state.totalXp, nextState.totalXp);
     }
   };
 
@@ -917,6 +944,13 @@ export default function App() {
     markMissionCompleted: boolean;
   }) => {
     const nowISO = new Date().toISOString();
+    const prevXp = state.totalXp;
+    const completedMissionXp =
+      payload.markMissionCompleted && payload.missionId
+        ? state.missions.find((m) => m.id === payload.missionId && !m.completed)?.xp ?? 0
+        : 0;
+    const nextExpectedXp = prevXp + FOCUS_BONUS_REWARD.xp + completedMissionXp;
+
     setState((prev) => {
       let next: AppState = {
         ...prev,
@@ -947,6 +981,7 @@ export default function App() {
     showToast(
       `Foco concluído · +${FOCUS_BONUS_REWARD.xp} XP · +${FOCUS_BONUS_REWARD.coins} moedas`,
     );
+    checkAndTriggerLevelUp(prevXp, nextExpectedXp);
   };
 
   const handleSaveSundayReview = (review: Omit<SundayReview, 'id' | 'createdAt'>) => {
@@ -1591,6 +1626,54 @@ export default function App() {
             <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
           </>
         )}
+
+        {/* Discreet Editorial Level-Up / Rank-Up Celebration Banner */}
+        <AnimatePresence>
+          {levelUpBanner && (
+            <motion.button
+              type="button"
+              key={`lvl-up-${levelUpBanner.level}`}
+              onClick={() => setLevelUpBanner(null)}
+              initial={{ opacity: 0, y: -18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -14, scale: 0.96 }}
+              transition={SPRING_SNAPPY}
+              aria-live="polite"
+              className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: levelUpBanner.rankColor,
+              }}
+            >
+              <span
+                className="w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-hero)',
+                  color: levelUpBanner.rankColor,
+                }}
+                aria-hidden="true"
+              >
+                <Crown size={19} strokeWidth={2.2} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block font-serif-editorial text-[16px] font-semibold leading-tight"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  Nível {levelUpBanner.level} alcançado
+                </span>
+                <span
+                  className="block text-[12px] mt-0.5 truncate"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {levelUpBanner.isRankUp
+                    ? `Novo Rank desbloqueado: ${levelUpBanner.rankName}`
+                    : `Rank ${levelUpBanner.rankName} · Constância recompensada`}
+                </span>
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
 
         {/* Subtle Floating Toast */}
         <AnimatePresence>

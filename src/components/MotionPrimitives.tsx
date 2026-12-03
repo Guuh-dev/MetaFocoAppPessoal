@@ -5,16 +5,16 @@ export const META_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export const SPRING_SNAPPY = {
   type: 'spring' as const,
-  stiffness: 220,
-  damping: 28,
-  mass: 1.0,
+  stiffness: 360,
+  damping: 30,
+  mass: 0.9,
 };
 
 export const SPRING_SHEET = {
   type: 'spring' as const,
-  stiffness: 190,
-  damping: 28,
-  mass: 1.1,
+  stiffness: 320,
+  damping: 30,
+  mass: 0.95,
 };
 
 export const SPRING_GENTLE = {

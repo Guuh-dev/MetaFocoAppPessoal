@@ -24,6 +24,7 @@ import {
 import { isDarkResolvedTheme } from '../utils/themeHelpers';
 import { META_EASE, SmoothCollapse } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
+import { WelcomeMorphIllustration } from './WelcomeMorphIllustration';
 
 export type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
 export type OnboardingDurationMinutes = 30 | 60 | 120;
@@ -413,10 +414,10 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
   const stepVariants = {
     enter: (dir: number) =>
-      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: dir > 0 ? 28 : -28 },
-    center: { opacity: 1, x: 0 },
+      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, x: dir > 0 ? 18 : -18 },
+    center: { opacity: 1, y: 0, x: 0 },
     exit: (dir: number) =>
-      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: dir > 0 ? -28 : 28 },
+      prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, x: dir > 0 ? -18 : 18 },
   };
 
   const themePills: {
@@ -479,14 +480,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               >
                 {[2, 3, 4, 5, 6].map((s) => {
                   const filled = step >= s;
+                  const isCurrent = step === s;
                   return (
-                    <span
+                    <motion.span
                       key={s}
-                      className="h-[3px] flex-1 rounded-full transition-colors duration-300"
-                      style={{
+                      className="h-[3px] flex-1 rounded-full origin-left"
+                      animate={{
                         backgroundColor: filled ? 'var(--accent)' : 'var(--border-strong)',
-                        opacity: filled ? 1 : 0.55,
+                        opacity: filled ? 1 : 0.5,
+                        scaleY: isCurrent ? 1.25 : 1,
                       }}
+                      transition={{ duration: 0.25, ease: META_EASE }}
                     />
                   );
                 })}
@@ -519,7 +523,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             animate="center"
             exit="exit"
             transition={{
-              duration: prefersReducedMotion ? 0.14 : 0.3,
+              duration: prefersReducedMotion ? 0.14 : 0.28,
               ease: META_EASE,
             }}
             className="flex-1 min-h-0 flex flex-col"
@@ -529,13 +533,28 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <>
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 py-2 flex flex-col justify-between items-center">
                   {/* Top brand lockup */}
-                  <div className="flex items-center justify-center gap-2.5 pt-2">
-                    <svg
+                  <motion.div
+                    className="flex items-center justify-center gap-2.5 pt-2"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.32, ease: META_EASE }}
+                  >
+                    <motion.svg
                       width="24"
                       height="24"
                       viewBox="0 0 512 512"
                       fill="none"
                       aria-hidden="true"
+                      animate={
+                        prefersReducedMotion
+                          ? undefined
+                          : { rotate: [0, 3, 0, -2, 0] }
+                      }
+                      transition={
+                        prefersReducedMotion
+                          ? undefined
+                          : { duration: 7, repeat: Infinity, ease: 'easeInOut' }
+                      }
                     >
                       <circle
                         cx="256"
@@ -545,80 +564,58 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         strokeOpacity="0.3"
                         strokeWidth="36"
                       />
-                      <path
+                      <motion.path
                         d="M256 92 A164 164 0 1 1 114 338"
                         stroke="var(--accent)"
                         strokeWidth="38"
                         strokeLinecap="round"
+                        initial={prefersReducedMotion ? false : { pathLength: 0.25 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.85, ease: META_EASE }}
                       />
-                      <path
+                      <motion.path
                         d="M196 260 L238 302 L326 204"
                         stroke="var(--accent)"
                         strokeWidth="38"
                         strokeLinecap="round"
                         strokeLinejoin="round"
+                        initial={prefersReducedMotion ? false : { pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.55, delay: 0.22, ease: META_EASE }}
                       />
-                    </svg>
+                    </motion.svg>
                     <span
                       className="font-serif-editorial text-[24px] font-semibold tracking-tight"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       META
                     </span>
-                  </div>
+                  </motion.div>
 
-                  {/* Center editorial hand-drawn constellation + headline */}
-                  <div className="my-auto py-4 flex flex-col items-center">
-                    <svg
-                      viewBox="0 0 220 176"
-                      className="w-[184px] sm:w-[206px] h-auto max-h-[24dvh] mb-5"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      {/* Emerald Constellation */}
-                      <g
-                        stroke="var(--accent)"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                        strokeOpacity="0.92"
-                      >
-                        <line x1="92" y1="74" x2="84" y2="24" />
-                        <line x1="92" y1="74" x2="56" y2="52" />
-                        <line x1="92" y1="74" x2="146" y2="58" />
-                        <line x1="92" y1="74" x2="116" y2="118" />
-                        <line x1="92" y1="74" x2="68" y2="108" />
-                        <line x1="56" y1="52" x2="146" y2="58" />
-                      </g>
-                      <g fill="var(--accent)">
-                        <circle cx="92" cy="74" r="9.5" />
-                        <circle cx="84" cy="24" r="7.5" />
-                        <circle cx="56" cy="52" r="7.5" />
-                        <circle cx="146" cy="58" r="8" />
-                        <circle cx="116" cy="118" r="7" />
-                        <circle cx="68" cy="108" r="6.5" />
-                      </g>
-                      {/* Continuous fluid editorial stroke */}
-                      <path
-                        d="M 28 96 C 28 74, 38 74, 38 98 C 38 110, 48 110, 48 84 C 48 66, 59 66, 59 98 C 59 112, 71 112, 71 84 C 71 66, 84 68, 84 102 C 84 134, 102 152, 128 148 C 154 144, 174 114, 152 94 C 132 76, 118 52, 134 30 C 142 18, 156 18, 166 24"
-                        stroke="var(--text-primary)"
-                        strokeWidth="4.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                  {/* Center morphing work-world illustration + headline */}
+                  <div className="my-auto py-3 flex flex-col items-center">
+                    <WelcomeMorphIllustration variant="hero" />
 
-                    <h1
+                    <motion.h1
                       className="font-serif-editorial text-[28px] sm:text-[31px] font-semibold leading-[1.16] text-center max-w-[300px]"
                       style={{ color: 'var(--text-primary)' }}
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.36, delay: 0.14, ease: META_EASE }}
                     >
                       O sistema para quem executa de verdade
-                    </h1>
+                    </motion.h1>
                   </div>
 
                   <div className="h-1" />
                 </div>
 
-                <div className="shrink-0 px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                <motion.div
+                  className="shrink-0 px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.36, delay: 0.22, ease: META_EASE }}
+                >
                   <button
                     type="button"
                     onClick={() => goToStep(2)}
@@ -734,7 +731,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   >
                     Seus dados ficam salvos e seu progresso nunca zera.
                   </p>
-                </div>
+                </motion.div>
               </>
             )}
 

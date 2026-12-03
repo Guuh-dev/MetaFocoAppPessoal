@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
   BookOpen,
@@ -50,6 +50,7 @@ import {
   getProfessionById,
 } from '../utils/professionsData';
 import { META_EASE } from './MotionPrimitives';
+import { WelcomeMorphIllustration } from './WelcomeMorphIllustration';
 
 const PROFESSION_ICON_MAP: Record<string, LucideIcon> = {
   BarChart3,
@@ -135,6 +136,7 @@ export const ProfessionSelector: React.FC<ProfessionSelectorProps> = ({
   customTopicSubmitLabel,
   className = '',
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
   const [hoveredIndex, setHoveredIndex] = useState<number>(-1);
@@ -288,7 +290,15 @@ export const ProfessionSelector: React.FC<ProfessionSelectorProps> = ({
   return (
     <div className={`w-full max-w-[360px] mx-auto text-center ${className}`}>
       {showHeader && (
-        <div className="mb-5">
+        <div className="mb-4">
+          {variant === 'onboarding' && (
+            <div className="mb-1.5 flex justify-center">
+              <WelcomeMorphIllustration
+                variant="compact"
+                activeProfessionId={activeProfession?.id}
+              />
+            </div>
+          )}
           <h2
             className="font-serif-editorial text-[24px] sm:text-[26px] font-semibold leading-[1.2]"
             style={{ color: 'var(--text-primary)' }}
@@ -421,20 +431,28 @@ export const ProfessionSelector: React.FC<ProfessionSelectorProps> = ({
       {activeProfession && (
         <div className="mt-3">
           <div className="space-y-2.5 text-left">
-            {activeProfession.suggestions.map((suggestion) => {
+            {activeProfession.suggestions.map((suggestion, idx) => {
               const SuggestionIcon = getSuggestionIcon(suggestion.iconKey);
               const isSuggestionSelected = selectedSuggestionId === suggestion.id;
 
               return (
-                <button
+                <motion.button
                   key={suggestion.id}
                   type="button"
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: prefersReducedMotion ? 0.1 : 0.24,
+                    delay: prefersReducedMotion ? 0 : idx * 0.045,
+                    ease: META_EASE,
+                  }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
                   onClick={() => {
                     setCustomTopicOpen(false);
                     onSelectSuggestion(suggestion, activeProfession);
                   }}
                   aria-pressed={isSuggestionSelected}
-                  className="w-full min-h-[50px] px-4 py-3 rounded-[12px] border flex items-center justify-between gap-3 text-left transition-all active:scale-[0.985]"
+                  className="w-full min-h-[50px] px-4 py-3 rounded-[12px] border flex items-center justify-between gap-3 text-left transition-colors"
                   style={{
                     backgroundColor: isSuggestionSelected ? 'var(--bg-hero)' : 'var(--bg-card)',
                     borderColor: isSuggestionSelected ? 'var(--accent)' : 'var(--border-subtle)',
@@ -467,7 +485,7 @@ export const ProfessionSelector: React.FC<ProfessionSelectorProps> = ({
                       style={{ color: 'var(--accent)' }}
                     />
                   )}
-                </button>
+                </motion.button>
               );
             })}
           </div>

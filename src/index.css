@@ -160,8 +160,8 @@
 /* Clean, restrained motion keyframes (no forwards transform lock so fixed/sticky descendants stay anchored) */
 @keyframes metaTabSlideRight {
   from {
-    opacity: 0.12;
-    transform: translate3d(22px, 0, 0);
+    opacity: 0;
+    transform: translate3d(14px, 6px, 0);
   }
   to {
     opacity: 1;
@@ -171,8 +171,8 @@
 
 @keyframes metaTabSlideLeft {
   from {
-    opacity: 0.12;
-    transform: translate3d(-22px, 0, 0);
+    opacity: 0;
+    transform: translate3d(-14px, 6px, 0);
   }
   to {
     opacity: 1;
@@ -182,17 +182,19 @@
 
 @keyframes metaTabFadeSoft {
   from {
-    opacity: 0.12;
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes metaFadeUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 14px, 0);
+    transform: translate3d(0, 12px, 0);
   }
   to {
     opacity: 1;
@@ -205,7 +207,7 @@
     transform: scale(0.84);
   }
   55% {
-    transform: scale(1.09);
+    transform: scale(1.12);
   }
   100% {
     transform: scale(1);
@@ -213,23 +215,23 @@
 }
 
 .animate-tab-right {
-  animation: metaTabSlideRight 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: metaTabSlideRight 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-tab-left {
-  animation: metaTabSlideLeft 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: metaTabSlideLeft 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-tab-fade {
-  animation: metaTabFadeSoft 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: metaTabFadeSoft 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-fade-up {
-  animation: metaFadeUp 460ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: metaFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-pop-check {
-  animation: metaPopCheck 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: metaPopCheck 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes claudeDotWave {

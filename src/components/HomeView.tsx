@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bell,
   Check,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { AppState, Habit, Mission } from '../types/meta';
 import {
+  HABIT_REWARD,
   calculateHabitStreak,
   calculateLevelProgress,
   calculateWeeklySummary,
@@ -28,7 +29,7 @@ import {
   toLocalDateISO,
 } from '../utils/metaEngine';
 import { IconBadge } from './IconBadge';
-import { META_EASE, SmoothCollapse } from './MotionPrimitives';
+import { META_EASE, SPRING_SNAPPY, SmoothCollapse } from './MotionPrimitives';
 
 interface HomeViewProps {
   state: AppState;
@@ -71,7 +72,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenOrionChatWithGoal,
   onDismissWelcomeGoal,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [showCompletedToday, setShowCompletedToday] = useState(false);
+  const [rewardBursts, setRewardBursts] = useState<
+    { id: string; text: string; area: 'mission' | 'habit' }[]
+  >([]);
+  const burstTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      burstTimersRef.current.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
+
+  const triggerRewardBurst = (text: string, area: 'mission' | 'habit') => {
+    const id = `${area}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setRewardBursts((prev) => [...prev.slice(-2), { id, text, area }]);
+    const timer = window.setTimeout(() => {
+      setRewardBursts((prev) => prev.filter((item) => item.id !== id));
+    }, 1100);
+    burstTimersRef.current.push(timer);
+  };
 
   const levelInfo = calculateLevelProgress(state.totalXp);
   const summary = calculateWeeklySummary(state, todayStr);
@@ -180,7 +201,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               stroke="var(--ring-track)"
               strokeWidth="10"
             />
-            <circle
+            <motion.circle
               cx="54"
               cy="54"
               r={radius}
@@ -189,8 +210,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              className="transition-[stroke-dashoffset] duration-700 ease-out"
+              initial={prefersReducedMotion ? false : { strokeDashoffset: circumference }}
+              animate={{ strokeDashoffset: dashOffset }}
+              transition={{ duration: prefersReducedMotion ? 0.14 : 0.78, ease: META_EASE }}
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -487,19 +509,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
         className="space-y-3 animate-fade-up"
         style={{ animationDelay: '180ms' }}
       >
-        <div className="flex items-center justify-between">
+        <div className="relative flex items-center justify-between">
           <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Hoje
           </h2>
-          <button
-            type="button"
-            onClick={onGoToWeek}
-            className="min-h-[36px] flex items-center gap-0.5 text-[14px] font-semibold"
-            style={{ color: 'var(--accent)' }}
-          >
-            Semana
-            <ChevronRight size={16} strokeWidth={2.2} />
-          </button>
+
+          <div className="flex items-center gap-2 relative">
+            <AnimatePresence>
+              {rewardBursts
+                .filter((b) => b.area === 'mission')
+                .slice(-1)
+                .map((burst) => (
+                  <motion.span
+                    key={burst.id}
+                    aria-hidden="true"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.9 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: -4, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.96 }}
+                    transition={{ duration: 0.42, ease: META_EASE }}
+                    className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
+                    style={{
+                      backgroundColor: 'var(--bg-hero)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {burst.text}
+                  </motion.span>
+                ))}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              onClick={onGoToWeek}
+              className="min-h-[36px] flex items-center gap-0.5 text-[14px] font-semibold"
+              style={{ color: 'var(--accent)' }}
+            >
+              Semana
+              <ChevronRight size={16} strokeWidth={2.2} />
+            </button>
+          </div>
         </div>
 
         {activeList.length === 0 ? (
@@ -611,11 +660,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                   </button>
 
-                  <button
+                  <motion.button
                     type="button"
-                    onClick={() => onToggleMission(mission.id)}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.82 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => {
+                      triggerRewardBurst(`+${mission.xp} XP · +${mission.coins} moedas`, 'mission');
+                      onToggleMission(mission.id);
+                    }}
                     aria-label={`Concluir missão "${mission.title}"`}
-                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0 transition-transform active:scale-90"
+                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0"
                   >
                     <span
                       className="w-9 h-9 rounded-full flex items-center justify-center border transition-colors"
@@ -627,7 +681,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       <Check size={17} strokeWidth={2.2} />
                     </span>
-                  </button>
+                  </motion.button>
                 </div>
               );
             })}
@@ -715,19 +769,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
         className="space-y-3 animate-fade-up"
         style={{ animationDelay: '240ms' }}
       >
-        <div className="flex items-center justify-between">
+        <div className="relative flex items-center justify-between">
           <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Hábitos diários
           </h2>
-          <button
-            type="button"
-            onClick={onOpenNewHabit}
-            className="min-h-[36px] text-[13px] font-semibold flex items-center gap-1"
-            style={{ color: 'var(--accent)' }}
-          >
-            <Plus size={15} strokeWidth={2.2} />
-            Hábito
-          </button>
+
+          <div className="flex items-center gap-2 relative">
+            <AnimatePresence>
+              {rewardBursts
+                .filter((b) => b.area === 'habit')
+                .slice(-1)
+                .map((burst) => (
+                  <motion.span
+                    key={burst.id}
+                    aria-hidden="true"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.9 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: -4, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.96 }}
+                    transition={{ duration: 0.42, ease: META_EASE }}
+                    className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
+                    style={{
+                      backgroundColor: 'var(--bg-hero)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {burst.text}
+                  </motion.span>
+                ))}
+            </AnimatePresence>
+
+            <button
+              type="button"
+              onClick={onOpenNewHabit}
+              className="min-h-[36px] text-[13px] font-semibold flex items-center gap-1"
+              style={{ color: 'var(--accent)' }}
+            >
+              <Plus size={15} strokeWidth={2.2} />
+              Hábito
+            </button>
+          </div>
         </div>
 
         {state.habits.length === 0 ? (
@@ -770,16 +851,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       {streak > 0 ? `${streak}d seguidos` : 'Comece hoje'} · +10 XP · +5 moedas
                     </p>
                   </div>
-                  <button
+                  <motion.button
                     type="button"
-                    onClick={() => onToggleHabit(habit.id)}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.84 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => {
+                      if (!doneToday) {
+                        triggerRewardBurst(
+                          `+${HABIT_REWARD.xp} XP · +${HABIT_REWARD.coins} moedas`,
+                          'habit',
+                        );
+                      }
+                      onToggleHabit(habit.id);
+                    }}
                     aria-label={
                       doneToday
                         ? `Desmarcar hábito "${habit.title}"`
                         : `Concluir hábito "${habit.title}"`
                     }
                     aria-pressed={doneToday}
-                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0 transition-transform active:scale-90"
+                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0"
                   >
                     <span
                       className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-200 ${
@@ -793,7 +884,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       <Check size={15} strokeWidth={2.4} />
                     </span>
-                  </button>
+                  </motion.button>
                 </div>
               );
             })}

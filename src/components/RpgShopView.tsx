@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -20,7 +21,7 @@ import {
   getRewardTierInfo,
 } from '../utils/rankHelpers';
 import { COLOR_STYLES, IconBadge } from './IconBadge';
-import { META_EASE, SmoothCollapse } from './MotionPrimitives';
+import { META_EASE, SPRING_SNAPPY, SmoothCollapse } from './MotionPrimitives';
 
 interface RpgShopViewProps {
   state: AppState;
@@ -125,7 +126,10 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
   onRedeemReward,
   onDeleteReward,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [showRedemptions, setShowRedemptions] = useState(false);
+  const [redeemedFlashId, setRedeemedFlashId] = useState<string | null>(null);
+  const redeemTimerRef = useRef<number | null>(null);
   const globalLevel = calculateLevelProgress(state.totalXp);
   const rankSummary = getRankSummary(globalLevel.level);
   const [inspectedRankId, setInspectedRankId] = useState<RankTierInfo['id']>(
@@ -135,6 +139,22 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
   useEffect(() => {
     setInspectedRankId(rankSummary.current.id);
   }, [rankSummary.current.id]);
+
+  useEffect(() => {
+    return () => {
+      if (redeemTimerRef.current) window.clearTimeout(redeemTimerRef.current);
+    };
+  }, []);
+
+  const handleTriggerRedeem = (reward: Reward) => {
+    if (state.coins < reward.cost) return;
+    setRedeemedFlashId(reward.id);
+    if (redeemTimerRef.current) window.clearTimeout(redeemTimerRef.current);
+    redeemTimerRef.current = window.setTimeout(() => {
+      setRedeemedFlashId((prev) => (prev === reward.id ? null : prev));
+    }, 1250);
+    onRedeemReward(reward);
+  };
 
   const inspectedRank =
     RANK_TIERS.find((r) => r.id === inspectedRankId) || rankSummary.current;
@@ -218,10 +238,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
             className="h-2.5 w-full rounded-full overflow-hidden"
             style={{ backgroundColor: 'var(--bg-card-soft)' }}
           >
-            <div
-              className="h-full rounded-full transition-all duration-500"
+            <motion.div
+              className="h-full rounded-full"
+              initial={prefersReducedMotion ? false : { width: '0%' }}
+              animate={{ width: `${Math.max(3, globalLevel.progressPercent)}%` }}
+              transition={{ duration: prefersReducedMotion ? 0.12 : 0.65, ease: META_EASE }}
               style={{
-                width: `${Math.max(3, globalLevel.progressPercent)}%`,
                 background: `linear-gradient(90deg, ${rankSummary.current.primary}, ${rankSummary.current.secondary})`,
               }}
             />
@@ -383,12 +405,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                     className="h-1.5 w-full rounded-full overflow-hidden mt-2"
                     style={{ backgroundColor: 'var(--bg-card-soft)' }}
                   >
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{
-                        width: `${Math.max(4, prog.progressPercent)}%`,
-                        backgroundColor: colorStyle.fg,
-                      }}
+                    <motion.div
+                      className="h-full rounded-full"
+                      initial={prefersReducedMotion ? false : { width: '0%' }}
+                      animate={{ width: `${Math.max(4, prog.progressPercent)}%` }}
+                      transition={{ duration: prefersReducedMotion ? 0.12 : 0.6, ease: META_EASE }}
+                      style={{ backgroundColor: colorStyle.fg }}
                     />
                   </div>
                 </div>
@@ -477,17 +499,26 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
           <div className="space-y-3">
             {state.rewards.map((reward) => {
               const tier = getRewardTierInfo(reward.cost, state.coins);
+              const justRedeemed = redeemedFlashId === reward.id;
 
               return (
-                <div
+                <motion.div
                   key={reward.id}
+                  animate={
+                    justRedeemed && !prefersReducedMotion
+                      ? { scale: [1, 1.018, 1] }
+                      : { scale: 1 }
+                  }
+                  transition={SPRING_SNAPPY}
                   className="rounded-[22px] p-4 border space-y-3 relative overflow-hidden"
                   style={{
                     backgroundColor: 'var(--bg-card)',
-                    borderColor: tier.canAfford ? 'var(--accent)' : 'var(--border-subtle)',
-                    boxShadow: tier.canAfford
-                      ? '0 4px 14px rgba(27, 107, 82, 0.08)'
-                      : '0 1px 4px rgba(28, 25, 23, 0.03)',
+                    borderColor: justRedeemed || tier.canAfford ? 'var(--accent)' : 'var(--border-subtle)',
+                    boxShadow: justRedeemed
+                      ? '0 0 0 2px var(--ring-track)'
+                      : tier.canAfford
+                        ? '0 4px 14px rgba(27, 107, 82, 0.08)'
+                        : '0 1px 4px rgba(28, 25, 23, 0.03)',
                   }}
                 >
                   <div className="flex items-start gap-3">
@@ -530,10 +561,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                         className="h-1.5 w-full rounded-full overflow-hidden"
                         style={{ backgroundColor: 'var(--bg-card-soft)' }}
                       >
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
+                        <motion.div
+                          className="h-full rounded-full"
+                          initial={prefersReducedMotion ? false : { width: '0%' }}
+                          animate={{ width: `${Math.max(4, tier.progressPercent)}%` }}
+                          transition={{ duration: prefersReducedMotion ? 0.12 : 0.55, ease: META_EASE }}
                           style={{
-                            width: `${Math.max(4, tier.progressPercent)}%`,
                             backgroundColor: tier.canAfford
                               ? 'var(--accent)'
                               : 'var(--pastel-amber-fg)',
@@ -541,31 +574,48 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                         />
                       </div>
                       <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        {tier.canAfford
-                          ? 'Disponível para resgate'
-                          : `${tier.progressPercent}% · faltam ${tier.missingCoins} moedas`}
+                        {justRedeemed
+                          ? 'Recompensa resgatada com sucesso'
+                          : tier.canAfford
+                            ? 'Disponível para resgate'
+                            : `${tier.progressPercent}% · faltam ${tier.missingCoins} moedas`}
                       </p>
                     </div>
 
-                    <button
+                    <motion.button
                       type="button"
                       disabled={!tier.canAfford}
-                      onClick={() => onRedeemReward(reward)}
+                      whileTap={tier.canAfford && !prefersReducedMotion ? { scale: 0.92 } : undefined}
+                      transition={SPRING_SNAPPY}
+                      onClick={() => handleTriggerRedeem(reward)}
                       aria-label={
                         tier.canAfford
                           ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
                           : `Faltam ${tier.missingCoins} moedas para "${reward.title}"`
                       }
-                      className="min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 transition-transform active:scale-95 disabled:opacity-55 disabled:cursor-not-allowed"
+                      className="min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
                       style={{
-                        backgroundColor: tier.canAfford ? 'var(--accent)' : 'var(--bg-card-soft)',
-                        color: tier.canAfford ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                        backgroundColor:
+                          justRedeemed || tier.canAfford ? 'var(--accent)' : 'var(--bg-card-soft)',
+                        color:
+                          justRedeemed || tier.canAfford
+                            ? 'var(--accent-fg)'
+                            : 'var(--text-secondary)',
                       }}
                     >
-                      {tier.canAfford ? 'Resgatar' : `${reward.cost}m`}
-                    </button>
+                      {justRedeemed ? (
+                        <>
+                          <Check size={14} strokeWidth={2.6} aria-hidden="true" />
+                          <span>Resgatado!</span>
+                        </>
+                      ) : tier.canAfford ? (
+                        'Resgatar'
+                      ) : (
+                        `${reward.cost}m`
+                      )}
+                    </motion.button>
                   </div>
-                </div>
+                </motion.div>
               );
             })}
           </div>

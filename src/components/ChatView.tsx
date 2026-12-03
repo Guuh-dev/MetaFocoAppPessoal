@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUp,
   BookOpen,
@@ -18,6 +19,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
 import type {
   AppMutationOperation,
   AppState,
@@ -217,21 +219,37 @@ function renderMessageBody(content: string): React.ReactNode {
   );
 }
 
-const OrionMark: React.FC<{ size?: number }> = ({ size = 16 }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    aria-hidden="true"
-    className="shrink-0"
-  >
-    <path
-      d="M12 2.5L14.4 9.6L21.5 12L14.4 14.4L12 21.5L9.6 14.4L2.5 12L9.6 9.6L12 2.5Z"
-      fill="currentColor"
-    />
-  </svg>
-);
+const OrionMark: React.FC<{ size?: number; active?: boolean }> = ({
+  size = 16,
+  active = false,
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  return (
+    <motion.svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+      animate={
+        active && !prefersReducedMotion
+          ? { rotate: [0, 18, -12, 0], scale: [1, 1.14, 0.96, 1] }
+          : { rotate: 0, scale: 1 }
+      }
+      transition={
+        active && !prefersReducedMotion
+          ? { duration: 3.2, repeat: Infinity, ease: 'easeInOut' }
+          : { duration: 0.25 }
+      }
+    >
+      <path
+        d="M12 2.5L14.4 9.6L21.5 12L14.4 14.4L12 21.5L9.6 14.4L2.5 12L9.6 9.6L12 2.5Z"
+        fill="currentColor"
+      />
+    </motion.svg>
+  );
+};
 
 export const ChatView: React.FC<ChatViewProps> = ({
   state,
@@ -267,6 +285,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenProfile,
   onConsumePendingOrionPrompt,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const messages = activeThread.messages || [];
   const [input, setInput] = useState('');
   const [activeMode, setActiveMode] = useState<ChatMode>(activeThread.mode || 'geral');
@@ -1113,7 +1132,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   color: activeMode === 'grill_me' ? 'var(--accent)' : 'var(--text-primary)',
                 }}
               >
-                <OrionMark size={13} />
+                <OrionMark size={13} active={loading || activeMode === 'grill_me'} />
                 <span>{MODE_LABELS[activeMode]}</span>
               </button>
 
@@ -1218,7 +1237,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 className="inline-flex items-center gap-1.5 text-[12px] font-semibold"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <OrionMark size={13} />
+                <OrionMark size={13} active={loading || activeMode === 'grill_me'} />
                 <span>
                   Orion · Memória ativa ({memories.length})
                 </span>
@@ -1244,10 +1263,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     Para {userProfession.label}
                   </p>
                   <div className="space-y-1">
-                    {userProfession.suggestions.map((item) => (
-                      <button
+                    {userProfession.suggestions.map((item, idx) => (
+                      <motion.button
                         key={item.id}
                         type="button"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0.1 : 0.24,
+                          delay: prefersReducedMotion ? 0 : idx * 0.04,
+                          ease: META_EASE,
+                        }}
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
                         onClick={() => void sendMessage(item.prompt, item.mode)}
                         className="w-full min-h-[46px] px-3 py-2.5 rounded-[16px] border flex items-center gap-3 text-left transition-colors active:opacity-75"
                         style={{
@@ -1264,7 +1291,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <Sparkles size={14} strokeWidth={2} />
                         </span>
                         <span className="text-[14px] font-medium leading-snug">{item.label}</span>
-                      </button>
+                      </motion.button>
                     ))}
                   </div>
                 </div>
@@ -1272,12 +1299,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
             })()}
 
             <div className="space-y-1">
-              {STARTER_PROMPTS.map((item) => {
+              {STARTER_PROMPTS.map((item, idx) => {
                 const Icon = item.icon;
                 return (
-                  <button
+                  <motion.button
                     key={item.title}
                     type="button"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: prefersReducedMotion ? 0.1 : 0.24,
+                      delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.04,
+                      ease: META_EASE,
+                    }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
                     onClick={() => void sendMessage(item.prompt, item.mode)}
                     className="w-full min-h-[48px] px-2 py-2.5 rounded-[16px] flex items-center gap-3 text-left transition-colors active:opacity-75"
                     style={{ color: 'var(--text-primary)' }}
@@ -1290,7 +1325,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <Icon size={16} strokeWidth={2} />
                     </span>
                     <span className="text-[14.5px] font-medium leading-snug">{item.title}</span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1311,9 +1346,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   : null;
 
               return (
-                <div
+                <motion.div
                   key={msg.id}
-                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2 animate-fade-up`}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: prefersReducedMotion ? 0.1 : 0.24, ease: META_EASE }}
+                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
                 >
                   {isUser ? (
                     <div
@@ -1443,7 +1481,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           }}
                           aria-hidden="true"
                         >
-                          <OrionMark size={13} />
+                          <OrionMark size={13} active={loading && isLastAssistant} />
                         </span>
                         <div
                           className="flex-1 min-w-0 text-[14.5px] leading-[1.6]"
@@ -1770,10 +1808,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         Array.isArray(msg.sugestoesRapidas) &&
                         msg.sugestoesRapidas.length > 0 && (
                           <div className="ml-9 flex flex-wrap gap-1.5 pt-1">
-                            {msg.sugestoesRapidas.map((suggestion) => (
-                              <button
+                            {msg.sugestoesRapidas.map((suggestion, idx) => (
+                              <motion.button
                                 key={suggestion}
                                 type="button"
+                                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{
+                                  duration: prefersReducedMotion ? 0.1 : 0.22,
+                                  delay: prefersReducedMotion ? 0 : idx * 0.045,
+                                  ease: META_EASE,
+                                }}
+                                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
                                 onClick={() => void sendMessage(suggestion)}
                                 className="min-h-[36px] px-3.5 py-1.5 rounded-full border text-[12px] font-medium text-left transition-colors"
                                 style={{
@@ -1783,13 +1829,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 }}
                               >
                                 {suggestion}
-                              </button>
+                              </motion.button>
                             ))}
                           </div>
                         )}
                     </div>
                   )}
-                </div>
+                </motion.div>
               );
             })}
 
