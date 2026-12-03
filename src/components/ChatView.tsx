@@ -45,6 +45,7 @@ import {
   buildLiveThinkingSteps,
   resolveAppOperationsWithFallback,
 } from '../utils/orionAppActions';
+import { getProfessionById } from '../utils/professionsData';
 import { requestOrionChat } from '../services/aiService';
 import { getCalendarAccessToken } from '../services/googleCalendarService';
 import {
@@ -106,6 +107,7 @@ interface ChatViewProps {
   onRevokeAlwaysAllowCalendar: () => void;
   onOpenCalendarConnect: () => void;
   onOpenProfile?: () => void;
+  onConsumePendingOrionPrompt?: () => void;
 }
 
 const STARTER_PROMPTS: {
@@ -263,6 +265,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onRevokeAlwaysAllowCalendar,
   onOpenCalendarConnect,
   onOpenProfile,
+  onConsumePendingOrionPrompt,
 }) => {
   const messages = activeThread.messages || [];
   const [input, setInput] = useState('');
@@ -309,6 +312,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const consumedPromptKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     void fetchWhatsAppStatus()
@@ -320,6 +324,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setActiveMode(activeThread.mode || 'geral');
     setError(null);
   }, [activeThread.id]);
+
+  // Consume pendingOrionPrompt triggered from Home welcome banner, Settings > Profissões, or Onboarding
+  useEffect(() => {
+    const pending = state.pendingOrionPrompt;
+    if (!pending || !pending.text.trim() || loading) return;
+    const key = `${pending.mode || 'geral'}::${pending.text}::${Boolean(pending.autoSend)}`;
+    if (consumedPromptKeyRef.current === key) return;
+    consumedPromptKeyRef.current = key;
+
+    const targetMode = pending.mode || 'geral';
+    setActiveMode(targetMode);
+    onConsumePendingOrionPrompt?.();
+
+    if (pending.autoSend) {
+      void sendMessage(pending.text, targetMode);
+    } else {
+      setInput(pending.text);
+      window.setTimeout(() => inputRef.current?.focus(), 80);
+    }
+  }, [state.pendingOrionPrompt, loading]);
 
   // Smoothly advance visible Claude-style live step label while Orion is working
   useEffect(() => {
@@ -1207,6 +1231,45 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <span style={{ color: 'var(--accent)' }}>{userName}.</span>
               </h1>
             </div>
+
+            {(() => {
+              const userProfession = getProfessionById(state.profile.profession);
+              if (!userProfession) return null;
+              return (
+                <div className="space-y-1.5" data-testid="chat-profession-suggestions">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em] px-2"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Para {userProfession.label}
+                  </p>
+                  <div className="space-y-1">
+                    {userProfession.suggestions.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => void sendMessage(item.prompt, item.mode)}
+                        className="w-full min-h-[46px] px-3 py-2.5 rounded-[16px] border flex items-center gap-3 text-left transition-colors active:opacity-75"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <span
+                          className="w-7 h-7 rounded-[9px] flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+                          aria-hidden="true"
+                        >
+                          <Sparkles size={14} strokeWidth={2} />
+                        </span>
+                        <span className="text-[14px] font-medium leading-snug">{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-1">
               {STARTER_PROMPTS.map((item) => {

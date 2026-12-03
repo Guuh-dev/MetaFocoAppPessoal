@@ -47,6 +47,8 @@ interface HomeViewProps {
   onToggleHabit: (habitId: string) => void;
   onOpenNewHabit: () => void;
   onDismissDeviationAlert: () => void;
+  onOpenOrionChatWithGoal?: (goalText: string) => void;
+  onDismissWelcomeGoal?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -66,6 +68,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleHabit,
   onOpenNewHabit,
   onDismissDeviationAlert,
+  onOpenOrionChatWithGoal,
+  onDismissWelcomeGoal,
 }) => {
   const [showCompletedToday, setShowCompletedToday] = useState(false);
 
@@ -344,6 +348,84 @@ export const HomeView: React.FC<HomeViewProps> = ({
           Loja
         </button>
       </div>
+
+      {/* Post-Onboarding 30-Day Goal Welcome Card */}
+      <AnimatePresence initial={false}>
+        {Boolean(state.profile.primaryGoal?.trim()) && !state.welcomeGoalDismissed && (
+          <motion.div
+            data-testid="welcome-goal-banner"
+            role="region"
+            aria-label="Meta principal de 30 dias"
+            initial={{ opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.36, ease: META_EASE }}
+            className="overflow-hidden"
+          >
+            <div
+              className="rounded-[20px] p-4 border flex items-center gap-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <span
+                className="w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-hero)',
+                  color: 'var(--accent)',
+                }}
+                aria-hidden="true"
+              >
+                <Sparkles size={17} strokeWidth={2.1} />
+              </span>
+              <div className="flex-1 min-w-0">
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Meta de 30 dias
+                </p>
+                <p
+                  className="text-[13px] font-semibold leading-snug mt-0.5"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  Pronto para transformar "{state.profile.primaryGoal!.trim()}" nas missões desta semana?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const goalText = state.profile.primaryGoal!.trim();
+                  if (onOpenOrionChatWithGoal) {
+                    onOpenOrionChatWithGoal(goalText);
+                  } else {
+                    onOpenAIPlanner('goal');
+                  }
+                }}
+                className="min-h-[38px] px-3.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap transition-transform active:scale-95"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                Criar com Orion
+              </button>
+              {onDismissWelcomeGoal && (
+                <button
+                  type="button"
+                  onClick={onDismissWelcomeGoal}
+                  aria-label="Dispensar meta"
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-90"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Real-time AI Deviation Alert */}
       <AnimatePresence initial={false}>

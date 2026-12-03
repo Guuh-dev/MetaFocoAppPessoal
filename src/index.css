@@ -97,6 +97,7 @@
 }
 
 [data-theme="terracotta"] {
+  color-scheme: light;
   --bg-outer: #EFE5D8;
   --bg-app: #FAF4EC;
   --bg-card: #FFFDF9;

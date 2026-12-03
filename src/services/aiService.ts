@@ -18,6 +18,16 @@ import {
 } from '../utils/metaEngine';
 import type { WeeklySummary } from '../utils/metaEngine';
 import { getRankSummary } from '../utils/rankHelpers';
+import { getProfessionById } from '../utils/professionsData';
+
+function resolveUserProfessionLabel(state: AppState): string | undefined {
+  const entry = getProfessionById(state.profile.profession);
+  const custom = state.profile.professionCustomTopic?.trim();
+  if (entry && custom) return `${entry.label} (${custom})`;
+  if (entry) return entry.label;
+  if (custom) return custom;
+  return undefined;
+}
 
 export type PlannerMode = 'goal' | 'replan' | 'business' | 'deviation';
 
@@ -66,6 +76,9 @@ export async function requestAIPlan(params: {
     tiredToday: Boolean(params.tiredToday),
     todayDate,
     currentTime,
+    userProfession: resolveUserProfessionLabel(params.state),
+    userPrimaryGoal: params.state.profile.primaryGoal?.trim() || undefined,
+    weeklyReviewReminderEnabled: params.state.profile.weeklyReviewReminderEnabled,
     attributes: params.state.attributes.map((a) => a.name),
     freeWindows: params.state.freeWindows
       .filter((w) => w.enabled)
@@ -162,6 +175,9 @@ export async function requestOrionChat(params: {
     messages: params.messages.slice(-16),
     preferredMode: params.preferredMode,
     userName: params.state.profile.name || 'Gustavo',
+    userProfession: resolveUserProfessionLabel(params.state),
+    userPrimaryGoal: params.state.profile.primaryGoal?.trim() || undefined,
+    weeklyReviewReminderEnabled: params.state.profile.weeklyReviewReminderEnabled,
     todayDate,
     currentTime,
     googleConnected: Boolean(params.googleConnected),

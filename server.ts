@@ -293,6 +293,9 @@ async function startServer() {
       overdueMissions = [],
       todayMissions = [],
       calendarEvents = [],
+      userProfession,
+      userPrimaryGoal,
+      weeklyReviewReminderEnabled,
     } = req.body ?? {};
 
     if (!mode || typeof todayDate !== 'string') {
@@ -373,7 +376,7 @@ Gere exatamente 3 a 4 missões práticas para a semana a partir de hoje (${today
 
     const prompt = `Você é o estrategista pessoal do app META (100% Português do Brasil).
 Data de hoje: ${todayDate}.
-Atributos disponíveis (use EXATAMENTE um destes nomes no campo "atributo"): ${attrList}.
+${typeof userProfession === 'string' && userProfession.trim() ? `Área de atuação / profissão do usuário: ${userProfession.trim()}.\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `Meta principal de 30 dias do usuário: "${userPrimaryGoal.trim()}".\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}.\n` : ''}Atributos disponíveis (use EXATAMENTE um destes nomes no campo "atributo"): ${attrList}.
 Janelas livres reais do usuário na semana: ${windowsText}.
 Compromissos já existentes no Google Calendar do usuário (evite agendar em cima destes horários):
 ${calendarBusyText}
@@ -525,6 +528,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       calendarEvents = [],
       gmailConnected = false,
       gmailMessages = [],
+      userProfession,
+      userPrimaryGoal,
+      weeklyReviewReminderEnabled,
     } = req.body ?? {};
 
     if (!Array.isArray(messages) || messages.length === 0 || typeof todayDate !== 'string') {
@@ -790,7 +796,7 @@ REGRAS DE FORMATO:
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje: ${todayDate} | Hora local: ${currentTime || 'agora'}
 - Modo selecionado: ${preferredMode}
-- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
+${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atuação / Profissão: ${userProfession.trim()}\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `- Meta principal de 30 dias: "${userPrimaryGoal.trim()}"\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `- Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}\n` : ''}- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
 - WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
 - Resumo de Progresso no App: ${appSummaryText}

@@ -4,57 +4,115 @@ import {
   Calendar,
   Check,
   Download,
+  Monitor,
   Moon,
   RotateCcw,
   Share,
   Smartphone,
+  Sparkles,
   Sun,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppState, FreeWindow, ThemeId } from '../types/meta';
+import type { AppState, ChatMode, FreeWindow, ProfessionId, ThemeId } from '../types/meta';
 import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
+import { getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
+import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { AnimatePresence, motion } from 'motion/react';
 import { BottomSheetModal, META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+import { ProfessionSelector } from './ProfessionSelector';
+
+export interface ProfessionPromptLaunchPayload {
+  profession: ProfessionId;
+  customTopic?: string;
+  prompt: string;
+  mode: ChatMode;
+  suggestedGoal?: string;
+}
 
 interface ProfileSettingsModalProps {
   open: boolean;
-  initialSection?: 'general' | 'windows';
+  initialSection?: 'general' | 'professions' | 'windows';
   state: AppState;
+  systemPrefersLight?: boolean;
   googleConnected: boolean;
   googleUserEmail?: string | null;
   onClose: () => void;
   onOpenCalendarSync: () => void;
   onUpdateProfile: (patch: Partial<AppState['profile']>) => void;
   onUpdateFreeWindows: (windows: FreeWindow[]) => void;
+  onLaunchProfessionPrompt: (payload: ProfessionPromptLaunchPayload) => void;
+  onReplayOnboarding: () => void;
   onExportBackup: () => void;
-  onImportBackup: (jsonText: string) => void;
+  onImportBackup: (jsonText: string) => boolean | void;
   onResetApp: (keepStructure: boolean) => void;
 }
 
-const THEMES: { id: ThemeId; name: string; subtitle: string; swatchBg: string; swatchAccent: string }[] = [
-  { id: 'claude', name: 'Modo escuro', subtitle: 'Carvão quente e terracota', swatchBg: '#141413', swatchAccent: '#D97757' },
-  { id: 'sage', name: 'Sálvia & Creme', subtitle: 'Claro editorial padrão', swatchBg: '#FAF8F5', swatchAccent: '#1B6B52' },
-  { id: 'obsidian', name: 'Obsidiana & Esmeralda', subtitle: 'Escuro com destaque verde', swatchBg: '#111312', swatchAccent: '#5EEAD4' },
-  { id: 'terracotta', name: 'Terracota & Areia', subtitle: 'Claro quente', swatchBg: '#FAF4EC', swatchAccent: '#B84A2C' },
+const THEMES: {
+  id: ThemeId;
+  name: string;
+  subtitle: string;
+  swatchBg: string;
+  swatchAccent: string;
+  isSystem?: boolean;
+}[] = [
+  {
+    id: 'system',
+    name: 'Automático (Sistema)',
+    subtitle: 'Segue o modo escuro/claro do aparelho (padrão escuro)',
+    swatchBg: '#111312',
+    swatchAccent: '#5EEAD4',
+    isSystem: true,
+  },
+  {
+    id: 'obsidian',
+    name: 'Obsidiana & Esmeralda',
+    subtitle: 'Escuro padrão do META',
+    swatchBg: '#111312',
+    swatchAccent: '#5EEAD4',
+  },
+  {
+    id: 'sage',
+    name: 'Sálvia & Creme',
+    subtitle: 'Claro editorial do META',
+    swatchBg: '#FAF8F5',
+    swatchAccent: '#1B6B52',
+  },
+  {
+    id: 'claude',
+    name: 'Carvão & Terracota',
+    subtitle: 'Escuro quente estilo Claude',
+    swatchBg: '#141413',
+    swatchAccent: '#D97757',
+  },
+  {
+    id: 'terracotta',
+    name: 'Terracota & Areia',
+    subtitle: 'Claro quente',
+    swatchBg: '#FAF4EC',
+    swatchAccent: '#B84A2C',
+  },
 ];
 
 export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   open,
   initialSection = 'general',
   state,
+  systemPrefersLight,
   googleConnected,
   googleUserEmail,
   onClose,
   onOpenCalendarSync,
   onUpdateProfile,
   onUpdateFreeWindows,
+  onLaunchProfessionPrompt,
+  onReplayOnboarding,
   onExportBackup,
   onImportBackup,
   onResetApp,
 }) => {
-  const [activeTab, setActiveTab] = useState<'general' | 'windows'>(initialSection);
+  const [activeTab, setActiveTab] = useState<'general' | 'professions' | 'windows'>(initialSection);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [notifStatus, setNotifStatus] = useState<string>('');
@@ -70,6 +128,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   }, [open, initialSection]);
 
   const levelInfo = calculateLevelProgress(state.totalXp);
+  const effectivePrefersLight =
+    typeof systemPrefersLight === 'boolean' ? systemPrefersLight : getSystemPrefersLight();
+  const resolvedTheme = resolveTheme(state.profile.theme, effectivePrefersLight);
+  const isDark = isDarkResolvedTheme(resolvedTheme);
 
   const toggleWindow = (dayOfWeek: number) => {
     const updated = state.freeWindows.map((w) =>
@@ -160,7 +222,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
         {/* Sub-tabs */}
         <div
-          className="grid grid-cols-2 rounded-full p-1 border"
+          className="grid grid-cols-3 rounded-full p-1 border"
           style={{
             backgroundColor: 'var(--bg-card)',
             borderColor: 'var(--border-strong)',
@@ -168,6 +230,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         >
           {([
             { id: 'general', label: 'Perfil & Temas' },
+            { id: 'professions', label: 'Profissões' },
             { id: 'windows', label: 'Janelas Livres' },
           ] as const).map((tab) => {
             const active = activeTab === tab.id;
@@ -176,7 +239,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className="relative min-h-[38px] rounded-full text-[13px] font-semibold transition-colors duration-200"
+                className="relative min-h-[38px] px-1.5 rounded-full text-[12px] sm:text-[13px] font-semibold whitespace-nowrap transition-colors duration-200"
                 style={{
                   color: active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
@@ -197,7 +260,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         </div>
 
         <AnimatePresence mode="wait" initial={false}>
-        {activeTab === 'general' ? (
+        {activeTab === 'general' && (
           <motion.div
             key="profile-general"
             initial={{ opacity: 0, x: -8 }}
@@ -225,7 +288,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               />
             </label>
 
-            {/* Quick Dark Mode Toggle (Claude Style) */}
+            {/* Quick Dark Mode Toggle */}
             <div
               className="rounded-[18px] p-4 border flex items-center justify-between gap-3"
               style={{
@@ -234,7 +297,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               }}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                {state.profile.theme === 'claude' || state.profile.theme === 'obsidian' ? (
+                {isDark ? (
                   <Moon size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
                 ) : (
                   <Sun size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
@@ -242,7 +305,15 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <div className="min-w-0">
                   <p className="text-[14px] font-semibold">Modo escuro</p>
                   <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                    Tema escuro em carvão quente
+                    {state.profile.theme === 'system'
+                      ? `Automático do sistema (${isDark ? 'Obsidiana ativo' : 'Sálvia ativo'})`
+                      : state.profile.theme === 'claude'
+                        ? 'Carvão & Terracota ativo'
+                        : state.profile.theme === 'terracotta'
+                          ? 'Terracota & Areia ativo'
+                          : isDark
+                            ? 'Obsidiana & Esmeralda ativo'
+                            : 'Sálvia & Creme ativo'}
                   </p>
                 </div>
               </div>
@@ -250,22 +321,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 type="button"
                 role="switch"
                 aria-label="Alternar modo escuro"
-                aria-checked={state.profile.theme === 'claude' || state.profile.theme === 'obsidian'}
-                onClick={() => {
-                  const currentlyDark =
-                    state.profile.theme === 'claude' || state.profile.theme === 'obsidian';
-                  onUpdateProfile({ theme: currentlyDark ? 'sage' : 'claude' });
-                }}
+                aria-checked={isDark}
+                onClick={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
                 className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
                 style={{
-                  backgroundColor:
-                    state.profile.theme === 'claude' || state.profile.theme === 'obsidian'
-                      ? 'var(--accent)'
-                      : 'var(--border-strong)',
-                  justifyContent:
-                    state.profile.theme === 'claude' || state.profile.theme === 'obsidian'
-                      ? 'flex-end'
-                      : 'flex-start',
+                  backgroundColor: isDark ? 'var(--accent)' : 'var(--border-strong)',
+                  justifyContent: isDark ? 'flex-end' : 'flex-start',
                 }}
               >
                 <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
@@ -286,16 +347,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       type="button"
                       onClick={() => onUpdateProfile({ theme: t.id })}
                       aria-pressed={active}
-                      className="w-full min-h-[54px] rounded-[16px] px-4 py-2 border flex items-center justify-between transition-colors text-left"
+                      className="w-full min-h-[54px] rounded-[16px] px-4 py-2 border flex items-center justify-between transition-colors text-left gap-2"
                       style={{
                         backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card)',
                         borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
                       }}
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <span
                           className="w-7 h-7 rounded-full border flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: t.swatchBg, borderColor: 'rgba(128,128,128,0.28)' }}
+                          style={{
+                            background: t.isSystem
+                              ? 'linear-gradient(135deg, #111312 50%, #FAF8F5 50%)'
+                              : t.swatchBg,
+                            borderColor: 'rgba(128,128,128,0.28)',
+                          }}
                           aria-hidden="true"
                         >
                           <span
@@ -303,14 +369,28 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                             style={{ backgroundColor: t.swatchAccent }}
                           />
                         </span>
-                        <div>
-                          <p className="text-[14px] font-semibold leading-tight">{t.name}</p>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-[14px] font-semibold leading-tight">{t.name}</p>
+                            {t.isSystem && (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--bg-card-soft)',
+                                  color: 'var(--accent)',
+                                }}
+                              >
+                                <Monitor size={10} />
+                                {effectivePrefersLight ? 'Claro detectado' : 'Escuro detectado'}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
                             {t.subtitle}
                           </p>
                         </div>
                       </div>
-                      {active && <Check size={17} style={{ color: 'var(--accent)' }} />}
+                      {active && <Check size={17} style={{ color: 'var(--accent)' }} className="shrink-0" />}
                     </button>
                   );
                 })}
@@ -491,6 +571,26 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               </div>
             </div>
 
+            {/* Replay Onboarding (no data loss) */}
+            <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onReplayOnboarding();
+                }}
+                className="w-full min-h-[42px] rounded-full border text-[13px] font-medium flex items-center justify-center gap-2 transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+                Rever tela de boas-vindas
+              </button>
+            </div>
+
             {/* Start from zero */}
             <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
               {!confirmReset ? (
@@ -552,7 +652,57 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               )}
             </div>
           </motion.div>
-        ) : (
+        )}
+
+        {activeTab === 'professions' && (
+          <motion.div
+            key="profile-professions"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.28, ease: META_EASE }}
+            className="min-h-[370px] pt-2 pb-6"
+          >
+            <ProfessionSelector
+              variant="settings"
+              selectedProfession={state.profile.profession}
+              customTopic={state.profile.professionCustomTopic}
+              showHeader={true}
+              customTopicSubmitLabel="Conversar com Orion"
+              onSelectProfession={(prof: ProfessionEntry) =>
+                onUpdateProfile({
+                  profession: prof.id,
+                  ...(prof.id !== state.profile.profession
+                    ? { professionCustomTopic: undefined }
+                    : {}),
+                })
+              }
+              onSelectSuggestion={(suggestion: ProfessionSuggestion, prof: ProfessionEntry) => {
+                onLaunchProfessionPrompt({
+                  profession: prof.id,
+                  prompt: suggestion.prompt,
+                  mode: suggestion.mode,
+                  suggestedGoal: suggestion.suggestedGoal,
+                });
+                onClose();
+              }}
+              onSubmitCustomTopic={(topic: string, prof?: ProfessionEntry) => {
+                const trimmed = topic.trim();
+                if (!trimmed) return;
+                onLaunchProfessionPrompt({
+                  profession: prof?.id ?? state.profile.profession ?? 'other',
+                  customTopic: trimmed,
+                  prompt: `Quero ajuda personalizada com este assunto: ${trimmed}`,
+                  mode: 'geral',
+                  suggestedGoal: trimmed,
+                });
+                onClose();
+              }}
+            />
+          </motion.div>
+        )}
+
+        {activeTab === 'windows' && (
           <motion.div
             key="profile-windows"
             initial={{ opacity: 0, x: 8 }}

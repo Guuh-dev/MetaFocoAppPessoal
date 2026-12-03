@@ -1,4 +1,29 @@
-export type ThemeId = 'sage' | 'claude' | 'obsidian' | 'terracotta';
+export type ResolvedThemeId = 'obsidian' | 'sage' | 'claude' | 'terracotta';
+
+export type ThemeId = 'system' | ResolvedThemeId;
+
+export type ProfessionId =
+  | 'product_management'
+  | 'software_engineering'
+  | 'engineering'
+  | 'human_resources'
+  | 'finance'
+  | 'marketing'
+  | 'sales'
+  | 'operations'
+  | 'data_science'
+  | 'design'
+  | 'scientist'
+  | 'legal'
+  | 'student'
+  | 'founder'
+  | 'writer'
+  | 'content_creation'
+  | 'educator'
+  | 'consultant'
+  | 'researcher'
+  | 'healthcare'
+  | 'other';
 
 export type ColorToken = 'lavender' | 'amber' | 'sage' | 'rose' | 'slate';
 
@@ -127,6 +152,16 @@ export interface UserProfile {
   theme: ThemeId;
   notificationsEnabled: boolean;
   dailyReminderTime: string; // HH:MM
+  profession?: ProfessionId;
+  professionCustomTopic?: string;
+  primaryGoal?: string;
+  weeklyReviewReminderEnabled?: boolean;
+}
+
+export interface PendingOrionPrompt {
+  text: string;
+  mode?: ChatMode;
+  autoSend?: boolean;
 }
 
 export interface AppState {
@@ -149,6 +184,9 @@ export interface AppState {
   chatThreads?: ChatThread[];
   activeChatId?: string;
   orionMemories?: OrionMemory[];
+  onboardingCompleted?: boolean;
+  welcomeGoalDismissed?: boolean;
+  pendingOrionPrompt?: PendingOrionPrompt | null;
 }
 
 export interface SuggestedMission {

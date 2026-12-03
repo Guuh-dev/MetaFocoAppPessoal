@@ -9,10 +9,10 @@
     <meta property="og:description" content="Sistema pessoal mobile-first de execução semanal gamificada, hábitos, modo foco e planejador com IA." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#FAF8F5" />
+    <meta name="theme-color" content="#111312" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="META" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -22,6 +22,51 @@
       href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var metaColors = {
+          obsidian: '#111312',
+          sage: '#FAF8F5',
+          claude: '#141413',
+          terracotta: '#FAF4EC',
+        };
+        var theme = 'system';
+        try {
+          var raw = window.localStorage.getItem('meta_personal_app_state_v2');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            var candidate = parsed && parsed.profile && parsed.profile.theme;
+            if (
+              candidate === 'system' ||
+              candidate === 'obsidian' ||
+              candidate === 'sage' ||
+              candidate === 'claude' ||
+              candidate === 'terracotta'
+            ) {
+              theme = candidate;
+            }
+          }
+        } catch (e) {}
+
+        var resolved = theme;
+        if (resolved === 'system') {
+          var prefersLight = false;
+          try {
+            prefersLight = Boolean(
+              window.matchMedia &&
+                window.matchMedia('(prefers-color-scheme: light)').matches
+            );
+          } catch (e) {}
+          resolved = prefersLight ? 'sage' : 'obsidian';
+        }
+
+        document.documentElement.setAttribute('data-theme', resolved);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && metaColors[resolved]) {
+          meta.setAttribute('content', metaColors[resolved]);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

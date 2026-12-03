@@ -27,6 +27,7 @@ import type {
   SuggestedMission,
   SundayReview,
   TabId,
+  ThemeId,
 } from './types/meta';
 import {
   FOCUS_BONUS_REWARD,
@@ -43,7 +44,21 @@ import {
   sanitizeFirestoreId,
 } from './utils/orionMemoryHelpers';
 import { type AppMutationResult, executeAppMutationsInState } from './utils/orionAppActions';
-import { STORAGE_KEY, createCleanSlateState, createSeedState } from './utils/seedData';
+import {
+  STORAGE_KEY,
+  buildOnboardingAttributes,
+  buildOnboardingFreeWindows,
+  createCleanSlateState,
+  createNewUserInitialState,
+} from './utils/seedData';
+import {
+  applyResolvedThemeToDocument,
+  getSystemPrefersLight,
+  isDarkResolvedTheme,
+  resolveTheme,
+  subscribeSystemThemeChange,
+} from './utils/themeHelpers';
+import { getProfessionById } from './utils/professionsData';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import type { PlannerMode } from './services/aiService';
 import {
@@ -78,16 +93,16 @@ import { InsightsView } from './components/InsightsView';
 import { MissionModal } from './components/MissionModal';
 import { AIPlannerModal } from './components/AIPlannerModal';
 import { FocusModeModal } from './components/FocusModeModal';
-import { ProfileSettingsModal } from './components/ProfileSettingsModal';
+import {
+  ProfileSettingsModal,
+  type ProfessionPromptLaunchPayload,
+} from './components/ProfileSettingsModal';
+import {
+  OnboardingFlow,
+  type OnboardingCompletionPayload,
+} from './components/OnboardingFlow';
 import { CalendarSyncModal } from './components/CalendarSyncModal';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
-
-const THEME_META_COLOR: Record<AppState['profile']['theme'], string> = {
-  sage: '#FAF8F5',
-  claude: '#141413',
-  obsidian: '#111312',
-  terracotta: '#FAF4EC',
-};
 
 const TAB_ORDER: Record<TabId, number> = {
   home: 0,
@@ -101,14 +116,15 @@ function loadInitialState(): AppState {
   try {
     window.localStorage.removeItem('meta_personal_app_state_v1');
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = validateBackupState(JSON.parse(saved));
-      if (parsed) return parsed;
+    if (!saved) {
+      return createNewUserInitialState(new Date());
     }
+    const parsed = validateBackupState(JSON.parse(saved));
+    if (parsed) return parsed;
   } catch {
-    // Fallback to realistic seed data
+    // Fallback cleanly to fresh new-user state if localStorage JSON is corrupt
   }
-  return createSeedState(new Date());
+  return createNewUserInitialState(new Date());
 }
 
 function makeId(prefix: string): string {
@@ -116,6 +132,15 @@ function makeId(prefix: string): string {
     `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     prefix,
   );
+}
+
+function normalizeMemoryContent(content: string): string {
+  return content
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
 }
 
 function createEmptyThread(initialMessages: ChatMessage[] = []): ChatThread {
@@ -157,6 +182,11 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const isOnline = useOnlineStatus();
+  const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() =>
+    getSystemPrefersLight(),
+  );
+  const [replayOnboardingOpen, setReplayOnboardingOpen] = useState(false);
+  const [onboardingPreviewTheme, setOnboardingPreviewTheme] = useState<ThemeId | null>(null);
 
   // Modals state
   const [missionModalOpen, setMissionModalOpen] = useState(false);
@@ -172,7 +202,9 @@ export default function App() {
   const [focusInitialMission, setFocusInitialMission] = useState<Mission | undefined>(undefined);
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profileSection, setProfileSection] = useState<'general' | 'windows'>('general');
+  const [profileSection, setProfileSection] = useState<'general' | 'professions' | 'windows'>(
+    'general',
+  );
 
   const [attrModalOpen, setAttrModalOpen] = useState(false);
   const [editingAttr, setEditingAttr] = useState<Attribute | null>(null);
@@ -209,14 +241,24 @@ export default function App() {
     }
   }, [state]);
 
+  const showOnboarding = state.onboardingCompleted === false || replayOnboardingOpen;
+  const effectiveTheme = showOnboarding
+    ? (onboardingPreviewTheme ?? state.profile.theme)
+    : state.profile.theme;
+  const resolvedTheme = resolveTheme(effectiveTheme, systemPrefersLight);
+  const isDarkMode = isDarkResolvedTheme(resolvedTheme);
+
+  // Listen live to OS prefers-color-scheme changes
+  useEffect(() => {
+    return subscribeSystemThemeChange((prefersLight) => {
+      setSystemPrefersLight(prefersLight);
+    });
+  }, []);
+
   // Sync theme attribute & theme-color meta tag
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', state.profile.theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', THEME_META_COLOR[state.profile.theme]);
-    }
-  }, [state.profile.theme]);
+    applyResolvedThemeToDocument(resolvedTheme);
+  }, [resolvedTheme]);
 
   // Listen for Google Calendar token state + Firebase Auth user (for Firestore cloud memory & chats)
   useEffect(() => {
@@ -1065,23 +1107,217 @@ export default function App() {
     showToast('Backup JSON exportado');
   };
 
-  const handleImportBackup = (jsonText: string) => {
+  const handleImportBackup = (jsonText: string): boolean => {
     try {
       const parsed = validateBackupState(JSON.parse(jsonText));
       if (!parsed) {
         showToast('Arquivo inválido — use um backup exportado pelo META');
-        return;
+        return false;
       }
-      setState(parsed);
+      setState(
+        normalizeStateWithThreads({
+          ...parsed,
+          onboardingCompleted: true,
+        }),
+      );
+      setReplayOnboardingOpen(false);
+      setOnboardingPreviewTheme(null);
+      setActiveTab('home');
       showToast('Backup restaurado com sucesso');
+      return true;
     } catch {
       showToast('Não foi possível ler o arquivo JSON');
+      return false;
     }
   };
 
   const handleResetApp = (keepStructure: boolean) => {
-    setState((prev) => createCleanSlateState(keepStructure ? prev : undefined));
-    showToast(keepStructure ? 'Exemplos limpos — pronto para começar' : 'App zerado com sucesso');
+    notifiedIdsRef.current.clear();
+    if (keepStructure) {
+      setState((prev) => ({
+        ...createCleanSlateState(prev),
+        onboardingCompleted: prev.onboardingCompleted ?? true,
+        welcomeGoalDismissed: false,
+        pendingOrionPrompt: null,
+      }));
+      showToast('Exemplos limpos — pronto para começar');
+      return;
+    }
+    setState(normalizeStateWithThreads(createNewUserInitialState(new Date())));
+    setOnboardingPreviewTheme(null);
+    setReplayOnboardingOpen(false);
+    setActiveTab('home');
+    showToast('App zerado com sucesso');
+  };
+
+  const handleCompleteOnboarding = (payload: OnboardingCompletionPayload) => {
+    const isReplayFlow = replayOnboardingOpen && state.onboardingCompleted !== false;
+    const cleanName = payload.name.trim();
+    const cleanTopic = payload.professionCustomTopic?.trim() || undefined;
+    const cleanGoal = payload.primaryGoal.trim() || undefined;
+    const profEntry = getProfessionById(payload.profession);
+
+    const memoryItems: { content: string; category: MemoryCategory; source: 'usuario' }[] = [];
+    if (profEntry) {
+      memoryItems.push({
+        content: cleanTopic
+          ? `Profissão: ${profEntry.label} (${cleanTopic})`
+          : `Profissão: ${profEntry.label}`,
+        category: 'preferencia',
+        source: 'usuario',
+      });
+    } else if (cleanTopic) {
+      memoryItems.push({
+        content: `Profissão: ${cleanTopic}`,
+        category: 'preferencia',
+        source: 'usuario',
+      });
+    }
+    if (cleanGoal) {
+      memoryItems.push({
+        content: `Meta 30 dias: ${cleanGoal}`,
+        category: 'objetivo',
+        source: 'usuario',
+      });
+    }
+
+    // Compute memory additions outside setState updater for StrictMode-safe Firestore sync
+    const { added } = mergeUniqueMemories(state.orionMemories || [], memoryItems);
+
+    setState((prev) => {
+      const nextAttributes = buildOnboardingAttributes(
+        payload.selectedAttributeIds,
+        prev.attributes,
+      );
+      const nextFreeWindows =
+        !isReplayFlow || payload.freeWindowsEdited
+          ? buildOnboardingFreeWindows(
+              payload.freeWindowDays,
+              payload.freeWindowDurationMinutes,
+              payload.freeWindowPeriod,
+            )
+          : prev.freeWindows;
+      const existingMemories = prev.orionMemories || [];
+      const existingIds = new Set(existingMemories.map((m) => m.id));
+      const existingContents = new Set(
+        existingMemories.map((m) => normalizeMemoryContent(m.content)),
+      );
+      const uniqueAdded = added.filter((mem) => {
+        if (existingIds.has(mem.id)) return false;
+        const normKey = normalizeMemoryContent(mem.content);
+        if (existingContents.has(normKey)) return false;
+        existingIds.add(mem.id);
+        existingContents.add(normKey);
+        return true;
+      });
+      const nextMemories =
+        uniqueAdded.length > 0
+          ? [...uniqueAdded, ...existingMemories].slice(0, 80)
+          : existingMemories;
+      const goalChanged = (cleanGoal || '') !== (prev.profile.primaryGoal || '').trim();
+
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          name: cleanName || prev.profile.name,
+          theme: payload.theme,
+          profession: payload.profession,
+          professionCustomTopic: cleanTopic,
+          primaryGoal: cleanGoal,
+          weeklyReviewReminderEnabled: payload.weeklyReviewReminderEnabled,
+        },
+        attributes: nextAttributes,
+        freeWindows: nextFreeWindows,
+        orionMemories: nextMemories,
+        onboardingCompleted: true,
+        welcomeGoalDismissed: goalChanged ? false : prev.welcomeGoalDismissed,
+        pendingOrionPrompt: payload.selectedSuggestion
+          ? {
+              text: payload.selectedSuggestion.prompt,
+              mode: payload.selectedSuggestion.mode,
+              autoSend: false,
+            }
+          : (prev.pendingOrionPrompt ?? null),
+      };
+    });
+
+    if (cloudUser?.uid && added.length > 0) {
+      void Promise.allSettled(added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)));
+    }
+
+    setOnboardingPreviewTheme(null);
+    setReplayOnboardingOpen(false);
+    setActiveTab('home');
+    showToast(
+      isReplayFlow
+        ? 'Preferências atualizadas'
+        : cleanName
+          ? `Bem-vindo ao META, ${cleanName}!`
+          : 'META configurado com sucesso',
+    );
+  };
+
+  const handleOnboardingGoogleSignIn = async (): Promise<{ ok: boolean; error?: string }> => {
+    setCalendarAuthError(null);
+    try {
+      const { user, accessToken } = await signInWithGoogleCalendar();
+      setGoogleUser(user);
+      // Do NOT manually force setCloudUser for synthetic GIS fallback ('google-calendar-oauth');
+      // subscribeFirebaseUser handles real Firebase auth & Firestore restore.
+      const genuineDisplayName =
+        user.uid !== 'google-calendar-oauth' &&
+        user.displayName &&
+        user.displayName.trim() !== 'Google Calendar'
+          ? user.displayName.trim()
+          : '';
+      setState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          name: prev.profile.name.trim() ? prev.profile.name : genuineDisplayName,
+        },
+        onboardingCompleted: true,
+      }));
+      setOnboardingPreviewTheme(null);
+      setReplayOnboardingOpen(false);
+      setActiveTab('home');
+      showToast(`Conta Google conectada${user.email ? ` (${user.email})` : ''}`);
+      void handleRefreshGoogleEvents(accessToken);
+      return { ok: true };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'Não foi possível entrar com o Google.';
+      setCalendarAuthError(error);
+      return { ok: false, error };
+    }
+  };
+
+  const handleSkipOnboarding = () => {
+    setState((prev) => ({
+      ...prev,
+      onboardingCompleted: true,
+    }));
+    setOnboardingPreviewTheme(null);
+    setReplayOnboardingOpen(false);
+    setActiveTab('home');
+  };
+
+  const handleLaunchProfessionPrompt = (payload: ProfessionPromptLaunchPayload) => {
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        profession: payload.profession,
+        professionCustomTopic: payload.customTopic?.trim() || undefined,
+      },
+      pendingOrionPrompt: {
+        text: payload.prompt,
+        mode: payload.mode,
+        autoSend: true,
+      },
+    }));
+    setProfileModalOpen(false);
+    handleSelectTab('chat');
   };
 
   const handleSelectTab = (nextTab: TabId, skipScroll = false) => {
@@ -1101,7 +1337,6 @@ export default function App() {
   };
 
   const pendingMissionsForFocus = state.missions.filter((m) => !m.completed);
-  const isDarkMode = state.profile.theme === 'claude' || state.profile.theme === 'obsidian';
   const tabAnimClass =
     activeTab === 'chat'
       ? 'animate-tab-fade'
@@ -1112,7 +1347,7 @@ export default function App() {
           : 'animate-tab-left';
 
   const handleToggleDarkMode = () => {
-    const nextTheme = isDarkMode ? 'sage' : 'claude';
+    const nextTheme: ThemeId = isDarkMode ? 'sage' : 'obsidian';
     setState((prev) => ({
       ...prev,
       profile: {
@@ -1120,7 +1355,7 @@ export default function App() {
         theme: nextTheme,
       },
     }));
-    showToast(nextTheme === 'claude' ? 'Modo escuro ativado' : 'Modo claro ativado');
+    showToast(nextTheme === 'obsidian' ? 'Modo escuro ativado' : 'Modo claro ativado');
   };
 
   return (
@@ -1157,166 +1392,205 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        <main className="px-5 pt-4">
-          <div key={activeTab} className={tabAnimClass}>
-          {activeTab === 'home' && (
-            <HomeView
-              state={state}
-              todayStr={todayStr}
-              now={now}
-              isDarkMode={isDarkMode}
-              onToggleDarkMode={handleToggleDarkMode}
-              onOpenProfile={() => {
-                setProfileSection('general');
-                setProfileModalOpen(true);
-              }}
-              onOpenNewMission={(dateStr) => {
-                setEditingMission(null);
-                setMissionDefaultDate(dateStr || todayStr);
-                setMissionModalOpen(true);
-              }}
-              onOpenAIPlanner={(mode = 'goal') => {
-                setAiInitialMode(mode);
-                setAiModalOpen(true);
-              }}
-              onOpenFocus={(mission) => {
-                setFocusInitialMission(mission);
-                setFocusModalOpen(true);
-              }}
-              onGoToShop={openShopFromHome}
-              onGoToWeek={() => handleSelectTab('week')}
-              onToggleMission={handleToggleMission}
-              onSelectMission={(mission) => {
-                setEditingMission(mission);
-                setMissionDefaultDate(mission.date);
-                setMissionModalOpen(true);
-              }}
-              onToggleHabit={handleToggleHabit}
-              onOpenNewHabit={() => setHabitModalOpen(true)}
-              onDismissDeviationAlert={() =>
-                setState((prev) => ({ ...prev, aiDeviationDismissedDate: todayStr }))
-              }
-            />
-          )}
+        {showOnboarding ? (
+          <OnboardingFlow
+            initialProfile={state.profile}
+            initialAttributes={state.attributes}
+            initialFreeWindows={state.freeWindows}
+            isReplay={replayOnboardingOpen && state.onboardingCompleted !== false}
+            resolvedTheme={resolvedTheme}
+            systemPrefersLight={systemPrefersLight}
+            onPreviewTheme={(theme) => setOnboardingPreviewTheme(theme)}
+            onComplete={handleCompleteOnboarding}
+            onCancelReplay={() => {
+              setOnboardingPreviewTheme(null);
+              setReplayOnboardingOpen(false);
+            }}
+            onImportBackup={handleImportBackup}
+            onGoogleSignIn={handleOnboardingGoogleSignIn}
+            onSkipToApp={handleSkipOnboarding}
+          />
+        ) : (
+          <>
+            <main className="px-5 pt-4">
+              <div key={activeTab} className={tabAnimClass}>
+              {activeTab === 'home' && (
+                <HomeView
+                  state={state}
+                  todayStr={todayStr}
+                  now={now}
+                  isDarkMode={isDarkMode}
+                  onToggleDarkMode={handleToggleDarkMode}
+                  onOpenProfile={() => {
+                    setProfileSection('general');
+                    setProfileModalOpen(true);
+                  }}
+                  onOpenNewMission={(dateStr) => {
+                    setEditingMission(null);
+                    setMissionDefaultDate(dateStr || todayStr);
+                    setMissionModalOpen(true);
+                  }}
+                  onOpenAIPlanner={(mode = 'goal') => {
+                    setAiInitialMode(mode);
+                    setAiModalOpen(true);
+                  }}
+                  onOpenFocus={(mission) => {
+                    setFocusInitialMission(mission);
+                    setFocusModalOpen(true);
+                  }}
+                  onGoToShop={openShopFromHome}
+                  onGoToWeek={() => handleSelectTab('week')}
+                  onToggleMission={handleToggleMission}
+                  onSelectMission={(mission) => {
+                    setEditingMission(mission);
+                    setMissionDefaultDate(mission.date);
+                    setMissionModalOpen(true);
+                  }}
+                  onToggleHabit={handleToggleHabit}
+                  onOpenNewHabit={() => setHabitModalOpen(true)}
+                  onDismissDeviationAlert={() =>
+                    setState((prev) => ({ ...prev, aiDeviationDismissedDate: todayStr }))
+                  }
+                  onOpenOrionChatWithGoal={(goalText) => {
+                    setState((prev) => ({
+                      ...prev,
+                      pendingOrionPrompt: {
+                        text: `Quero transformar minha meta de 30 dias "${goalText}" nas missões desta semana de forma realista dentro das minhas janelas livres.`,
+                        mode: 'grill_me',
+                        autoSend: true,
+                      },
+                    }));
+                    handleSelectTab('chat');
+                  }}
+                  onDismissWelcomeGoal={() =>
+                    setState((prev) => ({ ...prev, welcomeGoalDismissed: true }))
+                  }
+                />
+              )}
 
-          {activeTab === 'chat' && (
-            <ChatView
-              state={state}
-              todayStr={todayStr}
-              threads={chatThreads}
-              activeThread={activeChatThread}
-              memories={state.orionMemories || []}
-              cloudSynced={Boolean(cloudUser)}
-              cloudUserEmail={cloudUser?.email}
-              googleCalendarConnected={Boolean(googleUser)}
-              googleEvents={googleEvents}
-              alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
-              alwaysAllowAppEdits={alwaysAllowAppEdits}
-              isDarkMode={isDarkMode}
-              onToggleDarkMode={handleToggleDarkMode}
-              onSelectThread={handleSelectChatThread}
-              onCreateNewChat={handleCreateNewChat}
-              onDeleteThread={handleDeleteChatThread}
-              onUpdateActiveThreadMessages={handleUpdateActiveThreadMessages}
-              onSaveMemories={handleSaveOrionMemories}
-              onDeleteMemory={handleDeleteOrionMemory}
-              onApplyChatMissions={handleApplyAIMissions}
-              onDeleteChatMissions={handleDeleteChatMissions}
-              onApplyFreeWindows={handleApplyChatFreeWindows}
-              onApplyOrionAppMutations={handleApplyOrionAppMutations}
-              onExportSuggestedICS={handleExportSuggestedICS}
-              onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
-              onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
-              onEnableAlwaysAllowCalendar={() => {
-                setAlwaysAllowCalendarWrites(true);
-                showToast('Sempre permitir ativado para criar/editar no Calendar');
-              }}
-              onEnableAlwaysAllowAppEdits={() => {
-                setAlwaysAllowAppEdits(true);
-                showToast('Sempre permitir ativado para edições no META nesta sessão');
-              }}
-              onRevokeAlwaysAllowCalendar={() => {
-                setAlwaysAllowCalendarWrites(false);
-                setAlwaysAllowAppEdits(false);
-                showToast('Permissões automáticas revogadas');
-              }}
-              onOpenCalendarConnect={() => {
-                setCalendarAuthError(null);
-                setPendingSyncMissions(null);
-                setCalendarModalOpen(true);
-              }}
-              onOpenProfile={() => {
-                setProfileSection('general');
-                setProfileModalOpen(true);
-              }}
-            />
-          )}
+              {activeTab === 'chat' && (
+                <ChatView
+                  state={state}
+                  todayStr={todayStr}
+                  threads={chatThreads}
+                  activeThread={activeChatThread}
+                  memories={state.orionMemories || []}
+                  cloudSynced={Boolean(cloudUser)}
+                  cloudUserEmail={cloudUser?.email}
+                  googleCalendarConnected={Boolean(googleUser)}
+                  googleEvents={googleEvents}
+                  alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
+                  alwaysAllowAppEdits={alwaysAllowAppEdits}
+                  isDarkMode={isDarkMode}
+                  onToggleDarkMode={handleToggleDarkMode}
+                  onSelectThread={handleSelectChatThread}
+                  onCreateNewChat={handleCreateNewChat}
+                  onDeleteThread={handleDeleteChatThread}
+                  onUpdateActiveThreadMessages={handleUpdateActiveThreadMessages}
+                  onSaveMemories={handleSaveOrionMemories}
+                  onDeleteMemory={handleDeleteOrionMemory}
+                  onApplyChatMissions={handleApplyAIMissions}
+                  onDeleteChatMissions={handleDeleteChatMissions}
+                  onApplyFreeWindows={handleApplyChatFreeWindows}
+                  onApplyOrionAppMutations={handleApplyOrionAppMutations}
+                  onExportSuggestedICS={handleExportSuggestedICS}
+                  onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
+                  onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
+                  onEnableAlwaysAllowCalendar={() => {
+                    setAlwaysAllowCalendarWrites(true);
+                    showToast('Sempre permitir ativado para criar/editar no Calendar');
+                  }}
+                  onEnableAlwaysAllowAppEdits={() => {
+                    setAlwaysAllowAppEdits(true);
+                    showToast('Sempre permitir ativado para edições no META nesta sessão');
+                  }}
+                  onRevokeAlwaysAllowCalendar={() => {
+                    setAlwaysAllowCalendarWrites(false);
+                    setAlwaysAllowAppEdits(false);
+                    showToast('Permissões automáticas revogadas');
+                  }}
+                  onOpenCalendarConnect={() => {
+                    setCalendarAuthError(null);
+                    setPendingSyncMissions(null);
+                    setCalendarModalOpen(true);
+                  }}
+                  onOpenProfile={() => {
+                    setProfileSection('general');
+                    setProfileModalOpen(true);
+                  }}
+                  onConsumePendingOrionPrompt={() =>
+                    setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
+                  }
+                />
+              )}
 
-          {activeTab === 'rpg' && (
-            <RpgShopView
-              state={state}
-              onOpenNewAttribute={() => {
-                setEditingAttr(null);
-                setAttrModalOpen(true);
-              }}
-              onEditAttribute={(attr) => {
-                setEditingAttr(attr);
-                setAttrModalOpen(true);
-              }}
-              onOpenNewReward={() => setRewardModalOpen(true)}
-              onRedeemReward={handleRedeemReward}
-              onDeleteReward={handleDeleteReward}
-            />
-          )}
+              {activeTab === 'rpg' && (
+                <RpgShopView
+                  state={state}
+                  onOpenNewAttribute={() => {
+                    setEditingAttr(null);
+                    setAttrModalOpen(true);
+                  }}
+                  onEditAttribute={(attr) => {
+                    setEditingAttr(attr);
+                    setAttrModalOpen(true);
+                  }}
+                  onOpenNewReward={() => setRewardModalOpen(true)}
+                  onRedeemReward={handleRedeemReward}
+                  onDeleteReward={handleDeleteReward}
+                />
+              )}
 
-          {activeTab === 'week' && (
-            <WeekView
-              state={state}
-              todayStr={todayStr}
-              googleConnected={Boolean(googleUser)}
-              googleEvents={googleEvents}
-              onOpenFreeWindows={() => {
-                setProfileSection('windows');
-                setProfileModalOpen(true);
-              }}
-              onOpenCalendarSync={() => {
-                setCalendarAuthError(null);
-                setPendingSyncMissions(null);
-                setCalendarModalOpen(true);
-              }}
-              onOpenNewMission={(dateStr) => {
-                setEditingMission(null);
-                setMissionDefaultDate(dateStr);
-                setMissionModalOpen(true);
-              }}
-              onToggleMission={handleToggleMission}
-              onSelectMission={(mission) => {
-                setEditingMission(mission);
-                setMissionDefaultDate(mission.date);
-                setMissionModalOpen(true);
-              }}
-              onMoveMissionToDate={handleMoveMissionToDate}
-              onOpenAIReplan={() => {
-                setAiInitialMode('replan');
-                setAiModalOpen(true);
-              }}
-              onExportWeekICS={(weekMissions) =>
-                handleExportMissionsICS(weekMissions, 'semana-meta')
-              }
-            />
-          )}
+              {activeTab === 'week' && (
+                <WeekView
+                  state={state}
+                  todayStr={todayStr}
+                  googleConnected={Boolean(googleUser)}
+                  googleEvents={googleEvents}
+                  onOpenFreeWindows={() => {
+                    setProfileSection('windows');
+                    setProfileModalOpen(true);
+                  }}
+                  onOpenCalendarSync={() => {
+                    setCalendarAuthError(null);
+                    setPendingSyncMissions(null);
+                    setCalendarModalOpen(true);
+                  }}
+                  onOpenNewMission={(dateStr) => {
+                    setEditingMission(null);
+                    setMissionDefaultDate(dateStr);
+                    setMissionModalOpen(true);
+                  }}
+                  onToggleMission={handleToggleMission}
+                  onSelectMission={(mission) => {
+                    setEditingMission(mission);
+                    setMissionDefaultDate(mission.date);
+                    setMissionModalOpen(true);
+                  }}
+                  onMoveMissionToDate={handleMoveMissionToDate}
+                  onOpenAIReplan={() => {
+                    setAiInitialMode('replan');
+                    setAiModalOpen(true);
+                  }}
+                  onExportWeekICS={(weekMissions) =>
+                    handleExportMissionsICS(weekMissions, 'semana-meta')
+                  }
+                />
+              )}
 
-          {activeTab === 'insights' && (
-            <InsightsView
-              state={state}
-              todayStr={todayStr}
-              onSaveSundayReview={handleSaveSundayReview}
-            />
-          )}
-          </div>
-        </main>
+              {activeTab === 'insights' && (
+                <InsightsView
+                  state={state}
+                  todayStr={todayStr}
+                  onSaveSundayReview={handleSaveSundayReview}
+                />
+              )}
+              </div>
+            </main>
 
-        <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+            <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+          </>
+        )}
 
         {/* Subtle Floating Toast */}
         <AnimatePresence>
@@ -1329,7 +1603,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.96 }}
               transition={SPRING_SNAPPY}
-              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 max-w-[380px] px-4 py-2.5 rounded-full text-[13px] font-semibold shadow-lg whitespace-nowrap"
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] max-w-[380px] px-4 py-2.5 rounded-full text-[13px] font-semibold shadow-lg whitespace-nowrap"
               style={{
                 backgroundColor: 'var(--text-primary)',
                 color: 'var(--bg-app)',
@@ -1406,6 +1680,7 @@ export default function App() {
         open={profileModalOpen}
         initialSection={profileSection}
         state={state}
+        systemPrefersLight={systemPrefersLight}
         googleConnected={Boolean(googleUser)}
         googleUserEmail={googleUser?.email}
         onClose={() => setProfileModalOpen(false)}
@@ -1420,6 +1695,11 @@ export default function App() {
         onUpdateFreeWindows={(windows: FreeWindow[]) =>
           setState((prev) => ({ ...prev, freeWindows: windows }))
         }
+        onLaunchProfessionPrompt={handleLaunchProfessionPrompt}
+        onReplayOnboarding={() => {
+          setOnboardingPreviewTheme(null);
+          setReplayOnboardingOpen(true);
+        }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onResetApp={handleResetApp}

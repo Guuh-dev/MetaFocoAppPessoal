@@ -1,12 +1,16 @@
 import type {
   AppState,
   Attribute,
+  ChatMode,
   Difficulty,
   FreeWindow,
   Habit,
   Mission,
+  PendingOrionPrompt,
   WeeklyHistoryEntry,
 } from '../types/meta';
+import { getProfessionById } from './professionsData';
+import { isThemeId } from './themeHelpers';
 
 export const DIFFICULTY_REWARDS: Record<
   Difficulty,
@@ -452,6 +456,24 @@ export function generateICSFromMissions(missions: Mission[], attributes: Attribu
   return lines.join('\r\n');
 }
 
+function isValidChatMode(value: unknown): value is ChatMode {
+  return value === 'geral' || value === 'grill_me' || value === 'professor' || value === 'agenda';
+}
+
+function sanitizePendingOrionPrompt(raw: unknown): PendingOrionPrompt | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<PendingOrionPrompt>;
+  if (typeof candidate.text !== 'string') return null;
+  const next: PendingOrionPrompt = { text: candidate.text };
+  if (isValidChatMode(candidate.mode)) {
+    next.mode = candidate.mode;
+  }
+  if (typeof candidate.autoSend === 'boolean') {
+    next.autoSend = candidate.autoSend;
+  }
+  return next;
+}
+
 export function validateBackupState(raw: unknown): AppState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Partial<AppState>;
@@ -465,22 +487,46 @@ export function validateBackupState(raw: unknown): AppState | null {
   ) {
     return null;
   }
+
+  const validProfession =
+    typeof obj.profile.profession === 'string'
+      ? getProfessionById(obj.profile.profession)?.id
+      : undefined;
+
   return {
     profile: {
       name: obj.profile.name,
-      theme:
-        obj.profile.theme === 'claude' ||
-        obj.profile.theme === 'obsidian' ||
-        obj.profile.theme === 'terracotta'
-          ? obj.profile.theme
-          : 'sage',
+      theme: isThemeId(obj.profile.theme) ? obj.profile.theme : 'system',
       notificationsEnabled: Boolean(obj.profile.notificationsEnabled),
-      dailyReminderTime: obj.profile.dailyReminderTime || '08:30',
+      dailyReminderTime:
+        typeof obj.profile.dailyReminderTime === 'string' &&
+        obj.profile.dailyReminderTime.trim().length > 0
+          ? obj.profile.dailyReminderTime
+          : '08:30',
+      ...(validProfession ? { profession: validProfession } : {}),
+      ...(typeof obj.profile.professionCustomTopic === 'string'
+        ? { professionCustomTopic: obj.profile.professionCustomTopic }
+        : {}),
+      ...(typeof obj.profile.primaryGoal === 'string'
+        ? { primaryGoal: obj.profile.primaryGoal }
+        : {}),
+      weeklyReviewReminderEnabled:
+        typeof obj.profile.weeklyReviewReminderEnabled === 'boolean'
+          ? obj.profile.weeklyReviewReminderEnabled
+          : true,
     },
-    totalXp: typeof obj.totalXp === 'number' ? Math.max(0, obj.totalXp) : 0,
-    coins: typeof obj.coins === 'number' ? Math.max(0, obj.coins) : 0,
+    totalXp:
+      typeof obj.totalXp === 'number' && Number.isFinite(obj.totalXp)
+        ? Math.max(0, obj.totalXp)
+        : 0,
+    coins:
+      typeof obj.coins === 'number' && Number.isFinite(obj.coins)
+        ? Math.max(0, obj.coins)
+        : 0,
     lifetimeCompleted:
-      typeof obj.lifetimeCompleted === 'number' ? Math.max(0, obj.lifetimeCompleted) : 0,
+      typeof obj.lifetimeCompleted === 'number' && Number.isFinite(obj.lifetimeCompleted)
+        ? Math.max(0, obj.lifetimeCompleted)
+        : 0,
     attributes: obj.attributes,
     missions: obj.missions,
     habits: Array.isArray(obj.habits) ? obj.habits : [],
@@ -498,5 +544,10 @@ export function validateBackupState(raw: unknown): AppState | null {
     chatThreads: Array.isArray(obj.chatThreads) ? obj.chatThreads.slice(0, 40) : undefined,
     activeChatId: typeof obj.activeChatId === 'string' ? obj.activeChatId : undefined,
     orionMemories: Array.isArray(obj.orionMemories) ? obj.orionMemories.slice(0, 80) : [],
+    onboardingCompleted:
+      typeof obj.onboardingCompleted === 'boolean' ? obj.onboardingCompleted : true,
+    welcomeGoalDismissed:
+      typeof obj.welcomeGoalDismissed === 'boolean' ? obj.welcomeGoalDismissed : false,
+    pendingOrionPrompt: sanitizePendingOrionPrompt(obj.pendingOrionPrompt),
   };
 }
