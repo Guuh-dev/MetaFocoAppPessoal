@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Calendar,
@@ -12,7 +12,7 @@ import {
 import type { AppMutationOperation, AppState, ChatActionPayload } from '../types/meta';
 import { buildCalendarPermissionDescriptor } from '../utils/orionMemoryHelpers';
 import { buildAppPermissionDescriptor } from '../utils/orionAppActions';
-import { META_EASE, SPRING_SHEET, SmoothCollapse } from './MotionPrimitives';
+import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
 
 interface OrionPermissionModalProps {
   open: boolean;
@@ -44,8 +44,8 @@ interface UnifiedPermissionDescriptor {
 }
 
 /**
- * Pixel-faithful Claude tool-permission modal (Dark & Light UI) for both
- * META app actions (delete, edit, reorganize) and Google Calendar actions.
+ * Pixel-faithful Claude mobile tool-permission bottom sheet (Dark & Light UI)
+ * for both META app actions (delete, edit, reorganize) and Google Calendar actions.
  */
 export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
   open,
@@ -61,13 +61,9 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
   onAlwaysAllow,
   onDecline,
 }) => {
-  const [showDetails, setShowDetails] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setShowDetails(false);
-    }
-  }, [open, action, appOperations]);
+  const [showDetails, setShowDetails] = useState(true);
+  const [showScrollCue, setShowScrollCue] = useState(false);
+  const scrollListRef = useRef<HTMLDivElement | null>(null);
 
   let descriptor: UnifiedPermissionDescriptor | null = null;
   if (open) {
@@ -91,88 +87,118 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
     }
   }
 
+  const hasDetails = Boolean(descriptor && descriptor.details.length > 0);
+  const detailsCount = descriptor?.details.length ?? 0;
+
+  useEffect(() => {
+    if (open) {
+      setShowDetails(hasDetails);
+    }
+  }, [open, action, appOperations, hasDetails]);
+
+  const updateScrollCue = useCallback(() => {
+    const el = scrollListRef.current;
+    if (!el || !showDetails) {
+      setShowScrollCue(false);
+      return;
+    }
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollCue(remaining > 8);
+  }, [showDetails]);
+
+  useEffect(() => {
+    if (!open || !showDetails) {
+      setShowScrollCue(false);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(updateScrollCue);
+    window.addEventListener('resize', updateScrollCue);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateScrollCue);
+    };
+  }, [open, showDetails, detailsCount, updateScrollCue]);
+
   const isAppScope = descriptor?.scope === 'app';
 
-  // Exact Claude visual palette (Dark matte charcoal + Light crisp white)
+  // Exact Claude mobile bottom-sheet palette (Dark matte charcoal + Light crisp white)
   const palette = isDarkMode
     ? {
-        backdrop: 'rgba(0, 0, 0, 0.72)',
-        cardBg: '#131312',
-        cardBorder: '#262624',
+        backdrop: 'rgba(0, 0, 0, 0.56)',
+        cardBg: '#141413',
+        cardBorder: '#282825',
         cardText: '#F3F3EF',
-        cardShadow: '0 28px 68px rgba(0, 0, 0, 0.68)',
-        iconBg: '#242422',
-        iconBorder: '#32322F',
-        iconColor: '#F2F2EE',
-        pillBg: '#0F0F0E',
-        pillBorder: '#2A2A27',
-        pillText: '#F1F1ED',
-        mutedText: '#B4B4AE',
-        detailsBg: '#0F0F0E',
-        detailsBorder: '#282825',
-        detailRowBg: '#1A1A18',
+        cardShadow: '0 -12px 48px rgba(0, 0, 0, 0.65)',
+        scopeBg: '#141413',
+        scopeBorder: '#2C2C29',
+        iconColor: '#E8E8E3',
+        mutedText: '#9E9E98',
+        detailRowBg: '#1B1B19',
+        detailRowBorder: '#2C2C29',
         detailTitle: '#F3F3EF',
-        detailSub: '#A1A19B',
+        detailSub: '#B0B0AA',
         deleteBadgeBg: '#3A1F1E',
         deleteBadgeFg: '#F49790',
         safeBadgeBg: '#1C3028',
         safeBadgeFg: '#7AD3AE',
         primaryBg: '#FFFFFF',
-        primaryFg: '#131312',
-        outlineBorder: '#343431',
+        primaryFg: '#141413',
+        outlineBorder: '#343430',
         outlineFg: '#F3F3EF',
-        stopBg: '#1C1C1A',
-        stopBorder: '#333330',
-        stopFg: '#ECECE7',
+        scrollCueBg: 'rgba(20, 20, 19, 0.9)',
+        scrollCueFg: '#D4D4CE',
         errorBg: '#2E1B1A',
         errorBorder: '#5C2C29',
         errorFg: '#F6A59E',
       }
     : {
-        backdrop: 'rgba(28, 25, 23, 0.44)',
+        backdrop: 'rgba(28, 25, 23, 0.36)',
         cardBg: '#FFFFFF',
         cardBorder: '#E5E2DA',
         cardText: '#1C1917',
-        cardShadow: '0 24px 60px rgba(28, 25, 23, 0.18)',
-        iconBg: '#F3F2EE',
-        iconBorder: '#E4E1D9',
+        cardShadow: '0 -12px 40px rgba(28, 25, 23, 0.16)',
+        scopeBg: '#FAF9F6',
+        scopeBorder: '#E4E1D9',
         iconColor: '#1C1917',
-        pillBg: '#F7F6F2',
-        pillBorder: '#E6E3DC',
-        pillText: '#1C1917',
-        mutedText: '#67625A',
-        detailsBg: '#FAF8F5',
-        detailsBorder: '#E7E4DC',
-        detailRowBg: '#FFFFFF',
+        mutedText: '#6B665E',
+        detailRowBg: '#F9F8F5',
+        detailRowBorder: '#E6E3DC',
         detailTitle: '#1C1917',
-        detailSub: '#67625A',
+        detailSub: '#57534E',
         deleteBadgeBg: '#FCECEB',
         deleteBadgeFg: '#B83A33',
         safeBadgeBg: '#E8F3EE',
         safeBadgeFg: '#1F6349',
         primaryBg: '#1C1917',
         primaryFg: '#FFFFFF',
-        outlineBorder: '#DAD7CE',
+        outlineBorder: '#D8D5CC',
         outlineFg: '#1C1917',
-        stopBg: '#F5F4F0',
-        stopBorder: '#DFDCD3',
-        stopFg: '#292524',
+        scrollCueBg: 'rgba(255, 255, 255, 0.92)',
+        scrollCueFg: '#44403C',
         errorBg: '#FCECEB',
         errorBorder: '#F1C5C1',
         errorFg: '#B83A33',
       };
 
   const primaryLabel = executing
-    ? isAppScope
-      ? 'Aplicando no META…'
-      : 'Aplicando no Google Calendar…'
+    ? 'Aplicando…'
     : isAppScope || googleConnected
       ? 'Permitir uma vez'
-      : 'Conectar Google e permitir uma vez';
+      : 'Conectar e permitir';
 
   const alwaysAllowLabel = isAppScope
     ? 'Sempre permitir para o META'
     : 'Sempre permitir para Google Calendar';
+
+  const accessLabel = isAppScope ? 'O Orion quer alterar' : 'O Orion quer acessar';
+  const scopeTitle = isAppScope ? 'App META' : 'Google Calendar';
+  const scopeSubtitle = isAppScope
+    ? 'Criar, atualizar ou excluir itens da rotina'
+    : 'Criar, atualizar ou excluir eventos';
+
+  const hasMixedActions =
+    descriptor !== null &&
+    new Set(descriptor.details.map((item) => item.actionLabel)).size > 1;
 
   return (
     <AnimatePresence>
@@ -184,19 +210,19 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.3, ease: META_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-5 backdrop-blur-[4px]"
+          transition={{ duration: 0.26, ease: META_EASE }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           style={{ backgroundColor: palette.backdrop }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !executing) onDecline();
           }}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 8 }}
+            initial={{ opacity: 0, y: 36 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 28 }}
             transition={SPRING_SHEET}
-            className="w-full max-w-[364px] rounded-[30px] px-6 pt-8 pb-5 border space-y-5"
+            className="w-full max-w-[430px] max-h-[75dvh] sm:max-h-[80dvh] flex flex-col overflow-hidden rounded-t-[26px] sm:rounded-[26px] border"
             style={{
               backgroundColor: palette.cardBg,
               borderColor: palette.cardBorder,
@@ -204,197 +230,217 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
               boxShadow: palette.cardShadow,
             }}
           >
-            {/* Top Centered Squircle Icon Badge + Bold Centered Headline (Exact Claude layout) */}
-            <div className="flex flex-col items-center text-center space-y-5">
+            {/* Pinned Compact Header */}
+            <div className="shrink-0 px-5 pt-4 pb-2">
+              <p className="text-[13px] leading-tight" style={{ color: palette.mutedText }}>
+                {accessLabel}
+              </p>
+
+              {/* Bordered Horizontal Scope Box */}
               <div
-                className="w-[50px] h-[50px] rounded-[15px] flex items-center justify-center border"
+                className="mt-2.5 rounded-[14px] px-4 py-3 border flex items-center gap-3"
                 style={{
-                  backgroundColor: palette.iconBg,
-                  borderColor: palette.iconBorder,
-                  color: palette.iconColor,
+                  backgroundColor: palette.scopeBg,
+                  borderColor: palette.scopeBorder,
                 }}
-                aria-hidden="true"
               >
-                {descriptor.isDestructive ? (
-                  <Trash2 size={22} strokeWidth={1.85} />
-                ) : isAppScope ? (
-                  <SlidersHorizontal size={22} strokeWidth={1.85} />
-                ) : (
-                  <Calendar size={22} strokeWidth={1.85} />
-                )}
+                <div className="shrink-0" style={{ color: palette.iconColor }} aria-hidden="true">
+                  {isAppScope ? (
+                    descriptor.isDestructive ? (
+                      <Trash2 size={20} strokeWidth={1.75} />
+                    ) : (
+                      <SlidersHorizontal size={20} strokeWidth={1.75} />
+                    )
+                  ) : (
+                    <Calendar size={20} strokeWidth={1.75} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[15.5px] font-semibold leading-tight truncate">
+                    {scopeTitle}
+                  </div>
+                  <div
+                    className="text-[12.5px] leading-snug truncate mt-0.5"
+                    style={{ color: palette.mutedText }}
+                  >
+                    {scopeSubtitle}
+                  </div>
+                </div>
               </div>
 
-              <h2 className="text-[22px] font-semibold leading-[1.28] tracking-[-0.018em] text-balance px-1">
-                {descriptor.headline}
-              </h2>
-            </div>
-
-            {/* Target Domain / Scope Box */}
-            <div
-              className="w-full rounded-[15px] px-4 py-3.5 border text-center text-[15.5px] font-medium truncate"
-              style={{
-                backgroundColor: palette.pillBg,
-                borderColor: palette.pillBorder,
-                color: palette.pillText,
-              }}
-              title={descriptor.targetPill}
-            >
-              {descriptor.targetPill}
-            </div>
-
-            {/* Collapsible "Mostrar detalhes" toggle */}
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => setShowDetails((v) => !v)}
-                aria-expanded={showDetails}
-                className="w-full flex items-center justify-center gap-1.5 text-[15px] font-medium py-0.5 transition-opacity hover:opacity-85"
+              {/* Left-aligned Count / Summary Line */}
+              <p
+                className="mt-3.5 text-[13px] leading-snug"
                 style={{ color: palette.mutedText }}
               >
-                <span>Mostrar detalhes</span>
-                {showDetails ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-              </button>
+                {descriptor.headline}
+              </p>
 
-              <SmoothCollapse open={showDetails}>
+              {/* Centered Details Toggle */}
+              {hasDetails && (
+                <button
+                  type="button"
+                  onClick={() => setShowDetails((v) => !v)}
+                  aria-expanded={showDetails}
+                  className="mt-2 w-full flex items-center justify-center gap-1.5 text-[14px] font-medium py-1 transition-opacity hover:opacity-85"
+                  style={{ color: palette.mutedText }}
+                >
+                  <span>{showDetails ? 'Ocultar detalhes' : 'Mostrar detalhes'}</span>
+                  {showDetails ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+              )}
+            </div>
+
+            {/* Scrollable Middle Item List */}
+            {hasDetails && showDetails && (
+              <div className="relative flex-1 min-h-0 flex flex-col">
                 <div
-                  className="rounded-[16px] p-3 border space-y-2 max-h-[185px] overflow-y-auto"
-                  style={{
-                    backgroundColor: palette.detailsBg,
-                    borderColor: palette.detailsBorder,
-                  }}
+                  ref={scrollListRef}
+                  onScroll={updateScrollCue}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-1 pb-2 space-y-2.5"
                 >
                   {descriptor.details.map((item, idx) => (
                     <div
                       key={`${item.title}-${idx}`}
-                      className="rounded-[12px] px-3 py-2 text-left space-y-0.5 border"
+                      className="rounded-[14px] px-4 py-3 border text-left space-y-1"
                       style={{
                         backgroundColor: palette.detailRowBg,
-                        borderColor: isDarkMode ? 'transparent' : palette.detailsBorder,
+                        borderColor: palette.detailRowBorder,
                       }}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <span
-                          className="text-[13px] font-semibold truncate"
+                          className="text-[14.5px] font-semibold leading-snug"
                           style={{ color: palette.detailTitle }}
                         >
                           {item.title}
                         </span>
-                        <span
-                          className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: item.isDelete
-                              ? palette.deleteBadgeBg
-                              : palette.safeBadgeBg,
-                            color: item.isDelete ? palette.deleteBadgeFg : palette.safeBadgeFg,
-                          }}
-                        >
-                          {item.actionLabel}
-                        </span>
+                        {hasMixedActions && (
+                          <span
+                            className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0 mt-0.5"
+                            style={{
+                              backgroundColor: item.isDelete
+                                ? palette.deleteBadgeBg
+                                : palette.safeBadgeBg,
+                              color: item.isDelete ? palette.deleteBadgeFg : palette.safeBadgeFg,
+                            }}
+                          >
+                            {item.actionLabel}
+                          </span>
+                        )}
                       </div>
-                      <p className="text-[11.5px] leading-snug" style={{ color: palette.detailSub }}>
-                        {item.subtitle}
-                      </p>
+                      {item.subtitle && (
+                        <p
+                          className="text-[13px] leading-snug whitespace-pre-line"
+                          style={{ color: palette.detailSub }}
+                        >
+                          {item.subtitle}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
-              </SmoothCollapse>
-            </div>
 
-            {!isAppScope && !googleConnected && (
-              <p
-                className="text-[12px] text-center leading-snug px-2"
-                style={{ color: palette.mutedText }}
-              >
-                Ao permitir, o login do Google será aberto uma vez para aplicar no seu Google Calendar.
-              </p>
-            )}
-
-            {errorMessage && (
-              <div
-                role="alert"
-                className="rounded-[14px] px-3.5 py-2.5 text-[12px] leading-snug flex items-start gap-2 border"
-                style={{
-                  backgroundColor: palette.errorBg,
-                  borderColor: palette.errorBorder,
-                  color: palette.errorFg,
-                }}
-              >
-                <ShieldAlert size={15} className="shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+                {showScrollCue && (
+                  <button
+                    type="button"
+                    aria-label="Rolar para ver mais detalhes"
+                    onClick={() => {
+                      scrollListRef.current?.scrollBy({ top: 140, behavior: 'smooth' });
+                    }}
+                    className="absolute right-5 bottom-1.5 w-6 h-6 rounded-full flex items-center justify-center transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: palette.scrollCueBg,
+                      color: palette.scrollCueFg,
+                    }}
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                )}
               </div>
             )}
 
-            {/* Exact Claude 3-Button Stacked Pill Group */}
-            <div className="space-y-3 pt-1">
-              <button
-                type="button"
-                disabled={executing}
-                onClick={onAllowOnce}
-                className="w-full min-h-[52px] px-4 rounded-full text-[16px] font-semibold flex items-center justify-center gap-2 transition-opacity active:scale-[0.99] disabled:opacity-60"
-                style={{
-                  backgroundColor: palette.primaryBg,
-                  color: palette.primaryFg,
-                }}
-              >
-                {executing ? (
-                  <>
-                    <Loader2 size={16} className="animate-spin" />
-                    {primaryLabel}
-                  </>
-                ) : (
-                  primaryLabel
-                )}
-              </button>
+            {/* Pinned Footer */}
+            <div className="shrink-0 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
+              {!isAppScope && !googleConnected && (
+                <p
+                  className="text-[12px] text-center leading-snug px-1"
+                  style={{ color: palette.mutedText }}
+                >
+                  Ao permitir, o login do Google será aberto uma vez para aplicar no seu Google Calendar.
+                </p>
+              )}
 
-              <button
-                type="button"
-                disabled={executing}
-                onClick={onAlwaysAllow}
-                className="w-full min-h-[52px] px-4 rounded-full border text-[15.5px] font-semibold flex items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50"
-                style={{
-                  backgroundColor: 'transparent',
-                  borderColor: palette.outlineBorder,
-                  color: palette.outlineFg,
-                }}
-              >
-                {alwaysAllowLabel}
-              </button>
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="rounded-[14px] px-3.5 py-2.5 text-[12px] leading-snug flex items-start gap-2 border"
+                  style={{
+                    backgroundColor: palette.errorBg,
+                    borderColor: palette.errorBorder,
+                    color: palette.errorFg,
+                  }}
+                >
+                  <ShieldAlert size={15} className="shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
 
-              <button
-                type="button"
-                disabled={executing}
-                onClick={onDecline}
-                className="w-full min-h-[52px] px-4 rounded-full border text-[15.5px] font-semibold flex items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50"
-                style={{
-                  backgroundColor: 'transparent',
-                  borderColor: palette.outlineBorder,
-                  color: palette.outlineFg,
-                }}
-              >
-                Recusar
-              </button>
-            </div>
+              {/* 2-Column Side-by-Side Pill Row */}
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={executing}
+                  onClick={onDecline}
+                  className="min-h-[46px] px-4 rounded-full border text-[15px] font-semibold flex items-center justify-center transition-colors active:scale-[0.98] disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'transparent',
+                    borderColor: palette.outlineBorder,
+                    color: palette.outlineFg,
+                  }}
+                >
+                  Recusar
+                </button>
 
-            {/* Bottom-right circular stop button (Claude signature) */}
-            <div className="flex justify-end pt-0.5">
-              <button
-                type="button"
-                disabled={executing}
-                onClick={onDecline}
-                aria-label="Cancelar solicitação"
-                className="w-10 h-10 rounded-full border flex items-center justify-center transition-transform active:scale-95 disabled:opacity-50"
-                style={{
-                  backgroundColor: palette.stopBg,
-                  borderColor: palette.stopBorder,
-                  color: palette.stopFg,
-                }}
+                <button
+                  type="button"
+                  disabled={executing}
+                  onClick={onAllowOnce}
+                  className="min-h-[46px] px-4 rounded-full text-[15px] font-semibold flex items-center justify-center gap-2 transition-opacity active:scale-[0.98] disabled:opacity-60"
+                  style={{
+                    backgroundColor: palette.primaryBg,
+                    color: palette.primaryFg,
+                  }}
+                >
+                  {executing ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" />
+                      {primaryLabel}
+                    </>
+                  ) : (
+                    primaryLabel
+                  )}
+                </button>
+              </div>
+
+              {descriptor.canAlwaysAllow && (
+                <button
+                  type="button"
+                  disabled={executing}
+                  onClick={onAlwaysAllow}
+                  className="w-full py-1 text-[12.5px] font-medium text-center transition-opacity hover:opacity-85 disabled:opacity-50"
+                  style={{ color: palette.mutedText }}
+                >
+                  {alwaysAllowLabel}
+                </button>
+              )}
+
+              <p
+                className="text-[11.5px] text-center leading-snug"
+                style={{ color: palette.mutedText }}
               >
-                <span
-                  className="w-3 h-3 rounded-[2.5px] border-[1.8px]"
-                  style={{ borderColor: 'currentColor' }}
-                  aria-hidden="true"
-                />
-              </button>
+                Revise cada ação com atenção antes de aprovar.
+              </p>
             </div>
           </motion.div>
         </motion.div>
