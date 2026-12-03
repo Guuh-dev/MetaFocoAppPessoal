@@ -8,3 +8,6 @@ coverage/
 !.env.example
 .whatsapp-auth/
 
+__pycache__/
+*.pyc
+.agents/
