@@ -3,96 +3,100 @@ package app.metafoco.android
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
+import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
 
 class MetaWidgetProvider : AppWidgetProvider() {
 
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        ids.forEach { manager.updateAppWidget(it, buildViews(context)) }
+    }
+
     companion object {
+        const val PREFS = "meta_widget_prefs"
+        const val KEY_SNAPSHOT = "snapshot"
+
         fun requestUpdate(context: Context) {
-            val intent = Intent(context, MetaWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-            }
-            context.sendBroadcast(intent)
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, MetaWidgetProvider::class.java))
+            ids.forEach { manager.updateAppWidget(it, buildViews(context)) }
         }
 
-        private fun pendingIntent(context: Context, uri: Uri): PendingIntent {
-            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                setPackage(context.packageName)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
+        fun parseColor(value: String?, fallback: Int): Int =
+            try { Color.parseColor(value) } catch (e: Exception) { fallback }
+
+        private fun link(context: Context, uri: String, code: Int): PendingIntent {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(context.packageName)
             return PendingIntent.getActivity(
-                context,
-                uri.toString().hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
-    }
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetIds.forEach { id -> updateAppWidget(context, appWidgetManager, id) }
-    }
+        private val rows = intArrayOf(R.id.widget_mission_1, R.id.widget_mission_2, R.id.widget_mission_3)
 
-    private fun updateAppWidget(context: Context, manager: AppWidgetManager, id: Int) {
-        val views = RemoteViews(context.packageName, R.layout.widget_meta_home)
-        val prefs = context.getSharedPreferences("meta_widget_prefs", Context.MODE_PRIVATE)
-        val raw = prefs.getString("widget_snapshot", null)
+        fun buildViews(context: Context): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_meta_home)
+            val json = try {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SNAPSHOT, null)
+                    ?.let { JSONObject(it) }
+            } catch (e: Exception) { null }
 
-        if (raw.isNullOrBlank()) {
-            views.setTextViewText(R.id.widget_percent, "0%")
-            views.setTextViewText(R.id.widget_missions, "Nenhuma missão carregada")
-            views.setTextViewText(R.id.widget_overdue, "0 atrasadas")
-        } else {
-            try {
-                val snapshot = JSONObject(raw)
-                val percent = snapshot.optInt("weeklyPercent", 0)
-                val overdue = snapshot.optInt("overdueCount", 0)
-                val missions = snapshot.optJSONArray("upcomingMissions")
-                views.setTextViewText(R.id.widget_percent, "$percent%")
-                views.setTextViewText(R.id.widget_overdue, "$overdue atrasadas")
+            views.setOnClickPendingIntent(R.id.widget_root, link(context, "metafoco://home", 1))
+            views.setOnClickPendingIntent(R.id.widget_focus_button, link(context, "metafoco://focus", 2))
 
-                val titles = mutableListOf<String>()
-                if (missions != null) {
-                    for (i in 0 until minOf(3, missions.length())) {
-                        val mission = missions.optJSONObject(i) ?: continue
-                        val title = mission.optString("title", "Missão META")
-                        val overdueLabel = if (mission.optBoolean("overdue")) " • atrasada" else ""
-                        titles.add("• $title$overdueLabel")
-                    }
-                }
-                views.setTextViewText(
-                    R.id.widget_missions,
-                    if (titles.isEmpty()) "Nenhuma missão pendente" else titles.joinToString("\n"),
-                )
-
-                val background = snapshot.optString("backgroundColor", "#111312")
-                val surface = snapshot.optString("surfaceColor", "#1B1F1D")
-                val accent = snapshot.optString("accentColor", "#5EEAD4")
-                val text = snapshot.optString("textColor", "#F5F3EE")
-                val muted = snapshot.optString("mutedTextColor", "#A9B2AC")
-
-                try {
-                    views.setInt(R.id.widget_root, "setBackgroundColor", android.graphics.Color.parseColor(background))
-                    views.setInt(R.id.widget_card, "setBackgroundColor", android.graphics.Color.parseColor(surface))
-                    views.setTextColor(R.id.widget_percent, android.graphics.Color.parseColor(accent))
-                    views.setTextColor(R.id.widget_missions, android.graphics.Color.parseColor(text))
-                    views.setTextColor(R.id.widget_overdue, android.graphics.Color.parseColor(muted))
-                } catch (_: IllegalArgumentException) {
-                    // Mantém os recursos padrão do layout em caso de cor inválida.
-                }
-            } catch (_: Exception) {
-                views.setTextViewText(R.id.widget_percent, "0%")
-                views.setTextViewText(R.id.widget_missions, "Dados indisponíveis")
-                views.setTextViewText(R.id.widget_overdue, "0 atrasadas")
+            if (json == null) {
+                views.setTextViewText(R.id.widget_title, "META")
+                views.setTextViewText(R.id.widget_progress_text, "Abra o app para sincronizar")
+                views.setProgressBar(R.id.widget_progress, 100, 0, false)
+                rows.forEach { views.setViewVisibility(it, View.GONE) }
+                return views
             }
-        }
 
-        views.setOnClickPendingIntent(R.id.widget_root, pendingIntent(context, Uri.parse("metafoco://home")))
-        views.setOnClickPendingIntent(R.id.widget_card, pendingIntent(context, Uri.parse("metafoco://focus")))
-        manager.updateAppWidget(id, views)
+            val text = parseColor(json.optString("textColor"), Color.WHITE)
+            val muted = parseColor(json.optString("mutedTextColor"), Color.GRAY)
+            val accent = parseColor(json.optString("accentColor"), Color.GREEN)
+            val dark = json.optString("theme") != "light"
+            views.setInt(R.id.widget_root, "setBackgroundResource",
+                if (dark) R.drawable.widget_bg_dark else R.drawable.widget_bg_light)
+
+            val percent = json.optInt("weeklyPercent", 0).coerceIn(0, 100)
+            views.setTextViewText(R.id.widget_title, "META · ${json.optString("rank")} Nv ${json.optInt("level", 1)}")
+            views.setTextColor(R.id.widget_title, text)
+            views.setTextViewText(
+                R.id.widget_progress_text,
+                "Semana $percent% · ${json.optInt("completedMissions")}/${json.optInt("totalMissions")}" +
+                    (json.optInt("overdueCount").takeIf { it > 0 }?.let { " · $it atrasada(s)" } ?: ""),
+            )
+            views.setTextColor(R.id.widget_progress_text, muted)
+            views.setProgressBar(R.id.widget_progress, 100, percent, false)
+            views.setTextColor(R.id.widget_focus_button, accent)
+            views.setTextViewText(
+                R.id.widget_focus_button,
+                if (json.optBoolean("focusActive")) "Foco ativo" else "Iniciar foco",
+            )
+
+            val missions = json.optJSONArray("upcomingMissions")
+            rows.forEachIndexed { i, rowId ->
+                val m = missions?.optJSONObject(i)
+                if (m == null) {
+                    views.setViewVisibility(rowId, View.GONE)
+                } else {
+                    val time = m.optString("time")
+                    views.setViewVisibility(rowId, View.VISIBLE)
+                    views.setTextViewText(rowId, (if (time.isNotEmpty()) "$time  " else "") + m.optString("title"))
+                    views.setTextColor(rowId, if (m.optBoolean("overdue")) Color.parseColor("#F87171") else text)
+                    views.setOnClickPendingIntent(
+                        rowId, link(context, "metafoco://focus?missionId=" + Uri.encode(m.optString("id")), 10 + i),
+                    )
+                }
+            }
+            return views
+        }
     }
 }

@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'app.metafoco.android',
   appName: 'META',
   webDir: 'dist',
-  bundledWebRuntime: false,
   android: {
     allowMixedContent: false,
     backgroundColor: '#111312',

@@ -2,17 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
-const failures: string[] = [];
+const failures = [];
 
-function exists(relativePath: string): void {
+function exists(relativePath) {
   if (!fs.existsSync(path.join(root, relativePath))) {
     failures.push(`Arquivo ausente: ${relativePath}`);
   }
 }
 
-function readJson(relativePath: string): Record<string, unknown> | null {
+function readJson(relativePath) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(root, relativePath), 'utf8')) as Record<string, unknown>;
+    return JSON.parse(fs.readFileSync(path.join(root, relativePath), 'utf8'));
   } catch {
     failures.push(`JSON inválido ou ausente: ${relativePath}`);
     return null;

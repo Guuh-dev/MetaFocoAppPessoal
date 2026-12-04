@@ -1,4 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">META</string>
     <string name="title_activity_main">META</string>
+    <string name="package_name">app.metafoco.android</string>
+    <string name="custom_url_scheme">app.metafoco.android</string>
+    <string name="widget_description">Missões da semana, progresso e atalho de foco</string>
 </resources>

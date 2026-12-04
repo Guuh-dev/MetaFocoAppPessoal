@@ -1,85 +1,88 @@
-import { App as CapacitorApp, type URLOpenListenerEvent } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import type { ResolvedThemeId } from '../types/meta';
+import { isDarkResolvedTheme, THEME_META_COLORS } from '../utils/themeHelpers';
 
-export type MetaDeepLinkTarget = 'home' | 'focus' | 'insights' | 'unknown';
+export type MetaDeepLink =
+  | { kind: 'focus'; missionId?: string }
+  | { kind: 'home' }
+  | { kind: 'insights'; section?: string };
 
-export interface MetaDeepLinkResult {
-  target: MetaDeepLinkTarget;
-  missionId?: string;
-  section?: string;
-}
-
-export function parseMetaDeepLink(rawUrl: string): MetaDeepLinkResult | null {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
-
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'metafoco:' && parsed.protocol !== 'app.metafoco.android:') {
+/** Parses metafoco://focus|home|insights links. Returns null for anything else. */
+export function parseMetaDeepLink(url: string | null | undefined): MetaDeepLink | null {
+  if (!url || typeof url !== 'string') return null;
+  const match = /^metafoco:\/\/([a-z-]+)\/?(?:\?([^#]*))?(?:#.*)?$/i.exec(url.trim());
+  if (!match) return null;
+  const params = new URLSearchParams(match[2] || '');
+  switch (match[1].toLowerCase()) {
+    case 'focus': {
+      const missionId = params.get('missionId');
+      return missionId ? { kind: 'focus', missionId } : { kind: 'focus' };
+    }
+    case 'home':
+      return { kind: 'home' };
+    case 'insights': {
+      const section = params.get('section');
+      return section ? { kind: 'insights', section } : { kind: 'insights' };
+    }
+    default:
       return null;
-    }
-
-    if (parsed.protocol === 'app.metafoco.android:' && parsed.hostname === 'auth') {
-      return { target: 'unknown' };
-    }
-
-    const host = parsed.hostname;
-    const target: MetaDeepLinkTarget =
-      host === 'focus' ? 'focus' :
-      host === 'home' ? 'home' :
-      host === 'insights' ? 'insights' :
-      'unknown';
-
-    if (target === 'unknown') return null;
-
-    const missionId = parsed.searchParams.get('missionId')?.trim();
-    const section = parsed.searchParams.get('section')?.trim();
-
-    return {
-      target,
-      ...(missionId ? { missionId } : {}),
-      ...(section ? { section } : {}),
-    };
-  } catch {
-    return null;
   }
 }
 
-export async function syncNativeTheme(theme: 'obsidian' | 'sage' | 'claude' | 'terracotta' | 'system'): Promise<void> {
+/** Syncs status bar colours (#111312 dark / #FAF8F5 light family) with the app theme. */
+export async function syncNativeTheme(resolved: ResolvedThemeId): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-
-  const dark = theme === 'obsidian' || theme === 'claude';
-  const surface = dark ? '#111312' : '#FAF8F5';
-
-  await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => undefined);
-  await StatusBar.setBackgroundColor({ color: surface }).catch(() => undefined);
-  await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => undefined);
+  try {
+    await StatusBar.setBackgroundColor({ color: THEME_META_COLORS[resolved] });
+    await StatusBar.setStyle({ style: isDarkResolvedTheme(resolved) ? Style.Dark : Style.Light });
+  } catch {
+    /* status bar unavailable */
+  }
 }
 
 export async function hideNativeSplash(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-  await SplashScreen.hide({ fadeOutDuration: 180 }).catch(() => undefined);
+  try {
+    await SplashScreen.hide({ fadeOutDuration: 150 });
+  } catch {
+    /* ignore */
+  }
 }
 
+export interface NativeBridgeHandlers {
+  onDeepLink: (link: MetaDeepLink) => void;
+  /** Return true if the back press was consumed (e.g. a modal closed). */
+  onBack: () => boolean;
+}
+
+/** Registers deep-link and hardware back listeners. Returns a cleanup function. */
+export function setupNativeBridge(handlers: NativeBridgeHandlers): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  const cleanups: Array<() => void> = [];
+  void CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+    const link = parseMetaDeepLink(url);
+    if (link) handlers.onDeepLink(link);
+  }).then((h) => cleanups.push(() => void h.remove()));
+  void CapacitorApp.addListener('backButton', () => {
+    if (!handlers.onBack()) void CapacitorApp.minimizeApp();
+  }).then((h) => cleanups.push(() => void h.remove()));
+  void CapacitorApp.getLaunchUrl().then((res) => {
+    const link = parseMetaDeepLink(res?.url);
+    if (link) handlers.onDeepLink(link);
+  }).catch(() => {});
+  return () => cleanups.forEach((fn) => fn());
+}
+
+/** One-time native boot hook: confirms the (possibly OTA-updated) bundle booted fine. */
 export async function initNativeBridge(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
-
-  await syncNativeTheme('obsidian');
-  await hideNativeSplash();
-
-  await CapacitorApp.addListener('backButton', ({ canGoBack }) => {
-    if (canGoBack) {
-      window.history.back();
-    } else {
-      void CapacitorApp.minimizeApp().catch(() => undefined);
-    }
-  }).catch(() => undefined);
-
-  await CapacitorApp.addListener('appUrlOpen', (event: URLOpenListenerEvent) => {
-    const result = parseMetaDeepLink(event.url);
-    if (!result) return;
-
-    window.dispatchEvent(new CustomEvent('meta:deep-link', { detail: result }));
-  }).catch(() => undefined);
+  try {
+    const { notifyOtaAppReady } = await import('./otaService');
+    await notifyOtaAppReady();
+  } catch {
+    /* OTA plugin unavailable */
+  }
 }

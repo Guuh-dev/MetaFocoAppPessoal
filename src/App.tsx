@@ -99,6 +99,7 @@ import { AIPlannerModal } from './components/AIPlannerModal';
 import { FocusModeModal } from './components/FocusModeModal';
 import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
+import { syncNativeNotifications } from './services/nativeNotifications';
 import {
   ProfileSettingsModal,
   type ProfessionPromptLaunchPayload,
@@ -388,6 +389,13 @@ export default function App() {
     }, 800);
     return () => window.clearTimeout(timer);
   }, [state, focusModalOpen, focusInitialMission]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncNativeNotifications(state);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [state.missions, state.profile.notificationsEnabled, state.profile.weeklyReviewReminderEnabled]);
 
   const nativeBackRef = useRef<() => boolean>(() => false);
   nativeBackRef.current = () => {
