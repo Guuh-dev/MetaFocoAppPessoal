@@ -1202,10 +1202,24 @@ Responda como Orion à última mensagem de ${userName}.`;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('index.html') ||
+            filePath.endsWith('.webmanifest') ||
+            path.basename(filePath).startsWith('workbox-')
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build not found.');

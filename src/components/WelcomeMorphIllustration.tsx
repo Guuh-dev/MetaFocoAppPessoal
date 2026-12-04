@@ -219,6 +219,8 @@ interface WelcomeMorphIllustrationProps {
   isDark?: boolean;
 }
 
+const WEBP_LOOP_SEC = 31.265;
+
 export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> = ({
   variant = 'hero',
   activeProfessionId,
@@ -229,28 +231,52 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
   const [videoSceneIndex, setVideoSceneIndex] = useState(0);
   const [pausedUntil, setPausedUntil] = useState(0);
   const [videoError, setVideoError] = useState(false);
+  const [webpError, setWebpError] = useState(false);
+  const [videoActivelyPlaying, setVideoActivelyPlaying] = useState(false);
+  const [docTheme, setDocTheme] = useState<string>(() =>
+    typeof document !== 'undefined'
+      ? document.documentElement.getAttribute('data-theme') || 'obsidian'
+      : 'obsidian',
+  );
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const webpEpochRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (typeof isDark === 'boolean' || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const syncTheme = () => {
+      setDocTheme(root.getAttribute('data-theme') || 'obsidian');
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, [isDark]);
 
   const resolvedIsDark =
     typeof isDark === 'boolean'
       ? isDark
-      : typeof document !== 'undefined'
-        ? ['obsidian', 'claude'].includes(document.documentElement.getAttribute('data-theme') || '')
-        : true;
+      : ['obsidian', 'claude'].includes(docTheme);
 
   const isHero = variant === 'hero';
-  const useVideoHero = isHero && !prefersReducedMotion && !videoError;
-
   const lockedSceneId = activeProfessionId
     ? getSceneIdForProfession(activeProfessionId)
     : null;
+  const useAnimatedMedia = (isHero || !lockedSceneId) && !(webpError && videoError);
 
   const activeScene =
     (lockedSceneId ? WORK_SCENES.find((s) => s.id === lockedSceneId) : WORK_SCENES[sceneIndex]) ||
     WORK_SCENES[0];
 
   useEffect(() => {
-    if (prefersReducedMotion || lockedSceneId || useVideoHero) return;
+    setVideoActivelyPlaying(false);
+    setVideoError(false);
+    setWebpError(false);
+    webpEpochRef.current = Date.now();
+  }, [resolvedIsDark]);
+
+  useEffect(() => {
+    if (lockedSceneId || useAnimatedMedia) return;
 
     const interval = window.setInterval(() => {
       if (Date.now() < pausedUntil) return;
@@ -258,19 +284,42 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     }, isHero ? 3100 : 2800);
 
     return () => window.clearInterval(interval);
-  }, [prefersReducedMotion, lockedSceneId, pausedUntil, isHero, useVideoHero]);
+  }, [lockedSceneId, pausedUntil, isHero, useAnimatedMedia]);
 
   useEffect(() => {
-    if (!useVideoHero) return;
+    if (!useAnimatedMedia || !isHero || videoError) return;
     const vid = videoRef.current;
     if (!vid) return;
+    setVideoActivelyPlaying(false);
     vid.load();
-    void vid.play().catch(() => {});
-  }, [useVideoHero, resolvedIsDark]);
+    const playPromise = vid.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        setVideoActivelyPlaying(false);
+      });
+    }
+  }, [useAnimatedMedia, isHero, videoError, resolvedIsDark]);
+
+  useEffect(() => {
+    if (!isHero || !useAnimatedMedia || videoActivelyPlaying) return;
+    const timer = window.setInterval(() => {
+      const elapsedSec = ((Date.now() - webpEpochRef.current) / 1000) % WEBP_LOOP_SEC;
+      const idx = Math.min(
+        VIDEO_PROFESSION_LABELS.length - 1,
+        Math.max(0, Math.floor((elapsedSec / WEBP_LOOP_SEC) * VIDEO_PROFESSION_LABELS.length)),
+      );
+      setVideoSceneIndex((prev) => (prev === idx ? prev : idx));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isHero, useAnimatedMedia, videoActivelyPlaying]);
 
   const handleVideoTimeUpdate = () => {
     const vid = videoRef.current;
-    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 1) return;
+    if (!vid) return;
+    if (!vid.paused && vid.currentTime > 0.08) {
+      setVideoActivelyPlaying((prev) => (prev ? prev : true));
+    }
+    if (!Number.isFinite(vid.duration) || vid.duration <= 1) return;
     const activeWindow = Math.max(1, vid.duration - 0.35);
     const ratio = Math.max(0, Math.min(0.999, vid.currentTime / activeWindow));
     const idx = Math.min(
@@ -280,17 +329,39 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     setVideoSceneIndex((prev) => (prev === idx ? prev : idx));
   };
 
+  const handleVideoPauseOrStall = () => {
+    const vid = videoRef.current;
+    if (!vid || vid.paused) {
+      setVideoActivelyPlaying(false);
+    }
+  };
+
+  const handleVideoError = () => {
+    setVideoActivelyPlaying(false);
+    setVideoError(true);
+  };
+
   const seekVideoToSlot = (slotIdx: number) => {
     const vid = videoRef.current;
     setVideoSceneIndex(slotIdx);
-    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 1) return;
-    const activeWindow = Math.max(1, vid.duration - 0.35);
-    const targetSec = (slotIdx / VIDEO_PROFESSION_LABELS.length) * activeWindow + 0.35;
-    vid.currentTime = Math.min(activeWindow - 0.1, targetSec);
+    webpEpochRef.current =
+      Date.now() - (slotIdx / VIDEO_PROFESSION_LABELS.length) * (WEBP_LOOP_SEC * 1000);
+    if (!vid) return;
+    const playPromise = vid.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        setVideoActivelyPlaying(false);
+      });
+    }
+    if (Number.isFinite(vid.duration) && vid.duration > 1) {
+      const activeWindow = Math.max(1, vid.duration - 0.35);
+      const targetSec = (slotIdx / VIDEO_PROFESSION_LABELS.length) * activeWindow + 0.35;
+      vid.currentTime = Math.min(activeWindow - 0.1, targetSec);
+    }
   };
 
   const handleSelectIndex = (idx: number) => {
-    if (useVideoHero) {
+    if (useAnimatedMedia) {
       seekVideoToSlot(idx);
       return;
     }
@@ -299,7 +370,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
   };
 
   const handleCycleNext = () => {
-    if (useVideoHero) {
+    if (useAnimatedMedia) {
       const next = (videoSceneIndex + 1) % VIDEO_PROFESSION_LABELS.length;
       seekVideoToSlot(next);
       return;
@@ -308,12 +379,12 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     setSceneIndex((prev) => (prev + 1) % WORK_SCENES.length);
   };
 
-  const displayedBadgeText = useVideoHero
+  const displayedBadgeText = useAnimatedMedia
     ? VIDEO_PROFESSION_LABELS[videoSceneIndex]
     : activeScene.badgeText;
 
-  const dotTotal = useVideoHero ? 6 : WORK_SCENES.length;
-  const activeDotIndex = useVideoHero ? videoSceneIndex % dotTotal : sceneIndex;
+  const dotTotal = useAnimatedMedia ? 6 : WORK_SCENES.length;
+  const activeDotIndex = useAnimatedMedia ? videoSceneIndex % dotTotal : sceneIndex;
 
   return (
     <div className="flex flex-col items-center">
@@ -321,50 +392,77 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
         className={`relative flex items-center justify-center ${
           isHero
             ? 'w-[208px] sm:w-[228px] h-[174px] sm:h-[190px] max-h-[24dvh]'
-            : 'w-[104px] h-[64px]'
+            : useAnimatedMedia
+              ? 'w-[116px] h-[96px]'
+              : 'w-[104px] h-[64px]'
         }`}
       >
-        {useVideoHero ? (
+        {useAnimatedMedia ? (
           <motion.div
-            key={resolvedIsDark ? 'video-dark' : 'video-light'}
+            key={resolvedIsDark ? 'media-dark' : 'media-light'}
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.35, ease: META_EASE }}
-            className="w-full h-full flex items-center justify-center overflow-hidden"
+            transition={{ duration: prefersReducedMotion ? 0.12 : 0.35, ease: META_EASE }}
+            className="relative w-full h-full flex items-center justify-center overflow-hidden"
           >
-            <video
-              ref={videoRef}
-              autoPlay
-              loop
-              muted
-              playsInline
-              preload="auto"
-              aria-hidden="true"
-              onTimeUpdate={handleVideoTimeUpdate}
-              onError={() => setVideoError(true)}
-              className="w-full h-full object-contain pointer-events-none select-none"
-              style={{
-                mixBlendMode: resolvedIsDark ? 'screen' : 'multiply',
-              }}
-            >
-              <source
+            {!webpError && (
+              <img
                 src={
                   resolvedIsDark
-                    ? '/animations/meta-profissoes-dark.webm'
-                    : '/animations/meta-profissoes-light.webm'
+                    ? '/animations/meta-profissoes-dark.webp'
+                    : '/animations/meta-profissoes-light.webp'
                 }
-                type="video/webm"
+                alt=""
+                aria-hidden="true"
+                onLoad={() => {
+                  webpEpochRef.current = Date.now();
+                }}
+                onError={() => setWebpError(true)}
+                className="w-full h-full object-contain pointer-events-none select-none"
+                style={{
+                  display: videoActivelyPlaying ? 'none' : 'block',
+                  mixBlendMode: resolvedIsDark ? 'screen' : 'multiply',
+                }}
               />
-              <source
-                src={
-                  resolvedIsDark
-                    ? '/animations/meta-profissoes-dark.mp4'
-                    : '/animations/meta-profissoes-light.mp4'
-                }
-                type="video/mp4"
-                onError={() => setVideoError(true)}
-              />
-            </video>
+            )}
+            {isHero && !videoError && (
+              <video
+                ref={videoRef}
+                autoPlay
+                loop
+                muted
+                playsInline
+                preload="auto"
+                aria-hidden="true"
+                onTimeUpdate={handleVideoTimeUpdate}
+                onPause={handleVideoPauseOrStall}
+                onStalled={handleVideoPauseOrStall}
+                onError={handleVideoError}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
+                style={{
+                  opacity: videoActivelyPlaying ? 1 : 0,
+                  mixBlendMode: resolvedIsDark ? 'screen' : 'multiply',
+                }}
+              >
+                <source
+                  src={
+                    resolvedIsDark
+                      ? '/animations/meta-profissoes-dark.mp4'
+                      : '/animations/meta-profissoes-light.mp4'
+                  }
+                  type="video/mp4"
+                />
+                <source
+                  src={
+                    resolvedIsDark
+                      ? '/animations/meta-profissoes-dark.webm'
+                      : '/animations/meta-profissoes-light.webm'
+                  }
+                  type="video/webm"
+                  onError={handleVideoError}
+                />
+              </video>
+            )}
           </motion.div>
         ) : (
           <AnimatePresence mode="wait">
@@ -519,10 +617,10 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
                 key={displayedBadgeText}
-                initial={{ opacity: 0, y: 4 }}
+                initial={{ opacity: 0, y: 3 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: META_EASE }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: META_EASE }}
               >
                 {displayedBadgeText}
               </motion.span>
