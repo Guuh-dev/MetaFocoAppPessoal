@@ -457,7 +457,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         }}
       >
         {/* Top Header */}
-        <header className="shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))] px-5 pb-2 min-h-[54px] grid grid-cols-[72px_1fr_72px] items-center">
+        <header className="shrink-0 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] px-5 pb-2 min-h-[54px] grid grid-cols-[72px_1fr_72px] items-center">
           <div>
             {step > 1 && (
               <button
@@ -611,7 +611,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 </div>
 
                 <motion.div
-                  className="shrink-0 px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+                  className="shrink-0 px-5 pt-2 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]"
                   initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.36, delay: 0.22, ease: META_EASE }}
@@ -785,7 +785,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </div>
                 </div>
 
-                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]">
                   <button
                     type="button"
                     disabled={!canContinueName}
@@ -825,7 +825,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                 </div>
 
                 {selectedProfession && (
-                  <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                  <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]">
                     <button
                       type="button"
                       onClick={() => goToStep(4)}
@@ -924,7 +924,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </div>
                 </div>
 
-                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]">
                   <button
                     type="button"
                     disabled={selectedAttributeIds.length === 0}
@@ -1080,7 +1080,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </div>
                 </div>
 
-                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]">
                   <button
                     type="button"
                     disabled={freeWindowDays.length === 0}
@@ -1247,7 +1247,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   </div>
                 </div>
 
-                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                <div className="shrink-0 px-5 pt-3 pb-[max(1.25rem,var(--safe-area-inset-bottom,0px),env(safe-area-inset-bottom,0px))]">
                   <button
                     type="button"
                     onClick={handleFinish}

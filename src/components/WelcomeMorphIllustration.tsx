@@ -1121,24 +1121,88 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     // Synchronous Frame 0 paint BEFORE first browser frame -> 0 ms visible delay
     renderFrameAt(performance.now());
 
+    let disposed = false;
     let rafId = 0;
+    let hiddenAtMs: number | null =
+      typeof document !== 'undefined' && document.hidden ? performance.now() : null;
+
     const tick = (nowMs: number) => {
+      rafId = 0;
+      if (disposed || (typeof document !== 'undefined' && document.hidden)) {
+        return;
+      }
       renderFrameAt(nowMs);
       rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(tick);
+
+    const startLoop = () => {
+      if (disposed || rafId !== 0) return;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (disposed || typeof document === 'undefined') return;
+      if (document.hidden) {
+        stopLoop();
+        if (hiddenAtMs === null) {
+          hiddenAtMs = performance.now();
+        }
+        return;
+      }
+
+      const nowMs = performance.now();
+      if (hiddenAtMs !== null) {
+        const pausedMs = Math.max(0, nowMs - hiddenAtMs);
+        loopEpochRef.current += pausedMs;
+        const manual = manualTransitionRef.current;
+        if (manual) {
+          manual.startMs += pausedMs;
+          if (
+            Number.isFinite(manual.holdUntilMs) &&
+            manual.holdUntilMs < Number.MAX_SAFE_INTEGER / 2
+          ) {
+            manual.holdUntilMs += pausedMs;
+          }
+        }
+        hiddenAtMs = null;
+      }
+
+      sizeInfo = syncCanvasSize();
+      renderFrameAt(nowMs);
+      startLoop();
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (typeof document === 'undefined' || !document.hidden) {
+      startLoop();
+    }
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
         sizeInfo = syncCanvasSize();
-        renderFrameAt(performance.now());
+        if (typeof document === 'undefined' || !document.hidden) {
+          renderFrameAt(performance.now());
+        }
       });
       ro.observe(container);
     }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      disposed = true;
+      stopLoop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       ro?.disconnect();
     };
   }, [resolvedIsDark, isHero, isCompactLocked, lockedSceneIdx, updateDisplayedIdx]);

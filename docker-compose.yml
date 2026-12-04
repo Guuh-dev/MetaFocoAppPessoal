@@ -1,0 +1,27 @@
+services:
+  meta-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meta-backend
+    restart: unless-stopped
+    ports:
+      - "${META_HOST_PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      WA_AUTH_DIR: /data/whatsapp-auth
+    volumes:
+      - whatsapp_auth:/data/whatsapp-auth
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r)=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  whatsapp_auth:

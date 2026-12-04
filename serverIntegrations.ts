@@ -12,7 +12,29 @@ import QRCode from 'qrcode';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const WA_AUTH_DIR = path.resolve(__dirname, '.whatsapp-auth');
+export function getWhatsAppAuthDir(): string {
+  const envDir = process.env.WA_AUTH_DIR?.trim();
+  return envDir ? path.resolve(envDir) : path.resolve(__dirname, '.whatsapp-auth');
+}
+
+export function clearWhatsAppAuthDir(dir: string = getWhatsAppAuthDir()): void {
+  try {
+    const entries = fs.readdirSync(dir);
+    for (const entry of entries) {
+      try {
+        fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+      } catch {
+        // Ignore individual entry cleanup errors
+      }
+    }
+  } catch (err) {
+    // Gracefully ignore ENOENT/ENOTDIR; never rmdir the mount point itself (prevents Docker EBUSY)
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code && code !== 'ENOENT' && code !== 'ENOTDIR') {
+      // Best-effort silent cleanup
+    }
+  }
+}
 
 export interface WebSearchResult {
   title: string;
@@ -239,8 +261,9 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
       waStatus = 'connecting';
       waError = null;
       waPairingCode = null;
-      if (!fs.existsSync(WA_AUTH_DIR)) {
-        fs.mkdirSync(WA_AUTH_DIR, { recursive: true });
+      const authDir = getWhatsAppAuthDir();
+      if (!fs.existsSync(authDir)) {
+        fs.mkdirSync(authDir, { recursive: true });
       }
 
       // If switching to pairing code with a phone number and not yet registered, reset stale unauthenticated creds
@@ -253,7 +276,7 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
         waSocket = null;
       }
 
-      const { state, saveCreds } = await useMultiFileAuthState(WA_AUTH_DIR);
+      const { state, saveCreds } = await useMultiFileAuthState(authDir);
       const { version } = await fetchLatestBaileysVersion();
 
       if (waSocket) {
@@ -365,11 +388,7 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
               waPhoneNumber = null;
               waName = null;
               waSocket = null;
-              try {
-                fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
-              } catch {
-                // ignore
-              }
+              clearWhatsAppAuthDir(authDir);
             } else if (waStatus !== 'qr') {
               waStatus = 'disconnected';
               waError = 'Conexão com WhatsApp encerrada. Tente reconectar.';
@@ -408,15 +427,12 @@ export async function disconnectWhatsAppSocket(): Promise<void> {
   }
   waStatus = 'disconnected';
   waQrDataUrl = null;
+  waPairingCode = null;
   waPhoneNumber = null;
   waName = null;
   waError = null;
   waMessages.length = 0;
-  try {
-    fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  clearWhatsAppAuthDir();
 }
 
 export async function sendWhatsAppText(to: string, text: string): Promise<void> {
@@ -449,7 +465,7 @@ export async function sendWhatsAppText(to: string, text: string): Promise<void> 
 }
 
 export function tryRestoreWhatsAppOnBoot(): void {
-  const credsPath = path.join(WA_AUTH_DIR, 'creds.json');
+  const credsPath = path.join(getWhatsAppAuthDir(), 'creds.json');
   if (fs.existsSync(credsPath)) {
     void connectWhatsAppSocket();
   }
