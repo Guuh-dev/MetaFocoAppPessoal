@@ -18,6 +18,12 @@ O **META** é um Progressive Web App (*mobile-first*) de produtividade e RPG pes
 
 ## Preview Visual
 
+<div align="center">
+  <img src="docs/screenshots/meta-profissoes-loop.gif" alt="Animação metamórfica contínua de boas-vindas do META" width="248" />
+  <br />
+  <sub><em>Transição contínua entre áreas profissionais no Menu de Início do META (60 FPS no app)</em></sub>
+</div>
+
 | Boas-vindas Metamórfico | Profissões & Sugestões | Home · Modo Obsidiana |
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/onboarding-welcome.png" alt="Boas-vindas do META com ilustração animada" width="240" /> | <img src="docs/screenshots/onboarding-professions.png" alt="Etapa de Profissões com 21 áreas e mini-sugestões" width="240" /> | <img src="docs/screenshots/home-dark.png" alt="Painel Home no tema escuro Obsidiana" width="240" /> |

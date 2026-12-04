@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ProfessionId } from '../types/meta';
 import { META_EASE } from './MotionPrimitives';
@@ -165,6 +165,21 @@ export const WORK_SCENES: readonly WorkSceneSpec[] = [
   },
 ];
 
+const VIDEO_PROFESSION_LABELS = [
+  'Gestão de produtos',
+  'Engenheiro(a) de software',
+  'Engenharia',
+  'Recursos humanos',
+  'Finanças',
+  'Marketing',
+  'Vendas',
+  'Operações',
+  'Ciência de dados',
+  'Design',
+  'Cientista',
+  'Jurídico',
+] as const;
+
 export function getSceneIdForProfession(professionId?: ProfessionId): WorkSceneId {
   switch (professionId) {
     case 'software_engineering':
@@ -201,15 +216,30 @@ export function getSceneIdForProfession(professionId?: ProfessionId): WorkSceneI
 interface WelcomeMorphIllustrationProps {
   variant?: 'hero' | 'compact';
   activeProfessionId?: ProfessionId;
+  isDark?: boolean;
 }
 
 export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> = ({
   variant = 'hero',
   activeProfessionId,
+  isDark,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [sceneIndex, setSceneIndex] = useState(0);
+  const [videoSceneIndex, setVideoSceneIndex] = useState(0);
   const [pausedUntil, setPausedUntil] = useState(0);
+  const [videoError, setVideoError] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const resolvedIsDark =
+    typeof isDark === 'boolean'
+      ? isDark
+      : typeof document !== 'undefined'
+        ? ['obsidian', 'claude'].includes(document.documentElement.getAttribute('data-theme') || '')
+        : true;
+
+  const isHero = variant === 'hero';
+  const useVideoHero = isHero && !prefersReducedMotion && !videoError;
 
   const lockedSceneId = activeProfessionId
     ? getSceneIdForProfession(activeProfessionId)
@@ -220,173 +250,256 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     WORK_SCENES[0];
 
   useEffect(() => {
-    if (prefersReducedMotion || lockedSceneId) return;
+    if (prefersReducedMotion || lockedSceneId || useVideoHero) return;
 
     const interval = window.setInterval(() => {
       if (Date.now() < pausedUntil) return;
       setSceneIndex((prev) => (prev + 1) % WORK_SCENES.length);
-    }, variant === 'hero' ? 3100 : 2800);
+    }, isHero ? 3100 : 2800);
 
     return () => window.clearInterval(interval);
-  }, [prefersReducedMotion, lockedSceneId, pausedUntil, variant]);
+  }, [prefersReducedMotion, lockedSceneId, pausedUntil, isHero, useVideoHero]);
+
+  useEffect(() => {
+    if (!useVideoHero) return;
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.load();
+    void vid.play().catch(() => {});
+  }, [useVideoHero, resolvedIsDark]);
+
+  const handleVideoTimeUpdate = () => {
+    const vid = videoRef.current;
+    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 1) return;
+    const activeWindow = Math.max(1, vid.duration - 0.35);
+    const ratio = Math.max(0, Math.min(0.999, vid.currentTime / activeWindow));
+    const idx = Math.min(
+      VIDEO_PROFESSION_LABELS.length - 1,
+      Math.floor(ratio * VIDEO_PROFESSION_LABELS.length),
+    );
+    setVideoSceneIndex((prev) => (prev === idx ? prev : idx));
+  };
+
+  const seekVideoToSlot = (slotIdx: number) => {
+    const vid = videoRef.current;
+    setVideoSceneIndex(slotIdx);
+    if (!vid || !Number.isFinite(vid.duration) || vid.duration <= 1) return;
+    const activeWindow = Math.max(1, vid.duration - 0.35);
+    const targetSec = (slotIdx / VIDEO_PROFESSION_LABELS.length) * activeWindow + 0.35;
+    vid.currentTime = Math.min(activeWindow - 0.1, targetSec);
+  };
 
   const handleSelectIndex = (idx: number) => {
+    if (useVideoHero) {
+      seekVideoToSlot(idx);
+      return;
+    }
     setPausedUntil(Date.now() + 6500);
     setSceneIndex(idx);
   };
 
   const handleCycleNext = () => {
+    if (useVideoHero) {
+      const next = (videoSceneIndex + 1) % VIDEO_PROFESSION_LABELS.length;
+      seekVideoToSlot(next);
+      return;
+    }
     setPausedUntil(Date.now() + 6500);
     setSceneIndex((prev) => (prev + 1) % WORK_SCENES.length);
   };
 
-  const isHero = variant === 'hero';
+  const displayedBadgeText = useVideoHero
+    ? VIDEO_PROFESSION_LABELS[videoSceneIndex]
+    : activeScene.badgeText;
+
+  const dotTotal = useVideoHero ? 6 : WORK_SCENES.length;
+  const activeDotIndex = useVideoHero ? videoSceneIndex % dotTotal : sceneIndex;
 
   return (
     <div className="flex flex-col items-center">
       <div
         className={`relative flex items-center justify-center ${
           isHero
-            ? 'w-[186px] sm:w-[208px] h-[138px] sm:h-[154px] max-h-[22dvh]'
+            ? 'w-[208px] sm:w-[228px] h-[174px] sm:h-[190px] max-h-[24dvh]'
             : 'w-[104px] h-[64px]'
         }`}
       >
-        <AnimatePresence mode="wait">
-          <motion.svg
-            key={activeScene.id}
-            viewBox="0 0 220 164"
-            className="w-full h-full overflow-visible"
-            fill="none"
-            aria-hidden="true"
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
+        {useVideoHero ? (
+          <motion.div
+            key={resolvedIsDark ? 'video-dark' : 'video-light'}
+            initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-            transition={{ duration: prefersReducedMotion ? 0.14 : 0.28, ease: META_EASE }}
+            transition={{ duration: 0.35, ease: META_EASE }}
+            className="w-full h-full flex items-center justify-center overflow-hidden"
           >
-            {/* Optional subtle ambient ring / orbit */}
-            {activeScene.accentCircles?.map((c, idx) => (
-              <motion.circle
-                key={`ring-${activeScene.id}-${idx}`}
-                cx={c.cx}
-                cy={c.cy}
-                r={c.r}
-                stroke="var(--accent)"
-                strokeWidth="2.4"
-                strokeOpacity="0.34"
-                strokeDasharray={c.dashed ? '5 6' : undefined}
-                initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.8 }}
-                animate={{
-                  opacity: 0.42,
-                  scale: prefersReducedMotion ? 1 : [1, 1.04, 1],
-                }}
-                transition={{
-                  opacity: { duration: 0.35, ease: META_EASE },
-                  scale: prefersReducedMotion
-                    ? { duration: 0.3 }
-                    : { duration: 3.6, repeat: Infinity, ease: 'easeInOut' },
-                }}
-                style={{ transformOrigin: `${c.cx}px ${c.cy}px` }}
+            <video
+              ref={videoRef}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              aria-hidden="true"
+              onTimeUpdate={handleVideoTimeUpdate}
+              onError={() => setVideoError(true)}
+              className="w-full h-full object-contain pointer-events-none select-none"
+              style={{
+                mixBlendMode: resolvedIsDark ? 'screen' : 'multiply',
+              }}
+            >
+              <source
+                src={
+                  resolvedIsDark
+                    ? '/animations/meta-profissoes-dark.webm'
+                    : '/animations/meta-profissoes-light.webm'
+                }
+                type="video/webm"
               />
-            ))}
-
-            {/* Emerald Constellation Connectors */}
-            <g
-              stroke="var(--accent)"
-              strokeWidth={isHero ? 5 : 4.5}
-              strokeLinecap="round"
+              <source
+                src={
+                  resolvedIsDark
+                    ? '/animations/meta-profissoes-dark.mp4'
+                    : '/animations/meta-profissoes-light.mp4'
+                }
+                type="video/mp4"
+                onError={() => setVideoError(true)}
+              />
+            </video>
+          </motion.div>
+        ) : (
+          <AnimatePresence mode="wait">
+            <motion.svg
+              key={activeScene.id}
+              viewBox="0 0 220 164"
+              className="w-full h-full overflow-visible"
+              fill="none"
+              aria-hidden="true"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
+              transition={{ duration: prefersReducedMotion ? 0.14 : 0.28, ease: META_EASE }}
             >
-              {activeScene.accentLines.map((line, idx) => (
-                <motion.line
-                  key={`line-${activeScene.id}-${idx}`}
-                  x1={line.x1}
-                  y1={line.y1}
-                  x2={line.x2}
-                  y2={line.y2}
-                  strokeDasharray={line.dashed ? '4 6' : undefined}
-                  strokeOpacity={line.dashed ? 0.55 : 0.85}
-                  initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{
-                    duration: prefersReducedMotion ? 0.12 : 0.55,
-                    delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.045,
-                    ease: META_EASE,
-                  }}
-                />
-              ))}
-            </g>
-
-            {/* Continuous Hand-Drawn Ink Paths */}
-            <g
-              stroke="var(--text-primary)"
-              strokeWidth={isHero ? 4.1 : 4.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              {activeScene.inkPaths.map((d, idx) => (
-                <motion.path
-                  key={`ink-${activeScene.id}-${idx}`}
-                  d={d}
-                  initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.4 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{
-                    pathLength: {
-                      duration: prefersReducedMotion ? 0.12 : 0.88,
-                      delay: prefersReducedMotion ? 0 : idx * 0.12,
-                      ease: META_EASE,
-                    },
-                    opacity: { duration: 0.25, ease: META_EASE },
-                  }}
-                />
-              ))}
-            </g>
-
-            {/* Glowing Emerald Constellation Nodes */}
-            <g fill="var(--accent)">
-              {activeScene.accentNodes.map((node, idx) => (
+              {/* Optional subtle ambient ring / orbit */}
+              {activeScene.accentCircles?.map((c, idx) => (
                 <motion.circle
-                  key={`node-${activeScene.id}-${idx}`}
-                  cx={node.cx}
-                  cy={node.cy}
-                  r={node.r}
-                  initial={prefersReducedMotion ? false : { scale: 0, opacity: 0 }}
-                  animate={
-                    prefersReducedMotion
-                      ? { scale: 1, opacity: 1 }
-                      : {
-                          scale: node.pulse ? [1, 1.18, 1] : 1,
-                          opacity: node.pulse ? [0.92, 1, 0.92] : 0.96,
-                        }
-                  }
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0.12 }
-                      : {
-                          scale: node.pulse
-                            ? {
-                                duration: 2.6,
-                                delay: 0.25 + idx * 0.06,
-                                repeat: Infinity,
-                                ease: 'easeInOut',
-                              }
-                            : {
-                                type: 'spring',
-                                stiffness: 340,
-                                damping: 22,
-                                delay: 0.18 + idx * 0.06,
-                              },
-                          opacity: { duration: 0.25, delay: 0.14 + idx * 0.06 },
-                        }
-                  }
-                  style={{ transformOrigin: `${node.cx}px ${node.cy}px` }}
+                  key={`ring-${activeScene.id}-${idx}`}
+                  cx={c.cx}
+                  cy={c.cy}
+                  r={c.r}
+                  stroke="var(--accent)"
+                  strokeWidth="2.4"
+                  strokeOpacity="0.34"
+                  strokeDasharray={c.dashed ? '5 6' : undefined}
+                  initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.8 }}
+                  animate={{
+                    opacity: 0.42,
+                    scale: prefersReducedMotion ? 1 : [1, 1.04, 1],
+                  }}
+                  transition={{
+                    opacity: { duration: 0.35, ease: META_EASE },
+                    scale: prefersReducedMotion
+                      ? { duration: 0.3 }
+                      : { duration: 3.6, repeat: Infinity, ease: 'easeInOut' },
+                  }}
+                  style={{ transformOrigin: `${c.cx}px ${c.cy}px` }}
                 />
               ))}
-            </g>
-          </motion.svg>
-        </AnimatePresence>
+
+              {/* Emerald Constellation Connectors */}
+              <g stroke="var(--accent)" strokeWidth={isHero ? 5 : 4.5} strokeLinecap="round">
+                {activeScene.accentLines.map((line, idx) => (
+                  <motion.line
+                    key={`line-${activeScene.id}-${idx}`}
+                    x1={line.x1}
+                    y1={line.y1}
+                    x2={line.x2}
+                    y2={line.y2}
+                    strokeDasharray={line.dashed ? '4 6' : undefined}
+                    strokeOpacity={line.dashed ? 0.55 : 0.85}
+                    initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
+                    animate={{ pathLength: 1, opacity: 1 }}
+                    transition={{
+                      duration: prefersReducedMotion ? 0.12 : 0.55,
+                      delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.045,
+                      ease: META_EASE,
+                    }}
+                  />
+                ))}
+              </g>
+
+              {/* Continuous Hand-Drawn Ink Paths */}
+              <g
+                stroke="var(--text-primary)"
+                strokeWidth={isHero ? 4.1 : 4.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                {activeScene.inkPaths.map((d, idx) => (
+                  <motion.path
+                    key={`ink-${activeScene.id}-${idx}`}
+                    d={d}
+                    initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.4 }}
+                    animate={{ pathLength: 1, opacity: 1 }}
+                    transition={{
+                      pathLength: {
+                        duration: prefersReducedMotion ? 0.12 : 0.88,
+                        delay: prefersReducedMotion ? 0 : idx * 0.12,
+                        ease: META_EASE,
+                      },
+                      opacity: { duration: 0.25, ease: META_EASE },
+                    }}
+                  />
+                ))}
+              </g>
+
+              {/* Glowing Emerald Constellation Nodes */}
+              <g fill="var(--accent)">
+                {activeScene.accentNodes.map((node, idx) => (
+                  <motion.circle
+                    key={`node-${activeScene.id}-${idx}`}
+                    cx={node.cx}
+                    cy={node.cy}
+                    r={node.r}
+                    initial={prefersReducedMotion ? false : { scale: 0, opacity: 0 }}
+                    animate={
+                      prefersReducedMotion
+                        ? { scale: 1, opacity: 1 }
+                        : {
+                            scale: node.pulse ? [1, 1.18, 1] : 1,
+                            opacity: node.pulse ? [0.92, 1, 0.92] : 0.96,
+                          }
+                    }
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0.12 }
+                        : {
+                            scale: node.pulse
+                              ? {
+                                  duration: 2.6,
+                                  delay: 0.25 + idx * 0.06,
+                                  repeat: Infinity,
+                                  ease: 'easeInOut',
+                                }
+                              : {
+                                  type: 'spring',
+                                  stiffness: 340,
+                                  damping: 22,
+                                  delay: 0.18 + idx * 0.06,
+                                },
+                            opacity: { duration: 0.25, delay: 0.14 + idx * 0.06 },
+                          }
+                    }
+                    style={{ transformOrigin: `${node.cx}px ${node.cy}px` }}
+                  />
+                ))}
+              </g>
+            </motion.svg>
+          </AnimatePresence>
+        )}
       </div>
 
       {isHero && (
-        <div className="mt-1.5 mb-4 flex flex-col items-center gap-2">
+        <div className="mt-1 mb-4 flex flex-col items-center gap-2">
           <button
             type="button"
             onClick={handleCycleNext}
@@ -405,23 +518,23 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
             />
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
-                key={activeScene.id}
+                key={displayedBadgeText}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.18, ease: META_EASE }}
               >
-                {activeScene.badgeText}
+                {displayedBadgeText}
               </motion.span>
             </AnimatePresence>
           </button>
 
           <div className="flex items-center gap-1.5" aria-hidden="true">
-            {WORK_SCENES.map((scene, idx) => {
-              const active = scene.id === activeScene.id;
+            {Array.from({ length: dotTotal }).map((_, idx) => {
+              const active = idx === activeDotIndex;
               return (
                 <button
-                  key={scene.id}
+                  key={idx}
                   type="button"
                   tabIndex={-1}
                   onClick={() => handleSelectIndex(idx)}

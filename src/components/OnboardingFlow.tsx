@@ -594,7 +594,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
 
                   {/* Center morphing work-world illustration + headline */}
                   <div className="my-auto py-3 flex flex-col items-center">
-                    <WelcomeMorphIllustration variant="hero" />
+                    <WelcomeMorphIllustration variant="hero" isDark={isDark} />
 
                     <motion.h1
                       className="font-serif-editorial text-[28px] sm:text-[31px] font-semibold leading-[1.16] text-center max-w-[300px]"
