@@ -15,7 +15,11 @@
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
     "test:unit": "tsx --test src/utils/*.test.ts",
-    "test:contracts": "tsx --test tests/e2e/tier1_contracts.test.ts tests/e2e/tier2_api_integration.test.ts"
+    "test:contracts": "tsx --test tests/e2e/tier1_contracts.test.ts tests/e2e/tier2_api_integration.test.ts",
+    "verify:baseline": "node scripts/verify-v1-baseline.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:build:debug": "npm run android:sync && cd android && ./gradlew assembleDebug --no-daemon"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

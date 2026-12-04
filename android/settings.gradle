@@ -1,0 +1,3 @@
+rootProject.name = 'META'
+include ':app'
+apply from: 'capacitor.settings.gradle'
