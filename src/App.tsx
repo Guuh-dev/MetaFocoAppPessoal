@@ -97,6 +97,8 @@ import { InsightsView } from './components/InsightsView';
 import { MissionModal } from './components/MissionModal';
 import { AIPlannerModal } from './components/AIPlannerModal';
 import { FocusModeModal } from './components/FocusModeModal';
+import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
+import { syncWidgetSnapshot } from './services/widgetSync';
 import {
   ProfileSettingsModal,
   type ProfessionPromptLaunchPayload,
@@ -370,6 +372,66 @@ export default function App() {
   useEffect(() => {
     applyResolvedThemeToDocument(resolvedTheme);
   }, [resolvedTheme]);
+
+  // Native (Capacitor) status bar sync, splash hide, widget snapshot, deep links & back button
+  useEffect(() => {
+    void syncNativeTheme(resolvedTheme);
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    void hideNativeSplash();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncWidgetSnapshot(state, { focusActive: focusModalOpen, focusLabel: focusInitialMission?.title });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [state, focusModalOpen, focusInitialMission]);
+
+  const nativeBackRef = useRef<() => boolean>(() => false);
+  nativeBackRef.current = () => {
+    const closers: Array<[boolean, () => void]> = [
+      [focusModalOpen, () => setFocusModalOpen(false)],
+      [aiModalOpen, () => setAiModalOpen(false)],
+      [missionModalOpen, () => setMissionModalOpen(false)],
+      [profileModalOpen, () => setProfileModalOpen(false)],
+      [attrModalOpen, () => setAttrModalOpen(false)],
+      [rewardModalOpen, () => setRewardModalOpen(false)],
+      [habitModalOpen, () => setHabitModalOpen(false)],
+      [calendarModalOpen, () => setCalendarModalOpen(false)],
+    ];
+    const open = closers.find(([isOpen]) => isOpen);
+    if (open) {
+      open[1]();
+      return true;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return true;
+    }
+    return false;
+  };
+  const nativeStateRef = useRef(state);
+  nativeStateRef.current = state;
+
+  useEffect(() => {
+    return setupNativeBridge({
+      onBack: () => nativeBackRef.current(),
+      onDeepLink: (link) => {
+        if (link.kind === 'focus') {
+          setFocusInitialMission(
+            link.missionId ? nativeStateRef.current.missions.find((m) => m.id === link.missionId) : undefined,
+          );
+          setFocusModalOpen(true);
+        } else if (link.kind === 'insights') {
+          setActiveTab('insights');
+        } else {
+          setActiveTab('home');
+        }
+      },
+    });
+  }, []);
 
   // Listen for Google Calendar token state + Firebase Auth user (for Firestore cloud memory & chats)
   useEffect(() => {
