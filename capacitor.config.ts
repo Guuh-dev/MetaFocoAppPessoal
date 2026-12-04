@@ -4,9 +4,24 @@ const config: CapacitorConfig = {
   appId: 'app.metafoco.android',
   appName: 'META',
   webDir: 'dist',
-  android: { allowMixedContent: false },
+  bundledWebRuntime: false,
+  android: {
+    allowMixedContent: false,
+    backgroundColor: '#111312',
+  },
   plugins: {
-    SplashScreen: { backgroundColor: '#111312', launchAutoHide: false, showSpinner: false },
+    SplashScreen: {
+      launchShowDuration: 900,
+      launchAutoHide: true,
+      backgroundColor: '#111312',
+      androidScaleType: 'CENTER_CROP',
+      showSpinner: false,
+    },
+    StatusBar: {
+      overlaysWebView: false,
+      style: 'DARK',
+      backgroundColor: '#111312',
+    },
   },
 };
 

@@ -3,72 +3,44 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_dark"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:padding="12dp"
+    android:background="#111312">
 
-    <TextView
-        android:id="@+id/widget_title"
+    <LinearLayout
+        android:id="@+id/widget_card"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="META"
-        android:textColor="#F2F4F3"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:background="#1B1F1D">
 
-    <TextView
-        android:id="@+id/widget_progress_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:textColor="#8D9893"
-        android:textSize="12sp" />
+        <TextView
+            android:id="@+id/widget_percent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0%"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:textColor="#5EEAD4" />
 
-    <ProgressBar
-        android:id="@+id/widget_progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="6dp"
-        android:max="100" />
+        <TextView
+            android:id="@+id/widget_overdue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="0 atrasadas"
+            android:textSize="12sp"
+            android:textColor="#A9B2AC" />
 
-    <TextView
-        android:id="@+id/widget_mission_1"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#F2F4F3"
-        android:textSize="13sp" />
-
-    <TextView
-        android:id="@+id/widget_mission_2"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#F2F4F3"
-        android:textSize="13sp" />
-
-    <TextView
-        android:id="@+id/widget_mission_3"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#F2F4F3"
-        android:textSize="13sp" />
-
-    <TextView
-        android:id="@+id/widget_focus_button"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="Iniciar foco"
-        android:textColor="#4ADE80"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        <TextView
+            android:id="@+id/widget_missions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:maxLines="3"
+            android:text="Nenhuma missão pendente"
+            android:textSize="14sp"
+            android:textColor="#F5F3EE" />
+    </LinearLayout>
 </LinearLayout>
