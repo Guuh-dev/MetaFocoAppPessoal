@@ -8,6 +8,9 @@ updates:
     labels:
       - "dependencies"
       - "meta-web"
+    ignore:
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "gradle"
     directory: "/android"
