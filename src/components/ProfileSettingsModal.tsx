@@ -394,7 +394,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       open={open}
       ariaLabel="Perfil e Configurações"
       onBackdropClick={onClose}
-      sheetClassName="w-full md:max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
+      sheetClassName="w-full md:max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
     >
         <div
           className="w-10 h-1 rounded-full mx-auto mb-1 sm:hidden"
@@ -841,20 +841,22 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 {(['production', 'preview'] as const).map((ch) => {
                   const active = otaChannel === ch;
                   return (
-                    <button
-                      key={ch}
-                      type="button"
-                      onClick={() => handleChangeOtaChannel(ch)}
-                      aria-pressed={active}
-                      className="min-h-[36px] rounded-full text-[12px] font-semibold border transition-colors"
-                      style={{
-                        backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                        color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      Canal: {ch === 'production' ? 'Produção (production)' : 'Preview (preview)'}
-                    </button>
+                      <button
+                        key={ch}
+                        type="button"
+                        data-ota-channel={ch}
+                        aria-label={`Canal ${ch}`}
+                        onClick={() => handleChangeOtaChannel(ch)}
+                        aria-pressed={active}
+                        className="min-h-[38px] px-2 rounded-full text-[12px] font-semibold border transition-colors whitespace-nowrap"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        Canal: {ch === 'production' ? 'Produção' : 'Preview'}
+                      </button>
                   );
                 })}
               </div>

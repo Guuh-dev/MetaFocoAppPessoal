@@ -23,6 +23,43 @@ class MetaOtaPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun getCurrentBundle(call: PluginCall) {
+        val active = prefs().getString("activeBundleId", null)
+        val bundleId = if (active.isNullOrBlank() || active == "native") null else active
+        val nativeVersion = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
+        } catch (_: Exception) {
+            "1.0.0"
+        }
+        val result = com.getcapacitor.JSObject()
+        result.put("bundleId", bundleId)
+        result.put("nativeVersion", nativeVersion)
+        call.resolve(result)
+    }
+
+    @PluginMethod
+    fun fetchManifest(call: PluginCall) {
+        val rawUrl = call.getString("url")?.trim() ?: ""
+        if (!rawUrl.startsWith("https://")) {
+            call.reject("A URL do manifesto OTA deve usar HTTPS.")
+            return
+        }
+
+        Thread {
+            try {
+                val body = openHttpsWithRedirects(rawUrl).use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+                val result = com.getcapacitor.JSObject()
+                result.put("body", body)
+                call.resolve(result)
+            } catch (error: Exception) {
+                call.reject("Falha ao consultar manifesto OTA: ${error.message ?: "erro desconhecido"}")
+            }
+        }.start()
+    }
+
+    @PluginMethod
     fun notifyAppReady(call: PluginCall) {
         OtaBootGuard.notifyAppReady(context)
         call.resolve()
@@ -40,7 +77,9 @@ class MetaOtaPlugin : Plugin() {
         active.deleteRecursively()
         backup.renameTo(active)
         prefs().edit().putInt("pendingBoots", 0).putString("activeBundleId", "previous").apply()
-        bridge.setServerBasePath("${active.absolutePath}/")
+        activity?.runOnUiThread {
+            bridge.setServerBasePath("${active.absolutePath}/")
+        }
         call.resolve(com.getcapacitor.JSObject("{\"rolledBack\":true}"))
     }
 
@@ -71,7 +110,9 @@ class MetaOtaPlugin : Plugin() {
                     val dir = otaDir()
                     dir.mkdirs()
                     val zip = File(dir, "$bundleId.zip")
-                    java.net.URL(downloadUrl).openStream().use { input -> zip.outputStream().use { output -> input.copyTo(output) } }
+                    openHttpsWithRedirects(downloadUrl).use { input ->
+                        zip.outputStream().use { output -> input.copyTo(output) }
+                    }
 
                     val actual = MessageDigest.getInstance("SHA-256").digest(zip.readBytes()).joinToString("") { "%02x".format(it) }
                     if (!actual.equals(sha256, ignoreCase = true)) {
@@ -103,7 +144,9 @@ class MetaOtaPlugin : Plugin() {
                         .putString("activeBundleId", bundleId)
                         .apply()
 
-                    bridge.setServerBasePath("${active.absolutePath}/")
+                    activity?.runOnUiThread {
+                        bridge.setServerBasePath("${active.absolutePath}/")
+                    }
                     call.resolve(com.getcapacitor.JSObject("{\"applied\":true,\"bundleId\":\"$bundleId\"}"))
                 } catch (error: Exception) {
                     call.reject("Falha ao aplicar OTA: ${error.message ?: "erro desconhecido"}")
@@ -112,6 +155,37 @@ class MetaOtaPlugin : Plugin() {
         } catch (error: Exception) {
             call.reject("Manifesto OTA inválido: ${error.message ?: "erro desconhecido"}")
         }
+    }
+
+    private fun openHttpsWithRedirects(initialUrl: String, maxHops: Int = 5): java.io.InputStream {
+        var currentUrl = initialUrl
+        for (hop in 0 until maxHops) {
+            if (!currentUrl.startsWith("https://")) {
+                throw SecurityException("Redirecionamento OTA inseguro (exige HTTPS).")
+            }
+            val conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "META-Android-OTA/1.0")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")?.trim()
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw java.io.IOException("Redirecionamento OTA sem destino ($code).")
+                }
+                currentUrl = java.net.URL(java.net.URL(currentUrl), location).toString()
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw java.io.IOException("Servidor OTA respondeu HTTP $code.")
+            }
+            return conn.inputStream
+        }
+        throw java.io.IOException("Muitos redirecionamentos ao baixar OTA.")
     }
 
     private fun unzipSafely(zipFile: File, destination: File) {

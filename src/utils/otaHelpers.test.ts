@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   buildDirectGitHubManifestUrl,
   compareOtaSemver,
+  fetchOtaManifest,
   isMinNativeVersionSatisfied,
   isValidOtaManifest,
   parseSemverTuple,
@@ -70,5 +71,60 @@ describe('otaHelpers & otaService unit tests', () => {
       buildDirectGitHubManifestUrl('preview'),
       'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-preview/ota-manifest.json',
     );
+  });
+
+  it('fetchOtaManifest uses native MetaOta.fetchManifest cleanly without Render URL or HTML proxy error', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevCapacitor = g.Capacitor;
+    const prevLocalStorage = g.localStorage;
+    const prevFetch = globalThis.fetch;
+
+    const validManifest = {
+      schemaVersion: 1,
+      channel: 'production',
+      appVersion: '1.0.0',
+      minNativeVersion: '1.0.0',
+      bundleId: 'v1.0.0-20261204-abc1234',
+      assetName: 'meta-ota-production-v1.0.0-abc1234.zip',
+      downloadUrl:
+        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
+      sha256: 'b'.repeat(64),
+    };
+
+    try {
+      let calledUrl = '';
+      g.localStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      g.Capacitor = {
+        isNativePlatform: () => true,
+        Plugins: {
+          MetaOta: {
+            fetchManifest: async ({ url }: { url: string }) => {
+              calledUrl = url;
+              return { body: JSON.stringify(validManifest) };
+            },
+          },
+        },
+      };
+      globalThis.fetch = (async () => {
+        throw new Error('WebView CORS blocked');
+      }) as typeof fetch;
+
+      const manifest = await fetchOtaManifest('production');
+      assert.equal(
+        calledUrl,
+        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/ota-manifest.json',
+      );
+      assert.equal(manifest.bundleId, validManifest.bundleId);
+    } finally {
+      if (prevCapacitor === undefined) delete g.Capacitor;
+      else g.Capacitor = prevCapacitor;
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
+      globalThis.fetch = prevFetch;
+    }
   });
 });

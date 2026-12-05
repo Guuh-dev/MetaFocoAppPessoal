@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { META_APP_VERSION } from '../constants/release';
-import { apiFetch, getServerConnectionConfig } from './apiClient';
+import { apiFetch, getServerConnectionConfig, isCapacitorNativeRuntime } from './apiClient';
 
 export type OtaChannel = 'production' | 'preview';
 
@@ -127,30 +127,85 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
   const cfg = getServerConnectionConfig();
   const activeChannel: OtaChannel =
     channel ?? (cfg.otaChannel === 'preview' ? 'preview' : 'production');
+  const isNative = Capacitor.isNativePlatform() || isCapacitorNativeRuntime();
+  const hasBackendUrl = Boolean(cfg.backendUrl);
 
   let proxyError: Error | null = null;
-  try {
-    const response = await apiFetch(
-      `/api/ota/manifest?channel=${encodeURIComponent(activeChannel)}`,
-      { cache: 'no-store' },
-    );
-    const payload = await response.json().catch(() => null);
-    if (response.ok && payload) {
-      const validated = validateOtaManifest(payload, META_APP_VERSION);
-      if (validated) return validated;
-      throw new Error('Manifesto OTA incompatível ou inválido.');
+  if (!isNative || hasBackendUrl) {
+    try {
+      const response = await apiFetch(
+        `/api/ota/manifest?channel=${encodeURIComponent(activeChannel)}`,
+        { cache: 'no-store' },
+      );
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const rawText = await response.text().catch(() => '');
+      let payload: unknown = null;
+      if (rawText.trim()) {
+        try {
+          payload = JSON.parse(rawText);
+        } catch {
+          payload = null;
+        }
+      }
+      const looksLikeHtml = contentType.includes('text/html') || /^\s*</.test(rawText);
+
+      if (response.ok && payload && !looksLikeHtml) {
+        const validated = validateOtaManifest(payload, META_APP_VERSION);
+        if (validated) return validated;
+        throw new Error('Manifesto OTA incompatível ou inválido.');
+      }
+
+      if (looksLikeHtml) {
+        proxyError = new Error(
+          'O servidor configurado retornou HTML em /api/ota/manifest em vez de JSON. Verifique se o Render usa Docker (Web Service).',
+        );
+      } else {
+        proxyError = new Error(
+          (payload as { error?: string } | null)?.error ||
+            `Proxy OTA retornou HTTP ${response.status}.`,
+        );
+      }
+    } catch (err) {
+      proxyError =
+        err instanceof Error ? err : new Error('Não foi possível consultar o proxy OTA.');
     }
-    proxyError = new Error(
-      (payload as { error?: string } | null)?.error ||
-        `Proxy OTA retornou HTTP ${response.status}.`,
-    );
-  } catch (err) {
-    proxyError =
-      err instanceof Error ? err : new Error('Não foi possível consultar o proxy OTA.');
   }
 
-  // Fallback direto ao GitHub Releases (ou otaManifestUrl customizado) se o proxy falhar
+  // Fallback direto ao GitHub Releases (via plugin nativo Android sem CORS ou via fetch)
   const directUrl = cfg.otaManifestUrl || buildDirectGitHubManifestUrl(activeChannel);
+
+  if (isNative) {
+    const metaOta = (
+      globalThis as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            MetaOta?: {
+              fetchManifest?: (options: { url: string }) => Promise<{ body?: string }>;
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.MetaOta;
+
+    if (metaOta?.fetchManifest) {
+      try {
+        const res = await metaOta.fetchManifest({ url: directUrl });
+        const parsed = res?.body ? (JSON.parse(res.body) as unknown) : null;
+        const manifest = validateOtaManifest(parsed, META_APP_VERSION);
+        if (!manifest) {
+          throw new Error('Manifesto OTA inválido ou exige atualizar o APK nativo.');
+        }
+        return manifest;
+      } catch (nativeErr) {
+        if (!hasBackendUrl) {
+          throw nativeErr instanceof Error
+            ? nativeErr
+            : new Error('Falha ao consultar manifesto OTA direto no GitHub.');
+        }
+      }
+    }
+  }
+
   try {
     const directRes = await fetch(directUrl, { cache: 'no-store' });
     const directPayload = await directRes.json().catch(() => null);
@@ -165,6 +220,11 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
     }
     return manifest;
   } catch (fallbackErr) {
+    if (isNative && !hasBackendUrl) {
+      throw new Error(
+        'Configure a URL HTTPS do seu servidor Render em "Servidor META" acima e toque em "Salvar e testar conexão" (ou baixe o APK v1.0.0 atualizado no GitHub Releases).',
+      );
+    }
     throw proxyError ||
       (fallbackErr instanceof Error
         ? fallbackErr
@@ -193,6 +253,9 @@ export async function getOtaCurrentState(): Promise<OtaLocalState> {
               previousBundleId?: string | null;
               nativeVersion?: string;
             }>;
+            getStatus?: () => Promise<{
+              activeBundleId?: string | null;
+            }>;
           };
         };
       };
@@ -200,11 +263,21 @@ export async function getOtaCurrentState(): Promise<OtaLocalState> {
   ).Capacitor?.Plugins?.MetaOta;
 
   try {
-    const res = await metaOta?.getCurrentBundle?.();
+    if (metaOta?.getCurrentBundle) {
+      const res = await metaOta.getCurrentBundle();
+      return {
+        nativeVersion: res?.nativeVersion || META_APP_VERSION,
+        currentBundleId: res?.bundleId ?? null,
+        previousBundleId: res?.previousBundleId ?? null,
+        channel,
+      };
+    }
+    const statusRes = await metaOta?.getStatus?.();
+    const active = statusRes?.activeBundleId;
     return {
-      nativeVersion: res?.nativeVersion || META_APP_VERSION,
-      currentBundleId: res?.bundleId ?? null,
-      previousBundleId: res?.previousBundleId ?? null,
+      nativeVersion: META_APP_VERSION,
+      currentBundleId: active && active !== 'native' ? active : null,
+      previousBundleId: null,
       channel,
     };
   } catch {
