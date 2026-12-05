@@ -1586,14 +1586,23 @@ export default function App() {
     showToast(nextTheme === 'obsidian' ? 'Modo escuro ativado' : 'Modo claro ativado');
   };
 
+  const isNativeApp = Capacitor.isNativePlatform();
+
   return (
     <MotionConfig reducedMotion="user">
     <div
-      className="min-h-dvh w-full flex justify-center md:py-4 transition-colors duration-500"
-      style={{ backgroundColor: 'var(--bg-outer)' }}
+      className={`min-h-dvh w-full flex justify-center transition-colors duration-500 ${
+        isNativeApp
+          ? 'bg-[var(--bg-app)]'
+          : 'bg-[var(--bg-app)] md:bg-[var(--bg-outer)] md:py-4'
+      }`}
     >
       <div
-        className="w-full max-w-[430px] min-h-dvh md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border md:shadow-[0_18px_50px_rgba(28,25,23,0.08)] relative overflow-x-clip transition-colors duration-500"
+        className={`w-full min-h-dvh relative overflow-x-clip transition-colors duration-500 ${
+          isNativeApp
+            ? ''
+            : 'md:max-w-[430px] md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border md:shadow-[0_18px_50px_rgba(28,25,23,0.08)]'
+        }`}
         style={{
           backgroundColor: 'var(--bg-app)',
           borderColor: 'var(--border-subtle)',

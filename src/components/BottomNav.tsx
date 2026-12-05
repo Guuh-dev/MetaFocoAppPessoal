@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { motion, useReducedMotion } from 'motion/react';
 import { Award, CalendarDays, LayoutGrid, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
@@ -23,6 +24,7 @@ const TABS: {
 
 export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) => {
   const prefersReducedMotion = useReducedMotion();
+  const isNativeApp = Capacitor.isNativePlatform();
   const pillTransition = prefersReducedMotion ? { duration: 0.08 } : SPRING_SNAPPY;
 
   return (
@@ -31,7 +33,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab }) 
       className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none"
     >
       <div
-        className="w-full max-w-[430px] pointer-events-auto border-t md:border-x md:border-b md:mb-4 md:rounded-b-[36px] px-1.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] transition-colors duration-200"
+        className={`w-full pointer-events-auto border-t px-1.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] transition-colors duration-200 ${
+          isNativeApp
+            ? ''
+            : 'md:max-w-[430px] md:border-x md:border-b md:mb-4 md:rounded-b-[36px]'
+        }`}
         style={{
           backgroundColor: 'color-mix(in srgb, var(--bg-app) 96%, transparent)',
           borderColor: 'var(--border-subtle)',

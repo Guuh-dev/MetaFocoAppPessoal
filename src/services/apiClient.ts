@@ -80,6 +80,24 @@ export function normalizeBackendUrl(raw: string | null | undefined): string {
   return normalizeHttpUrl(raw, true);
 }
 
+/**
+ * Convenience helper for user-entered URLs in Settings: automatically prepends
+ * `https://` only when the input looks like a bare hostname (e.g. `app.onrender.com`),
+ * then runs strict `normalizeBackendUrl` validation.
+ */
+export function coerceBackendUrlInput(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('//') || CONTROL_OR_SPACE_REGEX.test(trimmed)) {
+    return '';
+  }
+  const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  if (!hasExplicitScheme && trimmed.includes('.')) {
+    return normalizeBackendUrl(`https://${trimmed}`);
+  }
+  return normalizeBackendUrl(trimmed);
+}
+
 function getEnvFallbackBackendUrl(): string {
   try {
     const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
@@ -268,7 +286,7 @@ export async function apiFetch(
   });
 }
 
-function isCapacitorNativeRuntime(): boolean {
+export function isCapacitorNativeRuntime(): boolean {
   try {
     const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
     return cap?.isNativePlatform?.() === true;
@@ -296,7 +314,7 @@ export async function testServerConnection(
   }
 
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 10_000);
+  const timer = globalThis.setTimeout(() => controller.abort(), 45_000);
 
   try {
     const healthRes = await apiFetch(
@@ -304,6 +322,8 @@ export async function testServerConnection(
       { method: 'GET', cache: 'no-store', signal: controller.signal },
       overrideConfig,
     );
+
+    const healthContentType = (healthRes.headers.get('content-type') || '').toLowerCase();
 
     if (!healthRes.ok) {
       const errBody = (await healthRes.json().catch(() => ({}))) as { error?: string };
@@ -320,6 +340,21 @@ export async function testServerConnection(
       };
     }
 
+    if (healthContentType.includes('text/html')) {
+      return {
+        ok: false,
+        reachable: true,
+        authenticated: false,
+        authRequired: false,
+        aiConfigured: false,
+        googleOAuthConfigured: false,
+        status: healthRes.status,
+        endpoint,
+        error:
+          'Este endereço respondeu com HTML em vez da API JSON. No Render, use Web Service (Docker) e não Static Site.',
+      };
+    }
+
     const healthData = (await healthRes.json().catch(() => null)) as ServerHealthPayload | null;
     if (!healthData || healthData.ok !== true) {
       return {
@@ -331,7 +366,7 @@ export async function testServerConnection(
         googleOAuthConfigured: false,
         status: healthRes.status,
         endpoint,
-        error: 'Resposta inválida de /api/health.',
+        error: 'Resposta inválida de /api/health. Verifique se o backend META (Docker) está ativo.',
       };
     }
 

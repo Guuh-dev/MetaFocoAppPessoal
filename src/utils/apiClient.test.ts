@@ -13,12 +13,15 @@ import {
   apiFetch,
   buildApiHeaders,
   clearServerConnectionConfig,
+  coerceBackendUrlInput,
   getServerConnectionConfig,
   normalizeBackendUrl,
   resolveApiUrl,
   saveServerConnectionConfig,
   testServerConnection,
 } from '../services/apiClient';
+import { requestOrionChat } from '../services/aiService';
+import { createCleanSlateState } from './seedData';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -438,6 +441,109 @@ test('testServerConnection handles network errors, non-200 health status, and na
       assert.equal(res.ok, false);
       assert.equal(res.reachable, false);
       assert.match(res.error || '', /URL HTTPS/i);
+    },
+  );
+});
+
+test('coerceBackendUrlInput prepends https:// for bare domains while still rejecting dangerous schemes', () => {
+  assert.equal(coerceBackendUrlInput('meu-app.onrender.com/'), 'https://meu-app.onrender.com');
+  assert.equal(
+    coerceBackendUrlInput('https://meu-app.onrender.com///'),
+    'https://meu-app.onrender.com',
+  );
+  assert.equal(coerceBackendUrlInput('javascript:alert(1)'), '');
+  assert.equal(coerceBackendUrlInput('//evil.com'), '');
+  assert.equal(coerceBackendUrlInput('invalid host name'), '');
+});
+
+test('testServerConnection flags HTTP 200 text/html responses with Render Docker guidance', async () => {
+  const storage = createMemoryStorage();
+  await withBrowserEnv(
+    {
+      storage,
+      fetchImpl: (async () =>
+        new Response('<!doctype html><html><body>META</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })) as typeof fetch,
+    },
+    async () => {
+      const res = await testServerConnection({ backendUrl: 'https://static-site.onrender.com' });
+      assert.equal(res.ok, false);
+      assert.equal(res.reachable, true);
+      assert.match(res.error || '', /Docker|HTML/i);
+    },
+  );
+});
+
+test('requestOrionChat fails loudly on native without URL or when backend returns 200 HTML/empty JSON', async () => {
+  const storage = createMemoryStorage();
+  const state = createCleanSlateState();
+
+  await withBrowserEnv(
+    {
+      storage,
+      isNative: true,
+      fetchImpl: (async () => new Response('{}', { status: 200 })) as typeof fetch,
+    },
+    async () => {
+      await assert.rejects(
+        () =>
+          requestOrionChat({
+            messages: [{ role: 'user', content: 'Olá' }],
+            preferredMode: 'geral',
+            state,
+          }),
+        /Servidor META não configurado/i,
+      );
+    },
+  );
+
+  await withBrowserEnv(
+    {
+      storage,
+      isNative: true,
+      fetchImpl: (async () =>
+        new Response('<!doctype html><html></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        })) as typeof fetch,
+    },
+    async () => {
+      saveServerConnectionConfig({ backendUrl: 'https://static.onrender.com' });
+      await assert.rejects(
+        () =>
+          requestOrionChat({
+            messages: [{ role: 'user', content: 'Olá' }],
+            preferredMode: 'geral',
+            state,
+          }),
+        /HTML|Docker/i,
+      );
+    },
+  );
+
+  await withBrowserEnv(
+    {
+      storage,
+      isNative: true,
+      fetchImpl: (async () =>
+        new Response('{}', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })) as typeof fetch,
+    },
+    async () => {
+      saveServerConnectionConfig({ backendUrl: 'https://api.onrender.com' });
+      await assert.rejects(
+        () =>
+          requestOrionChat({
+            messages: [{ role: 'user', content: 'Oi' }],
+            preferredMode: 'geral',
+            state,
+          }),
+        /HTML|vazia|JSON/i,
+      );
     },
   );
 });

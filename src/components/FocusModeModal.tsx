@@ -256,7 +256,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
       open={open}
       ariaLabel="Modo Foco e Bloqueador de Distrações"
       backdropClassName="bg-black/55"
-      sheetClassName="w-full max-w-[430px] max-h-[94dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
+      sheetClassName="w-full md:max-w-[430px] max-h-[94dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
     >
       <div key={phase} className="space-y-5 animate-fade-up">
         {phase === 'setup' && (

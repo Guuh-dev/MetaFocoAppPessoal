@@ -50,7 +50,7 @@ export const AttributeModal: React.FC<AttributeModalProps> = ({
       open={open}
       ariaLabel={initial ? 'Editar atributo' : 'Novo atributo'}
       onBackdropClick={onClose}
-      sheetClassName="w-full max-w-[430px] rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
+      sheetClassName="w-full md:max-w-[430px] rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
     >
         <div className="flex items-center justify-between">
           <h2 className="font-serif-editorial text-[22px] font-semibold">
@@ -223,7 +223,7 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
       open={open}
       ariaLabel="Nova recompensa"
       onBackdropClick={onClose}
-      sheetClassName="w-full max-w-[430px] rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
+      sheetClassName="w-full md:max-w-[430px] rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
     >
         <div className="flex items-center justify-between">
           <h2 className="font-serif-editorial text-[22px] font-semibold">Nova recompensa</h2>
@@ -363,7 +363,7 @@ export const HabitModal: React.FC<HabitModalProps> = ({
       open={open}
       ariaLabel="Gerenciar hábitos diários"
       onBackdropClick={onClose}
-      sheetClassName="w-full max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
+      sheetClassName="w-full md:max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
     >
         <div className="flex items-center justify-between">
           <h2 className="font-serif-editorial text-[22px] font-semibold">Hábitos diários</h2>

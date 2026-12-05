@@ -292,7 +292,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.26, ease: META_EASE }}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4"
           style={{ backgroundColor: palette.backdrop }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !executing) onDecline();
@@ -303,7 +303,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 28 }}
             transition={SPRING_SHEET}
-            className="w-full max-w-[430px] max-h-[75dvh] sm:max-h-[80dvh] flex flex-col overflow-hidden rounded-t-[26px] sm:rounded-[26px] border"
+            className="w-full md:max-w-[430px] max-h-[75dvh] md:max-h-[80dvh] flex flex-col overflow-hidden rounded-t-[26px] md:rounded-[26px] border"
             style={{
               backgroundColor: palette.cardBg,
               borderColor: palette.cardBorder,

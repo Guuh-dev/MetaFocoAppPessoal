@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
@@ -437,19 +438,22 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     { id: 'terracotta', label: 'Terracota', bg: '#FAF4EC', accent: '#B84A2C' },
   ];
 
+  const isNativeApp = Capacitor.isNativePlatform();
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Menu de início do META"
-      className="fixed inset-0 z-50 flex justify-center overflow-hidden transition-colors duration-300"
+      className={`fixed inset-0 z-50 flex justify-center overflow-hidden transition-colors duration-300 ${
+        isNativeApp ? 'bg-[var(--bg-app)]' : 'bg-[var(--bg-app)] md:bg-[var(--bg-outer)]'
+      }`}
       style={{
         height: viewportHeight ? `${viewportHeight}px` : '100dvh',
-        backgroundColor: 'var(--bg-outer)',
       }}
     >
       <div
-        className="max-w-[430px] mx-auto w-full h-full flex flex-col relative overflow-hidden transition-colors duration-300"
+        className={`${isNativeApp ? '' : 'md:max-w-[430px] '}mx-auto w-full h-full flex flex-col relative overflow-hidden transition-colors duration-300`}
         style={{
           backgroundColor: 'var(--bg-app)',
           backgroundImage: radialGlow,

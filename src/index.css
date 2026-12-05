@@ -138,6 +138,13 @@
     overscroll-behavior-y: none;
   }
 
+  @media (max-width: 767px) {
+    html,
+    body {
+      background-color: var(--bg-app);
+    }
+  }
+
   .font-serif-editorial {
     font-family: 'Fraunces', Georgia, serif;
     letter-spacing: -0.02em;

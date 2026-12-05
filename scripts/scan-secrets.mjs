@@ -14,6 +14,7 @@ const includeDist = args.includes('--dist');
 
 const SKIP_DIRS = new Set([
   '.git',
+  '.aistudio',
   'node_modules',
   '.whatsapp-auth',
   'dev-dist',

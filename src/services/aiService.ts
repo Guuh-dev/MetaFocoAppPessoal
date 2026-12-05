@@ -19,7 +19,7 @@ import {
 import type { WeeklySummary } from '../utils/metaEngine';
 import { getRankSummary } from '../utils/rankHelpers';
 import { getProfessionById } from '../utils/professionsData';
-import { apiFetch } from './apiClient';
+import { apiFetch, isCapacitorNativeRuntime, resolveApiUrl } from './apiClient';
 
 function resolveUserProfessionLabel(state: AppState): string | undefined {
   const entry = getProfessionById(state.profile.profession);
@@ -33,8 +33,15 @@ function resolveUserProfessionLabel(state: AppState): string | undefined {
 export type PlannerMode = 'goal' | 'replan' | 'business' | 'deviation';
 
 async function postAIJson<T>(url: string, body: unknown, fallbackError: string): Promise<T> {
+  const resolvedUrl = resolveApiUrl(url);
+  if (isCapacitorNativeRuntime() && resolvedUrl.startsWith('/')) {
+    throw new Error(
+      'Servidor META não configurado neste aparelho. Abra Perfil > Ajustes > Servidor META, cole a URL HTTPS do seu Render e toque em "Salvar e testar conexão".',
+    );
+  }
+
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 60_000);
+  const timer = globalThis.setTimeout(() => controller.abort(), 90_000);
   try {
     const res = await apiFetch(url, {
       method: 'POST',
@@ -42,14 +49,49 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(typeof data?.error === 'string' ? data.error : fallbackError);
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawText = await res.text().catch(() => '');
+    let data: Record<string, unknown> | null = null;
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch {
+        data = null;
+      }
     }
+
+    const looksLikeHtml = contentType.includes('text/html') || /^\s*</.test(rawText);
+
+    if (!res.ok) {
+      if (typeof data?.error === 'string' && data.error.trim()) {
+        throw new Error(data.error);
+      }
+      if (looksLikeHtml) {
+        throw new Error(
+          `O servidor respondeu com página HTML (HTTP ${res.status}) em vez da API do META. Confirme no Render que o serviço está como Web Service (Docker) — não Static Site — e revise a URL em Perfil > Servidor META.`,
+        );
+      }
+      throw new Error(fallbackError);
+    }
+
+    if (looksLikeHtml || !data || Object.keys(data).length === 0) {
+      throw new Error(
+        isCapacitorNativeRuntime()
+          ? 'O servidor retornou HTML ou resposta vazia em vez da resposta da IA. Confirme em Perfil > Servidor META se a URL do Render está salva com https:// e se o Render usa Web Service (Docker).'
+          : 'O servidor retornou HTML ou resposta vazia em vez de JSON da IA. Verifique se o backend Node/Express está ativo.',
+      );
+    }
+
     return data as T;
   } catch (err) {
     if ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError') {
-      throw new Error('A IA demorou mais que o esperado. Toque em tentar novamente.');
+      throw new Error(
+        'A IA demorou mais que o esperado (se você usa Render Free, o servidor pode estar acordando). Toque em tentar novamente.',
+      );
     }
     throw err;
   } finally {
@@ -274,9 +316,17 @@ export async function requestOrionChat(params: {
     })),
   };
 
-  return postAIJson<AIChatResponse>(
+  const result = await postAIJson<AIChatResponse>(
     '/api/ai/chat',
     payload,
     'O Orion não conseguiu responder agora. Tente novamente em alguns segundos.',
   );
+
+  if (typeof result?.resposta !== 'string' || !result.resposta.trim()) {
+    throw new Error(
+      'O servidor não retornou texto da Orion IA. Verifique em Perfil > Servidor META se /api/health e GEMINI_API_KEY estão ativos.',
+    );
+  }
+
+  return result;
 }

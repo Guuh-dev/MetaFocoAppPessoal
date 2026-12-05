@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUp,
@@ -1061,15 +1062,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const userName = state.profile.name?.trim() || 'Gustavo';
+  const isNativeApp = Capacitor.isNativePlatform();
 
   return (
     <div className="flex flex-col min-h-[calc(100dvh-5.4rem)] pt-[56px] pb-[84px]">
       {/* ChatGPT-style Permanently Fixed Top Bar: [Two-Line Menu + Mode Pill] on left | [Novo chat] on right */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
         <div
-          className="w-full max-w-[430px] pointer-events-auto flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 md:mt-4 md:rounded-t-[36px] md:border-x md:border-t backdrop-blur-md border-b"
+          className={`w-full pointer-events-auto flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-2.5 border-b ${
+            isNativeApp
+              ? ''
+              : 'md:max-w-[430px] md:mt-4 md:rounded-t-[36px] md:border-x md:border-t'
+          }`}
           style={{
-            backgroundColor: 'color-mix(in srgb, var(--bg-app) 92%, transparent)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-app) 96%, transparent)',
             borderColor: 'var(--border-subtle)',
           }}
         >
@@ -1939,13 +1945,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
             {error && (
               <div
                 role="alert"
-                className="rounded-[16px] p-3 text-[12.5px]"
+                className="rounded-[16px] p-3 text-[12.5px] space-y-2"
                 style={{
                   backgroundColor: 'var(--pastel-rose-bg)',
                   color: 'var(--pastel-rose-fg)',
                 }}
               >
-                {error}
+                <p>{error}</p>
+                {onOpenProfile &&
+                  (isNativeApp ||
+                    /servidor meta|render|gemini_api_key|api\/health|html/i.test(error)) && (
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--bg-app)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Abrir Perfil & Servidor META
+                    </button>
+                  )}
               </div>
             )}
 

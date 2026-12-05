@@ -25,8 +25,8 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { META_APP_VERSION } from '../constants/release';
 import {
   type OtaChannel,
+  coerceBackendUrlInput,
   getServerConnectionConfig,
-  normalizeBackendUrl,
   saveServerConnectionConfig,
   testServerConnection,
 } from '../services/apiClient';
@@ -233,7 +233,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
   const handleSaveAndTestBackend = async () => {
     const trimmedUrl = backendUrlInput.trim();
-    if (trimmedUrl && !normalizeBackendUrl(trimmedUrl)) {
+    const coercedUrl = trimmedUrl ? coerceBackendUrlInput(trimmedUrl) : '';
+    if (trimmedUrl && !coercedUrl) {
       setServerTestStatus({
         ok: false,
         message: 'Erro: URL inválida. Informe um endereço HTTP ou HTTPS válido para o servidor.',
@@ -242,7 +243,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
 
     const saved = saveServerConnectionConfig({
-      backendUrl: trimmedUrl,
+      backendUrl: coercedUrl,
       apiKey: apiKeyInput.trim(),
       otaChannel,
     });
@@ -256,12 +257,18 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         apiKey: saved.apiKey,
       });
       if (probe.ok) {
-        const aiTag = probe.aiConfigured ? 'Orion IA ativo' : 'Orion IA sem chave';
         const verTag = probe.version ? `v${probe.version}` : 'online';
-        setServerTestStatus({
-          ok: true,
-          message: `Conexão validada em /api/health (${verTag} · ${aiTag}).`,
-        });
+        if (!probe.aiConfigured) {
+          setServerTestStatus({
+            ok: false,
+            message: `Servidor conectado (${verTag}), mas GEMINI_API_KEY não está configurada no Render. Adicione GEMINI_API_KEY nas Environment Variables e redeploye para ativar a Orion IA.`,
+          });
+        } else {
+          setServerTestStatus({
+            ok: true,
+            message: `Conexão validada em /api/health (${verTag} · Orion IA ativo).`,
+          });
+        }
       } else {
         setServerTestStatus({
           ok: false,
@@ -387,7 +394,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       open={open}
       ariaLabel="Perfil e Configurações"
       onBackdropClick={onClose}
-      sheetClassName="w-full max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
+      sheetClassName="w-full md:max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
     >
         <div
           className="w-10 h-1 rounded-full mx-auto mb-1 sm:hidden"
@@ -745,13 +752,13 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
               <label className="block space-y-1">
                 <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  URL do servidor (vazio = relativo na web)
+                  URL HTTPS do servidor (Render / Railway — vazio = web local)
                 </span>
                 <input
                   type="url"
                   value={backendUrlInput}
                   onChange={(e) => setBackendUrlInput(e.target.value)}
-                  placeholder="https://seu-servidor-meta.up.railway.app"
+                  placeholder="https://seu-app.onrender.com"
                   className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
                   style={{
                     backgroundColor: 'var(--bg-card-soft)',

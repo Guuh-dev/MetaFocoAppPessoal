@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion } from 'motion/react';
 
 export const META_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -42,10 +43,17 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   ariaLabel,
   onBackdropClick,
   backdropClassName = 'bg-black/55',
-  sheetClassName = 'w-full max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4',
+  sheetClassName,
   sheetStyle = { backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' },
   children,
 }) => {
+  const isNativeApp = Capacitor.isNativePlatform();
+  const resolvedSheetClassName =
+    sheetClassName ??
+    (isNativeApp
+      ? 'w-full max-h-[90dvh] overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4'
+      : 'w-full md:max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4');
+
   return (
     <AnimatePresence>
       {open && (
@@ -57,7 +65,9 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.34, ease: META_EASE }}
-          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 ${backdropClassName}`}
+          className={`fixed inset-0 z-50 flex justify-center ${
+            isNativeApp ? 'items-end p-0' : 'items-end md:items-center p-0 md:p-4'
+          } ${backdropClassName}`}
           onClick={(e) => {
             if (e.target === e.currentTarget && onBackdropClick) {
               onBackdropClick();
@@ -69,7 +79,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.98 }}
             transition={SPRING_SHEET}
-            className={sheetClassName}
+            className={resolvedSheetClassName}
             style={sheetStyle}
           >
             {children}

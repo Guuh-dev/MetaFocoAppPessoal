@@ -168,7 +168,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
         onClearPendingSync();
         onClose();
       }}
-      sheetClassName="w-full max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
+      sheetClassName="w-full md:max-w-[430px] max-h-[92dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
     >
         <div
           className="w-10 h-1 rounded-full mx-auto mb-1 sm:hidden"
