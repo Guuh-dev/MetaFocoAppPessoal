@@ -939,7 +939,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
     authUrl.searchParams.set('code_challenge', codeChallenge);
     authUrl.searchParams.set('code_challenge_method', 'S256');
     authUrl.searchParams.set('access_type', 'offline');
-    authUrl.searchParams.set('prompt', 'consent');
+    authUrl.searchParams.set('prompt', 'select_account consent');
 
     res.status(200).json({ authUrl: authUrl.toString(), state });
   };
@@ -1772,11 +1772,11 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       return d.toISOString().slice(0, 10);
     })();
 
-    const slicedCalEvents = Array.isArray(calendarEvents) ? calendarEvents.slice(0, 220) : [];
+    const slicedCalEvents = Array.isArray(calendarEvents) ? calendarEvents.slice(0, 450) : [];
     const calendarText =
       slicedCalEvents.length > 0
         ? [
-            `Total recebido agora (últimos 30 dias até hoje ${todayDate}): ${slicedCalEvents.length} evento(s).`,
+            `Total recebido agora (últimos 30 dias até próximos 30 dias ao redor de ${todayDate}): ${slicedCalEvents.length} evento(s).`,
             ...calDiagHeaderParts,
             ...slicedCalEvents.map(
               (e: {
@@ -1829,7 +1829,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         : googleConnected
           ? [
               ...calDiagHeaderParts,
-              `Google Calendar conectado, nenhum evento encontrado nos últimos 30 dias (até hoje ${todayDate}).`,
+              `Google Calendar conectado, nenhum evento encontrado na janela consultada (últimos 30 dias até próximos 30 dias ao redor de ${todayDate}).`,
             ].join('\n')
           : 'Google Calendar NÃO conectado nesta sessão.';
 
@@ -1934,10 +1934,10 @@ CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` /
   * O app exibirá automaticamente um cartão elegante estilo Claude com o ícone do Google Calendar e o botão **"Conectar"** direto no chat!
   * Na sua \`resposta\`, seja breve e natural: avise que precisa do acesso ao Google Calendar para continuar e peça para tocar em **Conectar** no cartão acima (sem inventar eventos que você não viu!).
 - Se \`googleConnected\` for **SIM**, diferencie rigorosamente a intenção de ${userName}:
-  1. **LEITURA APENAS** (*"Olhe meu Google Calendar"*, *"Quais compromissos tenho?"*, *"Leia toda minha agenda"*, *"ontem tinha tudo isso"*):
-     * Leia **ABSOLUTAMENTE TODOS** os eventos recebidos nos **últimos 30 dias até hoje** listados em \`Eventos atuais do Google Calendar\` abaixo — incluindo eventos de **ONTEM / últimos 30 dias**, eventos **pré-existentes** que NÃO foram criados pelo META, e eventos de **agendas secundárias** ou contas extras! (A janela padrão olha os últimos 30 dias até hoje, sem poluir com dias futuros, e executa exatamente o que ${userName} pedir.)
+  1. **LEITURA APENAS** (*"Olhe meu Google Calendar"*, *"Quais compromissos tenho?"*, *"Leia toda minha agenda"*, *"nos 30 dias"*):
+     * Leia **ABSOLUTAMENTE TODOS** os eventos recebidos na janela de **±30 dias** (últimos 30 dias + hoje + próximos 30 dias) listados em \`Eventos atuais do Google Calendar\` abaixo — incluindo eventos passados, **ONTEM**, **HOJE**, **próximos dias**, eventos **pré-existentes** que NÃO foram criados pelo META, e eventos de **agendas secundárias** ou contas extras!
      * **PROIBIDO** omitir datas, omitir eventos pré-existentes ou dizer *"estes são os 2 únicos eventos"* se houver mais itens/datas na lista abaixo! Informe o total real recebido e organize claramente por data. Se houver eventos corrompidos de teste (ex: \`Horário:\`, \`Data:\`), mencione-os separadamente e pergunte se deseja excluí-los.
-     * Se aparecer \`AVISO DE PERMISSÃO\` (erro 403 em \`calendarList\`), avise ${userName} para ir em **Calendários -> Desconectar conta Google -> Entrar com Google** para liberar leitura das agendas secundárias. Se todas as agendas desta conta foram lidas e ainda faltar algum evento visto no celular, lembre educadamente que o Google Calendar do Android também mostra eventos de outras contas Gmail/calendário local do aparelho e sugira usar **"+ Conectar outra conta Google"** em Calendários.
+     * Se aparecer \`AVISO DE PERMISSÃO\` (erro 403 em \`calendarList\`), avise ${userName} para ir em **Calendários -> Desconectar conta Google -> Entrar com Google** para liberar leitura das agendas secundárias. Se uma agenda editável retornar \`(0)\` eventos e ainda faltarem compromissos visíveis no app Google Agenda do celular, explique com clareza que no Android esses eventos geralmente estão em **outra conta Gmail** (orientar ir em **Calendários → "+ Conectar outra conta Google"**) ou salvos apenas no calendário local do aparelho (*"Meu calendário"* / Samsung).
      * **NUNCA** proponha criar novos eventos extras nem abra pop-up de criação quando o usuário só pediu para **ler/ver** o calendário! Mantenha \`acao: { tipo: "nenhuma" }\`.
   2. **EXCLUSÃO / LIMPEZA** (*"Exclua tudo do Google Calendar"*, *"Apague os eventos X"*, *"Limpe minha agenda"*):
      * Inspecione \`googleEventId\`, \`calendarId\` e \`accountEmail\` dos eventos editáveis abaixo — **SEMPRE ignore eventos com \`somenteLeitura=sim\`** (como feriados, aniversários automáticos \`birthday\` / "Happy birthday!", e \`fromGmail\`, pois o Google proíbe alterá-los/excluí-los via API) — e preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Excluir eventos do Google Calendar", adicionarAoCalendario: true, eventosGoogleParaExcluir: [{ googleEventId, calendarId, accountEmail, titulo, data, horario, motivo }] }\`!

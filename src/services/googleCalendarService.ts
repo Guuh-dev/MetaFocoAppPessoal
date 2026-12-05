@@ -125,7 +125,10 @@ function loadGoogleIdentityServices(timeoutMs = 8000): Promise<GoogleOAuth2Names
   });
 }
 
-async function requestCalendarTokenViaGIS(clientId: string): Promise<string> {
+async function requestCalendarTokenViaGIS(
+  clientId: string,
+  prompt = 'consent',
+): Promise<string> {
   const oauth2 = await loadGoogleIdentityServices();
   return new Promise((resolve, reject) => {
     try {
@@ -143,7 +146,7 @@ async function requestCalendarTokenViaGIS(clientId: string): Promise<string> {
           reject(new Error(err?.message || err?.type || 'GIS_POPUP_ERROR'));
         },
       });
-      client.requestAccessToken({ prompt: 'consent' });
+      client.requestAccessToken({ prompt });
     } catch (err) {
       reject(err);
     }
@@ -799,7 +802,10 @@ export async function addExtraGoogleAccount(): Promise<{
       throw new Error(formatGoogleAuthErrorMessage(err, { isNative: true }));
     }
   } else if (firebaseConfig.oAuthClientId) {
-    token = await requestCalendarTokenViaGIS(firebaseConfig.oAuthClientId);
+    token = await requestCalendarTokenViaGIS(
+      firebaseConfig.oAuthClientId,
+      'select_account consent',
+    );
   } else {
     throw new Error(
       'Adicione o token OAuth ou conecte uma conta secundária pelo app Android / GIS.',
@@ -983,7 +989,7 @@ export async function listGoogleCalendars(
 }
 
 export const DEFAULT_CALENDAR_LOOKBACK_DAYS = 30;
-export const DEFAULT_CALENDAR_LOOKAHEAD_DAYS = 0;
+export const DEFAULT_CALENDAR_LOOKAHEAD_DAYS = 30;
 
 export async function listUpcomingGoogleEventsWithDiagnostics(
   accessToken: string,
@@ -1063,7 +1069,7 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
           timeMax: end.toISOString(),
           singleEvents: 'true',
           orderBy: 'startTime',
-          maxResults: '250',
+          maxResults: '2500',
           timeZone,
         });
         if (query) {

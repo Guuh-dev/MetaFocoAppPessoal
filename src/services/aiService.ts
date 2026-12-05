@@ -305,7 +305,21 @@ export async function requestOrionChat(params: {
         }
       : null,
     calendarDiagnostics: params.calendarDiagnostics || null,
-    calendarEvents: (params.calendarEvents || []).slice(0, 220).map((e) => ({
+    calendarEvents: (() => {
+      const list = params.calendarEvents || [];
+      if (list.length <= 450) return list;
+      const todayMs = new Date(`${todayDate}T12:00:00Z`).getTime();
+      return [...list]
+        .sort((a, b) => {
+          const da = Math.abs(new Date(`${a.date}T12:00:00Z`).getTime() - todayMs);
+          const db = Math.abs(new Date(`${b.date}T12:00:00Z`).getTime() - todayMs);
+          return da - db;
+        })
+        .slice(0, 450)
+        .sort((a, b) =>
+          `${a.date} ${a.startTime || '00:00'}`.localeCompare(`${b.date} ${b.startTime || '00:00'}`),
+        );
+    })().map((e) => ({
       id: e.id,
       calendarId: e.calendarId,
       calendarName: e.calendarName,

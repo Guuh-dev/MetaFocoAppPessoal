@@ -803,7 +803,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const mentionsCalendarOrAgenda =
         targetMode === 'agenda' ||
         detectCalendarIntentInPrompt(text) ||
-        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete)\b/i.test(
+        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete|30\s*dias|m[eê]s|tudo|todos|exclua|apague|limpe|reconhe\w*)\b/i.test(
           text,
         );
 
@@ -816,7 +816,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ) {
         try {
           const fresh = await onRefreshGoogleEvents();
-          if (Array.isArray(fresh) && (fresh.length > 0 || activeCalendarEvents.length === 0)) {
+          if (
+            Array.isArray(fresh) &&
+            (fresh.length > 0 || getLastCalendarSyncDiagnostics() !== null || activeCalendarEvents.length === 0)
+          ) {
             activeCalendarEvents = fresh;
           }
         } catch {

@@ -515,7 +515,7 @@ test('Backend /api/auth/google/start returns 503 when unconfigured (or placehold
       );
       assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
       assert.equal(authUrl.searchParams.get('access_type'), 'offline');
-      assert.equal(authUrl.searchParams.get('prompt'), 'consent');
+      assert.equal(authUrl.searchParams.get('prompt'), 'select_account consent');
       assert.equal(authUrl.searchParams.get('state'), body.state);
       const scopes = (authUrl.searchParams.get('scope') || '').split(' ');
       for (const reqScope of GOOGLE_OAUTH_SCOPES) {

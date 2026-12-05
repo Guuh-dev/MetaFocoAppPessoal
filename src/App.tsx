@@ -480,7 +480,7 @@ export default function App() {
           loadedGoogleTokenRef.current = token;
           void listUpcomingGoogleEventsWithDiagnostics(token, {
             daysBack: 30,
-            daysAhead: 0,
+            daysAhead: 30,
             primaryAccountEmail: user.email,
           })
             .then(({ events, diagnostics }) => {
@@ -1179,7 +1179,7 @@ export default function App() {
     try {
       const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(accessToken, {
         daysBack: 30,
-        daysAhead: 0,
+        daysAhead: 30,
         primaryAccountEmail: user.email,
       });
       setGoogleEvents(events);
@@ -1299,7 +1299,7 @@ export default function App() {
     try {
       const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(token, {
         daysBack: 30,
-        daysAhead: 0,
+        daysAhead: 30,
         primaryAccountEmail: googleUser?.email,
       });
       setGoogleEvents(events);

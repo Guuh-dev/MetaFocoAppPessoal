@@ -179,6 +179,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   const brokenEventsCount = googleEvents.filter(
     (ev) => ev.canEdit !== false && isBrokenCalendarMetadataTitle(ev.summary),
   ).length;
+  const editableEventsCount = googleEvents.filter((ev) => ev.canEdit !== false).length;
 
   const handleAddExtraClick = async () => {
     if (!onAddExtraAccount || addingExtra) return;
@@ -592,8 +593,8 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                           : `${googleEvents.length} ${googleEvents.length === 1 ? 'evento encontrado' : 'eventos encontrados'} na sua agenda`}
                       </span>
                       {!loadingEvents && diagnostics && diagnostics.calendars.length > 0 && (
-                        <span className="block text-[11px] opacity-80 truncate mt-0.5">
-                          Agendas lidas:{' '}
+                        <span className="block text-[11px] opacity-80 leading-relaxed break-words mt-0.5">
+                          Agendas lidas (±30 dias):{' '}
                           {diagnostics.calendars
                             .map((c) => `${c.summary} (${c.eventCount})`)
                             .join(' · ')}
@@ -611,6 +612,23 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                       <RefreshCw size={15} className={loadingEvents ? 'animate-spin' : ''} />
                     </button>
                   </div>
+
+                  {!loadingEvents && editableEventsCount === 0 && !diagnostics?.calendarListMissingScope403 && (
+                    <div
+                      className="rounded-[14px] p-3 text-[11.5px] leading-relaxed border"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      Nenhum evento editável foi retornado por{' '}
+                      <strong>{googleUser?.email || 'esta conta Google'}</strong> nos últimos/próximos 30 dias.
+                      Se seus compromissos aparecem no app Agenda do celular, verifique se eles pertencem a{' '}
+                      <strong>outra conta Gmail</strong> (use <strong>+ Conectar outra conta Google</strong> abaixo) ou se estão salvos apenas no{' '}
+                      <strong>calendário local do celular</strong> (&ldquo;Meu calendário&rdquo; / Samsung).
+                    </div>
+                  )}
 
                   {diagnostics && diagnostics.extraAccountEmails.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -642,7 +660,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
 
                   {googleEvents.length > 0 && (
                     <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-0.5">
-                      {googleEvents.slice(0, 150).map((ev) => {
+                      {googleEvents.slice(0, 400).map((ev) => {
                         const colorInfo = isValidGoogleColorId(ev.colorId)
                           ? GOOGLE_CALENDAR_COLORS[ev.colorId]
                           : undefined;
