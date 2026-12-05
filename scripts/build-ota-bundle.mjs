@@ -85,7 +85,6 @@ function createZipArchive(stagingDir, targetZipPath) {
   execFileSync('python3', ['-c', pyCode, stagingDir, targetZipPath]);
 }
 
-fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const staging = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'meta-ota-'));
 copyDir(dist, staging);

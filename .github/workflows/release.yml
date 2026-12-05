@@ -70,7 +70,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x android/gradlew
+          rm -rf release-assets
           mkdir -p release-assets
+          node scripts/build-ota-bundle.mjs --channel production --dist dist --out-dir release-assets --message "META v1.0.0 baseline OTA"
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/meta-release.jks"
             (cd android && ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/meta-release.jks" ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease)
@@ -80,7 +82,7 @@ jobs:
             (cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug)
             cp android/app/build/outputs/apk/debug/*.apk release-assets/META-v1.0.0-debug.apk
           fi
-          node scripts/build-ota-bundle.mjs --channel production --dist dist --out-dir release-assets --message "META v1.0.0 baseline OTA"
+          ls -lh release-assets/
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
