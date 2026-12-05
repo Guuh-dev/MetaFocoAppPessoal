@@ -63,6 +63,7 @@ import {
 } from './utils/themeHelpers';
 import { getProfessionById } from './utils/professionsData';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import { useKeyboardOpen } from './hooks/useKeyboardOpen';
 import type { PlannerMode } from './services/aiService';
 import {
   type GoogleCalendarUser,
@@ -279,6 +280,7 @@ export default function App() {
   const levelUpTimerRef = useRef<number | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const isOnline = useOnlineStatus();
+  const isKeyboardOpen = useKeyboardOpen();
   const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() =>
     getSystemPrefersLight(),
   );
@@ -964,82 +966,111 @@ export default function App() {
       return;
     }
 
+    const executeWithToken = async (token: string): Promise<void> => {
+      if (action.tipo === 'adicionar_missoes' && action.missoesParaAdicionar?.length) {
+        const newMissions = mapSuggestedToMissions(action.missoesParaAdicionar);
+        const attrMap = new Map(state.attributes.map((a) => [a.id, a.name]));
+        const linkedResults = new Map<string, { eventId: string; htmlLink?: string }>();
+
+        for (const mission of newMissions) {
+          const res = await syncMissionToGoogleCalendar(
+            token,
+            mission,
+            attrMap.get(mission.attributeId) || 'META',
+          );
+          linkedResults.set(mission.id, { eventId: res.eventId, htmlLink: res.htmlLink });
+        }
+
+        const missionsWithLinks = newMissions.map((m) => {
+          const linked = linkedResults.get(m.id);
+          return linked ? { ...m, googleEventId: linked.eventId, googleEventLink: linked.htmlLink } : m;
+        });
+
+        setState((prev) => ({
+          ...prev,
+          missions: [...missionsWithLinks, ...prev.missions],
+          aiDeviationDismissedDate: todayStr,
+        }));
+        showToast(
+          `${missionsWithLinks.length} ${missionsWithLinks.length === 1 ? 'bloco salvo' : 'blocos salvos'} na rotina e no Google Calendar`,
+        );
+        void handleRefreshGoogleEvents(token).catch(() => {});
+        return;
+      }
+
+      if (action.tipo === 'gerenciar_google_calendar') {
+        let createdCount = 0;
+        let updatedCount = 0;
+        let deletedCount = 0;
+        const deletedEventIds = new Set<string>();
+
+        for (const item of action.eventosGoogleParaCriar || []) {
+          await createDirectGoogleCalendarEvent(token, item);
+          createdCount += 1;
+        }
+
+        for (const item of action.eventosGoogleParaEditar || []) {
+          await updateDirectGoogleCalendarEvent(token, item, todayStr);
+          updatedCount += 1;
+        }
+
+        for (const item of action.eventosGoogleParaExcluir || []) {
+          await deleteMissionFromGoogleCalendar(token, item.googleEventId);
+          deletedEventIds.add(item.googleEventId);
+          deletedCount += 1;
+        }
+
+        if (deletedEventIds.size > 0) {
+          setState((prev) => ({
+            ...prev,
+            missions: prev.missions.filter(
+              (m) => !m.googleEventId || !deletedEventIds.has(m.googleEventId),
+            ),
+          }));
+        }
+
+        const summaryParts: string[] = [];
+        if (createdCount > 0) summaryParts.push(`${createdCount} criado${createdCount > 1 ? 's' : ''}`);
+        if (updatedCount > 0) summaryParts.push(`${updatedCount} atualizado${updatedCount > 1 ? 's' : ''}`);
+        if (deletedCount > 0) summaryParts.push(`${deletedCount} excluído${deletedCount > 1 ? 's' : ''}`);
+        showToast(
+          summaryParts.length > 0
+            ? `Google Calendar: ${summaryParts.join(', ')}`
+            : 'Google Calendar sincronizado',
+        );
+        void handleRefreshGoogleEvents(token).catch(() => {});
+      }
+    };
+
     // Ensure Google Calendar OAuth token (user explicitly clicked Allow in Claude-style popup!)
     let token = getCalendarAccessToken();
     if (!token) {
       const authRes = await signInWithGoogleCalendar();
+      loadedGoogleTokenRef.current = authRes.accessToken;
       setGoogleUser(authRes.user);
       token = authRes.accessToken;
     }
 
-    if (action.tipo === 'adicionar_missoes' && action.missoesParaAdicionar?.length) {
-      const newMissions = mapSuggestedToMissions(action.missoesParaAdicionar);
-      const attrMap = new Map(state.attributes.map((a) => [a.id, a.name]));
-      const linkedResults = new Map<string, { eventId: string; htmlLink?: string }>();
-
-      for (const mission of newMissions) {
-        const res = await syncMissionToGoogleCalendar(
-          token,
-          mission,
-          attrMap.get(mission.attributeId) || 'META',
-        );
-        linkedResults.set(mission.id, { eventId: res.eventId, htmlLink: res.htmlLink });
+    try {
+      await executeWithToken(token);
+    } catch (err) {
+      // If cached token expired (401 cleared cachedAccessToken), re-authenticate once seamlessly
+      if (!getCalendarAccessToken()) {
+        try {
+          const refreshed = await signInWithGoogleCalendar();
+          loadedGoogleTokenRef.current = refreshed.accessToken;
+          setGoogleUser(refreshed.user);
+          await executeWithToken(refreshed.accessToken);
+          return;
+        } catch (retryErr) {
+          if (!getCalendarAccessToken()) {
+            loadedGoogleTokenRef.current = null;
+            setGoogleUser(null);
+          }
+          throw retryErr;
+        }
       }
-
-      const missionsWithLinks = newMissions.map((m) => {
-        const linked = linkedResults.get(m.id);
-        return linked ? { ...m, googleEventId: linked.eventId, googleEventLink: linked.htmlLink } : m;
-      });
-
-      setState((prev) => ({
-        ...prev,
-        missions: [...missionsWithLinks, ...prev.missions],
-        aiDeviationDismissedDate: todayStr,
-      }));
-      showToast(
-        `${missionsWithLinks.length} ${missionsWithLinks.length === 1 ? 'bloco salvo' : 'blocos salvos'} na rotina e no Google Calendar`,
-      );
-      void handleRefreshGoogleEvents(token);
-      return;
-    }
-
-    if (action.tipo === 'gerenciar_google_calendar') {
-      let createdCount = 0;
-      let updatedCount = 0;
-      let deletedCount = 0;
-      const deletedEventIds = new Set<string>();
-
-      for (const item of action.eventosGoogleParaCriar || []) {
-        await createDirectGoogleCalendarEvent(token, item);
-        createdCount += 1;
-      }
-
-      for (const item of action.eventosGoogleParaEditar || []) {
-        await updateDirectGoogleCalendarEvent(token, item, todayStr);
-        updatedCount += 1;
-      }
-
-      for (const item of action.eventosGoogleParaExcluir || []) {
-        await deleteMissionFromGoogleCalendar(token, item.googleEventId);
-        deletedEventIds.add(item.googleEventId);
-        deletedCount += 1;
-      }
-
-      if (deletedEventIds.size > 0) {
-        setState((prev) => ({
-          ...prev,
-          missions: prev.missions.filter(
-            (m) => !m.googleEventId || !deletedEventIds.has(m.googleEventId),
-          ),
-        }));
-      }
-
-      const summaryParts: string[] = [];
-      if (createdCount > 0) summaryParts.push(`${createdCount} criado${createdCount > 1 ? 's' : ''}`);
-      if (updatedCount > 0) summaryParts.push(`${updatedCount} atualizado${updatedCount > 1 ? 's' : ''}`);
-      if (deletedCount > 0) summaryParts.push(`${deletedCount} excluído${deletedCount > 1 ? 's' : ''}`);
-      showToast(`Google Calendar: ${summaryParts.join(', ')}`);
-      await handleRefreshGoogleEvents(token);
+      throw err;
     }
   };
 
@@ -1725,6 +1756,7 @@ export default function App() {
                   alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
                   alwaysAllowAppEdits={alwaysAllowAppEdits}
                   isDarkMode={isDarkMode}
+                  isKeyboardOpen={activeTab === 'chat' && isKeyboardOpen}
                   onToggleDarkMode={handleToggleDarkMode}
                   onSelectThread={handleSelectChatThread}
                   onCreateNewChat={handleCreateNewChat}
@@ -1831,7 +1863,11 @@ export default function App() {
               </div>
             </main>
 
-            <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+            <BottomNav
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              hidden={activeTab === 'chat' && isKeyboardOpen}
+            />
           </>
         )}
 

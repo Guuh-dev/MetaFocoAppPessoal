@@ -228,3 +228,68 @@ test('resolveAppOperationsWithFallback normalizes LLM alias tipo and matches spe
   assert.equal(specific[0].tipo, 'excluir_missoes');
   assert.ok(specific[0].ids && specific[0].ids.length >= 1);
 });
+
+test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action and markdown bullets into App META popup ops', () => {
+  const state = createSeedState();
+
+  // 1. Legacy `acao.tipo === "adicionar_missoes"` without operacoesApp
+  const fromLegacy = resolveAppOperationsWithFallback(
+    undefined,
+    'Aprovar missões no META',
+    'Criei a proposta no app.',
+    state,
+    '2026-12-05',
+    {
+      legacyAction: {
+        tipo: 'adicionar_missoes',
+        tituloCard: '4 missões da semana',
+        adicionarAoCalendario: false,
+        missoesParaAdicionar: [
+          {
+            titulo: 'Bloco de Deep Work: Código & Arquitetura',
+            atributo: 'Projetos',
+            data: '2026-12-05',
+            horario: '14:00',
+            duracaoMin: 60,
+            xp: 70,
+            moedas: 40,
+          },
+        ],
+      },
+    },
+  );
+  assert.equal(fromLegacy.length, 1);
+  assert.equal(fromLegacy[0].tipo, 'adicionar_missoes');
+  assert.equal(fromLegacy[0].missoes?.length, 1);
+
+  // 2. Markdown prose bullets when Gemini forgets both operacoesApp and acao
+  const markdownProse = [
+    'Excelente, Gustavo! Preparei as 4 missões estratégicas para a sua semana direto no app META:',
+    '- 🎯 **Bloco de Deep Work: Código & Arquitetura** (Sexta, 05/12 às 14:00 - 60 min) | +70 XP / 40 moedas',
+    '- 📚 **Estudo Técnico de Engenharia** (Sábado, 06/12 às 10:00 - 45 min) | +45 XP / 25 moedas',
+    '- 🧘 **Pausa Intencional & Desconexão** (Segunda, 08/12 às 14:00 - 20 min) | +25 XP / 15 moedas',
+    '- 📊 **Planejamento & Organização Semanal** (Segunda, 08/12 às 14:30 - 30 min) | +45 XP / 25 moedas',
+    'Por favor, toque em "Permitir uma vez" no pop-up de permissão que apareceu no app!',
+  ].join('\n');
+
+  const fromMarkdown = resolveAppOperationsWithFallback(
+    undefined,
+    'Aprovar missões no META',
+    markdownProse,
+    state,
+    '2026-12-05',
+  );
+  assert.equal(fromMarkdown.length, 1);
+  assert.equal(fromMarkdown[0].tipo, 'adicionar_missoes');
+  assert.equal(fromMarkdown[0].missoes?.length, 4);
+  assert.equal(fromMarkdown[0].missoes?.[0].horario, '14:00');
+  assert.equal(fromMarkdown[0].missoes?.[0].duracaoMin, 60);
+  assert.equal(fromMarkdown[0].missoes?.[2].duracaoMin, 20);
+  assert.equal(fromMarkdown[0].missoes?.[3].horario, '14:30');
+
+  const desc = buildAppPermissionDescriptor(fromMarkdown, state, '2026-12-05');
+  assert.ok(desc);
+  assert.equal(desc.scope, 'app');
+  assert.equal(desc.operationCount, 4);
+});
+

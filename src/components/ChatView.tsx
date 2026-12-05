@@ -40,7 +40,10 @@ import type {
 } from '../types/meta';
 import { DAY_NAMES_SHORT } from '../utils/metaEngine';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
-import { buildCalendarPermissionDescriptor } from '../utils/orionMemoryHelpers';
+import {
+  buildCalendarPermissionDescriptor,
+  resolveCalendarActionWithFallback,
+} from '../utils/orionMemoryHelpers';
 import {
   type AppMutationResult,
   buildAppPermissionDescriptor,
@@ -82,6 +85,7 @@ interface ChatViewProps {
   alwaysAllowCalendarWrites: boolean;
   alwaysAllowAppEdits: boolean;
   isDarkMode: boolean;
+  isKeyboardOpen?: boolean;
   onToggleDarkMode: () => void;
   onSelectThread: (chatId: string) => void;
   onCreateNewChat: (mode?: ChatMode) => void;
@@ -265,6 +269,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   alwaysAllowCalendarWrites,
   alwaysAllowAppEdits,
   isDarkMode,
+  isKeyboardOpen = false,
   onToggleDarkMode,
   onSelectThread,
   onCreateNewChat,
@@ -406,6 +411,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   }, [messages.length, loading]);
 
+  useEffect(() => {
+    if (!isKeyboardOpen || messages.length === 0) return;
+    const timer = window.setTimeout(() => {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [isKeyboardOpen, messages.length]);
+
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
     onUpdateActiveThreadMessages((prev) =>
       prev.map((m) => (m.id === messageId && m.acao ? { ...m, acao: { ...m.acao, ...patch } } : m)),
@@ -470,6 +483,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
             resolvedMode || activeMode,
             [committedMsg],
           );
+
+          const queuedCalAction = committedMsg.acao;
+          if (
+            googleCalendarConnected &&
+            queuedCalAction &&
+            (queuedCalAction.tipo === 'gerenciar_google_calendar' ||
+              (queuedCalAction.tipo === 'adicionar_missoes' && queuedCalAction.adicionarAoCalendario))
+          ) {
+            const calDesc = buildCalendarPermissionDescriptor(queuedCalAction);
+            if (calDesc) {
+              setPendingPermission({ kind: 'calendar', messageId: committedMsg.id, action: queuedCalAction });
+              return;
+            }
+          }
         } else {
           onUpdateActiveThreadMessages((prev) =>
             prev.map((m) => {
@@ -759,12 +786,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
           : 'geral';
       setActiveMode(resolvedMode);
 
-      // 1. Evaluate proposed META app operations (with alias normalization & delete-intent fallback!)
+      // 1. Evaluate proposed META app operations (with alias normalization, legacy action & markdown fallback!)
       const proposedAppOps = resolveAppOperationsWithFallback(
         response.operacoesApp,
         text,
         response.resposta || '',
         state,
+        todayStr,
+        {
+          legacyAction: response.acao,
+          conversationHistory: messages,
+        },
       );
       const appPermDescriptor =
         proposedAppOps.length > 0
@@ -799,8 +831,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }
       }
 
-      const wantsCal =
-        Boolean(response.acao?.adicionarAoCalendario) || detectCalendarIntentInPrompt(text);
+      const resolvedCalendarAction = resolveCalendarActionWithFallback({
+        rawAction: response.acao,
+        userPrompt: text,
+        aiResponseText: response.resposta || '',
+        todayStr,
+        googleConnected: isGoogleConnectedNow,
+        conversationHistory: messages,
+        stateMissions: state.missions,
+        attributes: state.attributes,
+      });
+
+      const appHandlesMissionCreateOnly =
+        proposedAppOps.some((op) => op.tipo === 'adicionar_missoes') &&
+        !resolvedCalendarAction?.adicionarAoCalendario;
 
       const needsGoogleConnect =
         !isGoogleConnectedNow &&
@@ -818,15 +862,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         (Boolean(response.precisaConectarWhatsApp) ||
           (/\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(text) && !whatsappConnected));
 
-      const validAction: ChatActionPayload | undefined =
-        response.acao && response.acao.tipo !== 'nenhuma'
-          ? {
-              ...response.acao,
-              adicionarAoCalendario: wantsCal,
-              aplicado: false,
-              recusado: false,
-            }
-          : undefined;
+      const validAction: ChatActionPayload | undefined = appHandlesMissionCreateOnly
+        ? undefined
+        : resolvedCalendarAction;
 
       const validGmailAction: GmailActionPayload | undefined =
         response.acaoGmail && response.acaoGmail.tipo !== 'nenhuma'
@@ -897,7 +935,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
           detail: 'O Orion precisa que você toque em Conectar para ler ou alterar eventos da sua conta Google.',
           status: 'needs_auth',
         });
-      } else if (validAction?.tipo === 'gerenciar_google_calendar') {
+      } else if (
+        validAction &&
+        (validAction.tipo === 'gerenciar_google_calendar' ||
+          (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))
+      ) {
         finalTraceSteps.push({
           id: `cal-action-${Date.now().toString(36)}`,
           kind: 'calendar',
@@ -1007,8 +1049,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         if (
           validAction &&
-          validAction.tipo === 'gerenciar_google_calendar' &&
-          isGoogleConnectedNow
+          isGoogleConnectedNow &&
+          (validAction.tipo === 'gerenciar_google_calendar' ||
+            (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))
         ) {
           const desc = buildCalendarPermissionDescriptor(validAction);
           if (desc) {
@@ -1065,7 +1108,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const isNativeApp = Capacitor.isNativePlatform();
 
   return (
-    <div className="flex flex-col min-h-[calc(100dvh-5.4rem)] pt-[56px] pb-[84px]">
+    <div
+      className={`flex flex-col pt-[56px] ${
+        isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
+      }`}
+    >
       {/* ChatGPT-style Permanently Fixed Top Bar: [Two-Line Menu + Mode Pill] on left | [Novo chat] on right */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
         <div
@@ -1976,7 +2023,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
 
       {/* ChatGPT-inspired Auto-Expanding Multiline Composer */}
-      <div className="sticky bottom-[70px] z-20 pt-2" style={{ backgroundColor: 'var(--bg-app)' }}>
+      <div
+        className={`sticky z-20 pt-2 ${
+          isKeyboardOpen
+            ? 'bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]'
+            : 'bottom-[82px] pb-1.5'
+        }`}
+        style={{ backgroundColor: 'var(--bg-app)' }}
+      >
         {showQuickMenu && (
           <div
             className="mb-2 rounded-[20px] p-2 border flex flex-wrap gap-1.5 shadow-md"
@@ -2060,6 +2114,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
             rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onFocus={() => {
+              window.setTimeout(() => {
+                scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+              }, 140);
+            }}
             onKeyDown={(e) => {
               const isFinePointer =
                 typeof window !== 'undefined' &&

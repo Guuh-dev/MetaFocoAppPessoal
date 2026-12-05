@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   buildCalendarPermissionDescriptor,
   deriveChatTitle,
+  extractCalendarEventsFromMarkdown,
   mergeUniqueMemories,
+  resolveCalendarActionWithFallback,
   sanitizeFirestoreId,
 } from './orionMemoryHelpers';
 import type { ChatMessage, OrionMemory } from '../types/meta';
@@ -94,3 +96,41 @@ test('buildCalendarPermissionDescriptor flags deletions as destructive and disab
   assert.equal(createDesc.isDestructive, false);
   assert.equal(createDesc.canAlwaysAllow, true);
 });
+
+test('extractCalendarEventsFromMarkdown & resolveCalendarActionWithFallback recover Google Calendar popup payloads', () => {
+  const calProse = [
+    'Perfeito, Gustavo! Montei a sincronização exata das suas 4 novas missões da semana direto para o seu Google Calendar:',
+    '- 🎯 **Deep Work: Código & Arquitetura** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*',
+    '- 📚 **Estudo Técnico de Engenharia** (06/12 às 10:00) — *Cor: Pavão (Estudos)*',
+    '- 🧘 **Pausa Intencional & Desconexão** (08/12 às 14:00) — *Cor: Manjericão (Saúde)*',
+    '- 📊 **Planejamento & Organização Semanal** (08/12 às 14:30) — *Cor: Lavanda (Rotina)*',
+    'Abri o **pop-up de permissão** na tela para você aprovar o envio ao Google Calendar.',
+  ].join('\n');
+
+  const events = extractCalendarEventsFromMarkdown(calProse, '2026-12-05');
+  assert.equal(events.length, 4);
+  assert.equal(events[0].data, '2026-12-05');
+  assert.equal(events[0].horario, '14:00');
+  assert.equal(events[0].colorId, '3'); // Uva
+  assert.equal(events[1].colorId, '7'); // Pavão
+  assert.equal(events[2].colorId, '10'); // Manjericão
+  assert.equal(events[3].colorId, '1'); // Lavanda
+
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Sincronizar no Google Calendar',
+    aiResponseText: calProse,
+    todayStr: '2026-12-05',
+    googleConnected: true,
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.eventosGoogleParaCriar?.length, 4);
+
+  const descriptor = buildCalendarPermissionDescriptor(resolved);
+  assert.ok(descriptor);
+  assert.equal(descriptor.operationCount, 4);
+  assert.equal(descriptor.details[0].colorName, 'Uva');
+});
+

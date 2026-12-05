@@ -1,10 +1,21 @@
 import type {
+  Attribute,
   ChatActionPayload,
   ChatMessage,
+  GoogleCalendarCreateItem,
   MemoryCategory,
+  Mission,
   OrionMemory,
 } from '../types/meta';
-import { GOOGLE_CALENDAR_COLORS, isValidGoogleColorId } from './calendarHelpers';
+import {
+  GOOGLE_CALENDAR_COLORS,
+  type GoogleCalendarColorId,
+  detectCalendarIntentInPrompt,
+  isValidGoogleColorId,
+  resolveColorIdForCategory,
+  resolveMissionColorId,
+} from './calendarHelpers';
+import { extractSuggestedMissionsFromMarkdown } from './orionAppActions';
 
 export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
   rotina: 'Rotina',
@@ -116,11 +127,15 @@ export function buildCalendarPermissionDescriptor(
 
   if (acao.tipo === 'gerenciar_google_calendar') {
     (acao.eventosGoogleParaCriar || []).forEach((ev) => {
+      const title = (ev.titulo || '').trim();
+      if (!title) return;
       const colorInfo = isValidGoogleColorId(ev.colorId)
         ? GOOGLE_CALENDAR_COLORS[ev.colorId]
         : undefined;
       const metaParts = [
-        ev.diaTodo ? `${ev.data} (dia todo)` : `${ev.data} às ${ev.horario} · ${ev.duracaoMin} min`,
+        ev.diaTodo
+          ? `${ev.data} (dia todo)`
+          : `${ev.data} às ${ev.horario || '19:00'} · ${ev.duracaoMin || 45} min`,
         colorInfo ? `Cor: ${colorInfo.name}` : null,
         ev.local ? `Local: ${ev.local}` : null,
         Number.isFinite(ev.lembreteMinutos) ? `Lembrete: ${ev.lembreteMinutos} min` : null,
@@ -129,7 +144,7 @@ export function buildCalendarPermissionDescriptor(
 
       details.push({
         actionLabel: 'Criar',
-        title: ev.titulo,
+        title,
         subtitle: metaParts.join(' · '),
         isDelete: false,
         colorHex: colorInfo?.hex,
@@ -224,3 +239,337 @@ export function buildCalendarPermissionDescriptor(
     details,
   };
 }
+
+function normalizeTextKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function parseCalendarDayMonthToISO(dayStr: string, monthStr: string, todayStr: string): string {
+  const day = Number(dayStr);
+  const month = Number(monthStr);
+  if (!Number.isFinite(day) || !Number.isFinite(month) || day < 1 || day > 31 || month < 1 || month > 12) {
+    return todayStr;
+  }
+  const [baseYearStr, baseMonthStr] = todayStr.split('-');
+  let year = Number(baseYearStr) || new Date().getFullYear();
+  const baseMonth = Number(baseMonthStr) || 1;
+  if (baseMonth >= 11 && month <= 2) {
+    year += 1;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId {
+  const norm = normalizeTextKey(text);
+  for (const info of Object.values(GOOGLE_CALENDAR_COLORS)) {
+    const colorNameNorm = normalizeTextKey(info.name);
+    if (norm.includes(colorNameNorm)) {
+      return info.id;
+    }
+  }
+  return resolveColorIdForCategory(text);
+}
+
+/**
+ * Extracts Google Calendar create payloads from Orion's markdown bullets when the LLM
+ * wrote "- 🎯 **Deep Work** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*" in prose
+ * while omitting `acao.eventosGoogleParaCriar`.
+ */
+export function extractCalendarEventsFromMarkdown(
+  markdownText: string,
+  todayStr: string,
+): GoogleCalendarCreateItem[] {
+  if (!markdownText || !markdownText.trim()) return [];
+  const lines = markdownText.split(/\r?\n/);
+  const items: GoogleCalendarCreateItem[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i].trim();
+    if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
+    const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
+    const normLine = normalizeTextKey(stripped);
+    if (/^(horario|data|atributo|recompensa|objetivo|motivo|cor)\s*:/.test(normLine)) {
+      continue;
+    }
+
+    let combined = stripped;
+    for (let j = i + 1; j < lines.length && j <= i + 4; j++) {
+      const nextTrim = lines[j].trim();
+      if (!nextTrim) break;
+      const nextNorm = normalizeTextKey(nextTrim.replace(/^[-*•]+\s+/, ''));
+      if (
+        /^(horario|data|atributo|recompensa|objetivo|cor|local|descricao)\s*:/.test(nextNorm) ||
+        /^\s{2,}[-*•]/.test(lines[j]) ||
+        /^\*[^*]+\*$/.test(nextTrim)
+      ) {
+        combined += ' ' + nextTrim;
+      } else {
+        break;
+      }
+    }
+
+    const timeMatch = combined.match(/(?:às|as|@|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i);
+    if (!timeMatch) continue;
+
+    const dateMatch =
+      combined.match(/\b(\d{4}-\d{2}-\d{2})\b/) ||
+      combined.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+    const durMatch = combined.match(/(\d{1,3})\s*(?:min|minutos?)\b/i);
+    const colorMatch = combined.match(/Cor:\s*([^\n·)]+)/i);
+
+    let title = '';
+    const boldMatch = stripped.match(/\*\*([^*]{3,120})\*\*/);
+    if (boldMatch?.[1]) {
+      title = boldMatch[1].trim();
+    } else {
+      title = stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
+    }
+    title = title
+      .replace(/\*\*/g, '')
+      .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\s]+/u, '')
+      .trim();
+    if (title.length < 3) continue;
+
+    const data = dateMatch
+      ? dateMatch[0].includes('-')
+        ? dateMatch[1]
+        : parseCalendarDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
+      : todayStr;
+    const horario = `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`;
+    const normTitle = normalizeTextKey(title);
+    const defaultDuration = /pausa|descanso|desconex|along/.test(normTitle)
+      ? 20
+      : /deep work|codigo|engenharia|arquitetura|projeto/.test(normTitle)
+        ? 60
+        : 45;
+    const duracaoMin = durMatch
+      ? Math.max(15, Math.min(240, Number(durMatch[1])))
+      : defaultDuration;
+    const colorId = inferGoogleColorIdFromText(colorMatch?.[1] || `${title} ${combined}`);
+
+    items.push({
+      titulo: title.slice(0, 140),
+      data,
+      horario,
+      duracaoMin,
+      colorId,
+      descricao: 'Sincronizado pelo Orion (META — Rotina & Disciplina)',
+      lembreteMinutos: 15,
+    });
+  }
+
+  return items;
+}
+
+function normalizeCreateCalendarItems(
+  rawItems: unknown,
+  todayStr: string,
+): GoogleCalendarCreateItem[] {
+  if (!Array.isArray(rawItems)) return [];
+  const normalized: GoogleCalendarCreateItem[] = [];
+  rawItems.forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const rec = raw as Record<string, unknown>;
+    const titulo = String(rec.titulo ?? rec.title ?? rec.summary ?? '').trim();
+    if (!titulo) return;
+    const rawData = String(rec.data ?? rec.date ?? '').trim();
+    const rawHorario = String(rec.horario ?? rec.time ?? '').trim();
+    const rawDur = Number(rec.duracaoMin ?? rec.durationMin ?? 45);
+    const rawColor = typeof rec.colorId === 'string' ? rec.colorId.trim() : undefined;
+    const colorId = isValidGoogleColorId(rawColor)
+      ? rawColor
+      : inferGoogleColorIdFromText(`${titulo} ${String(rec.descricao ?? '')}`);
+
+    normalized.push({
+      titulo: titulo.slice(0, 140),
+      data: /^\d{4}-\d{2}-\d{2}$/.test(rawData) ? rawData : todayStr,
+      horario: /^\d{2}:\d{2}$/.test(rawHorario) ? rawHorario : '19:00',
+      duracaoMin: Number.isFinite(rawDur) && rawDur >= 15 ? Math.min(240, Math.round(rawDur)) : 45,
+      descricao:
+        typeof rec.descricao === 'string' && rec.descricao.trim()
+          ? rec.descricao.trim()
+          : 'Agendado pelo Orion (META — Rotina & Disciplina)',
+      colorId,
+      local: typeof rec.local === 'string' && rec.local.trim() ? rec.local.trim() : undefined,
+      lembreteMinutos:
+        typeof rec.lembreteMinutos === 'number' && Number.isFinite(rec.lembreteMinutos)
+          ? rec.lembreteMinutos
+          : 15,
+      diaTodo: Boolean(rec.diaTodo),
+      recorrencia: Array.isArray(rec.recorrencia)
+        ? rec.recorrencia.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+        : undefined,
+    });
+  });
+  return normalized;
+}
+
+/**
+ * Guarantees a valid `ChatActionPayload` for Google Calendar permission popup & sync
+ * whenever the user requested Calendar sync or the LLM promised a Calendar popup in prose
+ * while omitting or emptying `acao.eventosGoogleParaCriar`.
+ */
+export function resolveCalendarActionWithFallback(params: {
+  rawAction: Omit<ChatActionPayload, 'aplicado' | 'recusado'> | ChatActionPayload | undefined | null;
+  userPrompt: string;
+  aiResponseText: string;
+  todayStr: string;
+  googleConnected: boolean;
+  conversationHistory?: ChatMessage[];
+  stateMissions?: Mission[];
+  attributes?: Attribute[];
+}): ChatActionPayload | undefined {
+  const {
+    rawAction,
+    userPrompt,
+    aiResponseText,
+    todayStr,
+    googleConnected,
+    conversationHistory = [],
+    stateMissions = [],
+    attributes = [],
+  } = params;
+
+  const wantsCal =
+    Boolean(rawAction?.adicionarAoCalendario) || detectCalendarIntentInPrompt(userPrompt);
+
+  if (rawAction && rawAction.tipo !== 'nenhuma') {
+    if (rawAction.tipo === 'gerenciar_google_calendar') {
+      const normalizedCreate = normalizeCreateCalendarItems(
+        rawAction.eventosGoogleParaCriar,
+        todayStr,
+      );
+      const hasEdits =
+        Array.isArray(rawAction.eventosGoogleParaEditar) &&
+        rawAction.eventosGoogleParaEditar.length > 0;
+      const hasDeletes =
+        Array.isArray(rawAction.eventosGoogleParaExcluir) &&
+        rawAction.eventosGoogleParaExcluir.length > 0;
+
+      if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
+        return {
+          ...rawAction,
+          tipo: 'gerenciar_google_calendar',
+          adicionarAoCalendario: true,
+          eventosGoogleParaCriar: normalizedCreate,
+          aplicado: false,
+          recusado: false,
+        };
+      }
+      // Fall through to prose/history/mission recovery if the model returned empty arrays
+    } else {
+      return {
+        ...rawAction,
+        adicionarAoCalendario: wantsCal,
+        aplicado: false,
+        recusado: false,
+      };
+    }
+  }
+
+  if (!googleConnected) return undefined;
+
+  const normPrompt = normalizeTextKey(userPrompt);
+  const normAi = normalizeTextKey(aiResponseText);
+  const asksCalendarSync =
+    wantsCal ||
+    /\b(google calendar|calendario|agenda)\b/.test(normPrompt) ||
+    /(pop-?up de permissao[^\n.]{0,50}google calendar|sincroniz\w*[^\n.]{0,40}google calendar|eventos estarao salvos na sua agenda)/.test(
+      normAi,
+    );
+
+  if (!asksCalendarSync) return undefined;
+
+  // 1. Extract directly from AI's current markdown bullets
+  const fromCurrentAi = extractCalendarEventsFromMarkdown(aiResponseText, todayStr);
+  if (fromCurrentAi.length > 0) {
+    return {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard: 'Sincronizar eventos no Google Calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: fromCurrentAi,
+      aplicado: false,
+      recusado: false,
+    };
+  }
+
+  // 2. Recover from recent assistant turns (proposed missions in text or operacoesAppPropostas)
+  for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 4); i--) {
+    const msg = conversationHistory[i];
+    if (msg.role !== 'assistant') continue;
+
+    const appAddOp = msg.operacoesAppPropostas?.find((op) => op.tipo === 'adicionar_missoes');
+    const candidateMissions =
+      appAddOp?.missoes?.length
+        ? appAddOp.missoes
+        : msg.acao?.missoesParaAdicionar?.length
+          ? msg.acao.missoesParaAdicionar
+          : extractSuggestedMissionsFromMarkdown(msg.content, attributes, todayStr);
+
+    if (candidateMissions.length > 0) {
+      return {
+        tipo: 'gerenciar_google_calendar',
+        tituloCard: 'Sincronizar blocos no Google Calendar',
+        adicionarAoCalendario: true,
+        eventosGoogleParaCriar: candidateMissions.map((m) => ({
+          titulo: m.titulo,
+          data: m.data || todayStr,
+          horario: m.horario || '19:00',
+          duracaoMin: m.duracaoMin || 45,
+          colorId: inferGoogleColorIdFromText(`${m.atributo} ${m.titulo}`),
+          descricao: `Atributo: ${m.atributo} · +${m.xp} XP · +${m.moedas} moedas`,
+          lembreteMinutos: 15,
+        })),
+        aplicado: false,
+        recusado: false,
+      };
+    }
+
+    const fromHistCal = extractCalendarEventsFromMarkdown(msg.content, todayStr);
+    if (fromHistCal.length > 0) {
+      return {
+        tipo: 'gerenciar_google_calendar',
+        tituloCard: 'Sincronizar eventos no Google Calendar',
+        adicionarAoCalendario: true,
+        eventosGoogleParaCriar: fromHistCal,
+        aplicado: false,
+        recusado: false,
+      };
+    }
+  }
+
+  // 3. Final fallback: pending unsynced missions in app state
+  const pendingUnsynced = stateMissions
+    .filter((m) => !m.completed && !m.googleEventId && m.date >= todayStr)
+    .slice(0, 6);
+  if (pendingUnsynced.length > 0) {
+    const attrMap = new Map(attributes.map((a) => [a.id, a]));
+    return {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard: 'Sincronizar missões no Google Calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: pendingUnsynced.map((m) => {
+        const attr = attrMap.get(m.attributeId);
+        return {
+          titulo: m.title,
+          data: m.date,
+          horario: m.time || '19:00',
+          duracaoMin: m.durationMin || 45,
+          colorId: resolveMissionColorId(attr?.name, attr?.color),
+          descricao: `Atributo: ${attr?.name || 'META'} · +${m.xp} XP · +${m.coins} moedas`,
+          lembreteMinutos: 15,
+        };
+      }),
+      aplicado: false,
+      recusado: false,
+    };
+  }
+
+  return undefined;
+}
+

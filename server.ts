@@ -1777,19 +1777,20 @@ CONTROLE DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` �
 - Por isso, **NUNCA diga no passado "Já excluí / já apaguei / já alterei"** quando emitir \`operacoesApp\`. Em vez disso, diga claramente o que você leu e o que preparou para alterar, convidando ${userName} a confirmar no **pop-up de permissão** (ex: *"Li suas 5 missões de hoje e preparei o ajuste: remarcar X para amanhã e excluir Y. Confirme no pop-up de permissão para eu aplicar no app!"*).
 - Exemplos práticos de \`operacoesApp\`:
   * Imprevisto no meio do dia / reorganizar rotina: use \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 20 }] }\` combinado com \`{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."], motivo: "Remover excesso de hoje" }\` se necessário!
+  * Criar ou aprovar missões no app META (ex: "Aprovar missões no META", "Crie 4 missões"): emita \`operacoesApp: [{ tipo: "adicionar_missoes", motivo: "Adicionar missões propostas no app META", missoes: [{ titulo: "...", atributo: "...", data: "YYYY-MM-DD", horario: "14:00", duracaoMin: 60, xp: 70, moedas: 40 }] }]\`!
   * "Exclua todos os objetivos atuais e me faça perguntas pra reorganizar": emita \`operacoesApp: [{ tipo: "limpar_missoes", escopo: "todas", motivo: "Limpar objetivos atuais para reorganizar rotina" }]\`, coloque \`modoAtual: "grill_me"\`, \`grillMeProgresso: 15\`, avise que pediu permissão no pop-up para remover os objetivos atuais e já faça as 2 primeiras perguntas diretas do Grill-Me!
   * "Limpe meu histórico de foco e distrações": \`[{ tipo: "limpar_foco", incluirDistracoes: true }]\`.
   * "Apague os hábitos antigos e adicione beber água e leitura": \`[{ tipo: "limpar_habitos" }, { tipo: "adicionar_habitos", habitos: [...] }]\`.
   * "Marque a missão X como concluída": \`[{ tipo: "concluir_missoes", ids: ["..."], concluida: true }]\`.
   * "Exclua a missão X": \`[{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."] }]\` usando o \`missionId\` exato quando disponível.
-- NUNCA diga que preparou uma exclusão/edição/criação no app sem preencher \`operacoesApp\` com os itens exatos!
+- NUNCA diga que preparou uma exclusão/edição/criação no app ou que abriu o pop-up de permissão sem preencher \`operacoesApp\` com os itens exatos!
 
 CONEXÃO INLINE DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\`):
 - Se ${userName} pedir para **olhar, verificar, listar, sincronizar, criar, mover ou excluir** qualquer coisa no **Google Calendar** e \`googleConnected\` for **NÃO**:
   * Defina \`precisaConectarGoogleCalendar: true\`.
   * O app exibirá automaticamente um cartão elegante estilo Claude com o ícone do Google Calendar e o botão **"Conectar"** direto no chat!
   * Na sua \`resposta\`, seja breve e natural: avise que precisa do acesso ao Google Calendar para continuar e peça para tocar em **Conectar** no cartão acima (sem inventar eventos que você não viu!).
-- Se \`googleConnected\` for **SIM** e ${userName} pedir para criar, editar, colorir, decorar, organizar ou excluir eventos no Google Calendar, use \`acao.tipo = "gerenciar_google_calendar"\` (o app abrirá o pop-up de permissão estilo Claude).
+- Se \`googleConnected\` for **SIM** e ${userName} pedir para sincronizar, criar, editar, colorir, decorar, organizar ou excluir eventos no Google Calendar, preencha SEMPRE \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\` / \`eventosGoogleParaExcluir\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\` (o app abrirá o pop-up de permissão estilo Claude imediatamente). NUNCA diga que abriu o pop-up do Google Calendar deixando \`acao.eventosGoogleParaCriar\` vazio!
 
 SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
 ${googleCalendarSkill}
@@ -2195,16 +2196,41 @@ Responda como Orion à última mensagem de ${userName}.`;
         },
       });
 
+      const parsedRecord = { ...(parsed as Record<string, unknown>) };
+      const parsedAction = parsedRecord.acao as
+        | {
+            tipo?: string;
+            tituloCard?: string;
+            adicionarAoCalendario?: boolean;
+            missoesParaAdicionar?: unknown[];
+          }
+        | undefined;
+      if (
+        parsedAction?.tipo === 'adicionar_missoes' &&
+        Array.isArray(parsedAction.missoesParaAdicionar) &&
+        parsedAction.missoesParaAdicionar.length > 0 &&
+        (!Array.isArray(parsedRecord.operacoesApp) || parsedRecord.operacoesApp.length === 0) &&
+        !parsedAction.adicionarAoCalendario
+      ) {
+        parsedRecord.operacoesApp = [
+          {
+            tipo: 'adicionar_missoes',
+            motivo: parsedAction.tituloCard || 'Adicionar missões propostas no app META',
+            missoes: parsedAction.missoesParaAdicionar,
+          },
+        ];
+      }
+
       const responsePayload =
         webResults.length > 0
           ? {
-              ...(parsed as Record<string, unknown>),
+              ...parsedRecord,
               pesquisaWebRealizada:
                 (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
                 lastUserText.slice(0, 80),
               webSearchResults: webResults,
             }
-          : parsed;
+          : parsedRecord;
       res.json(responsePayload);
     } catch (err) {
       const { status, message } = formatGeminiError(err);

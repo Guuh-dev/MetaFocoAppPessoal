@@ -217,13 +217,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
             <span
-              className="text-[26px] font-bold leading-none tabular-nums"
+              className="text-[18px] font-bold leading-none tabular-nums"
               style={{ color: 'var(--text-primary)' }}
             >
               {summary.completionPercent}%
             </span>
             <span
-              className="text-[11px] font-medium mt-1"
+              className="text-[10px] font-medium mt-0.5"
               style={{ color: 'var(--text-secondary)' }}
             >
               na semana
