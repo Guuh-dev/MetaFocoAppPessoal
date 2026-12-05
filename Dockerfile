@@ -1,5 +1,5 @@
 # Stage 1: Build frontend (dist/) and bundle production server (server.mjs)
-FROM node:22-slim AS builder
+FROM node:26-slim AS builder
 WORKDIR /app
 
 COPY package.json ./
@@ -9,14 +9,14 @@ COPY . .
 RUN npm run build:prod
 
 # Stage 2: Install production runtime dependencies only
-FROM node:22-slim AS prod-deps
+FROM node:26-slim AS prod-deps
 WORKDIR /app
 
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 
 # Stage 3: Minimal non-root runtime image
-FROM node:22-slim AS runner
+FROM node:26-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
