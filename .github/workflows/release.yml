@@ -68,15 +68,19 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           chmod +x android/gradlew
+          trap 'rm -f "$RUNNER_TEMP/meta-release.jks" android/app/google-services.json' EXIT
           rm -rf release-assets
           mkdir -p release-assets
           node scripts/build-ota-bundle.mjs --channel production --dist dist --out-dir release-assets --message "META v1.0.0 baseline OTA"
+          if [[ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+          fi
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/meta-release.jks"
             (cd android && ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/meta-release.jks" ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease)
-            rm -f "$RUNNER_TEMP/meta-release.jks"
             cp android/app/build/outputs/apk/release/*.apk release-assets/META-v1.0.0-release.apk
           else
             (cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug)
