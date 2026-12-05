@@ -1,0 +1,86 @@
+name: META OTA Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Canal OTA (production ou preview)"
+        required: true
+        default: "preview"
+        type: choice
+        options:
+          - preview
+          - production
+      target_bundle_id:
+        description: "Bundle ID alvo (ou previous para voltar 1 versão)"
+        required: false
+        default: "previous"
+        type: string
+      confirm:
+        description: "Digite literalmente ROLLBACK para confirmar"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meta-ota-rollback-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: META Rollback OTA Channel Manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify literal ROLLBACK confirmation
+        env:
+          INPUT_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$INPUT_CONFIRM" != "ROLLBACK" ]]; then
+            echo "Confirmação inválida. Digite exatamente ROLLBACK." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Download current manifest & target zip and execute rollback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TARGET: ${{ inputs.target_bundle_id }}
+        run: |
+          TAG="ota-${INPUT_CHANNEL}"
+          mkdir -p rb-work
+          gh release download "$TAG" -p "ota-manifest.json" -D rb-work --clobber
+          TARGET_ASSET="$(node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("rb-work/ota-manifest.json", "utf8"));
+            const t = process.env.INPUT_TARGET || "previous";
+            const hist = Array.isArray(m.history) ? m.history : [];
+            const cand = (t === "previous" || !t) ? hist[0] : hist.find(h => h.bundleId === t);
+            if (!cand || !cand.assetName) process.exit(1);
+            process.stdout.write(cand.assetName);
+          ')"
+          gh release download "$TAG" -p "$TARGET_ASSET" -D rb-work --clobber
+          node scripts/rollback-ota-manifest.mjs \
+            --manifest rb-work/ota-manifest.json \
+            --target "${INPUT_TARGET:-previous}" \
+            --verify-file "rb-work/$TARGET_ASSET" \
+            --out-manifest rb-work/ota-manifest.json \
+            --out-audit rb-work/ota-rollback-audit.json
+          gh release upload "$TAG" rb-work/ota-manifest.json rb-work/ota-rollback-audit.json --clobber
+
+      - name: Upload rollback audit artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: meta-ota-rollback-audit
+          path: rb-work/ota-rollback-audit.json
+          if-no-files-found: error

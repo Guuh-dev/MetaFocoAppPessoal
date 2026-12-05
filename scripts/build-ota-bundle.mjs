@@ -28,19 +28,30 @@ const outDir = path.resolve(opt('--out-dir', 'ota-output'));
 const message = String(opt('--message', 'META web update')).replace(/[\r\n]+/g, ' ').slice(0, 200);
 const repo = opt('--repo', process.env.GITHUB_REPOSITORY || 'Guuh-dev/MetaFocoAppPessoal');
 const previousPath = opt('--previous-manifest');
-if (!fs.existsSync(path.join(dist, 'index.html'))) fail(`${dist}/index.html ausente (rode npm run build)`);
+if (!fs.existsSync(dist) || !fs.existsSync(path.join(dist, 'index.html'))) {
+  fail(`${dist}/index.html ausente (rode npm run build)`);
+}
 
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const version = pkg.version;
 let commit = process.env.GITHUB_SHA || '';
 if (!commit) {
-  try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { commit = 'local'; }
+  try {
+    commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {
+    commit = 'local';
+  }
 }
-const short = commit.slice(0, 7);
+const shortCommit = commit.slice(0, 7) || 'local';
 
 const SKIP_DIRS = new Set(['aistudio']);
 const skipFile = (n) =>
-  n === '.env' || n.startsWith('.env.') || n.endsWith('.map') || n === 'sw.js' || n.startsWith('workbox-') || n === 'registerSW.js';
+  n === '.env' ||
+  n.startsWith('.env.') ||
+  n.endsWith('.map') ||
+  n === 'sw.js' ||
+  n.startsWith('workbox-') ||
+  n === 'registerSW.js';
 
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
@@ -53,29 +64,61 @@ function copyDir(src, dst) {
   }
 }
 
+function createZipArchive(stagingDir, targetZipPath) {
+  try {
+    execFileSync('zip', ['-qr', '-X', targetZipPath, '.'], { cwd: stagingDir, stdio: 'ignore' });
+    return;
+  } catch {
+    // Fallback to python3 zipfile when system zip binary is unavailable
+  }
+  const pyCode = [
+    'import os, sys, zipfile',
+    'src, out = sys.argv[1], sys.argv[2]',
+    'with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:',
+    '    for root, dirs, files in os.walk(src):',
+    '        dirs.sort()',
+    '        for f in sorted(files):',
+    '            full = os.path.join(root, f)',
+    '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
+    '            zf.write(full, rel)',
+  ].join('\n');
+  execFileSync('python3', ['-c', pyCode, stagingDir, targetZipPath]);
+}
+
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const staging = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'meta-ota-'));
 copyDir(dist, staging);
 
-// Never ship a service worker reference into the native WebView bundle.
-const assetName = `meta-ota-${channel}-v${version}-${short}.zip`;
-const zipPath = path.join(outDir, assetName);
+const tempZipPath = path.join(outDir, 'staging-bundle.zip');
 try {
-  execFileSync('zip', ['-qr', '-X', zipPath, '.'], { cwd: staging });
-} catch {
-  fail('comando "zip" indisponível');
+  createZipArchive(staging, tempZipPath);
+} catch (err) {
+  fail(`falha ao empacotar zip OTA: ${err instanceof Error ? err.message : String(err)}`);
 } finally {
   fs.rmSync(staging, { recursive: true, force: true });
 }
 
-const bytes = fs.readFileSync(zipPath);
-if (bytes.length > MAX_BYTES) fail(`bundle ${bytes.length}B excede ${MAX_BYTES}B`);
+const bytes = fs.readFileSync(tempZipPath);
+if (bytes.length > MAX_BYTES) {
+  fs.rmSync(tempZipPath, { force: true });
+  fail(`bundle ${bytes.length}B excede ${MAX_BYTES}B`);
+}
 const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+const hashTag = sha256.slice(0, 8);
+const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+const bundleId = `v${version}-${stamp}-${shortCommit}-${hashTag}`.toLowerCase();
+const assetName = `meta-ota-${channel}-${bundleId}.zip`;
+const zipPath = path.join(outDir, assetName);
+fs.renameSync(tempZipPath, zipPath);
 
 let previous = null;
 if (previousPath && fs.existsSync(previousPath)) {
-  try { previous = JSON.parse(fs.readFileSync(previousPath, 'utf8')); } catch { previous = null; }
+  try {
+    previous = JSON.parse(fs.readFileSync(previousPath, 'utf8'));
+  } catch {
+    previous = null;
+  }
 }
 const history = [];
 if (previous && previous.bundleId) {
@@ -88,10 +131,14 @@ if (previous && previous.bundleId) {
     sizeBytes: previous.sizeBytes,
     publishedAt: previous.publishedAt,
   });
-  for (const h of previous.history || []) history.push(h);
+  for (const h of previous.history || []) {
+    if (h && h.bundleId && !history.some((x) => x.bundleId === h.bundleId)) {
+      history.push(h);
+    }
+  }
 }
 
-const bundleId = `v${version}-${short}`;
+const manifestPath = path.join(outDir, 'ota-manifest.json');
 const manifest = {
   schemaVersion: 1,
   channel,
@@ -108,12 +155,14 @@ const manifest = {
   previousBundleId: previous?.bundleId ?? null,
   history: history.slice(0, MAX_HISTORY),
 };
-fs.writeFileSync(path.join(outDir, 'ota-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
 if (process.env.GITHUB_OUTPUT) {
   fs.appendFileSync(
     process.env.GITHUB_OUTPUT,
-    `bundle_id=${bundleId}\nasset_name=${assetName}\nsha256=${sha256}\nsize_bytes=${bytes.length}\nmanifest_path=${path.join(outDir, 'ota-manifest.json')}\n`,
+    `bundle_id=${bundleId}\nzip_name=${assetName}\nasset_name=${assetName}\nsha256=${sha256}\nsize_bytes=${bytes.length}\nmanifest_path=${manifestPath}\n`,
   );
 }
-console.log(`META OTA ${channel}: ${assetName} (${bytes.length} bytes, sha256 ${sha256.slice(0, 12)}…)`);
+console.log(
+  `META OTA ${channel}: ${assetName} (${bytes.length} bytes, sha256 ${sha256.slice(0, 12)}…)`,
+);

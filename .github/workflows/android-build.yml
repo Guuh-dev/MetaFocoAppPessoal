@@ -1,0 +1,88 @@
+name: META Android Build — Kotlin & APK
+
+on:
+  push:
+    branches: [main, "feat/native-android-v1"]
+    paths:
+      - "android/**"
+      - "capacitor.config.ts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: "Variant to assemble (debug or release)"
+        required: false
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meta-android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-apk:
+    name: META Gradle Unit Tests & APK Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Setup Bun 1.3.13
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.13"
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install dependencies & build web assets
+        run: |
+          bun install --frozen-lockfile
+          npm run build
+          npx cap sync android
+
+      - name: Run Kotlin unit tests & assemble APK
+        env:
+          INPUT_VARIANT: ${{ inputs.build_variant }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          if [[ "${INPUT_VARIANT:-debug}" == "release" && -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/meta-release.jks"
+            ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/meta-release.jks" ./gradlew --no-daemon :app:assembleRelease
+            rm -f "$RUNNER_TEMP/meta-release.jks"
+          fi
+
+      - name: Upload META APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: meta-android-apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

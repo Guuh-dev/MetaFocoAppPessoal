@@ -1,0 +1,105 @@
+name: META OTA Production — Web Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Digite literalmente PRODUCTION para confirmar"
+        required: true
+        type: string
+      message:
+        description: "Mensagem da atualização OTA de produção"
+        required: false
+        default: "META production web update"
+        type: string
+      allow_no_diff:
+        description: "Permitir publicação mesmo sem diff tree"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meta-ota-production
+  cancel-in-progress: false
+
+jobs:
+  ota-production:
+    name: META Build & Publish Production OTA Bundle
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify literal PRODUCTION confirmation & main branch gate
+        env:
+          INPUT_CONFIRM: ${{ inputs.confirm }}
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          if [[ "$CURRENT_REF" != "refs/heads/main" ]]; then
+            echo "META OTA Production permitido apenas em refs/heads/main." >&2
+            exit 1
+          fi
+          if [[ "$INPUT_CONFIRM" != "PRODUCTION" ]]; then
+            echo "Confirmação inválida. Digite exatamente PRODUCTION." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Setup Bun 1.3.13
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.13"
+
+      - name: Check tree diff for OTA eligibility
+        id: diff
+        env:
+          ALLOW_NO_DIFF: ${{ inputs.allow_no_diff }}
+        run: |
+          node scripts/detect-native-changes.mjs HEAD~1 HEAD tree
+
+      - name: Install dependencies & build web dist
+        run: |
+          bun install --frozen-lockfile
+          npm run build
+          bash scripts/post-build-check.sh dist
+
+      - name: Fetch existing production manifest & build OTA bundle
+        id: build_ota
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_MESSAGE: ${{ inputs.message }}
+        run: |
+          mkdir -p prev-ota
+          gh release download ota-production -p "ota-manifest.json" -D prev-ota --clobber || true
+          if [[ -f prev-ota/ota-manifest.json ]]; then
+            node scripts/build-ota-bundle.mjs --channel production --dist dist --out-dir ota-output --previous-manifest prev-ota/ota-manifest.json --message "${INPUT_MESSAGE:-META production update}"
+          else
+            node scripts/build-ota-bundle.mjs --channel production --dist dist --out-dir ota-output --message "${INPUT_MESSAGE:-META production update}"
+          fi
+
+      - name: Upload production OTA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: meta-ota-production-bundle
+          path: ota-output/*
+          if-no-files-found: error
+
+      - name: Publish to GitHub Release ota-production
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view ota-production >/dev/null 2>&1; then
+            gh release create ota-production --title "META OTA — Production Channel" --notes "Canal oficial de produção de atualizações OTA do META."
+          fi
+          gh release upload ota-production ota-output/ota-manifest.json ota-output/*.zip --clobber
