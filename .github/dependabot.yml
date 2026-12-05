@@ -9,7 +9,7 @@ updates:
       - "dependencies"
       - "meta-web"
     ignore:
-      - dependency-name: "@capacitor/*"
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "gradle"
@@ -20,6 +20,9 @@ updates:
     labels:
       - "dependencies"
       - "meta-android"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -38,3 +41,6 @@ updates:
     labels:
       - "dependencies"
       - "meta-docker"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
