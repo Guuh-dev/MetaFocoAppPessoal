@@ -373,7 +373,7 @@ export function detectCalendarWriteIntent(text: string): boolean {
     .trim();
 
   const hasExplicitAction =
-    /\b(cri\w*|adicion\w*|agend\w*|coloc\w*|inser\w*|marc\w*|edit\w*|alter\w*|mud\w*|mov\w*|remarc\w*|reagend\w*|color\w*|decor\w*|reorganiz\w*|atualiz\w*|sincroniz\w*|envi\w*|preench\w*|lanc\w*|mont\w*)\b/i.test(
+    /\b(cri\w*|adicion\w*|agend\w*|coloc\w*|inser\w*|marc\w*|edit\w*|alter\w*|mud\w*|mov\w*|remarc\w*|reagend\w*|reajust\w*|ajust\w*|remanej\w*|replanej\w*|encaix\w*|desloc\w*|troc\w*|antecip\w*|adi\w*|color\w*|decor\w*|reorganiz\w*|atualiz\w*|sincroniz\w*|envi\w*|preench\w*|lanc\w*|mont\w*)\b/i.test(
       withoutConditionals,
     );
   const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(

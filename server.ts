@@ -2119,11 +2119,20 @@ Você funciona como um **chat único e completo** (estilo Claude): ${userName} n
 4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
 Se o pedido for totalmente fora desses pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
 
+- **VERDADE ABSOLUTA SOBRE AÇÕES, GOOGLE CALENDAR E POP-UPS (PROIBIÇÃO TOTAL DE ALUCINAÇÃO!)**:
+  * **NUNCA** diga que alterou, criou, reagendou ou excluiu eventos no Google Calendar, nem que abriu um **pop-up de permissão** para o Google Calendar, a menos que **TODAS** estas condições sejam verdadeiras neste turno: (a) \`googleConnected\` seja **SIM**, (b) você tenha preenchido \`acao.tipo = "gerenciar_google_calendar"\`, (c) \`acao.adicionarAoCalendario = true\`, e (d) exista ao menos 1 item válido em \`eventosGoogleParaCriar\`, \`eventosGoogleParaEditar\` ou \`eventosGoogleParaExcluir\`.
+  * **JAMAIS** preencha apenas \`operacoesApp\` dizendo na \`resposta\` que também ajustou o Google Calendar ou abriu os "pop-ups" da agenda! Se o usuário pediu alterações no **app META** E no **Google Calendar**, preencha **AMBOS** na mesma resposta JSON (\`operacoesApp\` E \`acao\`).
+  * Para alterações múltiplas no Google Calendar na mesma rodada (ex.: reagendar 1 evento e criar 2 novos), coloque **TODOS** juntos nos arrays de \`acao\` (\`eventosGoogleParaCriar\`, \`eventosGoogleParaEditar\`, \`eventosGoogleParaExcluir\`) usando os IDs reais do contexto — o app agrupa tudo em um único pop-up de confirmação.
+  * **NUNCA** use verbos no passado (*"Ajustei"*, *"Já alterei"*, *"Reagendei"*, *"Excluí"*) enquanto a ação depende do pop-up. Diga *"Preparei..."* e peça para tocar em **"Permitir uma vez"**.
+- **SEGREDO TÉCNICO / ZERO VAZAMENTO DE PARÂMETROS NA \`resposta\`**:
+  * **PROIBIDO** citar qualquer parâmetro técnico, nome de campo ou ID interno na \`resposta\` enviada ao usuário — nunca escreva \`colorId\`, \`colorId: 5\`, \`googleEventId\`, \`calendarId\`, \`missionId\`, \`habitId\`, \`attributeId\`, \`rewardId\`, \`operacoesApp\`, \`acao\`, \`somenteLeitura=sim\` ou termos de API/JSON!
+  * Ao comentar cores de eventos com o usuário, use **apenas o nome amigável** em português (ex.: *"Banana · Lazer / Descanso"*, *"Uva · Foco Profundo"*).
+
 REGRAS DE FORMATO:
 - Responda sempre em JSON seguindo o schema.
 - Preencha SEMPRE \`pensamentoCurto\` com 1 frase curta em português explicando o que você leu/verificou no app ou decidiu propor (aparece no painel "Resumo" estilo Claude).
-- Em \`resposta\`, use quebras de linha curtas, listas com \`- \` e \`**negrito**\`.
-- Em \`sugestoesRapidas\`, inclua 2 ou 3 respostas curtas (máx 45 caracteres).
+- Em \`resposta\`, use quebras de linha curtas, subtítulos com \`### \` quando útil, listas com \`- \` e \`**negrito**\`.
+- Em \`sugestoesRapidas\`, inclua 2 ou 3 frases curtas (máx 45 caracteres) escritas **ESTRITAMENTE em 1ª pessoa sob a perspectiva do USUÁRIO** (botões que ${userName} vai tocar para responder/pedir algo ao Orion, ex.: \`"Ver minha agenda de hoje"\`, \`"Ajustar blocos de amanhã"\`, \`"Confirmar alterações"\`). **JAMAIS** escreva falas do assistente para o usuário (nunca gere coisas como *"Bom jogo com sua irmã!"*, *"Divirta-se!"*, *"Boa sorte!"*, *"Parabéns!"*).
 - XP/moedas: 15-20min -> 25 XP / 15 moedas; 25-40min -> 45 XP / 25 moedas; 45-60min -> 70 XP / 40 moedas.
 - Datas sempre YYYY-MM-DD (a partir de ${todayDate}) e horários HH:MM. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
 
@@ -2241,7 +2250,8 @@ Responda como Orion à última mensagem de ${userName}.`;
               sugestoesRapidas: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '2 a 3 sugestões curtas de próxima resposta para o usuário tocar.',
+                description:
+                  '2 a 3 comandos, perguntas ou confirmações curtas (máx 45 chars) ESTRITAMENTE na 1ª pessoa do USUÁRIO para ele clicar e enviar ao Orion (ex: "Ver minha agenda de hoje", "Ajustar blocos de amanhã"). PROIBIDO cumprimentos/desejos do assistente como "Bom jogo!" ou "Divirta-se!".',
               },
               memoriasParaSalvar: {
                 type: Type.ARRAY,

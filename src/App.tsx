@@ -1035,35 +1035,80 @@ export default function App() {
       }
 
       if (action.tipo === 'gerenciar_google_calendar') {
+        const createList = action.eventosGoogleParaCriar || [];
+        const editList = action.eventosGoogleParaEditar || [];
+        const deleteList = action.eventosGoogleParaExcluir || [];
+
+        if (createList.length === 0 && editList.length === 0 && deleteList.length === 0) {
+          throw new Error(
+            'Nenhuma alteração válida para o Google Calendar foi encontrada nesta solicitação.',
+          );
+        }
+
         let createdCount = 0;
         let updatedCount = 0;
         let deletedCount = 0;
         let skippedSystemCount = 0;
         const deletedEventIds = new Set<string>();
+        const itemErrors: string[] = [];
 
-        for (const item of action.eventosGoogleParaCriar || []) {
-          await createDirectGoogleCalendarEvent(token, item);
-          createdCount += 1;
+        for (const item of createList) {
+          try {
+            await createDirectGoogleCalendarEvent(token, item);
+            createdCount += 1;
+          } catch (itemErr) {
+            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+              throw itemErr;
+            }
+            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao criar evento';
+            itemErrors.push(`Criar "${item.titulo}": ${reason}`);
+          }
         }
 
-        for (const item of action.eventosGoogleParaEditar || []) {
-          const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
-          await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
-          updatedCount += 1;
+        for (const item of editList) {
+          if (!item.googleEventId?.trim()) {
+            itemErrors.push(
+              `Editar "${item.tituloAtual}": ID do evento no Google Calendar não encontrado.`,
+            );
+            continue;
+          }
+          try {
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
+            updatedCount += 1;
+          } catch (itemErr) {
+            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+              throw itemErr;
+            }
+            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao atualizar evento';
+            itemErrors.push(`Editar "${item.tituloAtual}": ${reason}`);
+          }
         }
 
-        for (const item of action.eventosGoogleParaExcluir || []) {
-          const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
-          const delRes = await deleteMissionFromGoogleCalendar(
-            itemToken,
-            item.googleEventId,
-            item.calendarId || 'primary',
-          );
-          if (delRes.deleted) {
-            deletedEventIds.add(item.googleEventId);
-            deletedCount += 1;
-          } else {
-            skippedSystemCount += 1;
+        for (const item of deleteList) {
+          if (!item.googleEventId?.trim()) {
+            itemErrors.push(`Excluir "${item.titulo}": ID do evento ausente.`);
+            continue;
+          }
+          try {
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            const delRes = await deleteMissionFromGoogleCalendar(
+              itemToken,
+              item.googleEventId,
+              item.calendarId || 'primary',
+            );
+            if (delRes.deleted) {
+              deletedEventIds.add(item.googleEventId);
+              deletedCount += 1;
+            } else {
+              skippedSystemCount += 1;
+            }
+          } catch (itemErr) {
+            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+              throw itemErr;
+            }
+            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao excluir evento';
+            itemErrors.push(`Excluir "${item.titulo}": ${reason}`);
           }
         }
 
@@ -1074,6 +1119,19 @@ export default function App() {
               (m) => !m.googleEventId || !deletedEventIds.has(m.googleEventId),
             ),
           }));
+        }
+
+        if (createdCount + updatedCount + deletedCount > 0) {
+          void handleRefreshGoogleEvents(token).catch(() => {});
+        }
+
+        if (itemErrors.length > 0) {
+          const appliedCount = createdCount + updatedCount + deletedCount;
+          const prefix =
+            appliedCount > 0
+              ? `${appliedCount} ${appliedCount === 1 ? 'alteração aplicada' : 'alterações aplicadas'}, mas falhou em ${itemErrors.length}: `
+              : 'Falha no Google Calendar: ';
+          throw new Error(`${prefix}${itemErrors.slice(0, 2).join(' | ')}`);
         }
 
         const summaryParts: string[] = [];
@@ -1090,7 +1148,6 @@ export default function App() {
             ? `Google Calendar: ${summaryParts.join(', ')}`
             : 'Google Calendar sincronizado',
         );
-        void handleRefreshGoogleEvents(token).catch(() => {});
       }
     };
 

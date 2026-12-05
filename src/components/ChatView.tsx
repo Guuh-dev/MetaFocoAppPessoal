@@ -38,7 +38,12 @@ import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
 import {
   buildCalendarPermissionDescriptor,
   resolveCalendarActionWithFallback,
+  sanitizeQuickReplies,
 } from '../utils/orionMemoryHelpers';
+import {
+  parseInlineMarkdownTokens,
+  parseMarkdownMessageBlocks,
+} from '../utils/textHelpers';
 import {
   type AppMutationResult,
   buildAppPermissionDescriptor,
@@ -164,42 +169,78 @@ const STARTER_PROMPTS: {
 ];
 
 /**
- * Lightweight safe text renderer for **bold** and *italic* segments (no raw HTML injection).
+ * Lightweight safe text renderer for `inline code`, **bold**, and *italic* segments (no raw HTML injection).
  */
 function renderFormattedLine(line: string, lineIdx: number): React.ReactNode {
-  const parts = line.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  const tokens = parseInlineMarkdownTokens(line);
   return (
     <React.Fragment key={lineIdx}>
-      {parts.map((part, idx) => {
-        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      {tokens.map((token, idx) => {
+        if (token.type === 'code') {
+          return (
+            <code
+              key={idx}
+              className="px-1.5 py-0.5 rounded-[6px] font-mono text-[12.5px] border"
+              style={{
+                backgroundColor: 'var(--bg-card-soft)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--accent)',
+              }}
+            >
+              {token.content}
+            </code>
+          );
+        }
+        if (token.type === 'bold') {
           return (
             <strong key={idx} className="font-semibold">
-              {part.slice(2, -2)}
+              {token.content}
             </strong>
           );
         }
-        if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+        if (token.type === 'italic') {
           return (
             <em key={idx} className="italic">
-              {part.slice(1, -1)}
+              {token.content}
             </em>
           );
         }
-        return <React.Fragment key={idx}>{part}</React.Fragment>;
+        return <React.Fragment key={idx}>{token.content}</React.Fragment>;
       })}
     </React.Fragment>
   );
 }
 
 function renderMessageBody(content: string): React.ReactNode {
-  const lines = content.split('\n');
+  const blocks = parseMarkdownMessageBlocks(content);
   return (
     <div className="space-y-1.5">
-      {lines.map((rawLine, idx) => {
-        const line = rawLine.trim();
-        if (!line) return <div key={idx} className="h-1" />;
-        const isBullet = line.startsWith('- ') || line.startsWith('• ');
-        if (isBullet) {
+      {blocks.map((block, idx) => {
+        if (block.type === 'spacer') return <div key={idx} className="h-1" />;
+        if (block.type === 'hr') {
+          return (
+            <hr
+              key={idx}
+              className="my-2 border-0 h-px"
+              style={{ backgroundColor: 'var(--border-subtle)' }}
+            />
+          );
+        }
+        if (block.type === 'heading') {
+          const headingClass =
+            block.level <= 2
+              ? 'text-[16px] font-bold leading-snug pt-1.5 pb-0.5'
+              : block.level === 3
+                ? 'text-[15px] font-semibold leading-snug pt-1 pb-0.5'
+                : 'text-[14px] font-semibold leading-snug pt-0.5';
+          const Tag = block.level === 1 ? 'h1' : block.level === 2 ? 'h2' : block.level === 3 ? 'h3' : 'h4';
+          return (
+            <Tag key={idx} className={headingClass} style={{ color: 'var(--text-primary)' }}>
+              {renderFormattedLine(block.content, idx)}
+            </Tag>
+          );
+        }
+        if (block.type === 'bullet') {
           return (
             <div key={idx} className="flex items-start gap-2 pl-0.5">
               <span
@@ -207,11 +248,24 @@ function renderMessageBody(content: string): React.ReactNode {
                 style={{ backgroundColor: 'var(--accent)' }}
                 aria-hidden="true"
               />
-              <span className="flex-1">{renderFormattedLine(line.slice(2), idx)}</span>
+              <span className="flex-1">{renderFormattedLine(block.content, idx)}</span>
             </div>
           );
         }
-        return <p key={idx}>{renderFormattedLine(line, idx)}</p>;
+        if (block.type === 'ordered') {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-0.5">
+              <span
+                className="font-semibold tabular-nums shrink-0"
+                style={{ color: 'var(--accent)' }}
+              >
+                {block.marker}
+              </span>
+              <span className="flex-1">{renderFormattedLine(block.content, idx)}</span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderFormattedLine(block.content, idx)}</p>;
       })}
     </div>
   );
@@ -435,9 +489,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
     );
   };
 
-  const openPermissionPopup = (messageId: string, action: ChatActionPayload) => {
-    setPermissionError(null);
-    setPendingPermission({ kind: 'calendar', messageId, action });
+  const openPermissionPopup = (
+    messageId: string,
+    action: ChatActionPayload,
+    initialError: string | null = null,
+    followUpGmail?: GmailActionPayload,
+    followUpWhatsApp?: WhatsAppActionPayload,
+  ) => {
+    setPermissionError(initialError);
+    setPendingPermission({
+      kind: 'calendar',
+      messageId,
+      action,
+      ...(followUpGmail ? { followUpGmail } : {}),
+      ...(followUpWhatsApp ? { followUpWhatsApp } : {}),
+    });
   };
 
   const openAppPermissionPopup = (
@@ -508,18 +574,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
             const calDesc = buildCalendarPermissionDescriptor(queuedCalAction);
             if (calDesc) {
               if (alwaysAllowCalendarWrites && calDesc.canAlwaysAllow) {
-                await onExecuteGoogleCalendarAction(queuedCalAction);
-                markActionState(committedMsg.id, { aplicado: true, recusado: false });
+                try {
+                  await onExecuteGoogleCalendarAction(queuedCalAction);
+                  markActionState(committedMsg.id, { aplicado: true, recusado: false });
+                } catch (calErr) {
+                  const calErrMsg =
+                    calErr instanceof Error
+                      ? calErr.message
+                      : 'Não foi possível concluir a alteração automática no Google Calendar. Confirme abaixo.';
+                  openPermissionPopup(
+                    committedMsg.id,
+                    queuedCalAction,
+                    calErrMsg,
+                    queuedGmail,
+                    queuedWhatsApp,
+                  );
+                  return;
+                }
               } else {
-                setPendingPermission({
-                  kind: 'calendar',
-                  messageId: committedMsg.id,
-                  action: queuedCalAction,
-                  followUpGmail: queuedGmail,
-                  followUpWhatsApp: queuedWhatsApp,
-                });
+                openPermissionPopup(
+                  committedMsg.id,
+                  queuedCalAction,
+                  null,
+                  queuedGmail,
+                  queuedWhatsApp,
+                );
                 return;
               }
+            } else {
+              setError(
+                'Não foi possível preparar nenhuma alteração válida no Google Calendar (verifique se o evento existe e pode ser editado).',
+              );
             }
           }
 
@@ -1120,6 +1205,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
 
+      const calendarDescriptor =
+        validAction &&
+        (validAction.tipo === 'gerenciar_google_calendar' ||
+          (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))
+          ? buildCalendarPermissionDescriptor(validAction)
+          : null;
+
+      const calendarValidationWarning =
+        isGoogleConnectedNow &&
+        !needsGoogleConnect &&
+        !calendarDescriptor &&
+        (response.acao?.tipo === 'gerenciar_google_calendar' ||
+          (validAction &&
+            (validAction.tipo === 'gerenciar_google_calendar' ||
+              (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))))
+          ? 'Não foi possível preparar nenhuma alteração válida no Google Calendar (verifique se o evento existe e pode ser editado).'
+          : null;
+
       if (needsGoogleConnect) {
         finalTraceSteps.push({
           id: `cal-auth-${Date.now().toString(36)}`,
@@ -1128,17 +1231,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
           detail: 'O Orion precisa que você toque em Conectar para ler ou alterar eventos da sua conta Google.',
           status: 'needs_auth',
         });
-      } else if (
-        validAction &&
-        (validAction.tipo === 'gerenciar_google_calendar' ||
-          (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))
-      ) {
+      } else if (calendarDescriptor && validAction) {
         finalTraceSteps.push({
           id: `cal-action-${Date.now().toString(36)}`,
           kind: 'calendar',
           title: validAction.tituloCard || 'Preparou alteração no Google Calendar',
           detail: 'Aguardando sua confirmação no pop-up de permissão.',
           status: 'done',
+        });
+      } else if (calendarValidationWarning) {
+        finalTraceSteps.push({
+          id: `cal-warn-${Date.now().toString(36)}`,
+          kind: 'calendar',
+          title: 'Alteração no Google Calendar não pôde ser montada',
+          detail: calendarValidationWarning,
+          status: 'needs_auth',
         });
       }
 
@@ -1195,9 +1302,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         createdAt: new Date().toISOString(),
         mode: resolvedMode,
         grillMeProgresso: response.grillMeProgresso,
-        sugestoesRapidas: Array.isArray(response.sugestoesRapidas)
-          ? response.sugestoesRapidas.slice(0, 3)
-          : undefined,
+        sugestoesRapidas: sanitizeQuickReplies(response.sugestoesRapidas),
         acao: validAction,
         acaoGmail: validGmailAction,
         acaoWhatsApp: validWhatsAppAction,
@@ -1240,24 +1345,52 @@ export const ChatView: React.FC<ChatViewProps> = ({
             : prev,
         );
 
-        if (
-          validAction &&
-          isGoogleConnectedNow &&
-          (validAction.tipo === 'gerenciar_google_calendar' ||
-            (validAction.tipo === 'adicionar_missoes' && validAction.adicionarAoCalendario))
-        ) {
-          const desc = buildCalendarPermissionDescriptor(validAction);
-          if (desc) {
-            if (alwaysAllowCalendarWrites && desc.canAlwaysAllow) {
-              try {
-                await onExecuteGoogleCalendarAction(validAction);
-                markActionState(assistantMsg.id, { aplicado: true });
-              } catch {
-                openPermissionPopup(assistantMsg.id, validAction);
+        if (calendarValidationWarning) {
+          setError(calendarValidationWarning);
+        }
+
+        if (calendarDescriptor && validAction && isGoogleConnectedNow) {
+          if (alwaysAllowCalendarWrites && calendarDescriptor.canAlwaysAllow) {
+            try {
+              await onExecuteGoogleCalendarAction(validAction);
+              markActionState(assistantMsg.id, { aplicado: true });
+              if (validGmailAction && isGmailConnectedNow) {
+                setPermissionError(null);
+                setPendingPermission({
+                  kind: 'gmail',
+                  messageId: assistantMsg.id,
+                  gmailAction: validGmailAction,
+                  followUpWhatsApp: isWhatsAppConnectedNow ? validWhatsAppAction : undefined,
+                });
+              } else if (validWhatsAppAction && isWhatsAppConnectedNow) {
+                setPermissionError(null);
+                setPendingPermission({
+                  kind: 'whatsapp',
+                  messageId: assistantMsg.id,
+                  whatsappAction: validWhatsAppAction,
+                });
               }
-            } else {
-              openPermissionPopup(assistantMsg.id, validAction);
+            } catch (calErr) {
+              const calErrMsg =
+                calErr instanceof Error
+                  ? calErr.message
+                  : 'Não foi possível concluir a alteração automática no Google Calendar. Confirme abaixo.';
+              openPermissionPopup(
+                assistantMsg.id,
+                validAction,
+                calErrMsg,
+                isGmailConnectedNow ? validGmailAction : undefined,
+                isWhatsAppConnectedNow ? validWhatsAppAction : undefined,
+              );
             }
+          } else {
+            openPermissionPopup(
+              assistantMsg.id,
+              validAction,
+              null,
+              isGmailConnectedNow ? validGmailAction : undefined,
+              isWhatsAppConnectedNow ? validWhatsAppAction : undefined,
+            );
           }
         } else if (validGmailAction && isGmailConnectedNow) {
           setPermissionError(null);
@@ -1265,6 +1398,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             kind: 'gmail',
             messageId: assistantMsg.id,
             gmailAction: validGmailAction,
+            followUpWhatsApp: isWhatsAppConnectedNow ? validWhatsAppAction : undefined,
           });
         } else if (validWhatsAppAction && isWhatsAppConnectedNow) {
           setPermissionError(null);

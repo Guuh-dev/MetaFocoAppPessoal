@@ -255,6 +255,54 @@ export function buildCalendarPermissionDescriptor(
   };
 }
 
+export function sanitizeGoogleColorId(
+  raw: unknown,
+  fallbackText = '',
+): GoogleCalendarColorId {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const asStr = String(Math.round(raw));
+    if (isValidGoogleColorId(asStr)) return asStr;
+  }
+  if (typeof raw === 'string') {
+    const direct = raw.trim();
+    if (isValidGoogleColorId(direct)) return direct;
+    const digitsMatch = direct.match(/\b(1[01]|[1-9])\b/);
+    if (digitsMatch && isValidGoogleColorId(digitsMatch[1])) {
+      return digitsMatch[1];
+    }
+    const inferredByColorName = inferGoogleColorIdFromText(direct);
+    if (direct) return inferredByColorName;
+  }
+  return fallbackText ? inferGoogleColorIdFromText(fallbackText) : '3';
+}
+
+export function normalizeTimeHHMM(raw: unknown, fallback = '19:00'): string {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  const match = str.match(/^([01]?\d|2[0-3]):([0-5]\d)/);
+  if (match) {
+    return `${match[1].padStart(2, '0')}:${match[2]}`;
+  }
+  return fallback;
+}
+
+const INVERTED_QUICK_REPLY_RE =
+  /^(?:bom\s+(?:jogo|treino|trabalho|descanso|estudo|dia|fim\s+de\s+semana)|boa\s+(?:aula|sorte|noite|tarde|divers[aã]o|jogatina|sess[aã]o)|divirta-se|aproveite|parab[eé]ns|fique\s+[àa]\s+vontade|de\s+nada|conte\s+comigo|estou\s+(?:aqui|à\s+disposi[çc][aã]o)|qualquer\s+coisa)/i;
+
+/**
+ * Keeps only short first-person user quick-reply chips and filters out
+ * inverted assistant-to-user remarks (e.g. "Bom jogo com sua irmã!").
+ */
+export function sanitizeQuickReplies(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.replace(/\s+/g, ' ').trim())
+    .filter((item) => item.length >= 2 && item.length <= 60)
+    .filter((item) => !INVERTED_QUICK_REPLY_RE.test(item))
+    .slice(0, 3);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId {
   const norm = normalizeTextKey(text);
   for (const info of Object.values(GOOGLE_CALENDAR_COLORS)) {
@@ -325,17 +373,14 @@ function normalizeCreateCalendarItems(
       return;
     }
     const rawData = String(rec.data ?? rec.date ?? '').trim();
-    const rawHorario = String(rec.horario ?? rec.time ?? '').trim();
+    const rawHorario = rec.horario ?? rec.time ?? '';
     const rawDur = Number(rec.duracaoMin ?? rec.durationMin ?? 45);
-    const rawColor = typeof rec.colorId === 'string' ? rec.colorId.trim() : undefined;
-    const colorId = isValidGoogleColorId(rawColor)
-      ? rawColor
-      : inferGoogleColorIdFromText(`${titulo} ${String(rec.descricao ?? '')}`);
+    const colorId = sanitizeGoogleColorId(rec.colorId, `${titulo} ${String(rec.descricao ?? '')}`);
 
     normalized.push({
       titulo: titulo.slice(0, 140),
       data: /^\d{4}-\d{2}-\d{2}$/.test(rawData) ? rawData : todayStr,
-      horario: /^\d{2}:\d{2}$/.test(rawHorario) ? rawHorario : '19:00',
+      horario: normalizeTimeHHMM(rawHorario, '19:00'),
       duracaoMin: Number.isFinite(rawDur) && rawDur >= 15 ? Math.min(240, Math.round(rawDur)) : 45,
       ...(typeof rec.calendarId === 'string' && rec.calendarId.trim()
         ? { calendarId: rec.calendarId.trim() }
@@ -369,10 +414,10 @@ function attachCalendarIdsToMutations(
 ): ChatActionPayload {
   const byEventId = new Map(calendarEvents.map((e) => [e.id, e]));
   const findByTitle = (title?: string) => {
-    const target = normalizeTextKey(title || '');
+    const target = normalizeTextKey(stripMarkdownAndLeadingEmojis(title || '') || title || '');
     if (!target) return undefined;
     return calendarEvents.find((e) => {
-      const s = normalizeTextKey(e.summary);
+      const s = normalizeTextKey(stripMarkdownAndLeadingEmojis(e.summary) || e.summary);
       return s === target || s.includes(target) || target.includes(s);
     });
   };
@@ -383,12 +428,23 @@ function attachCalendarIdsToMutations(
         if (matched && !isCalendarEventEditable(matched)) {
           return [];
         }
+        const rawNovoHorario = typeof ev.novoHorario === 'string' ? ev.novoHorario.trim() : '';
+        const normalizedNovoHorario = rawNovoHorario ? normalizeTimeHHMM(rawNovoHorario, '') : undefined;
+        const normalizedColor =
+          ev.colorId !== undefined && String(ev.colorId).trim() !== ''
+            ? sanitizeGoogleColorId(ev.colorId, `${ev.novoTitulo || ev.tituloAtual}`)
+            : undefined;
         return [
           {
             ...ev,
             googleEventId: matched?.id || ev.googleEventId,
             calendarId: ev.calendarId || matched?.calendarId,
             accountEmail: ev.accountEmail || matched?.accountEmail,
+            ...(ev.novaData && /^\d{4}-\d{2}-\d{2}$/.test(ev.novaData.trim())
+              ? { novaData: ev.novaData.trim() }
+              : {}),
+            ...(normalizedNovoHorario ? { novoHorario: normalizedNovoHorario } : {}),
+            ...(normalizedColor ? { colorId: normalizedColor } : {}),
           },
         ];
       })
@@ -540,16 +596,19 @@ export function resolveCalendarActionWithFallback(params: {
 
   const normUser = normalizeTextKey(userPrompt);
   const isContinuationPrompt =
-    /\b(acabei de conectar|ja conectei)\b/.test(normUser) && /\bcontinuar\b/.test(normUser);
+    (/\b(acabei de conectar|ja conectei)\b/.test(normUser) && /\bcontinuar\b/.test(normUser)) ||
+    /\b(tambem|agora o google|no google calendar tambem|mesma coisa na agenda|pode continuar|faz isso|consegue reajustar)\b/.test(
+      normUser,
+    );
   const lastUserPrompts = conversationHistory
     .filter((m) => m.role === 'user')
-    .slice(-3)
+    .slice(-4)
     .map((m) => m.content);
   const continuationWritePrompt = isContinuationPrompt
-    ? lastUserPrompts.find((p) => detectCalendarWriteIntent(p))
+    ? [...lastUserPrompts].reverse().find((p) => detectCalendarWriteIntent(p))
     : undefined;
   const continuationDeletePrompt = isContinuationPrompt
-    ? lastUserPrompts.find((p) => detectCalendarDeleteIntent(p))
+    ? [...lastUserPrompts].reverse().find((p) => detectCalendarDeleteIntent(p))
     : undefined;
 
   const isReadOnly = detectCalendarReadOnlyIntent(userPrompt);
@@ -560,8 +619,19 @@ export function resolveCalendarActionWithFallback(params: {
     detectCalendarIntentInPrompt(userPrompt) ||
     isWriteIntent;
 
-  if (rawAction && rawAction.tipo !== 'nenhuma') {
-    if (rawAction.tipo === 'gerenciar_google_calendar') {
+  // Promote explicit Google Calendar arrays even if the model left `rawAction.tipo === 'nenhuma'`
+  const rawHasDirectCalendarOps = Boolean(
+    rawAction &&
+      ((Array.isArray(rawAction.eventosGoogleParaCriar) &&
+        rawAction.eventosGoogleParaCriar.length > 0) ||
+        (Array.isArray(rawAction.eventosGoogleParaEditar) &&
+          rawAction.eventosGoogleParaEditar.length > 0) ||
+        (Array.isArray(rawAction.eventosGoogleParaExcluir) &&
+          rawAction.eventosGoogleParaExcluir.length > 0)),
+  );
+
+  if (rawAction && (rawAction.tipo !== 'nenhuma' || rawHasDirectCalendarOps)) {
+    if (rawAction.tipo === 'gerenciar_google_calendar' || rawHasDirectCalendarOps) {
       const normalizedCreate = normalizeCreateCalendarItems(
         rawAction.eventosGoogleParaCriar,
         todayStr,
@@ -596,7 +666,7 @@ export function resolveCalendarActionWithFallback(params: {
           return attached;
         }
       }
-      // Fall through to prose/history/delete recovery if the model returned empty arrays
+      // Fall through to prose/history/delete recovery if the model returned empty/read-only arrays
     } else {
       return {
         ...rawAction,
@@ -634,11 +704,17 @@ export function resolveCalendarActionWithFallback(params: {
   }
 
   const normAi = normalizeTextKey(aiResponseText);
+  const aiMentionsCalendarOrAgenda = /\b(google\s*calendar|calendario|agenda)\b/.test(normAi);
   const aiPromisedPopup =
-    /(pop-?up de permissao[^\n.]{0,60}google calendar|sincroniz\w*[^\n.]{0,40}google calendar|eventos estarao salvos na sua agenda)/.test(
+    /(pop-?up\w*\s+de\s+permissao|abri\s+o\s+pop-?up|confirme\s+no[s]?\s+pop-?up|toque\s+em\s+permitir)/.test(
+      normAi,
+    ) &&
+    (aiMentionsCalendarOrAgenda || isWriteIntent || detectCalendarIntentInPrompt(userPrompt));
+  const aiPromisedCalendarSync =
+    /(sincroniz\w*[^\n.]{0,40}google\s*calendar|eventos\s+estarao\s+salvos\s+na\s+sua\s+agenda|eventos\s+reagendados\s+no\s+google\s*calendar)/.test(
       normAi,
     );
-  const asksCalendarWrite = isWriteIntent || aiPromisedPopup;
+  const asksCalendarWrite = isWriteIntent || aiPromisedPopup || aiPromisedCalendarSync;
 
   if (!asksCalendarWrite) return undefined;
 

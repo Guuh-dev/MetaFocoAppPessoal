@@ -7,7 +7,9 @@ import {
   mergeUniqueMemories,
   resolveCalendarActionWithFallback,
   sanitizeFirestoreId,
+  sanitizeQuickReplies,
 } from './orionMemoryHelpers';
+import { detectCalendarWriteIntent } from './calendarHelpers';
 import type { ChatMessage, OrionMemory } from '../types/meta';
 
 test('sanitizeFirestoreId strips disallowed characters and enforces max 128 chars', () => {
@@ -386,6 +388,129 @@ test('resolveCalendarActionWithFallback recovers prior Google Calendar intent af
   assert.equal(resolved.eventosGoogleParaCriar?.[0].titulo, 'Dev & Projetos AI Studio');
   assert.equal(resolved.eventosGoogleParaCriar?.[0].duracaoMin, 180);
 });
+
+test('detectCalendarWriteIntent catches reajuste/ajuste prompts and batch resolve preserves create+edit+delete together', () => {
+  assert.equal(detectCalendarWriteIntent('Reajuste o google calendar também'), true);
+  assert.equal(detectCalendarWriteIntent('Ajuste minha agenda de hoje'), true);
+
+  const existingEvents = [
+    {
+      id: 'evt-dev-1',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: '🎯 Dev & Projetos AI Studio',
+      date: '2026-12-05',
+      startTime: '14:00',
+      endTime: '17:00',
+      allDay: false,
+      fromMeta: true,
+    },
+    {
+      id: 'evt-prosp-1',
+      calendarId: 'trabalho@group.calendar.google.com',
+      calendarName: 'Trabalho',
+      calendarPrimary: false,
+      canEdit: true,
+      summary: 'Pesquisa & Prospecção Freelance IA',
+      date: '2026-12-05',
+      startTime: '17:15',
+      endTime: '18:15',
+      allDay: false,
+      fromMeta: true,
+    },
+    {
+      id: 'evt-old-1',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: 'Bloco Antigo Removido',
+      date: '2026-12-05',
+      startTime: '13:00',
+      endTime: '13:45',
+      allDay: false,
+      fromMeta: false,
+    },
+  ];
+
+  // Model returned arrays even with tipo === 'nenhuma', emoji-prefixed title, H:MM, and numeric colorId
+  const batchResolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'nenhuma',
+      eventosGoogleParaCriar: [
+        {
+          titulo: '🎮 Tempo com Irmã / Roblox',
+          data: '2026-12-05',
+          horario: '9:05',
+          duracaoMin: 70,
+          colorId: 'colorId: 5 - Banana',
+        },
+      ],
+      eventosGoogleParaEditar: [
+        {
+          googleEventId: '',
+          tituloAtual: 'Dev & Projetos AI Studio',
+          novaData: '2026-12-05',
+          novoHorario: '16:00',
+          novaDuracaoMin: 90,
+          colorId: '3',
+        },
+        {
+          googleEventId: 'evt-prosp-1',
+          tituloAtual: 'Pesquisa & Prospecção Freelance IA',
+          novoHorario: '17:35',
+        },
+      ],
+      eventosGoogleParaExcluir: [
+        {
+          googleEventId: 'evt-old-1',
+          titulo: 'Bloco Antigo Removido',
+        },
+      ],
+    },
+    userPrompt: 'Reajuste o google calendar também',
+    aiResponseText: 'Abri o pop-up de permissão para você aprovar as 4 alterações.',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    calendarEvents: existingEvents,
+  });
+
+  assert.ok(batchResolved);
+  assert.equal(batchResolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(batchResolved.eventosGoogleParaCriar?.length, 1);
+  assert.equal(batchResolved.eventosGoogleParaCriar?.[0].horario, '09:05');
+  assert.equal(batchResolved.eventosGoogleParaCriar?.[0].colorId, '5');
+  assert.equal(batchResolved.eventosGoogleParaEditar?.length, 2);
+  assert.equal(batchResolved.eventosGoogleParaEditar?.[0].googleEventId, 'evt-dev-1');
+  assert.equal(
+    batchResolved.eventosGoogleParaEditar?.[1].calendarId,
+    'trabalho@group.calendar.google.com',
+  );
+  assert.equal(batchResolved.eventosGoogleParaExcluir?.length, 1);
+
+  const descriptor = buildCalendarPermissionDescriptor(batchResolved);
+  assert.ok(descriptor);
+  assert.equal(descriptor.operationCount, 4);
+  assert.equal(descriptor.isDestructive, true);
+  assert.equal(descriptor.details.map((d) => d.actionLabel).join(','), 'Criar,Editar,Editar,Excluir');
+});
+
+test('sanitizeQuickReplies removes assistant-to-user remarks and preserves 1st-person user chips', () => {
+  const sanitized = sanitizeQuickReplies([
+    'Bom jogo com sua irmã!',
+    'Como ficaram os horários?',
+    'Ver minha agenda de hoje',
+    'Divirta-se bastante!',
+  ]);
+
+  assert.deepEqual(sanitized, [
+    'Como ficaram os horários?',
+    'Ver minha agenda de hoje',
+  ]);
+});
+
 
 
 

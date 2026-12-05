@@ -145,3 +145,69 @@ export function parseMarkdownBulletEntries(
 
   return entries;
 }
+
+export type InlineMarkdownToken =
+  | { type: 'text'; content: string }
+  | { type: 'bold'; content: string }
+  | { type: 'italic'; content: string }
+  | { type: 'code'; content: string };
+
+/**
+ * Safely tokenizes inline markdown (`code`, **bold**, *italic*) into typed JSX-ready segments.
+ */
+export function parseInlineMarkdownTokens(line: string): InlineMarkdownToken[] {
+  if (!line) return [];
+  const parts = line.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  const tokens: InlineMarkdownToken[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      tokens.push({ type: 'code', content: part.slice(1, -1) });
+    } else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      tokens.push({ type: 'bold', content: part.slice(2, -2) });
+    } else if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      tokens.push({ type: 'italic', content: part.slice(1, -1) });
+    } else {
+      tokens.push({ type: 'text', content: part });
+    }
+  }
+  return tokens;
+}
+
+export type MarkdownMessageBlock =
+  | { type: 'spacer' }
+  | { type: 'hr' }
+  | { type: 'heading'; level: 1 | 2 | 3 | 4; content: string }
+  | { type: 'bullet'; content: string }
+  | { type: 'ordered'; marker: string; content: string }
+  | { type: 'paragraph'; content: string };
+
+/**
+ * Parses assistant message text into structured semantic blocks supporting
+ * headings (# to ####), bullets (- / * / •), ordered lists (1.), dividers (---), and paragraphs.
+ */
+export function parseMarkdownMessageBlocks(content: string): MarkdownMessageBlock[] {
+  return content.split(/\r?\n/).map((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return { type: 'spacer' };
+    if (/^[-*_]{3,}$/.test(line)) return { type: 'hr' };
+
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = Math.min(4, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3 | 4;
+      return { type: 'heading', level, content: headingMatch[2].trim() };
+    }
+
+    if (line.startsWith('- ') || line.startsWith('• ') || /^\*\s+/.test(line)) {
+      return { type: 'bullet', content: line.replace(/^(?:-|•|\*)\s+/, '') };
+    }
+
+    const orderedMatch = line.match(/^(\d+\.)\s+(.+)$/);
+    if (orderedMatch) {
+      return { type: 'ordered', marker: orderedMatch[1], content: orderedMatch[2] };
+    }
+
+    return { type: 'paragraph', content: line };
+  });
+}
+
