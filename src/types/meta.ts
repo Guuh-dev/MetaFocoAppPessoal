@@ -88,6 +88,7 @@ export interface GoogleCalendarEvent {
   calendarName?: string;
   calendarPrimary?: boolean;
   canEdit?: boolean;
+  eventType?: string;
   accountEmail?: string;
 }
 

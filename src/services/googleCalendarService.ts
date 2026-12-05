@@ -982,18 +982,22 @@ export async function listGoogleCalendars(
   return calendars;
 }
 
+export const DEFAULT_CALENDAR_LOOKBACK_DAYS = 30;
+export const DEFAULT_CALENDAR_LOOKAHEAD_DAYS = 0;
+
 export async function listUpcomingGoogleEventsWithDiagnostics(
   accessToken: string,
   options: number | { daysAhead?: number; daysBack?: number; query?: string; primaryAccountEmail?: string | null } = {
-    daysBack: 7,
-    daysAhead: 60,
+    daysBack: DEFAULT_CALENDAR_LOOKBACK_DAYS,
+    daysAhead: DEFAULT_CALENDAR_LOOKAHEAD_DAYS,
   },
 ): Promise<{
   events: GoogleCalendarEvent[];
   diagnostics: GoogleCalendarSyncDiagnostics;
 }> {
-  const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? 60;
-  const daysBack = typeof options === 'number' ? 3 : options.daysBack ?? 7;
+  const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? DEFAULT_CALENDAR_LOOKAHEAD_DAYS;
+  const daysBack =
+    typeof options === 'number' ? DEFAULT_CALENDAR_LOOKBACK_DAYS : options.daysBack ?? DEFAULT_CALENDAR_LOOKBACK_DAYS;
   const query = typeof options === 'object' ? options.query?.trim() : undefined;
   const primaryAccountEmail =
     (typeof options === 'object' ? options.primaryAccountEmail : undefined) ||
@@ -1007,7 +1011,9 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
   }
   const end = new Date();
   end.setHours(23, 59, 59, 999);
-  end.setDate(end.getDate() + daysAhead);
+  if (daysAhead !== 0) {
+    end.setDate(end.getDate() + daysAhead);
+  }
 
   const timeZone = getBrowserTimeZone();
 
@@ -1167,8 +1173,8 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
 export async function listUpcomingGoogleEvents(
   accessToken: string,
   options: number | { daysAhead?: number; daysBack?: number; query?: string } = {
-    daysBack: 7,
-    daysAhead: 60,
+    daysBack: DEFAULT_CALENDAR_LOOKBACK_DAYS,
+    daysAhead: DEFAULT_CALENDAR_LOOKAHEAD_DAYS,
   },
 ): Promise<GoogleCalendarEvent[]> {
   const { events } = await listUpcomingGoogleEventsWithDiagnostics(accessToken, options);
@@ -1265,11 +1271,18 @@ export async function syncMissionToGoogleCalendar(
   };
 }
 
+export function isUnmodifiableGoogleEventErrorMessage(message?: string | null): boolean {
+  if (!message) return false;
+  return /(not valid for this event type|cannot delete.*birthday|modify ['"]?birthday['"]?|fromgmail|cannot change.*event type)/i.test(
+    message,
+  );
+}
+
 export async function deleteMissionFromGoogleCalendar(
   accessToken: string,
   googleEventId: string,
   calendarId = 'primary',
-): Promise<void> {
+): Promise<{ deleted: boolean; skippedReason?: string }> {
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId || 'primary')}/events/${encodeURIComponent(googleEventId)}`,
     {
@@ -1285,12 +1298,22 @@ export async function deleteMissionFromGoogleCalendar(
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
 
-  if (!res.ok && res.status !== 404 && res.status !== 410) {
+  if (res.status === 404 || res.status === 410) {
+    return { deleted: true };
+  }
+
+  if (!res.ok) {
     const data = await res.json().catch(() => ({}));
+    const rawMsg = typeof data?.error?.message === 'string' ? data.error.message : '';
+    if ((res.status === 400 || res.status === 403) && isUnmodifiableGoogleEventErrorMessage(rawMsg)) {
+      return { deleted: false, skippedReason: rawMsg };
+    }
     throw new Error(
-      data?.error?.message || 'Não foi possível excluir o evento do Google Calendar.',
+      rawMsg || 'Não foi possível excluir o evento do Google Calendar.',
     );
   }
+
+  return { deleted: true };
 }
 
 function addMinutesToDateTimeLocal(dateStr: string, timeStr: string, durationMin: number): {

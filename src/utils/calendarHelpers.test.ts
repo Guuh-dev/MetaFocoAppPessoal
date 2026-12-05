@@ -11,6 +11,7 @@ import {
   generateCustomICS,
   GOOGLE_CALENDAR_COLORS,
   isBrokenCalendarMetadataTitle,
+  isReadOnlyGoogleEventType,
   isValidGoogleColorId,
   normalizeGoogleCalendarItem,
   resolveColorIdForCategory,
@@ -246,6 +247,33 @@ test('isBrokenCalendarMetadataTitle detects empty metadata label titles and norm
   assert.ok(item);
   assert.equal(item.accountEmail, 'hackluan45@gmail.com');
 });
+
+test('birthday and fromGmail eventTypes are marked non-editable (canEdit=false) even on owner calendars', () => {
+  assert.equal(isReadOnlyGoogleEventType('birthday'), true);
+  assert.equal(isReadOnlyGoogleEventType('fromGmail'), true);
+  assert.equal(isReadOnlyGoogleEventType('default'), false);
+
+  const birthday = normalizeGoogleCalendarItem(
+    {
+      id: 'evt-bday',
+      eventType: 'birthday',
+      summary: 'Happy birthday!',
+      start: { date: '2026-12-28' },
+      end: { date: '2026-12-29' },
+    },
+    {
+      calendarId: 'primary',
+      calendarName: 'hackluan45@gmail.com',
+      calendarPrimary: true,
+      canEdit: true,
+      accountEmail: 'hackluan45@gmail.com',
+    },
+  );
+  assert.ok(birthday);
+  assert.equal(birthday.eventType, 'birthday');
+  assert.equal(birthday.canEdit, false);
+});
+
 
 
 

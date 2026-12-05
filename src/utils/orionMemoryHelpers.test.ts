@@ -226,4 +226,65 @@ test('resolveCalendarActionWithFallback suppresses creations on read-only querie
   assert.equal(desc.canAlwaysAllow, false);
 });
 
+test('resolveCalendarActionWithFallback strips Google birthday/fromGmail read-only events from delete actions', () => {
+  const eventsWithBirthday = [
+    {
+      id: 'evt-normal-1',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      eventType: 'default',
+      summary: 'Deep Work: Arquitetura de Software',
+      date: '2026-12-05',
+      startTime: '14:00',
+      allDay: false,
+      fromMeta: true,
+    },
+    {
+      id: 'evt-birthday-1',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: false,
+      eventType: 'birthday',
+      summary: 'Happy birthday!',
+      date: '2026-12-28',
+      allDay: true,
+      fromMeta: false,
+    },
+  ];
+
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaExcluir: [
+        {
+          googleEventId: 'evt-normal-1',
+          titulo: 'Deep Work: Arquitetura de Software',
+          data: '2026-12-05',
+          horario: '14:00',
+        },
+        {
+          googleEventId: 'evt-birthday-1',
+          titulo: 'Happy birthday!',
+          data: '2026-12-28',
+          horario: 'Dia todo',
+        },
+      ],
+    },
+    userPrompt: 'Exclua tudo do meu Google Calendar',
+    aiResponseText: 'Abri o pop-up para excluir.',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    calendarEvents: eventsWithBirthday,
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.eventosGoogleParaExcluir?.length, 1);
+  assert.equal(resolved.eventosGoogleParaExcluir?.[0].googleEventId, 'evt-normal-1');
+});
+
+
 

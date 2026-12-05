@@ -41,7 +41,11 @@ import {
   validateBackupState,
 } from './utils/metaEngine';
 import { getRankSummary } from './utils/rankHelpers';
-import { generateCustomICS, isBrokenCalendarMetadataTitle } from './utils/calendarHelpers';
+import {
+  generateCustomICS,
+  isBrokenCalendarMetadataTitle,
+  isReadOnlyGoogleEventType,
+} from './utils/calendarHelpers';
 import {
   deriveChatTitle,
   mergeUniqueMemories,
@@ -475,8 +479,8 @@ export default function App() {
         if (token && loadedGoogleTokenRef.current !== token) {
           loadedGoogleTokenRef.current = token;
           void listUpcomingGoogleEventsWithDiagnostics(token, {
-            daysBack: 7,
-            daysAhead: 60,
+            daysBack: 30,
+            daysAhead: 0,
             primaryAccountEmail: user.email,
           })
             .then(({ events, diagnostics }) => {
@@ -1033,6 +1037,7 @@ export default function App() {
         let createdCount = 0;
         let updatedCount = 0;
         let deletedCount = 0;
+        let skippedSystemCount = 0;
         const deletedEventIds = new Set<string>();
 
         for (const item of action.eventosGoogleParaCriar || []) {
@@ -1048,13 +1053,17 @@ export default function App() {
 
         for (const item of action.eventosGoogleParaExcluir || []) {
           const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
-          await deleteMissionFromGoogleCalendar(
+          const delRes = await deleteMissionFromGoogleCalendar(
             itemToken,
             item.googleEventId,
             item.calendarId || 'primary',
           );
-          deletedEventIds.add(item.googleEventId);
-          deletedCount += 1;
+          if (delRes.deleted) {
+            deletedEventIds.add(item.googleEventId);
+            deletedCount += 1;
+          } else {
+            skippedSystemCount += 1;
+          }
         }
 
         if (deletedEventIds.size > 0) {
@@ -1070,6 +1079,11 @@ export default function App() {
         if (createdCount > 0) summaryParts.push(`${createdCount} criado${createdCount > 1 ? 's' : ''}`);
         if (updatedCount > 0) summaryParts.push(`${updatedCount} atualizado${updatedCount > 1 ? 's' : ''}`);
         if (deletedCount > 0) summaryParts.push(`${deletedCount} excluído${deletedCount > 1 ? 's' : ''}`);
+        if (skippedSystemCount > 0) {
+          summaryParts.push(
+            `${skippedSystemCount} automático${skippedSystemCount > 1 ? 's' : ''} protegido${skippedSystemCount > 1 ? 's' : ''} pelo Google`,
+          );
+        }
         showToast(
           summaryParts.length > 0
             ? `Google Calendar: ${summaryParts.join(', ')}`
@@ -1164,8 +1178,8 @@ export default function App() {
     setLoadingGoogleEvents(true);
     try {
       const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(accessToken, {
-        daysBack: 7,
-        daysAhead: 60,
+        daysBack: 30,
+        daysAhead: 0,
         primaryAccountEmail: user.email,
       });
       setGoogleEvents(events);
@@ -1284,8 +1298,8 @@ export default function App() {
     setCalendarAuthError(null);
     try {
       const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(token, {
-        daysBack: 7,
-        daysAhead: 60,
+        daysBack: 30,
+        daysAhead: 0,
         primaryAccountEmail: googleUser?.email,
       });
       setGoogleEvents(events);
@@ -1357,7 +1371,10 @@ export default function App() {
 
   const handleDeleteBrokenGoogleEvents = async () => {
     const broken = googleEvents.filter(
-      (ev) => ev.canEdit !== false && isBrokenCalendarMetadataTitle(ev.summary),
+      (ev) =>
+        ev.canEdit !== false &&
+        !isReadOnlyGoogleEventType(ev.eventType) &&
+        isBrokenCalendarMetadataTitle(ev.summary),
     );
     if (broken.length === 0) return;
     const primaryToken = getCalendarAccessToken();

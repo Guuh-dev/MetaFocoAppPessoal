@@ -17,6 +17,7 @@ import {
   detectCalendarIntentInPrompt,
   detectCalendarReadOnlyIntent,
   detectCalendarWriteIntent,
+  isReadOnlyGoogleEventType,
   isValidGoogleColorId,
   resolveColorIdForCategory,
   resolveMissionColorId,
@@ -439,6 +440,10 @@ function normalizeCreateCalendarItems(
   return normalized;
 }
 
+function isCalendarEventEditable(ev: { canEdit?: boolean; eventType?: string }): boolean {
+  return ev.canEdit !== false && !isReadOnlyGoogleEventType(ev.eventType);
+}
+
 function attachCalendarIdsToMutations(
   rawAction: ChatActionPayload,
   calendarEvents: GoogleCalendarEvent[],
@@ -454,30 +459,40 @@ function attachCalendarIdsToMutations(
   };
 
   const edits: GoogleCalendarUpdateItem[] | undefined = Array.isArray(rawAction.eventosGoogleParaEditar)
-    ? rawAction.eventosGoogleParaEditar.map((ev) => {
+    ? rawAction.eventosGoogleParaEditar.flatMap((ev) => {
         const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.tituloAtual);
-        return {
-          ...ev,
-          googleEventId: matched?.id || ev.googleEventId,
-          calendarId: ev.calendarId || matched?.calendarId,
-          accountEmail: ev.accountEmail || matched?.accountEmail,
-        };
+        if (matched && !isCalendarEventEditable(matched)) {
+          return [];
+        }
+        return [
+          {
+            ...ev,
+            googleEventId: matched?.id || ev.googleEventId,
+            calendarId: ev.calendarId || matched?.calendarId,
+            accountEmail: ev.accountEmail || matched?.accountEmail,
+          },
+        ];
       })
     : undefined;
 
   const deletes: GoogleCalendarDeleteItem[] | undefined = Array.isArray(
     rawAction.eventosGoogleParaExcluir,
   )
-    ? rawAction.eventosGoogleParaExcluir.map((ev) => {
+    ? rawAction.eventosGoogleParaExcluir.flatMap((ev) => {
         const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.titulo);
-        return {
-          ...ev,
-          googleEventId: matched?.id || ev.googleEventId,
-          calendarId: ev.calendarId || matched?.calendarId,
-          accountEmail: ev.accountEmail || matched?.accountEmail,
-          data: ev.data || matched?.date,
-          horario: ev.horario || matched?.startTime,
-        };
+        if (matched && !isCalendarEventEditable(matched)) {
+          return [];
+        }
+        return [
+          {
+            ...ev,
+            googleEventId: matched?.id || ev.googleEventId,
+            calendarId: ev.calendarId || matched?.calendarId,
+            accountEmail: ev.accountEmail || matched?.accountEmail,
+            data: ev.data || matched?.date,
+            horario: ev.horario || matched?.startTime,
+          },
+        ];
       })
     : undefined;
 
@@ -492,7 +507,7 @@ function buildDeleteFallbackItems(
   userPrompt: string,
   calendarEvents: GoogleCalendarEvent[],
 ): GoogleCalendarDeleteItem[] {
-  const editable = calendarEvents.filter((e) => e.canEdit !== false);
+  const editable = calendarEvents.filter((e) => isCalendarEventEditable(e));
   const normPrompt = normalizeTextKey(userPrompt);
   const deleteAll = /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt);
 
@@ -626,7 +641,7 @@ export function resolveCalendarActionWithFallback(params: {
       }
 
       if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
-        return attachCalendarIdsToMutations(
+        const attached = attachCalendarIdsToMutations(
           {
             ...rawAction,
             tipo: 'gerenciar_google_calendar',
@@ -637,6 +652,11 @@ export function resolveCalendarActionWithFallback(params: {
           },
           calendarEvents,
         );
+        const remainingEdits = attached.eventosGoogleParaEditar?.length || 0;
+        const remainingDeletes = attached.eventosGoogleParaExcluir?.length || 0;
+        if (normalizedCreate.length > 0 || remainingEdits > 0 || remainingDeletes > 0) {
+          return attached;
+        }
       }
       // Fall through to prose/history/delete recovery if the model returned empty arrays
     } else {

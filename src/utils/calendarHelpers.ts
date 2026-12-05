@@ -221,6 +221,12 @@ export function buildGoogleEventPayload(
   };
 }
 
+const READONLY_GOOGLE_EVENT_TYPES = new Set(['birthday', 'fromGmail']);
+
+export function isReadOnlyGoogleEventType(eventType?: string | null): boolean {
+  return typeof eventType === 'string' && READONLY_GOOGLE_EVENT_TYPES.has(eventType.trim());
+}
+
 /**
  * Normalizes a raw Google Calendar API v3 event item into a META GoogleCalendarEvent.
  */
@@ -228,6 +234,8 @@ export function normalizeGoogleCalendarItem(
   raw: {
     id?: string;
     status?: string;
+    eventType?: string;
+    locked?: boolean;
     summary?: string;
     description?: string;
     location?: string;
@@ -255,15 +263,19 @@ export function normalizeGoogleCalendarItem(
   const colorId = isValidGoogleColorId(raw.colorId) ? raw.colorId : undefined;
   const description = typeof raw.description === 'string' && raw.description.trim() ? raw.description : undefined;
   const location = typeof raw.location === 'string' && raw.location.trim() ? raw.location : undefined;
+  const eventType = typeof raw.eventType === 'string' && raw.eventType.trim() ? raw.eventType.trim() : undefined;
+  const isLockedSystemEvent = isReadOnlyGoogleEventType(eventType) || Boolean(raw.locked);
   const calendarFields = calendarMeta
     ? {
         calendarId: calendarMeta.calendarId,
         calendarName: calendarMeta.calendarName,
         calendarPrimary: calendarMeta.calendarPrimary,
-        canEdit: calendarMeta.canEdit,
+        canEdit: isLockedSystemEvent ? false : calendarMeta.canEdit,
         accountEmail: calendarMeta.accountEmail,
       }
-    : {};
+    : isLockedSystemEvent
+      ? { canEdit: false }
+      : {};
 
   if (raw.start.date) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(raw.start.date)) return null;
@@ -277,6 +289,7 @@ export function normalizeGoogleCalendarItem(
       colorId,
       description,
       location,
+      eventType,
       ...calendarFields,
     };
   }
@@ -305,6 +318,7 @@ export function normalizeGoogleCalendarItem(
       colorId,
       description,
       location,
+      eventType,
       ...calendarFields,
     };
   }

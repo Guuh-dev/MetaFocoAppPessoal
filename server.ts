@@ -1776,7 +1776,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const calendarText =
       slicedCalEvents.length > 0
         ? [
-            `Total recebido agora: ${slicedCalEvents.length} evento(s).`,
+            `Total recebido agora (últimos 30 dias até hoje ${todayDate}): ${slicedCalEvents.length} evento(s).`,
             ...calDiagHeaderParts,
             ...slicedCalEvents.map(
               (e: {
@@ -1784,6 +1784,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                 calendarId?: string;
                 calendarName?: string;
                 accountEmail?: string;
+                eventType?: string;
                 canEdit?: boolean;
                 summary: string;
                 date: string;
@@ -1801,7 +1802,11 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                   ? ` | agenda="${e.calendarName}" | calendarId=${e.calendarId || 'primary'}`
                   : '';
                 const acctLabel = e.accountEmail ? ` | conta=${e.accountEmail}` : '';
-                const editLabel = e.canEdit === false ? ' | somenteLeitura=sim' : '';
+                const isReadOnlySystem =
+                  e.canEdit === false || e.eventType === 'birthday' || e.eventType === 'fromGmail';
+                const editLabel = isReadOnlySystem
+                  ? ` | somenteLeitura=sim${e.eventType && e.eventType !== 'default' ? ` (${e.eventType})` : ''}`
+                  : '';
                 const dayRel =
                   e.date === todayDate
                     ? 'HOJE'
@@ -1824,7 +1829,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         : googleConnected
           ? [
               ...calDiagHeaderParts,
-              'Google Calendar conectado, nenhum evento encontrado na janela consultada (últimos 7 dias até próximos 60 dias).',
+              `Google Calendar conectado, nenhum evento encontrado nos últimos 30 dias (até hoje ${todayDate}).`,
             ].join('\n')
           : 'Google Calendar NÃO conectado nesta sessão.';
 
@@ -1930,15 +1935,15 @@ CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` /
   * Na sua \`resposta\`, seja breve e natural: avise que precisa do acesso ao Google Calendar para continuar e peça para tocar em **Conectar** no cartão acima (sem inventar eventos que você não viu!).
 - Se \`googleConnected\` for **SIM**, diferencie rigorosamente a intenção de ${userName}:
   1. **LEITURA APENAS** (*"Olhe meu Google Calendar"*, *"Quais compromissos tenho?"*, *"Leia toda minha agenda"*, *"ontem tinha tudo isso"*):
-     * Leia **ABSOLUTAMENTE TODOS** os eventos listados em \`Eventos atuais do Google Calendar\` abaixo — incluindo eventos de **ONTEM / dias passados**, eventos **pré-existentes** que NÃO foram criados pelo META, e eventos de **agendas secundárias** ou contas extras!
-     * **PROIBIDO** omitir datas, omitir eventos pré-existentes ou dizer *"estes são os 2 únicos eventos"* se houver mais itens/datas na lista abaixo! Informe o total real recebido e organize claramente por data (**Ontem**, **Hoje**, **Próximos dias**). Se houver eventos corrompidos de teste (ex: \`Horário:\`, \`Data:\`), mencione-os separadamente e pergunte se deseja excluí-los.
+     * Leia **ABSOLUTAMENTE TODOS** os eventos recebidos nos **últimos 30 dias até hoje** listados em \`Eventos atuais do Google Calendar\` abaixo — incluindo eventos de **ONTEM / últimos 30 dias**, eventos **pré-existentes** que NÃO foram criados pelo META, e eventos de **agendas secundárias** ou contas extras! (A janela padrão olha os últimos 30 dias até hoje, sem poluir com dias futuros, e executa exatamente o que ${userName} pedir.)
+     * **PROIBIDO** omitir datas, omitir eventos pré-existentes ou dizer *"estes são os 2 únicos eventos"* se houver mais itens/datas na lista abaixo! Informe o total real recebido e organize claramente por data. Se houver eventos corrompidos de teste (ex: \`Horário:\`, \`Data:\`), mencione-os separadamente e pergunte se deseja excluí-los.
      * Se aparecer \`AVISO DE PERMISSÃO\` (erro 403 em \`calendarList\`), avise ${userName} para ir em **Calendários -> Desconectar conta Google -> Entrar com Google** para liberar leitura das agendas secundárias. Se todas as agendas desta conta foram lidas e ainda faltar algum evento visto no celular, lembre educadamente que o Google Calendar do Android também mostra eventos de outras contas Gmail/calendário local do aparelho e sugira usar **"+ Conectar outra conta Google"** em Calendários.
      * **NUNCA** proponha criar novos eventos extras nem abra pop-up de criação quando o usuário só pediu para **ler/ver** o calendário! Mantenha \`acao: { tipo: "nenhuma" }\`.
   2. **EXCLUSÃO / LIMPEZA** (*"Exclua tudo do Google Calendar"*, *"Apague os eventos X"*, *"Limpe minha agenda"*):
-     * Inspecione \`googleEventId\`, \`calendarId\` e \`accountEmail\` dos eventos reais abaixo (ignorando os que têm \`somenteLeitura=sim\`) e preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Excluir eventos do Google Calendar", adicionarAoCalendario: true, eventosGoogleParaExcluir: [{ googleEventId, calendarId, accountEmail, titulo, data, horario, motivo }] }\`!
-     * Avise na \`resposta\` quantos eventos encontrou e que abriu o **pop-up de permissão** para ${userName} confirmar a exclusão.
-  3. **CRIAÇÃO, EDIÇÃO OU ORGANIZAÇÃO COM CORES** (apenas quando ${userName} pedir explicitamente para criar, adicionar, editar, mover, colorir ou sincronizar):
-     * Preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\`, preservando \`googleEventId\`, \`calendarId\` e \`accountEmail\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\`. NUNCA diga que abriu o pop-up deixando esses arrays vazios!
+     * Inspecione \`googleEventId\`, \`calendarId\` e \`accountEmail\` dos eventos editáveis abaixo — **SEMPRE ignore eventos com \`somenteLeitura=sim\`** (como feriados, aniversários automáticos \`birthday\` / "Happy birthday!", e \`fromGmail\`, pois o Google proíbe alterá-los/excluí-los via API) — e preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Excluir eventos do Google Calendar", adicionarAoCalendario: true, eventosGoogleParaExcluir: [{ googleEventId, calendarId, accountEmail, titulo, data, horario, motivo }] }\`!
+     * Avise na \`resposta\` quantos eventos editáveis encontrou e que abriu o **pop-up de permissão** para ${userName} confirmar a exclusão (citando brevemente se houver eventos automáticos de aniversário/feriado protegidos pelo Google).
+  3. **CRIAÇÃO, EDIÇÃO OU ORGANIZAÇÃO COM CORES** (apenas quando ${userName} pedir explicitamente para criar, adicionar, editar, mover, colorir ou sincronizar — execute exatamente na data/horário que ${userName} pedir):
+     * Preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\`, ignorando eventos \`somenteLeitura=sim\` e preservando \`googleEventId\`, \`calendarId\` e \`accountEmail\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\`. NUNCA diga que abriu o pop-up deixando esses arrays vazios!
 
 SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
 ${googleCalendarSkill}
