@@ -460,6 +460,7 @@ function attachCalendarIdsToMutations(
           ...ev,
           googleEventId: matched?.id || ev.googleEventId,
           calendarId: ev.calendarId || matched?.calendarId,
+          accountEmail: ev.accountEmail || matched?.accountEmail,
         };
       })
     : undefined;
@@ -473,6 +474,7 @@ function attachCalendarIdsToMutations(
           ...ev,
           googleEventId: matched?.id || ev.googleEventId,
           calendarId: ev.calendarId || matched?.calendarId,
+          accountEmail: ev.accountEmail || matched?.accountEmail,
           data: ev.data || matched?.date,
           horario: ev.horario || matched?.startTime,
         };
@@ -564,6 +566,7 @@ function buildDeleteFallbackItems(
   return selected.slice(0, 60).map((ev) => ({
     googleEventId: ev.id,
     calendarId: ev.calendarId,
+    accountEmail: ev.accountEmail,
     titulo: ev.summary,
     data: ev.date,
     horario: ev.allDay ? 'Dia todo' : ev.startTime,

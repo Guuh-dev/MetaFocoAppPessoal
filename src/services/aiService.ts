@@ -7,6 +7,7 @@ import type {
   ChatMode,
   GmailMessageSummary,
   GoogleCalendarEvent,
+  GoogleCalendarSyncDiagnostics,
 } from '../types/meta';
 import {
   DAY_NAMES_FULL,
@@ -183,6 +184,7 @@ export async function requestOrionChat(params: {
   state: AppState;
   todayStr?: string;
   calendarEvents?: GoogleCalendarEvent[];
+  calendarDiagnostics?: GoogleCalendarSyncDiagnostics | null;
   googleConnected?: boolean;
   gmailConnected?: boolean;
   gmailMessages?: GmailMessageSummary[];
@@ -302,10 +304,12 @@ export async function requestOrionChat(params: {
           conversations: latestReview.conversations,
         }
       : null,
-    calendarEvents: (params.calendarEvents || []).slice(0, 80).map((e) => ({
+    calendarDiagnostics: params.calendarDiagnostics || null,
+    calendarEvents: (params.calendarEvents || []).slice(0, 220).map((e) => ({
       id: e.id,
       calendarId: e.calendarId,
       calendarName: e.calendarName,
+      accountEmail: e.accountEmail,
       canEdit: e.canEdit !== false,
       summary: e.summary,
       date: e.date,

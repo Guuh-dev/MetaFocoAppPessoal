@@ -160,6 +160,7 @@ test('resolveCalendarActionWithFallback suppresses creations on read-only querie
       calendarName: 'Prospecção',
       calendarPrimary: false,
       canEdit: true,
+      accountEmail: 'trabalho@gmail.com',
       summary: 'PROSPECÇÃO: verificar leads da semana',
       date: '2026-12-05',
       startTime: '10:00',
@@ -173,6 +174,7 @@ test('resolveCalendarActionWithFallback suppresses creations on read-only querie
       calendarName: 'Agenda Principal',
       calendarPrimary: true,
       canEdit: true,
+      accountEmail: 'pessoal@gmail.com',
       summary: 'Deep Work: Arquitetura de Software',
       date: '2026-12-05',
       startTime: '14:00',
@@ -198,7 +200,7 @@ test('resolveCalendarActionWithFallback suppresses creations on read-only querie
   });
   assert.equal(readOnlyResult, undefined);
 
-  // Explicit "Exclua tudo" must populate delete fallback with each event's calendarId
+  // Explicit "Exclua tudo" must populate delete fallback with each event's calendarId and accountEmail
   const deleteAllResult = resolveCalendarActionWithFallback({
     rawAction: { tipo: 'nenhuma' },
     userPrompt: 'Exclua tudo do meu Google Calendar',
@@ -214,7 +216,9 @@ test('resolveCalendarActionWithFallback suppresses creations on read-only querie
     deleteAllResult.eventosGoogleParaExcluir?.[0].calendarId,
     'secondary@group.calendar.google.com',
   );
+  assert.equal(deleteAllResult.eventosGoogleParaExcluir?.[0].accountEmail, 'trabalho@gmail.com');
   assert.equal(deleteAllResult.eventosGoogleParaExcluir?.[1].calendarId, 'primary');
+  assert.equal(deleteAllResult.eventosGoogleParaExcluir?.[1].accountEmail, 'pessoal@gmail.com');
 
   const desc = buildCalendarPermissionDescriptor(deleteAllResult);
   assert.ok(desc);

@@ -19,6 +19,7 @@ import type {
   Difficulty,
   FreeWindow,
   GoogleCalendarEvent,
+  GoogleCalendarSyncDiagnostics,
   Habit,
   IconKey,
   MemoryCategory,
@@ -40,7 +41,7 @@ import {
   validateBackupState,
 } from './utils/metaEngine';
 import { getRankSummary } from './utils/rankHelpers';
-import { generateCustomICS } from './utils/calendarHelpers';
+import { generateCustomICS, isBrokenCalendarMetadataTitle } from './utils/calendarHelpers';
 import {
   deriveChatTitle,
   mergeUniqueMemories,
@@ -67,12 +68,15 @@ import { useKeyboardOpen } from './hooks/useKeyboardOpen';
 import type { PlannerMode } from './services/aiService';
 import {
   type GoogleCalendarUser,
+  addExtraGoogleAccount,
   connectWithExternalGoogleToken,
   createDirectGoogleCalendarEvent,
   deleteMissionFromGoogleCalendar,
+  getAccessTokenForGoogleAccount,
   getCalendarAccessToken,
   initGoogleCalendarAuth,
-  listUpcomingGoogleEvents,
+  listUpcomingGoogleEventsWithDiagnostics,
+  removeExtraGoogleAccount,
   signInWithGoogleCalendar,
   signOutGoogleCalendar,
   subscribeFirebaseUser,
@@ -318,6 +322,8 @@ export default function App() {
   const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
   const [cloudUser, setCloudUser] = useState<GoogleCalendarUser | null>(null);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [googleCalendarDiagnostics, setGoogleCalendarDiagnostics] =
+    useState<GoogleCalendarSyncDiagnostics | null>(null);
   const [loadingGoogleEvents, setLoadingGoogleEvents] = useState(false);
   const [syncingCalendar, setSyncingCalendar] = useState(false);
   const [calendarAuthError, setCalendarAuthError] = useState<string | null>(null);
@@ -468,8 +474,15 @@ export default function App() {
         setCalendarAuthError(null);
         if (token && loadedGoogleTokenRef.current !== token) {
           loadedGoogleTokenRef.current = token;
-          void listUpcomingGoogleEvents(token, { daysBack: 7, daysAhead: 60 })
-            .then((events) => setGoogleEvents(events))
+          void listUpcomingGoogleEventsWithDiagnostics(token, {
+            daysBack: 7,
+            daysAhead: 60,
+            primaryAccountEmail: user.email,
+          })
+            .then(({ events, diagnostics }) => {
+              setGoogleEvents(events);
+              setGoogleCalendarDiagnostics(diagnostics);
+            })
             .catch(() => {
               // Keep connected user state; user can refresh manually in CalendarSyncModal
             });
@@ -479,6 +492,7 @@ export default function App() {
         loadedGoogleTokenRef.current = null;
         setGoogleUser(null);
         setGoogleEvents([]);
+        setGoogleCalendarDiagnostics(null);
         setAlwaysAllowCalendarWrites(false);
       },
     );
@@ -1027,13 +1041,15 @@ export default function App() {
         }
 
         for (const item of action.eventosGoogleParaEditar || []) {
-          await updateDirectGoogleCalendarEvent(token, item, todayStr);
+          const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+          await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
           updatedCount += 1;
         }
 
         for (const item of action.eventosGoogleParaExcluir || []) {
+          const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
           await deleteMissionFromGoogleCalendar(
-            token,
+            itemToken,
             item.googleEventId,
             item.calendarId || 'primary',
           );
@@ -1147,11 +1163,13 @@ export default function App() {
     showToast('Google Calendar conectado');
     setLoadingGoogleEvents(true);
     try {
-      const events = await listUpcomingGoogleEvents(accessToken, {
+      const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(accessToken, {
         daysBack: 7,
         daysAhead: 60,
+        primaryAccountEmail: user.email,
       });
       setGoogleEvents(events);
+      setGoogleCalendarDiagnostics(diagnostics);
       return events;
     } finally {
       setLoadingGoogleEvents(false);
@@ -1258,14 +1276,20 @@ export default function App() {
     const token = tokenOverride || getCalendarAccessToken();
     if (!token) {
       setGoogleUser(null);
+      setGoogleCalendarDiagnostics(null);
       setCalendarAuthError('Conecte sua conta Google para carregar eventos.');
       return [];
     }
     setLoadingGoogleEvents(true);
     setCalendarAuthError(null);
     try {
-      const events = await listUpcomingGoogleEvents(token, { daysBack: 7, daysAhead: 60 });
+      const { events, diagnostics } = await listUpcomingGoogleEventsWithDiagnostics(token, {
+        daysBack: 7,
+        daysAhead: 60,
+        primaryAccountEmail: googleUser?.email,
+      });
       setGoogleEvents(events);
+      setGoogleCalendarDiagnostics(diagnostics);
       return events;
     } catch (err) {
       setCalendarAuthError(
@@ -1273,6 +1297,7 @@ export default function App() {
       );
       if (!getCalendarAccessToken()) {
         setGoogleUser(null);
+        setGoogleCalendarDiagnostics(null);
       }
       return [];
     } finally {
@@ -1311,11 +1336,55 @@ export default function App() {
     }
   };
 
+  const handleAddExtraGoogleAccount = async () => {
+    setCalendarAuthError(null);
+    try {
+      const added = await addExtraGoogleAccount();
+      showToast(`Conta adicional conectada (${added.email})`);
+      await handleRefreshGoogleEvents();
+    } catch (err) {
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'Não foi possível adicionar a outra conta Google.',
+      );
+    }
+  };
+
+  const handleRemoveExtraGoogleAccount = async (email: string) => {
+    removeExtraGoogleAccount(email);
+    showToast(`Conta removida (${email})`);
+    await handleRefreshGoogleEvents();
+  };
+
+  const handleDeleteBrokenGoogleEvents = async () => {
+    const broken = googleEvents.filter(
+      (ev) => ev.canEdit !== false && isBrokenCalendarMetadataTitle(ev.summary),
+    );
+    if (broken.length === 0) return;
+    const primaryToken = getCalendarAccessToken();
+    if (!primaryToken) return;
+    setSyncingCalendar(true);
+    try {
+      for (const ev of broken) {
+        const itemToken = getAccessTokenForGoogleAccount(ev.accountEmail) || primaryToken;
+        await deleteMissionFromGoogleCalendar(itemToken, ev.id, ev.calendarId || 'primary');
+      }
+      showToast(`${broken.length} ${broken.length === 1 ? 'evento vazio removido' : 'eventos vazios removidos'}`);
+      await handleRefreshGoogleEvents(primaryToken);
+    } catch (err) {
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'Não foi possível remover os eventos vazios.',
+      );
+    } finally {
+      setSyncingCalendar(false);
+    }
+  };
+
   const handleGoogleSignOut = async () => {
     await signOutGoogleCalendar();
     loadedGoogleTokenRef.current = null;
     setGoogleUser(null);
     setGoogleEvents([]);
+    setGoogleCalendarDiagnostics(null);
     setCalendarAuthError(null);
     showToast('Google Calendar desconectado');
   };
@@ -1781,6 +1850,7 @@ export default function App() {
                   cloudUserEmail={cloudUser?.email}
                   googleCalendarConnected={Boolean(googleUser)}
                   googleEvents={googleEvents}
+                  googleCalendarDiagnostics={googleCalendarDiagnostics}
                   alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
                   alwaysAllowAppEdits={alwaysAllowAppEdits}
                   isDarkMode={isDarkMode}
@@ -2005,6 +2075,7 @@ export default function App() {
         open={calendarModalOpen}
         googleUser={googleUser}
         googleEvents={googleEvents}
+        diagnostics={googleCalendarDiagnostics}
         loadingEvents={loadingGoogleEvents}
         syncing={syncingCalendar}
         authError={calendarAuthError}
@@ -2014,6 +2085,9 @@ export default function App() {
         onClearPendingSync={() => setPendingSyncMissions(null)}
         onGoogleSignIn={handleGoogleSignIn}
         onGoogleSignOut={handleGoogleSignOut}
+        onAddExtraAccount={handleAddExtraGoogleAccount}
+        onRemoveExtraAccount={handleRemoveExtraGoogleAccount}
+        onDeleteBrokenEvents={handleDeleteBrokenGoogleEvents}
         onRefreshEvents={async () => {
           await handleRefreshGoogleEvents();
         }}

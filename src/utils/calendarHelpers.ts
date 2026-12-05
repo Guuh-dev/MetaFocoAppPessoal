@@ -243,6 +243,7 @@ export function normalizeGoogleCalendarItem(
     calendarName?: string;
     calendarPrimary?: boolean;
     canEdit?: boolean;
+    accountEmail?: string;
   },
 ): GoogleCalendarEvent | null {
   if (!raw.id || !raw.start) return null;
@@ -260,6 +261,7 @@ export function normalizeGoogleCalendarItem(
         calendarName: calendarMeta.calendarName,
         calendarPrimary: calendarMeta.calendarPrimary,
         canEdit: calendarMeta.canEdit,
+        accountEmail: calendarMeta.accountEmail,
       }
     : {};
 
@@ -315,6 +317,11 @@ function normalizePromptKey(text: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function isBrokenCalendarMetadataTitle(summary?: string | null): boolean {
+  const norm = normalizePromptKey(summary || '').trim();
+  return /^(horario|data|cor|local|objetivo|atributo|recompensa|lembrete):?$/.test(norm);
 }
 
 /**

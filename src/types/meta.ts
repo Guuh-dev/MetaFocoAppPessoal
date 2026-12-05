@@ -88,6 +88,21 @@ export interface GoogleCalendarEvent {
   calendarName?: string;
   calendarPrimary?: boolean;
   canEdit?: boolean;
+  accountEmail?: string;
+}
+
+export interface GoogleCalendarSyncDiagnostics {
+  calendars: Array<{
+    id: string;
+    summary: string;
+    primary: boolean;
+    accountEmail?: string;
+    accessRole?: string;
+    eventCount: number;
+    error?: string;
+  }>;
+  calendarListMissingScope403: boolean;
+  extraAccountEmails: string[];
 }
 
 export interface Habit {
@@ -262,6 +277,7 @@ export interface GoogleCalendarCreateItem {
 export interface GoogleCalendarUpdateItem {
   googleEventId: string;
   calendarId?: string;
+  accountEmail?: string;
   tituloAtual: string;
   novoTitulo?: string;
   novaData?: string; // YYYY-MM-DD
@@ -277,6 +293,7 @@ export interface GoogleCalendarUpdateItem {
 export interface GoogleCalendarDeleteItem {
   googleEventId: string;
   calendarId?: string;
+  accountEmail?: string;
   titulo: string;
   data?: string;
   horario?: string;

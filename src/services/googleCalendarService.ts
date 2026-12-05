@@ -14,6 +14,7 @@ import { Browser } from '@capacitor/browser';
 import type {
   GoogleCalendarCreateItem,
   GoogleCalendarEvent,
+  GoogleCalendarSyncDiagnostics,
   GoogleCalendarUpdateItem,
   Mission,
 } from '../types/meta';
@@ -41,9 +42,18 @@ const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
 provider.setCustomParameters({ prompt: 'select_account consent' });
 
-// Keep access token strictly in memory — never in localStorage or sessionStorage.
+export interface ExtraGoogleAccount {
+  email: string;
+  displayName: string | null;
+  accessToken: string;
+}
+
+// Keep access tokens strictly in memory — never in localStorage or sessionStorage.
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedPrimaryEmail: string | null = null;
+let extraGoogleAccounts: ExtraGoogleAccount[] = [];
+let lastSyncDiagnostics: GoogleCalendarSyncDiagnostics | null = null;
 
 interface GoogleTokenResponse {
   access_token?: string;
@@ -447,12 +457,15 @@ export interface NativeGoogleSignInDeps {
   browserFinishGraceMs?: number;
 }
 
-export async function signInWithGoogleCalendarNative(
-  deps: NativeGoogleSignInDeps = {},
-): Promise<{
-  user: GoogleCalendarUser;
+interface NativeOAuthExchangeResult {
   accessToken: string;
-}> {
+  idToken?: string;
+  user?: { email?: string; name?: string; picture?: string };
+}
+
+async function runNativeGoogleOAuthExchange(
+  deps: NativeGoogleSignInDeps = {},
+): Promise<NativeOAuthExchangeResult> {
   const fetchApi = deps.apiFetchFn ?? apiFetch;
   const browserOpen = deps.browserOpen ?? ((opts: { url: string }) => Browser.open(opts));
   const browserClose = deps.browserClose ?? (() => Browser.close());
@@ -462,9 +475,6 @@ export async function signInWithGoogleCalendarNative(
   const addBrowserFinishedListener =
     deps.addBrowserFinishedListener ??
     ((cb: () => void) => Browser.addListener('browserFinished', cb));
-  const signInWithCred =
-    deps.signInWithCredentialFn ??
-    ((authInstance: typeof auth, cred: AuthCredential) => signInWithCredential(authInstance, cred));
   const timeoutMs = deps.timeoutMs ?? 180_000;
   const browserFinishGraceMs = deps.browserFinishGraceMs ?? 1_500;
 
@@ -613,7 +623,29 @@ export async function signInWithGoogleCalendarNative(
     );
   }
 
+  return {
+    accessToken: exchangeData.accessToken,
+    idToken: exchangeData.idToken,
+    user: exchangeData.user,
+  };
+}
+
+export async function signInWithGoogleCalendarNative(
+  deps: NativeGoogleSignInDeps = {},
+): Promise<{
+  user: GoogleCalendarUser;
+  accessToken: string;
+}> {
+  const signInWithCred =
+    deps.signInWithCredentialFn ??
+    ((authInstance: typeof auth, cred: AuthCredential) => signInWithCredential(authInstance, cred));
+
+  const exchangeData = await runNativeGoogleOAuthExchange(deps);
+
   cachedAccessToken = exchangeData.accessToken;
+  if (exchangeData.user?.email) {
+    cachedPrimaryEmail = exchangeData.user.email;
+  }
 
   if (exchangeData.idToken) {
     try {
@@ -622,8 +654,10 @@ export async function signInWithGoogleCalendarNative(
         exchangeData.accessToken,
       );
       const fbRes = await signInWithCred(auth, fbCred);
+      const pub = toPublicUser(fbRes.user);
+      if (pub.email) cachedPrimaryEmail = pub.email;
       return {
-        user: toPublicUser(fbRes.user),
+        user: pub,
         accessToken: cachedAccessToken,
       };
     } catch {
@@ -637,6 +671,7 @@ export async function signInWithGoogleCalendarNative(
     email: exchangeData.user?.email || auth.currentUser?.email || null,
     photoURL: exchangeData.user?.picture || auth.currentUser?.photoURL || null,
   };
+  if (fallbackUser.email) cachedPrimaryEmail = fallbackUser.email;
 
   return {
     user: fallbackUser,
@@ -665,8 +700,10 @@ export async function signInWithGoogleCalendar(): Promise<{
       throw new Error('Não foi possível obter permissão do Google Calendar. Tente novamente.');
     }
     cachedAccessToken = credential.accessToken;
+    const pub = toPublicUser(result.user);
+    if (pub.email) cachedPrimaryEmail = pub.email;
     return {
-      user: toPublicUser(result.user),
+      user: pub,
       accessToken: cachedAccessToken,
     };
   } catch (err: unknown) {
@@ -694,6 +731,7 @@ export async function signInWithGoogleCalendar(): Promise<{
               email: null,
               photoURL: null,
             };
+        if (currentUser.email) cachedPrimaryEmail = currentUser.email;
         return {
           user: currentUser,
           accessToken: gisToken,
@@ -711,11 +749,98 @@ export async function signInWithGoogleCalendar(): Promise<{
 
 export async function signOutGoogleCalendar(): Promise<void> {
   cachedAccessToken = null;
+  cachedPrimaryEmail = null;
+  extraGoogleAccounts = [];
+  lastSyncDiagnostics = null;
   await auth.signOut().catch(() => {});
 }
 
 export function getCalendarAccessToken(): string | null {
   return cachedAccessToken;
+}
+
+export function getExtraGoogleAccounts(): Array<{ email: string; displayName: string | null }> {
+  return extraGoogleAccounts.map(({ email, displayName }) => ({ email, displayName }));
+}
+
+export function removeExtraGoogleAccount(email: string): void {
+  const norm = email.trim().toLowerCase();
+  extraGoogleAccounts = extraGoogleAccounts.filter((acc) => acc.email.toLowerCase() !== norm);
+}
+
+export function getAccessTokenForGoogleAccount(accountEmail?: string): string | null {
+  if (accountEmail) {
+    const norm = accountEmail.trim().toLowerCase();
+    const extra = extraGoogleAccounts.find((a) => a.email.toLowerCase() === norm);
+    if (extra) return extra.accessToken;
+  }
+  return cachedAccessToken;
+}
+
+export function getLastCalendarSyncDiagnostics(): GoogleCalendarSyncDiagnostics | null {
+  return lastSyncDiagnostics;
+}
+
+export async function addExtraGoogleAccount(): Promise<{
+  email: string;
+  displayName: string | null;
+}> {
+  let token = '';
+  let email: string | null = null;
+  let displayName: string | null = null;
+
+  if (isNativeGoogleAuthPlatform()) {
+    try {
+      const res = await runNativeGoogleOAuthExchange();
+      token = res.accessToken;
+      email = res.user?.email?.trim() || null;
+      displayName = res.user?.name?.trim() || null;
+    } catch (err) {
+      throw new Error(formatGoogleAuthErrorMessage(err, { isNative: true }));
+    }
+  } else if (firebaseConfig.oAuthClientId) {
+    token = await requestCalendarTokenViaGIS(firebaseConfig.oAuthClientId);
+  } else {
+    throw new Error(
+      'Adicione o token OAuth ou conecte uma conta secundária pelo app Android / GIS.',
+    );
+  }
+
+  if (!email) {
+    const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => null);
+    if (infoRes?.ok) {
+      const info = (await infoRes.json().catch(() => ({}))) as {
+        email?: string;
+        name?: string;
+      };
+      email = info.email?.trim() || null;
+      displayName = info.name?.trim() || displayName;
+    }
+  }
+
+  const resolvedEmail = email || `conta-extra-${extraGoogleAccounts.length + 1}@google`;
+  if (cachedPrimaryEmail && resolvedEmail.toLowerCase() === cachedPrimaryEmail.toLowerCase()) {
+    // Refresh primary token cleanly in place
+    cachedAccessToken = token;
+    return { email: resolvedEmail, displayName };
+  }
+
+  const existingIdx = extraGoogleAccounts.findIndex(
+    (a) => a.email.toLowerCase() === resolvedEmail.toLowerCase(),
+  );
+  const entry: ExtraGoogleAccount = {
+    email: resolvedEmail,
+    displayName,
+    accessToken: token,
+  };
+  if (existingIdx >= 0) {
+    extraGoogleAccounts[existingIdx] = entry;
+  } else {
+    extraGoogleAccounts = [...extraGoogleAccounts, entry];
+  }
+  return { email: resolvedEmail, displayName };
 }
 
 function getBrowserTimeZone(): string {
@@ -735,16 +860,18 @@ export interface GoogleCalendarListEntry {
   hidden?: boolean;
 }
 
-export async function listGoogleCalendars(
-  accessToken: string,
-): Promise<GoogleCalendarListEntry[]> {
+async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
+  calendars: GoogleCalendarListEntry[];
+  missingScope403: boolean;
+}> {
   const calendars: GoogleCalendarListEntry[] = [];
   let pageToken: string | undefined;
+  let missingScope403 = false;
 
   for (let page = 0; page < 5; page += 1) {
     const params = new URLSearchParams({
-      maxResults: '100',
-      minAccessRole: 'reader',
+      maxResults: '250',
+      showHidden: 'true',
     });
     if (pageToken) {
       params.set('pageToken', pageToken);
@@ -760,33 +887,41 @@ export async function listGoogleCalendars(
     );
 
     if (res.status === 401) {
-      cachedAccessToken = null;
+      if (accessToken === cachedAccessToken) {
+        cachedAccessToken = null;
+      }
       throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
     }
 
-    // If a cached token from an earlier login lacks calendar.readonly, gracefully fall back to primary
     if (res.status === 403 || res.status === 404) {
-      return [
-        {
-          id: 'primary',
-          summary: 'Agenda Principal',
-          primary: true,
-          accessRole: 'owner',
-          selected: true,
-        },
-      ];
+      missingScope403 = res.status === 403;
+      return {
+        calendars: [
+          {
+            id: 'primary',
+            summary: 'Agenda Principal',
+            primary: true,
+            accessRole: 'owner',
+            selected: true,
+          },
+        ],
+        missingScope403,
+      };
     }
 
     if (!res.ok) {
-      return [
-        {
-          id: 'primary',
-          summary: 'Agenda Principal',
-          primary: true,
-          accessRole: 'owner',
-          selected: true,
-        },
-      ];
+      return {
+        calendars: [
+          {
+            id: 'primary',
+            summary: 'Agenda Principal',
+            primary: true,
+            accessRole: 'owner',
+            selected: true,
+          },
+        ],
+        missingScope403: false,
+      };
     }
 
     const data = (await res.json().catch(() => ({}))) as {
@@ -798,14 +933,14 @@ export async function listGoogleCalendars(
         accessRole?: string;
         selected?: boolean;
         hidden?: boolean;
+        deleted?: boolean;
       }>;
       nextPageToken?: string;
     };
 
     const items = Array.isArray(data.items) ? data.items : [];
     for (const cal of items) {
-      if (!cal.id || cal.hidden) continue;
-      if (cal.selected === false && !cal.primary) continue;
+      if (!cal.id || cal.deleted) continue;
       calendars.push({
         id: cal.id,
         summary: cal.summaryOverride || cal.summary || (cal.primary ? 'Agenda Principal' : cal.id),
@@ -821,32 +956,49 @@ export async function listGoogleCalendars(
   }
 
   if (calendars.length === 0) {
-    return [
-      {
-        id: 'primary',
-        summary: 'Agenda Principal',
-        primary: true,
-        accessRole: 'owner',
-        selected: true,
-      },
-    ];
+    return {
+      calendars: [
+        {
+          id: 'primary',
+          summary: 'Agenda Principal',
+          primary: true,
+          accessRole: 'owner',
+          selected: true,
+        },
+      ],
+      missingScope403: false,
+    };
   }
 
   // Primary calendar first
   calendars.sort((a, b) => (a.primary ? -1 : b.primary ? 1 : a.summary.localeCompare(b.summary)));
+  return { calendars, missingScope403 };
+}
+
+export async function listGoogleCalendars(
+  accessToken: string,
+): Promise<GoogleCalendarListEntry[]> {
+  const { calendars } = await listGoogleCalendarsWithStatus(accessToken);
   return calendars;
 }
 
-export async function listUpcomingGoogleEvents(
+export async function listUpcomingGoogleEventsWithDiagnostics(
   accessToken: string,
-  options: number | { daysAhead?: number; daysBack?: number; query?: string } = {
+  options: number | { daysAhead?: number; daysBack?: number; query?: string; primaryAccountEmail?: string | null } = {
     daysBack: 7,
     daysAhead: 60,
   },
-): Promise<GoogleCalendarEvent[]> {
+): Promise<{
+  events: GoogleCalendarEvent[];
+  diagnostics: GoogleCalendarSyncDiagnostics;
+}> {
   const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? 60;
   const daysBack = typeof options === 'number' ? 3 : options.daysBack ?? 7;
   const query = typeof options === 'object' ? options.query?.trim() : undefined;
+  const primaryAccountEmail =
+    (typeof options === 'object' ? options.primaryAccountEmail : undefined) ||
+    cachedPrimaryEmail ||
+    undefined;
 
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -857,89 +1009,170 @@ export async function listUpcomingGoogleEvents(
   end.setHours(23, 59, 59, 999);
   end.setDate(end.getDate() + daysAhead);
 
-  const calendars = await listGoogleCalendars(accessToken);
+  const timeZone = getBrowserTimeZone();
 
-  const fetchCalendarEvents = async (
-    cal: GoogleCalendarListEntry,
-  ): Promise<GoogleCalendarEvent[]> => {
-    const collected: GoogleCalendarEvent[] = [];
-    let pageToken: string | undefined;
-    const canEdit = cal.accessRole === 'owner' || cal.accessRole === 'writer' || !cal.accessRole;
+  const accounts: Array<{ email?: string; token: string; isPrimaryAccount: boolean }> = [
+    { email: primaryAccountEmail, token: accessToken, isPrimaryAccount: true },
+    ...extraGoogleAccounts.map((acc) => ({
+      email: acc.email,
+      token: acc.accessToken,
+      isPrimaryAccount: false,
+    })),
+  ];
 
-    for (let page = 0; page < 4; page += 1) {
-      const params = new URLSearchParams({
-        timeMin: start.toISOString(),
-        timeMax: end.toISOString(),
-        singleEvents: 'true',
-        orderBy: 'startTime',
-        maxResults: '250',
-      });
-      if (query) {
-        params.set('q', query);
+  const allEvents: GoogleCalendarEvent[] = [];
+  const diagCalendars: GoogleCalendarSyncDiagnostics['calendars'] = [];
+  let missingScope403Any = false;
+
+  for (const account of accounts) {
+    let calendars: GoogleCalendarListEntry[] = [];
+    let missingScope403 = false;
+    try {
+      const res = await listGoogleCalendarsWithStatus(account.token);
+      calendars = res.calendars;
+      missingScope403 = res.missingScope403;
+      if (missingScope403 && account.isPrimaryAccount) {
+        missingScope403Any = true;
       }
-      if (pageToken) {
-        params.set('pageToken', pageToken);
-      }
-
-      const calId = cal.primary ? 'primary' : cal.id;
-      const res = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events?${params.toString()}`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        },
-      );
-
-      if (res.status === 401) {
-        cachedAccessToken = null;
-        throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
-      }
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (cal.primary || calendars.length === 1) {
-          throw new Error(
-            data?.error?.message || 'Não foi possível carregar seus eventos do Google Calendar.',
-          );
-        }
-        return collected;
-      }
-
-      const items = Array.isArray(data.items) ? data.items : [];
-      for (const rawItem of items) {
-        const normalized = normalizeGoogleCalendarItem(rawItem, {
-          calendarId: calId,
-          calendarName: cal.summary,
-          calendarPrimary: Boolean(cal.primary),
-          canEdit,
-        });
-        if (normalized) {
-          collected.push(normalized);
-        }
-      }
-
-      if (!data.nextPageToken) break;
-      pageToken = String(data.nextPageToken);
+    } catch (err) {
+      if (account.isPrimaryAccount) throw err;
+      // Extra account expired: drop it gracefully so primary account continues working
+      if (account.email) removeExtraGoogleAccount(account.email);
+      continue;
     }
 
-    return collected;
-  };
+    const fetchCalendarEvents = async (
+      cal: GoogleCalendarListEntry,
+    ): Promise<{
+      events: GoogleCalendarEvent[];
+      error?: string;
+    }> => {
+      const collected: GoogleCalendarEvent[] = [];
+      let pageToken: string | undefined;
+      const canEdit = cal.accessRole === 'owner' || cal.accessRole === 'writer' || !cal.accessRole;
 
-  const perCalendar = await Promise.all(calendars.map((cal) => fetchCalendarEvents(cal)));
-  const deduped = new Map<string, GoogleCalendarEvent>();
-  for (const list of perCalendar) {
-    for (const evt of list) {
-      const key = `${evt.calendarId || 'primary'}::${evt.id}`;
-      if (!deduped.has(key)) {
-        deduped.set(key, evt);
+      for (let page = 0; page < 10; page += 1) {
+        const params = new URLSearchParams({
+          timeMin: start.toISOString(),
+          timeMax: end.toISOString(),
+          singleEvents: 'true',
+          orderBy: 'startTime',
+          maxResults: '250',
+          timeZone,
+        });
+        if (query) {
+          params.set('q', query);
+        }
+        if (pageToken) {
+          params.set('pageToken', pageToken);
+        }
+
+        const calId = cal.primary ? 'primary' : cal.id;
+        const res = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events?${params.toString()}`,
+          {
+            headers: {
+              Authorization: `Bearer ${account.token}`,
+            },
+          },
+        );
+
+        if (res.status === 401) {
+          if (account.isPrimaryAccount) {
+            cachedAccessToken = null;
+            throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
+          }
+          if (account.email) removeExtraGoogleAccount(account.email);
+          return { events: collected, error: 'Sessão expirada' };
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data?.error?.message || `HTTP ${res.status}`;
+          if (account.isPrimaryAccount && (cal.primary || calendars.length === 1)) {
+            throw new Error(
+              data?.error?.message || 'Não foi possível carregar seus eventos do Google Calendar.',
+            );
+          }
+          return { events: collected, error: msg };
+        }
+
+        const items = Array.isArray(data.items) ? data.items : [];
+        for (const rawItem of items) {
+          const normalized = normalizeGoogleCalendarItem(rawItem, {
+            calendarId: calId,
+            calendarName: cal.summary,
+            calendarPrimary: Boolean(cal.primary),
+            canEdit,
+            accountEmail: account.email,
+          });
+          if (normalized) {
+            collected.push(normalized);
+          }
+        }
+
+        if (!data.nextPageToken) break;
+        pageToken = String(data.nextPageToken);
       }
+
+      return { events: collected };
+    };
+
+    const perCalendar = await Promise.all(
+      calendars.map(async (cal) => {
+        const res = await fetchCalendarEvents(cal);
+        return { cal, ...res };
+      }),
+    );
+
+    for (const item of perCalendar) {
+      allEvents.push(...item.events);
+      diagCalendars.push({
+        id: item.cal.primary ? 'primary' : item.cal.id,
+        summary: item.cal.summary,
+        primary: Boolean(item.cal.primary),
+        accountEmail: account.email,
+        accessRole: item.cal.accessRole,
+        eventCount: item.events.length,
+        error: item.error,
+      });
     }
   }
 
-  return Array.from(deduped.values()).sort((a, b) =>
+  const deduped = new Map<string, GoogleCalendarEvent>();
+  for (const evt of allEvents) {
+    const key = `${evt.accountEmail || 'main'}::${evt.calendarId || 'primary'}::${evt.id}`;
+    if (!deduped.has(key)) {
+      deduped.set(key, evt);
+    }
+  }
+
+  const sortedEvents = Array.from(deduped.values()).sort((a, b) =>
     `${a.date} ${a.startTime || '00:00'}`.localeCompare(`${b.date} ${b.startTime || '00:00'}`),
   );
+
+  const diagnostics: GoogleCalendarSyncDiagnostics = {
+    calendars: diagCalendars,
+    calendarListMissingScope403: missingScope403Any,
+    extraAccountEmails: extraGoogleAccounts.map((a) => a.email),
+  };
+  lastSyncDiagnostics = diagnostics;
+
+  return {
+    events: sortedEvents,
+    diagnostics,
+  };
+}
+
+export async function listUpcomingGoogleEvents(
+  accessToken: string,
+  options: number | { daysAhead?: number; daysBack?: number; query?: string } = {
+    daysBack: 7,
+    daysAhead: 60,
+  },
+): Promise<GoogleCalendarEvent[]> {
+  const { events } = await listUpcomingGoogleEventsWithDiagnostics(accessToken, options);
+  return events;
 }
 
 export interface RawGoogleCalendarEvent {

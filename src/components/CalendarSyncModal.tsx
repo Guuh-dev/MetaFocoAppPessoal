@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarCheck,
   CalendarPlus,
@@ -11,11 +12,17 @@ import {
   HelpCircle,
   Loader2,
   LogOut,
+  Plus,
   RefreshCw,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { GoogleCalendarEvent, Mission } from '../types/meta';
+import type {
+  GoogleCalendarEvent,
+  GoogleCalendarSyncDiagnostics,
+  Mission,
+} from '../types/meta';
 import {
   getCalendarAccessToken,
   isNativeGoogleAuthPlatform,
@@ -25,6 +32,7 @@ import {
 import {
   buildGoogleCalendarTemplateUrl,
   GOOGLE_CALENDAR_COLORS,
+  isBrokenCalendarMetadataTitle,
   isValidGoogleColorId,
 } from '../utils/calendarHelpers';
 import { BottomSheetModal } from './MotionPrimitives';
@@ -33,6 +41,7 @@ interface CalendarSyncModalProps {
   open: boolean;
   googleUser: GoogleCalendarUser | null;
   googleEvents: GoogleCalendarEvent[];
+  diagnostics?: GoogleCalendarSyncDiagnostics | null;
   loadingEvents: boolean;
   syncing: boolean;
   authError: string | null;
@@ -42,6 +51,9 @@ interface CalendarSyncModalProps {
   onClearPendingSync: () => void;
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
+  onAddExtraAccount?: () => Promise<void>;
+  onRemoveExtraAccount?: (email: string) => Promise<void>;
+  onDeleteBrokenEvents?: () => Promise<void>;
   onRefreshEvents: () => Promise<void>;
   onRequestSyncMissions: (missions: Mission[]) => void;
   onConfirmSyncMissions: (missions: Mission[]) => Promise<void>;
@@ -106,6 +118,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   open,
   googleUser,
   googleEvents,
+  diagnostics,
   loadingEvents,
   syncing,
   authError,
@@ -115,6 +128,9 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   onClearPendingSync,
   onGoogleSignIn,
   onGoogleSignOut,
+  onAddExtraAccount,
+  onRemoveExtraAccount,
+  onDeleteBrokenEvents,
   onRefreshEvents,
   onRequestSyncMissions,
   onConfirmSyncMissions,
@@ -123,6 +139,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
 }) => {
   const isNative = isNativeGoogleAuthPlatform();
   const [signingIn, setSigningIn] = useState(false);
+  const [addingExtra, setAddingExtra] = useState(false);
   const [show403Help, setShow403Help] = useState(false);
   const [showColorLegend, setShowColorLegend] = useState(false);
   const [showTokenFallback, setShowTokenFallback] = useState(false);
@@ -159,6 +176,19 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   const updateCount = (pendingSyncMissions || []).filter((m) => Boolean(m.googleEventId)).length;
   const singlePending =
     pendingSyncMissions && pendingSyncMissions.length === 1 ? pendingSyncMissions[0] : null;
+  const brokenEventsCount = googleEvents.filter(
+    (ev) => ev.canEdit !== false && isBrokenCalendarMetadataTitle(ev.summary),
+  ).length;
+
+  const handleAddExtraClick = async () => {
+    if (!onAddExtraAccount || addingExtra) return;
+    setAddingExtra(true);
+    try {
+      await onAddExtraAccount();
+    } finally {
+      setAddingExtra(false);
+    }
+  };
 
   return (
     <BottomSheetModal
@@ -530,6 +560,24 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2.5">
+                  {diagnostics?.calendarListMissingScope403 && (
+                    <div
+                      role="alert"
+                      className="rounded-[14px] p-3 text-[12px] leading-snug flex items-start gap-2 border"
+                      style={{
+                        backgroundColor: 'var(--pastel-amber-bg)',
+                        borderColor: 'var(--pastel-amber-fg)',
+                        color: 'var(--pastel-amber-fg)',
+                      }}
+                    >
+                      <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                      <span>
+                        Este login só liberou a agenda Principal (permissão antiga sem acesso às agendas secundárias). Toque em{' '}
+                        <strong>Desconectar conta Google</strong> e entre novamente para ler todas as agendas e o Gmail.
+                      </span>
+                    </div>
+                  )}
+
                   <div
                     className="rounded-[14px] px-3.5 py-2.5 flex items-center justify-between text-[12.5px]"
                     style={{
@@ -537,32 +585,70 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                       color: 'var(--text-secondary)',
                     }}
                   >
-                    <span>
-                      {loadingEvents
-                        ? 'Buscando eventos...'
-                        : `${googleEvents.length} ${googleEvents.length === 1 ? 'evento encontrado' : 'eventos encontrados'} na sua agenda`}
-                    </span>
+                    <div className="min-w-0 pr-2">
+                      <span className="block">
+                        {loadingEvents
+                          ? 'Buscando eventos em todas as agendas...'
+                          : `${googleEvents.length} ${googleEvents.length === 1 ? 'evento encontrado' : 'eventos encontrados'} na sua agenda`}
+                      </span>
+                      {!loadingEvents && diagnostics && diagnostics.calendars.length > 0 && (
+                        <span className="block text-[11px] opacity-80 truncate mt-0.5">
+                          Agendas lidas:{' '}
+                          {diagnostics.calendars
+                            .map((c) => `${c.summary} (${c.eventCount})`)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       disabled={loadingEvents}
                       onClick={() => void onRefreshEvents()}
                       aria-label="Atualizar eventos do Google Calendar"
-                      className="w-8 h-8 rounded-full flex items-center justify-center"
+                      className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
                       style={{ color: 'var(--accent)' }}
                     >
                       <RefreshCw size={15} className={loadingEvents ? 'animate-spin' : ''} />
                     </button>
                   </div>
 
+                  {diagnostics && diagnostics.extraAccountEmails.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {diagnostics.extraAccountEmails.map((email) => (
+                        <span
+                          key={email}
+                          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border"
+                          style={{
+                            backgroundColor: 'var(--bg-card-soft)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span className="truncate max-w-[180px]">{email}</span>
+                          {onRemoveExtraAccount && (
+                            <button
+                              type="button"
+                              onClick={() => void onRemoveExtraAccount(email)}
+                              aria-label={`Remover conta ${email}`}
+                              className="opacity-70 hover:opacity-100"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {googleEvents.length > 0 && (
-                    <div className="space-y-1.5 max-h-[168px] overflow-y-auto pr-0.5">
-                      {googleEvents.slice(0, 6).map((ev) => {
+                    <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-0.5">
+                      {googleEvents.slice(0, 150).map((ev) => {
                         const colorInfo = isValidGoogleColorId(ev.colorId)
                           ? GOOGLE_CALENDAR_COLORS[ev.colorId]
                           : undefined;
                         return (
                           <div
-                            key={ev.id}
+                            key={`${ev.accountEmail || 'main'}::${ev.calendarId || 'primary'}::${ev.id}`}
                             className="rounded-[12px] px-3 py-2 border flex items-center justify-between gap-2"
                             style={{
                               backgroundColor: 'var(--bg-card-soft)',
@@ -583,6 +669,9 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                                     ? `${ev.date} · Dia todo`
                                     : `${ev.date} · ${ev.startTime || ''}${ev.endTime ? `–${ev.endTime}` : ''}`}
                                   {!ev.calendarPrimary && ev.calendarName ? ` · ${ev.calendarName}` : ''}
+                                  {ev.accountEmail && googleUser?.email && ev.accountEmail !== googleUser.email
+                                    ? ` · ${ev.accountEmail}`
+                                    : ''}
                                   {ev.location ? ` · ${ev.location}` : ''}
                                 </p>
                               </div>
@@ -604,6 +693,26 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                     </div>
                   )}
 
+                  {brokenEventsCount > 0 && onDeleteBrokenEvents && (
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => void onDeleteBrokenEvents()}
+                      className="w-full min-h-[38px] rounded-full border text-[12px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--pastel-rose-bg)',
+                        borderColor: 'var(--pastel-rose-fg)',
+                        color: 'var(--pastel-rose-fg)',
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Limpar {brokenEventsCount}{' '}
+                      {brokenEventsCount === 1
+                        ? 'evento vazio (Data:/Horário:)'
+                        : 'eventos vazios (Data:/Horário:)'}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={weekPendingMissions.length === 0}
@@ -617,6 +726,29 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                     <CalendarPlus size={16} />
                     Sincronizar pendentes ({weekPendingMissions.length})
                   </button>
+
+                  {onAddExtraAccount && (
+                    <button
+                      type="button"
+                      disabled={addingExtra || loadingEvents}
+                      onClick={() => void handleAddExtraClick()}
+                      className="w-full min-h-[38px] rounded-full border text-[12.5px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {addingExtra ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Plus size={14} />
+                      )}
+                      {addingExtra
+                        ? 'Conectando outra conta...'
+                        : 'Conectar outra conta Google (ler todas agendas)'}
+                    </button>
+                  )}
 
                   <button
                     type="button"

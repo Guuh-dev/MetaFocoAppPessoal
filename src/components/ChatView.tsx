@@ -34,6 +34,7 @@ import type {
   GmailActionPayload,
   GmailMessageSummary,
   GoogleCalendarEvent,
+  GoogleCalendarSyncDiagnostics,
   MemoryCategory,
   OrionMemory,
   OrionTraceStep,
@@ -56,7 +57,10 @@ import {
 } from '../utils/orionAppActions';
 import { getProfessionById } from '../utils/professionsData';
 import { requestOrionChat } from '../services/aiService';
-import { getCalendarAccessToken } from '../services/googleCalendarService';
+import {
+  getCalendarAccessToken,
+  getLastCalendarSyncDiagnostics,
+} from '../services/googleCalendarService';
 import {
   GmailAuthError,
   fetchRecentGmailMessages,
@@ -90,6 +94,7 @@ interface ChatViewProps {
   cloudUserEmail?: string | null;
   googleCalendarConnected: boolean;
   googleEvents: GoogleCalendarEvent[];
+  googleCalendarDiagnostics?: GoogleCalendarSyncDiagnostics | null;
   alwaysAllowCalendarWrites: boolean;
   alwaysAllowAppEdits: boolean;
   isDarkMode: boolean;
@@ -275,6 +280,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   cloudUserEmail,
   googleCalendarConnected,
   googleEvents,
+  googleCalendarDiagnostics,
   alwaysAllowCalendarWrites,
   alwaysAllowAppEdits,
   isDarkMode,
@@ -797,7 +803,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const mentionsCalendarOrAgenda =
         targetMode === 'agenda' ||
         detectCalendarIntentInPrompt(text) ||
-        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso)\b/i.test(text);
+        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete)\b/i.test(
+          text,
+        );
 
       let activeCalendarEvents = currentCalendarEvents;
       if (
@@ -815,6 +823,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           // Non-fatal: keep existing cached Calendar events
         }
       }
+      const activeCalendarDiagnostics =
+        googleCalendarDiagnostics || getLastCalendarSyncDiagnostics();
 
       let activeGmailMessages = gmailMessages;
       let isGmailConnectedNow = runtimeOverrides?.gmailReadyOverride
@@ -875,6 +885,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         state,
         todayStr,
         calendarEvents: activeCalendarEvents,
+        calendarDiagnostics: activeCalendarDiagnostics,
         googleConnected: isGoogleConnectedNow,
         gmailConnected: isGmailConnectedNow,
         gmailMessages: activeGmailMessages,
@@ -1007,6 +1018,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
           items: appReadItems,
           status: 'done',
         },
+        ...(isGoogleConnectedNow && mentionsCalendarOrAgenda
+          ? [
+              {
+                id: `read-cal-${Date.now().toString(36)}`,
+                kind: 'calendar' as const,
+                title: `Leu ${activeCalendarEvents.length} ${activeCalendarEvents.length === 1 ? 'evento' : 'eventos'} do Google Calendar`,
+                detail: activeCalendarDiagnostics?.calendars.length
+                  ? `Agendas: ${activeCalendarDiagnostics.calendars
+                      .map((c) => `${c.summary} (${c.eventCount})`)
+                      .join(' · ')}`
+                  : undefined,
+                items: activeCalendarEvents
+                  .slice(0, 12)
+                  .map(
+                    (ev) =>
+                      `${ev.date} ${ev.allDay ? '(dia todo)' : ev.startTime || ''} · ${ev.summary}`,
+                  ),
+                status: 'done' as const,
+              },
+            ]
+          : []),
         ...appMutationResult.traceSteps,
       ];
 

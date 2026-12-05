@@ -10,6 +10,7 @@ import {
   detectCalendarWriteIntent,
   generateCustomICS,
   GOOGLE_CALENDAR_COLORS,
+  isBrokenCalendarMetadataTitle,
   isValidGoogleColorId,
   normalizeGoogleCalendarItem,
   resolveColorIdForCategory,
@@ -219,5 +220,32 @@ test('midnight 00:XX times do not shift to 09:00 or 19:00 across calendar helper
   const templateUrl = new URL(buildGoogleCalendarTemplateUrl(midnightMission, 'Saúde'));
   assert.equal(templateUrl.searchParams.get('dates'), '20261203T001500/20261203T004500');
 });
+
+test('isBrokenCalendarMetadataTitle detects empty metadata label titles and normalizeGoogleCalendarItem preserves accountEmail', () => {
+  assert.equal(isBrokenCalendarMetadataTitle('Data:'), true);
+  assert.equal(isBrokenCalendarMetadataTitle('Horário:'), true);
+  assert.equal(isBrokenCalendarMetadataTitle('Cor:'), true);
+  assert.equal(isBrokenCalendarMetadataTitle('PROSPECÇÃO: 100 novos'), false);
+  assert.equal(isBrokenCalendarMetadataTitle('Escola'), false);
+
+  const item = normalizeGoogleCalendarItem(
+    {
+      id: 'evt-acc-1',
+      summary: 'Escola',
+      start: { dateTime: '2026-12-04T07:00:00-03:00' },
+      end: { dateTime: '2026-12-04T12:20:00-03:00' },
+    },
+    {
+      calendarId: 'primary',
+      calendarName: 'hackluan45@gmail.com',
+      calendarPrimary: true,
+      canEdit: true,
+      accountEmail: 'hackluan45@gmail.com',
+    },
+  );
+  assert.ok(item);
+  assert.equal(item.accountEmail, 'hackluan45@gmail.com');
+});
+
 
 
