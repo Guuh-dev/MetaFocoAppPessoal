@@ -100,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view ota-production >/dev/null 2>&1; then
-            gh release create ota-production --title "META OTA — Production Channel" --notes "Canal oficial de produção de atualizações OTA do META."
+            gh release create ota-production --title "META OTA — Production Channel" --notes "Canal oficial de produção de atualizações OTA do META." --latest=false
           fi
           gh release upload ota-production ota-output/ota-manifest.json ota-output/*.zip --clobber
+          gh release edit ota-production --latest=false

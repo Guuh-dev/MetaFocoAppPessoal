@@ -106,12 +106,14 @@ jobs:
             TAG="${INPUT_TAG:-v1.0.0}"
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" release-assets/* --title "META $TAG" --notes "Release oficial do aplicativo Android nativo META ($TAG)."
+            gh release create "$TAG" release-assets/* --title "META $TAG" --notes "Release oficial do aplicativo Android nativo META ($TAG)." --latest
           else
             gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --latest
           fi
           if ! gh release view ota-production >/dev/null 2>&1; then
-            gh release create ota-production release-assets/ota-manifest.json release-assets/*.zip --title "META OTA — Production Channel" --notes "Baseline OTA do META $TAG."
+            gh release create ota-production release-assets/ota-manifest.json release-assets/*.zip --title "META OTA — Production Channel" --notes "Baseline OTA do META $TAG." --latest=false
           else
             gh release upload ota-production release-assets/ota-manifest.json release-assets/*.zip --clobber
+            gh release edit ota-production --latest=false
           fi
