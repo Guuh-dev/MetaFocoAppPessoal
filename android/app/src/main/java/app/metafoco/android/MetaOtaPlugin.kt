@@ -90,6 +90,7 @@ class MetaOtaPlugin : Plugin() {
             call.reject("Manifesto OTA ausente.")
             return
         }
+        val authToken = call.getString("authToken")?.trim()?.takeIf { it.isNotEmpty() }
 
         try {
             val manifest = JSONObject(raw)
@@ -104,13 +105,22 @@ class MetaOtaPlugin : Plugin() {
                 call.reject("BundleId OTA inválido.")
                 return
             }
+            val initialHost = try {
+                java.net.URL(downloadUrl).host
+            } catch (_: Exception) {
+                ""
+            }
 
             Thread {
                 try {
                     val dir = otaDir()
                     dir.mkdirs()
                     val zip = File(dir, "$bundleId.zip")
-                    openHttpsWithRedirects(downloadUrl).use { input ->
+                    openHttpsWithRedirects(
+                        initialUrl = downloadUrl,
+                        authToken = authToken,
+                        allowedAuthHost = initialHost,
+                    ).use { input ->
                         zip.outputStream().use { output -> input.copyTo(output) }
                     }
 
@@ -157,17 +167,32 @@ class MetaOtaPlugin : Plugin() {
         }
     }
 
-    private fun openHttpsWithRedirects(initialUrl: String, maxHops: Int = 5): java.io.InputStream {
+    private fun openHttpsWithRedirects(
+        initialUrl: String,
+        maxHops: Int = 5,
+        authToken: String? = null,
+        allowedAuthHost: String? = null,
+    ): java.io.InputStream {
         var currentUrl = initialUrl
         for (hop in 0 until maxHops) {
             if (!currentUrl.startsWith("https://")) {
                 throw SecurityException("Redirecionamento OTA inseguro (exige HTTPS).")
             }
-            val conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
+            val parsedUrl = java.net.URL(currentUrl)
+            val conn = (parsedUrl.openConnection() as java.net.HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 setRequestProperty("User-Agent", "META-Android-OTA/1.0")
+                if (
+                    !authToken.isNullOrEmpty() &&
+                    !allowedAuthHost.isNullOrBlank() &&
+                    parsedUrl.protocol.equals("https", ignoreCase = true) &&
+                    parsedUrl.host.equals(allowedAuthHost, ignoreCase = true)
+                ) {
+                    setRequestProperty("Authorization", "Bearer $authToken")
+                    setRequestProperty("X-META-API-Key", authToken)
+                }
             }
             val code = conn.responseCode
             if (code in 300..399) {
@@ -176,7 +201,7 @@ class MetaOtaPlugin : Plugin() {
                 if (location.isNullOrBlank()) {
                     throw java.io.IOException("Redirecionamento OTA sem destino ($code).")
                 }
-                currentUrl = java.net.URL(java.net.URL(currentUrl), location).toString()
+                currentUrl = java.net.URL(parsedUrl, location).toString()
                 continue
             }
             if (code !in 200..299) {

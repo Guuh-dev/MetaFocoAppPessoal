@@ -16,7 +16,9 @@ import {
   resolveGoogleOAuthRedirectUri,
   resolveOtaBaseUrl,
   rewriteOtaManifestDownloadUrl,
+  signOtaBundleParams,
   timingSafeKeyEquals,
+  verifyOtaBundleSignature,
 } from '../../server.ts';
 import { clearWhatsAppAuthDir, getWhatsAppAuthDir } from '../../serverIntegrations.ts';
 
@@ -340,15 +342,59 @@ test('GET /api/ota/manifest and GET /api/ota/bundle proxy both private token API
       });
       assert.equal(badChan.status, 400);
 
-      // Valid manifest -> 200 + rewritten downloadUrl
+      // Valid manifest -> 200 + HMAC-signed downloadUrl when META_API_KEY is configured
       const manifestRes = await fetch(`${baseUrl}/api/ota/manifest?channel=production`, {
         headers: authHeaders,
       });
       assert.equal(manifestRes.status, 200);
       const manifest = (await manifestRes.json()) as Record<string, unknown>;
+      assert.equal(typeof manifest.downloadUrl, 'string');
+      const signedParsedUrl = new URL(String(manifest.downloadUrl));
       assert.equal(
-        manifest.downloadUrl,
-        'https://backend.metafoco.app/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip',
+        `${signedParsedUrl.origin}${signedParsedUrl.pathname}`,
+        'https://backend.metafoco.app/api/ota/bundle',
+      );
+      assert.equal(signedParsedUrl.searchParams.get('channel'), 'production');
+      assert.equal(signedParsedUrl.searchParams.get('asset'), 'meta-ota-production-v1.0.0-abc1234.zip');
+      const expParam = signedParsedUrl.searchParams.get('exp');
+      const sigParam = signedParsedUrl.searchParams.get('sig');
+      assert.ok(expParam && /^\d{10,16}$/.test(expParam));
+      assert.ok(sigParam && /^[a-f0-9]{64}$/.test(sigParam));
+
+      // Native Android downloads the signed bundle URL WITHOUT custom headers -> must succeed (200)
+      const signedBundleNoHeaders = await fetch(
+        `${baseUrl}/api/ota/bundle${signedParsedUrl.search}`,
+      );
+      assert.equal(signedBundleNoHeaders.status, 200);
+      assert.equal(signedBundleNoHeaders.headers.get('content-type'), 'application/zip');
+      assert.deepEqual(new Uint8Array(await signedBundleNoHeaders.arrayBuffer()), sampleZipBytes);
+
+      // Tampered or expired signed URL without headers -> must reject with 401
+      const tamperedSigRes = await fetch(
+        `${baseUrl}/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip&exp=${expParam}&sig=${'0'.repeat(64)}`,
+      );
+      assert.equal(tamperedSigRes.status, 401);
+
+      const expiredTs = Date.now() - 10_000;
+      const expiredSig = signOtaBundleParams({
+        channel: 'production',
+        asset: 'meta-ota-production-v1.0.0-abc1234.zip',
+        expiresAtMs: expiredTs,
+        secret: 'ota-key',
+      });
+      const expiredSigRes = await fetch(
+        `${baseUrl}/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip&exp=${expiredTs}&sig=${expiredSig}`,
+      );
+      assert.equal(expiredSigRes.status, 401);
+      assert.equal(
+        verifyOtaBundleSignature({
+          channel: 'production',
+          asset: 'meta-ota-production-v1.0.0-abc1234.zip',
+          expRaw: String(expiredTs),
+          sigRaw: expiredSig,
+          secret: 'ota-key',
+        }),
+        false,
       );
 
       // Path traversal / bad asset -> 400

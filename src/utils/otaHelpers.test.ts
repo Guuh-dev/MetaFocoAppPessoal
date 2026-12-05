@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  applyOtaUpdate,
+  buildDirectGitHubAssetUrl,
   buildDirectGitHubManifestUrl,
   compareOtaSemver,
   fetchOtaManifest,
+  formatOtaErrorMessage,
   isMinNativeVersionSatisfied,
   isValidOtaManifest,
   parseSemverTuple,
@@ -62,7 +65,7 @@ describe('otaHelpers & otaService unit tests', () => {
     assert.equal(validateOtaManifest({ ...valid, sha256: '12345' }, '1.0.0'), null);
   });
 
-  it('builds direct GitHub release manifest fallback URL per channel', () => {
+  it('builds direct GitHub release manifest and asset fallback URLs per channel', () => {
     assert.equal(
       buildDirectGitHubManifestUrl('production'),
       'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/ota-manifest.json',
@@ -70,6 +73,29 @@ describe('otaHelpers & otaService unit tests', () => {
     assert.equal(
       buildDirectGitHubManifestUrl('preview'),
       'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-preview/ota-manifest.json',
+    );
+    assert.equal(
+      buildDirectGitHubAssetUrl('production', 'meta-ota-production-v1.0.0-abc1234.zip'),
+      'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
+    );
+  });
+
+  it('deduplicates repeated OTA error prefixes via formatOtaErrorMessage', () => {
+    assert.equal(
+      formatOtaErrorMessage(
+        'Falha ao aplicar OTA',
+        new Error('Falha ao aplicar OTA: Servidor OTA respondeu HTTP 401.'),
+        'Erro genérico',
+      ),
+      'Falha ao aplicar OTA: Servidor OTA respondeu HTTP 401.',
+    );
+    assert.equal(
+      formatOtaErrorMessage(
+        'Falha ao aplicar OTA',
+        new Error('Falha ao aplicar OTA: Falha ao aplicar OTA: Timeout'),
+        'Erro genérico',
+      ),
+      'Falha ao aplicar OTA: Timeout',
     );
   });
 
@@ -125,6 +151,70 @@ describe('otaHelpers & otaService unit tests', () => {
       if (prevLocalStorage === undefined) delete g.localStorage;
       else g.localStorage = prevLocalStorage;
       globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('applyOtaUpdate forwards same-origin authToken and falls back to direct GitHub Release zip on HTTP 401', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevCapacitor = g.Capacitor;
+    const prevLocalStorage = g.localStorage;
+
+    const proxyManifest = {
+      schemaVersion: 1 as const,
+      channel: 'production' as const,
+      appVersion: '1.0.0',
+      minNativeVersion: '1.0.0',
+      bundleId: 'v1.0.0-20261205-abc1234',
+      assetName: 'meta-ota-production-v1.0.0-abc1234.zip',
+      downloadUrl:
+        'https://metafocoapppessoal.onrender.com/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip',
+      sha256: 'c'.repeat(64),
+    };
+
+    try {
+      const calls: Array<{ manifest: Record<string, unknown>; authToken?: string }> = [];
+      g.localStorage = {
+        getItem: (key: string) =>
+          key === 'meta_server_connection_v1'
+            ? JSON.stringify({
+                backendUrl: 'https://metafocoapppessoal.onrender.com',
+                apiKey: 'secret-meta-key',
+                otaChannel: 'production',
+              })
+            : null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      g.Capacitor = {
+        isNativePlatform: () => true,
+        Plugins: {
+          MetaOta: {
+            downloadAndApply: async (opts: { manifest: string; authToken?: string }) => {
+              const parsed = JSON.parse(opts.manifest) as Record<string, unknown>;
+              calls.push({ manifest: parsed, authToken: opts.authToken });
+              if (calls.length === 1) {
+                throw new Error('Falha ao aplicar OTA: Servidor OTA respondeu HTTP 401.');
+              }
+              return { applied: true };
+            },
+          },
+        },
+      };
+
+      await applyOtaUpdate(proxyManifest, '1.0.0');
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].authToken, 'secret-meta-key');
+      assert.equal(calls[0].manifest.downloadUrl, proxyManifest.downloadUrl);
+      assert.equal(calls[1].authToken, undefined);
+      assert.equal(
+        calls[1].manifest.downloadUrl,
+        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
+      );
+    } finally {
+      if (prevCapacitor === undefined) delete g.Capacitor;
+      else g.Capacitor = prevCapacitor;
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
     }
   });
 });

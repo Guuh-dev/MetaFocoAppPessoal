@@ -394,7 +394,18 @@ export function createApiAuthMiddleware(options?: {
     }
 
     const provided = extractApiKeyFromRequest(req);
-    if (!timingSafeKeyEquals(expected, provided)) {
+    const isSignedOtaBundleRequest =
+      req.method === 'GET' &&
+      normalizedPath === '/api/ota/bundle' &&
+      verifyOtaBundleSignature({
+        channel: req.query.channel,
+        asset: req.query.asset,
+        expRaw: req.query.exp,
+        sigRaw: req.query.sig,
+        secret: expected,
+      });
+
+    if (!isSignedOtaBundleRequest && !timingSafeKeyEquals(expected, provided)) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="META API"');
       res.status(401).json({
         error:
@@ -473,14 +484,72 @@ export function resolveOtaBaseUrl(
   return `${proto}://${safeHost}`;
 }
 
+const OTA_DOWNLOAD_TOKEN_TTL_MS = 10 * 60 * 1000;
+const OTA_HMAC_DOMAIN = 'meta-ota-bundle-v1';
+
+export function signOtaBundleParams(params: {
+  channel: 'production' | 'preview';
+  asset: string;
+  expiresAtMs: number;
+  secret: string;
+}): string {
+  const payload = `${OTA_HMAC_DOMAIN}:${params.channel}:${params.asset}:${params.expiresAtMs}`;
+  return crypto.createHmac('sha256', params.secret).update(payload, 'utf8').digest('hex');
+}
+
+export function verifyOtaBundleSignature(params: {
+  channel: unknown;
+  asset: unknown;
+  expRaw: unknown;
+  sigRaw: unknown;
+  secret: string;
+  nowMs?: number;
+}): boolean {
+  if (!params.secret) return false;
+  if (!isValidOtaChannel(params.channel) || !isValidOtaAssetName(params.asset)) return false;
+
+  const expStr = typeof params.expRaw === 'string' ? params.expRaw.trim() : '';
+  const sigStr = typeof params.sigRaw === 'string' ? params.sigRaw.trim().toLowerCase() : '';
+  if (!/^\d{10,16}$/.test(expStr) || !/^[a-f0-9]{64}$/.test(sigStr)) {
+    return false;
+  }
+
+  const expiresAtMs = Number(expStr);
+  const now = params.nowMs ?? Date.now();
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs < now) {
+    return false;
+  }
+
+  const expectedSig = signOtaBundleParams({
+    channel: params.channel,
+    asset: params.asset,
+    expiresAtMs,
+    secret: params.secret,
+  });
+  return timingSafeKeyEquals(expectedSig, sigStr);
+}
+
 export function rewriteOtaManifestDownloadUrl(
   manifest: Record<string, unknown>,
   channel: 'production' | 'preview',
   baseUrl: string,
+  options?: { signingSecret?: string; expiresAtMs?: number },
 ): Record<string, unknown> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  const buildProxyUrl = (assetName: string) =>
-    `${cleanBase}/api/ota/bundle?channel=${encodeURIComponent(channel)}&asset=${encodeURIComponent(assetName)}`;
+  const signingSecret = options?.signingSecret?.trim() || '';
+  const expiresAtMs = options?.expiresAtMs ?? Date.now() + OTA_DOWNLOAD_TOKEN_TTL_MS;
+
+  const buildProxyUrl = (assetName: string) => {
+    const unsigned = `${cleanBase}/api/ota/bundle?channel=${encodeURIComponent(channel)}&asset=${encodeURIComponent(assetName)}`;
+    if (!signingSecret) return unsigned;
+    const sig = signOtaBundleParams({
+      channel,
+      asset: assetName,
+      expiresAtMs,
+      secret: signingSecret,
+    });
+    return `${unsigned}&exp=${encodeURIComponent(String(expiresAtMs))}&sig=${encodeURIComponent(sig)}`;
+  };
 
   const next: Record<string, unknown> = { ...manifest };
   if (isValidOtaAssetName(manifest.assetName)) {
@@ -1202,10 +1271,17 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
         res.status(502).json({ error: 'Manifesto OTA recebido com formato inválido.' });
         return;
       }
+      const configuredApiKey = getConfiguredApiKey(env);
       const rewritten = rewriteOtaManifestDownloadUrl(
         parsed,
         rawChannel,
         resolveOtaBaseUrl(req, env),
+        configuredApiKey
+          ? {
+              signingSecret: configuredApiKey,
+              expiresAtMs: (options.nowFn ? options.nowFn() : Date.now()) + OTA_DOWNLOAD_TOKEN_TTL_MS,
+            }
+          : undefined,
       );
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json(rewritten);

@@ -123,6 +123,37 @@ export function buildDirectGitHubManifestUrl(
   return `https://github.com/${repo}/releases/download/ota-${safeChannel}/ota-manifest.json`;
 }
 
+export function buildDirectGitHubAssetUrl(
+  channel: OtaChannel,
+  assetName: string,
+  repo: string = DEFAULT_GITHUB_OTA_REPO,
+): string {
+  const safeChannel: OtaChannel = channel === 'preview' ? 'preview' : 'production';
+  return `https://github.com/${repo}/releases/download/ota-${safeChannel}/${encodeURIComponent(assetName)}`;
+}
+
+export function formatOtaErrorMessage(
+  prefix: string,
+  err: unknown,
+  fallback: string,
+): string {
+  const raw = err instanceof Error ? err.message : '';
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const deduped = trimmed.replace(new RegExp(`^(?:${escaped}:\\s*)+`, 'i'), '').trim();
+  return deduped ? `${prefix}: ${deduped}` : fallback;
+}
+
+function isSameBackendOrigin(targetUrl: string, backendUrl: string): boolean {
+  if (!targetUrl || !backendUrl) return false;
+  try {
+    return new URL(targetUrl).origin === new URL(backendUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifest> {
   const cfg = getServerConnectionConfig();
   const activeChannel: OtaChannel =
@@ -235,7 +266,7 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
 export async function getOtaCurrentState(): Promise<OtaLocalState> {
   const cfg = getServerConnectionConfig();
   const channel: OtaChannel = cfg.otaChannel === 'preview' ? 'preview' : 'production';
-  if (!Capacitor.isNativePlatform()) {
+  if (!Capacitor.isNativePlatform() && !isCapacitorNativeRuntime()) {
     return {
       nativeVersion: META_APP_VERSION,
       currentBundleId: null,
@@ -244,7 +275,7 @@ export async function getOtaCurrentState(): Promise<OtaLocalState> {
     };
   }
   const metaOta = (
-    window as unknown as {
+    globalThis as unknown as {
       Capacitor?: {
         Plugins?: {
           MetaOta?: {
@@ -300,16 +331,16 @@ export async function applyOtaUpdate(
       'Este pacote OTA é inválido ou exige atualizar o APK nativo primeiro (minNativeVersion).',
     );
   }
-  if (!Capacitor.isNativePlatform()) {
+  if (!Capacitor.isNativePlatform() && !isCapacitorNativeRuntime()) {
     throw new Error('Atualizações OTA estão disponíveis apenas no aplicativo Android.');
   }
   const metaOta = (
-    window as unknown as {
+    globalThis as unknown as {
       Capacitor?: {
         Plugins?: {
           MetaOta?: {
-            downloadAndApply?: (options: { manifest: string }) => Promise<unknown>;
-            applyUpdate?: (options: { manifest: string }) => Promise<unknown>;
+            downloadAndApply?: (options: { manifest: string; authToken?: string }) => Promise<unknown>;
+            applyUpdate?: (options: { manifest: string; authToken?: string }) => Promise<unknown>;
           };
         };
       };
@@ -319,13 +350,41 @@ export async function applyOtaUpdate(
   if (!applyFn) {
     throw new Error('O módulo OTA nativo não está instalado nesta versão do aplicativo.');
   }
-  await applyFn.call(metaOta, { manifest: JSON.stringify(validated) });
+
+  const cfg = getServerConnectionConfig();
+  const sameOriginToken =
+    cfg.apiKey && isSameBackendOrigin(validated.downloadUrl, cfg.backendUrl)
+      ? cfg.apiKey
+      : undefined;
+
+  try {
+    await applyFn.call(metaOta, {
+      manifest: JSON.stringify(validated),
+      ...(sameOriginToken ? { authToken: sameOriginToken } : {}),
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err ?? '');
+    const isAuthFailure = /\b401\b|não autorizado/i.test(errMsg);
+    const directAssetUrl = buildDirectGitHubAssetUrl(validated.channel, validated.assetName);
+
+    if (isAuthFailure && validated.downloadUrl !== directAssetUrl) {
+      const fallbackManifest: OtaManifest = {
+        ...validated,
+        downloadUrl: directAssetUrl,
+      };
+      await applyFn.call(metaOta, {
+        manifest: JSON.stringify(fallbackManifest),
+      });
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function notifyOtaAppReady(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) return;
+  if (!Capacitor.isNativePlatform() && !isCapacitorNativeRuntime()) return;
   const metaOta = (
-    window as unknown as {
+    globalThis as unknown as {
       Capacitor?: {
         Plugins?: { MetaOta?: { notifyAppReady?: () => Promise<unknown> } };
       };
@@ -335,11 +394,11 @@ export async function notifyOtaAppReady(): Promise<void> {
 }
 
 export async function rollbackOta(): Promise<void> {
-  if (!Capacitor.isNativePlatform()) {
+  if (!Capacitor.isNativePlatform() && !isCapacitorNativeRuntime()) {
     throw new Error('Rollback OTA disponível apenas no Android.');
   }
   const metaOta = (
-    window as unknown as {
+    globalThis as unknown as {
       Capacitor?: {
         Plugins?: { MetaOta?: { rollback?: () => Promise<unknown> } };
       };

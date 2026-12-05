@@ -34,6 +34,7 @@ import {
   type OtaManifest,
   applyOtaUpdate,
   fetchOtaManifest,
+  formatOtaErrorMessage,
   getOtaCurrentState,
   rollbackOta,
 } from '../services/otaService';
@@ -313,10 +314,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       setOtaManifest(null);
       setOtaStatus({
         ok: false,
-        message:
-          err instanceof Error
-            ? `Falha ao verificar OTA: ${err.message}`
-            : 'Erro ao consultar manifesto OTA.',
+        message: formatOtaErrorMessage('Falha ao verificar OTA', err, 'Erro ao consultar manifesto OTA.'),
       });
     } finally {
       setOtaBusy(false);
@@ -337,10 +335,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     } catch (err) {
       setOtaStatus({
         ok: false,
-        message:
-          err instanceof Error
-            ? `Falha ao aplicar OTA: ${err.message}`
-            : 'Erro ao aplicar atualização OTA.',
+        message: formatOtaErrorMessage('Falha ao aplicar OTA', err, 'Erro ao aplicar atualização OTA.'),
       });
     } finally {
       setOtaBusy(false);
@@ -361,10 +356,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     } catch (err) {
       setOtaStatus({
         ok: false,
-        message:
-          err instanceof Error
-            ? `Falha no rollback OTA: ${err.message}`
-            : 'Erro ao executar rollback OTA.',
+        message: formatOtaErrorMessage('Falha no rollback OTA', err, 'Erro ao executar rollback OTA.'),
       });
     } finally {
       setOtaBusy(false);
