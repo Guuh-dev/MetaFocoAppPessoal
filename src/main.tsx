@@ -8,8 +8,7 @@ import './index.css';
 
 if (Capacitor.isNativePlatform()) {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistrations()
+    navigator.serviceWorker.getRegistrations()
       .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
       .catch(() => undefined);
   }

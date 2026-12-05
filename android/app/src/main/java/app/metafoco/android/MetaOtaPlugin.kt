@@ -8,20 +8,6 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-object OtaSemver {
-    fun compare(a: String, b: String): Int? {
-        val ra = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)").matchEntire(a.trim())?.destructured
-        val rb = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)").matchEntire(b.trim())?.destructured
-        if (ra == null || rb == null) return null
-        val av = listOf(ra.component1().toInt(), ra.component2().toInt(), ra.component3().toInt())
-        val bv = listOf(rb.component1().toInt(), rb.component2().toInt(), rb.component3().toInt())
-        for (i in 0..2) {
-            if (av[i] != bv[i]) return av[i].compareTo(bv[i])
-        }
-        return 0
-    }
-}
-
 @CapacitorPlugin(name = "MetaOta")
 class MetaOtaPlugin : Plugin() {
 
@@ -38,7 +24,7 @@ class MetaOtaPlugin : Plugin() {
 
     @PluginMethod
     fun notifyAppReady(call: PluginCall) {
-        prefs().edit().putInt("pendingBoots", 0).putBoolean("confirmed", true).apply()
+        OtaBootGuard.notifyAppReady(context)
         call.resolve()
     }
 
@@ -129,13 +115,13 @@ class MetaOtaPlugin : Plugin() {
     }
 
     private fun unzipSafely(zipFile: File, destination: File) {
-        val canonicalDestination = destination.canonicalFile
+        val canonicalDestinationPath = destination.canonicalPath
         java.util.zip.ZipInputStream(zipFile.inputStream()).use { input ->
             while (true) {
                 val entry = input.nextEntry ?: break
                 val target = File(destination, entry.name)
-                val canonicalTarget = target.canonicalFile
-                if (!canonicalTarget.path.startsWith(canonicalDestination.path + File.separator)) {
+                val canonicalTargetPath = target.canonicalPath
+                if (!canonicalTargetPath.startsWith(canonicalDestinationPath + File.separator)) {
                     throw SecurityException("Entrada ZIP fora do diretório OTA.")
                 }
                 if (entry.isDirectory) {

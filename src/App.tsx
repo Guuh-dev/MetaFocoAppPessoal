@@ -1838,7 +1838,7 @@ export default function App() {
               exit={{ opacity: 0, y: -14, scale: 0.96 }}
               transition={SPRING_SNAPPY}
               aria-live="polite"
-              className="fixed top-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
+              className="fixed top-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: levelUpBanner.rankColor,

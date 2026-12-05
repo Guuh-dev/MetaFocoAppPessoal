@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import type { Mission } from '../types/meta';
 import { FOCUS_BONUS_REWARD } from '../utils/metaEngine';
+import {
+  cancelFocusEndNotification,
+  scheduleFocusEndNotification,
+} from '../services/nativeNotifications';
 import { BottomSheetModal } from './MotionPrimitives';
 
 interface FocusModeModalProps {
@@ -69,6 +73,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
   const [selectedMissionId, setSelectedMissionId] = useState<string>('');
   const [durationMin, setDurationMin] = useState<number>(25);
   const [secondsLeft, setSecondsLeft] = useState<number>(25 * 60);
+  const [endAtMs, setEndAtMs] = useState<number | null>(null);
   const [paused, setPaused] = useState(false);
   const [distractionsBlocked, setDistractionsBlocked] = useState(0);
   const [newDistraction, setNewDistraction] = useState('');
@@ -76,58 +81,142 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
   const [confirmExit, setConfirmExit] = useState(false);
   const [markMissionCompleted, setMarkMissionCompleted] = useState(true);
   const intervalRef = useRef<number | null>(null);
+  const endAtMsRef = useRef<number | null>(null);
+
+  const selectedMission = availableMissions.find((m) => m.id === selectedMissionId);
+  const missionLabel = selectedMission?.title || 'Foco livre';
 
   useEffect(() => {
-    if (!open) return;
+    endAtMsRef.current = endAtMs;
+  }, [endAtMs]);
+
+  useEffect(() => {
+    if (!open) {
+      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      return;
+    }
     setPhase('setup');
     setPaused(false);
+    setEndAtMs(null);
+    endAtMsRef.current = null;
     setConfirmExit(false);
     setShowBlockerSettings(false);
     setDistractionsBlocked(0);
     setMarkMissionCompleted(true);
     if (initialMission) {
       setSelectedMissionId(initialMission.id);
-      setDurationMin(Math.min(60, Math.max(15, initialMission.durationMin || 25)));
+      const initialDur = Math.min(60, Math.max(15, initialMission.durationMin || 25));
+      setDurationMin(initialDur);
+      setSecondsLeft(initialDur * 60);
     } else if (availableMissions[0]) {
       setSelectedMissionId(availableMissions[0].id);
       setDurationMin(25);
+      setSecondsLeft(25 * 60);
     } else {
       setSelectedMissionId('');
       setDurationMin(25);
+      setSecondsLeft(25 * 60);
     }
   }, [open, initialMission, availableMissions]);
 
+  const syncWallClockRemaining = useCallback(() => {
+    const targetEndMs = endAtMsRef.current;
+    if (phase !== 'active' || paused || !targetEndMs) return;
+    const remainingSec = Math.max(0, Math.ceil((targetEndMs - Date.now()) / 1000));
+    if (remainingSec <= 0) {
+      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      setSecondsLeft(0);
+      setEndAtMs(null);
+      endAtMsRef.current = null;
+      void cancelFocusEndNotification();
+      playSoftChime();
+      setPhase('done');
+      return;
+    }
+    setSecondsLeft(remainingSec);
+  }, [phase, paused]);
+
   useEffect(() => {
-    if (phase !== 'active' || paused) {
+    if (phase !== 'active' || paused || !endAtMs) {
       if (intervalRef.current) window.clearInterval(intervalRef.current);
       return;
     }
+
+    syncWallClockRemaining();
     intervalRef.current = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          if (intervalRef.current) window.clearInterval(intervalRef.current);
-          playSoftChime();
-          setPhase('done');
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      syncWallClockRemaining();
+    }, 500);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        syncWallClockRemaining();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       if (intervalRef.current) window.clearInterval(intervalRef.current);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [phase, paused]);
-
-  const selectedMission = availableMissions.find((m) => m.id === selectedMissionId);
-  const missionLabel = selectedMission?.title || 'Foco livre';
+  }, [phase, paused, endAtMs, syncWallClockRemaining]);
 
   const startFocus = () => {
-    setSecondsLeft(durationMin * 60);
+    const totalSeconds = durationMin * 60;
+    const targetEndAtMs = Date.now() + totalSeconds * 1000;
+    setSecondsLeft(totalSeconds);
+    setEndAtMs(targetEndAtMs);
+    endAtMsRef.current = targetEndAtMs;
     setPaused(false);
     setConfirmExit(false);
     setDistractionsBlocked(0);
     setPhase('active');
+    void scheduleFocusEndNotification({
+      endAtMs: targetEndAtMs,
+      missionTitle: missionLabel,
+      missionId: selectedMission?.id,
+    });
+  };
+
+  const togglePause = () => {
+    if (phase !== 'active') return;
+    if (!paused) {
+      const targetEndMs = endAtMsRef.current;
+      const remainingSec = targetEndMs
+        ? Math.max(1, Math.ceil((targetEndMs - Date.now()) / 1000))
+        : Math.max(1, secondsLeft);
+      setSecondsLeft(remainingSec);
+      setEndAtMs(null);
+      endAtMsRef.current = null;
+      setPaused(true);
+      void cancelFocusEndNotification();
+    } else {
+      const resumedEndAtMs = Date.now() + Math.max(1, secondsLeft) * 1000;
+      setEndAtMs(resumedEndAtMs);
+      endAtMsRef.current = resumedEndAtMs;
+      setPaused(false);
+      void scheduleFocusEndNotification({
+        endAtMs: resumedEndAtMs,
+        missionTitle: missionLabel,
+        missionId: selectedMission?.id,
+      });
+    }
+  };
+
+  const handleManualComplete = () => {
+    if (intervalRef.current) window.clearInterval(intervalRef.current);
+    setEndAtMs(null);
+    endAtMsRef.current = null;
+    void cancelFocusEndNotification();
+    playSoftChime();
+    setPhase('done');
+  };
+
+  const handleAbortClose = () => {
+    if (intervalRef.current) window.clearInterval(intervalRef.current);
+    setEndAtMs(null);
+    endAtMsRef.current = null;
+    void cancelFocusEndNotification();
+    onClose();
   };
 
   const addDistraction = (e: React.FormEvent) => {
@@ -151,6 +240,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
   const ringOffset = ringC - (elapsedPct / 100) * ringC;
 
   const finishAndClaim = () => {
+    void cancelFocusEndNotification();
     onCompleteSession({
       missionId: selectedMission?.id,
       missionTitle: missionLabel,
@@ -194,7 +284,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleAbortClose}
                 aria-label="Fechar Modo Foco"
                 className="w-10 h-10 rounded-full flex items-center justify-center"
                 style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
@@ -425,7 +515,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
             <div className="flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setPaused((p) => !p)}
+                onClick={togglePause}
                 className="min-h-[48px] px-6 rounded-full text-[14px] font-semibold flex items-center gap-2"
                 style={{
                   backgroundColor: 'var(--bg-card)',
@@ -439,10 +529,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
-                  playSoftChime();
-                  setPhase('done');
-                }}
+                onClick={handleManualComplete}
                 className="min-h-[48px] px-6 rounded-full text-[14px] font-semibold flex items-center gap-2"
                 style={{
                   backgroundColor: 'var(--accent)',
@@ -495,7 +582,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={handleAbortClose}
                     className="flex-1 min-h-[38px] rounded-full text-[12.5px] font-semibold"
                     style={{
                       backgroundColor: 'var(--pastel-rose-fg)',

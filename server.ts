@@ -1035,7 +1035,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
         handoffNow,
       );
 
-      const deepLink = `${GOOGLE_NATIVE_CALLBACK_URI}?handoff=${encodeURIComponent(handoff)}`;
+      const deepLink = `app.metafoco.android://auth/callback?handoff=${encodeURIComponent(handoff)}`;
       res.status(200).send(
         renderOAuthCallbackPage({
           title: 'Conta conectada',

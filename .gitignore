@@ -11,6 +11,10 @@ coverage/
 __pycache__/
 *.pyc
 .agents/
+PROJECT.md
+TEST_INFRA.md
+TEST_READY.md
+ota-rollback-audit.json
 dev-dist/
 server.mjs
 

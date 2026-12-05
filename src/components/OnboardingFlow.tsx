@@ -457,7 +457,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         }}
       >
         {/* Top Header */}
-        <header className="shrink-0 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] px-5 pb-2 min-h-[54px] grid grid-cols-[72px_1fr_72px] items-center">
+        <header className="shrink-0 pt-[max(0.75rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] px-5 pb-2 min-h-[54px] grid grid-cols-[72px_1fr_72px] items-center">
           <div>
             {step > 1 && (
               <button

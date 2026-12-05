@@ -25,7 +25,7 @@ class MetaNativePlugin : Plugin() {
             call.reject("payloadJson não é JSON válido")
             return
         }
-        context.getSharedPreferences(MetaWidgetProvider.PREFS, android.content.Context.MODE_PRIVATE)
+        context.getSharedPreferences("meta_widget_prefs", android.content.Context.MODE_PRIVATE)
             .edit().putString(MetaWidgetProvider.KEY_SNAPSHOT, payload).apply()
         MetaWidgetProvider.requestUpdate(context)
         call.resolve()

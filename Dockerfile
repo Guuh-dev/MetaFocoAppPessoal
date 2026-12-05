@@ -26,8 +26,8 @@ ENV NODE_ENV=production \
 RUN mkdir -p /data/whatsapp-auth && chown -R node:node /data/whatsapp-auth
 
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/dist ./dist
-COPY --from=builder --chown=node:node /app/skills ./skills
+COPY --from=builder --chown=node:node /app/dist/ ./dist/
+COPY --from=builder --chown=node:node /app/skills/ ./skills/
 COPY --from=builder --chown=node:node /app/server.mjs ./server.mjs
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/firebase-applet-config.json ./firebase-applet-config.json
