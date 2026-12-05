@@ -267,6 +267,7 @@ export interface GoogleCalendarCreateItem {
   data: string; // YYYY-MM-DD
   horario: string; // HH:MM
   duracaoMin: number;
+  calendarId?: string;
   descricao?: string;
   colorId?: string;
   local?: string;
@@ -320,14 +321,22 @@ export type AppMutationType =
   | 'limpar_habitos'
   | 'excluir_habitos'
   | 'adicionar_habitos'
+  | 'editar_habitos'
+  | 'concluir_habitos'
   | 'excluir_atributos'
   | 'adicionar_atributos'
+  | 'editar_atributos'
   | 'limpar_foco'
+  | 'registrar_foco'
   | 'limpar_recompensas'
   | 'excluir_recompensas'
   | 'adicionar_recompensas'
+  | 'editar_recompensas'
+  | 'resgatar_recompensas'
   | 'atualizar_janelas'
+  | 'salvar_revisao'
   | 'limpar_revisoes'
+  | 'atualizar_perfil'
   | 'limpar_tudo_rotina';
 
 export interface MissionEditItem {
@@ -339,7 +348,61 @@ export interface MissionEditItem {
   novaDuracaoMin?: number;
   prioridade?: boolean;
   atributo?: string;
+  notas?: string;
+  lembrete?: boolean;
   motivo?: string;
+}
+
+export interface HabitEditItem {
+  habitId?: string;
+  tituloAtual: string;
+  novoTitulo?: string;
+  atributo?: string;
+  cor?: ColorToken;
+  icone?: IconKey;
+}
+
+export interface AttributeEditItem {
+  attributeId?: string;
+  nomeAtual: string;
+  novoNome?: string;
+  cor?: ColorToken;
+  icone?: IconKey;
+}
+
+export interface RewardEditItem {
+  rewardId?: string;
+  tituloAtual: string;
+  novoTitulo?: string;
+  novoSubtitulo?: string;
+  novoCusto?: number;
+  icone?: IconKey;
+}
+
+export interface FocusSessionRecordItem {
+  missionId?: string;
+  titulo: string;
+  duracaoMin: number;
+  distracoesBloqueadas?: number;
+  concluirMissao?: boolean;
+}
+
+export interface SundayReviewInput {
+  weekStart?: string;
+  conversas?: number;
+  entregas?: number;
+  custoFixo?: string;
+  margemVenda?: string;
+  funcionou?: string;
+  atrapalhou?: string;
+}
+
+export interface ProfileRoutineUpdate {
+  metaPrincipal?: string;
+  profissaoTema?: string;
+  lembreteDomingo?: boolean;
+  horarioLembrete?: string;
+  notificacoesAtivas?: boolean;
 }
 
 export interface AppMutationOperation {
@@ -350,11 +413,18 @@ export interface AppMutationOperation {
   titulos?: string[];
   concluida?: boolean;
   incluirDistracoes?: boolean;
-  missoes?: SuggestedMission[];
+  distracoes?: string[];
+  missoes?: (SuggestedMission & { notas?: string; lembrete?: boolean })[];
   edicoesMissoes?: MissionEditItem[];
   habitos?: { titulo: string; atributo?: string; cor?: ColorToken; icone?: IconKey }[];
+  edicoesHabitos?: HabitEditItem[];
   atributos?: { nome: string; cor?: ColorToken; icone?: IconKey }[];
+  edicoesAtributos?: AttributeEditItem[];
   recompensas?: { titulo: string; subtitulo?: string; custo?: number; icone?: IconKey }[];
+  edicoesRecompensas?: RewardEditItem[];
+  sessoesFoco?: FocusSessionRecordItem[];
+  revisao?: SundayReviewInput;
+  perfil?: ProfileRoutineUpdate;
   janelas?: FreeWindow[];
 }
 

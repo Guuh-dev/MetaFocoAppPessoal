@@ -56,7 +56,11 @@ export interface MarkdownBulletEntry {
   timeMatch: RegExpMatchArray | null;
   dateMatch: RegExpMatchArray | null;
   durMatch: RegExpMatchArray | null;
+  rangeMinutes?: number;
 }
+
+const LEADING_TIME_RANGE_RE =
+  /^\[?\s*[0-2]?\d:[0-5]\d(?:\s*[-–—]+\s*[0-2]?\d:[0-5]\d)?\s*\]?\s*[-–—:]?\s*/i;
 
 /**
  * Parses top-level markdown bullets and collects their indented/metadata sub-bullets
@@ -94,8 +98,14 @@ export function parseMarkdownBulletEntries(
     }
 
     const boldMatch = stripped.match(/\*\*([^*]{3,120})\*\*/);
-    const rawTitle = boldMatch?.[1]?.trim() || stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
-    const title = stripMarkdownAndLeadingEmojis(rawTitle);
+    const cleanStripped = stripMarkdownAndLeadingEmojis(stripped)
+      .replace(LEADING_TIME_RANGE_RE, '')
+      .trim();
+    const rawTitle =
+      boldMatch?.[1]?.trim() || cleanStripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
+    const title = stripMarkdownAndLeadingEmojis(rawTitle)
+      .replace(LEADING_TIME_RANGE_RE, '')
+      .trim();
     const normTitle = normalizeTextKey(title);
 
     if (
@@ -106,16 +116,30 @@ export function parseMarkdownBulletEntries(
       continue;
     }
 
+    const rangeMatch = combined.match(
+      /\b([01]?\d|2[0-3]):([0-5]\d)\s*(?:-|–|—|\bàs\b|\bas\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i,
+    );
+    let rangeMinutes: number | undefined;
+    if (rangeMatch) {
+      const startTotal = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
+      const endTotal = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]);
+      const diff = endTotal - startTotal;
+      if (diff >= 15 && diff <= 240) {
+        rangeMinutes = diff;
+      }
+    }
+
     entries.push({
       stripped,
       combined,
       title,
       normTitle,
-      timeMatch: combined.match(/(?:às|as|@|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i),
+      timeMatch: combined.match(/(?:às|as|@|\[|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i),
       dateMatch:
         combined.match(/\b(\d{4}-\d{2}-\d{2})\b/) ||
         combined.match(/\b(\d{1,2})\/(\d{1,2})\b/),
       durMatch: combined.match(/(\d{1,3})\s*(?:min|minutos?)\b/i),
+      rangeMinutes,
     });
   }
 

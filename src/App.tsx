@@ -85,6 +85,7 @@ import {
   signOutGoogleCalendar,
   subscribeFirebaseUser,
   syncMissionToGoogleCalendar,
+  tryRefreshGoogleAccessToken,
   updateDirectGoogleCalendarEvent,
 } from './services/googleCalendarService';
 import {
@@ -763,7 +764,7 @@ export default function App() {
         state.attributes.find(
           (a) => a.name.toLowerCase() === item.atributo.trim().toLowerCase(),
         ) || state.attributes[0];
-      const dur = Math.max(15, Math.min(60, item.duracaoMin || 30));
+      const dur = Math.max(15, Math.min(240, item.duracaoMin || 30));
       const diff: Difficulty = dur <= 20 ? 'P' : dur <= 40 ? 'M' : 'G';
       return {
         id: makeId('ai'),
@@ -1093,8 +1094,8 @@ export default function App() {
       }
     };
 
-    // Ensure Google Calendar OAuth token (user explicitly clicked Allow in Claude-style popup!)
-    let token = getCalendarAccessToken();
+    // Ensure Google Calendar OAuth token (try silent native refresh first before interactive sign-in)
+    let token = getCalendarAccessToken() || (await tryRefreshGoogleAccessToken());
     if (!token) {
       const authRes = await signInWithGoogleCalendar();
       loadedGoogleTokenRef.current = authRes.accessToken;
@@ -1105,9 +1106,15 @@ export default function App() {
     try {
       await executeWithToken(token);
     } catch (err) {
-      // If cached token expired (401 cleared cachedAccessToken), re-authenticate once seamlessly
+      // If cached token expired (401 cleared cachedAccessToken), try silent refresh then interactive re-auth
       if (!getCalendarAccessToken()) {
         try {
+          const silentToken = await tryRefreshGoogleAccessToken();
+          if (silentToken) {
+            loadedGoogleTokenRef.current = silentToken;
+            await executeWithToken(silentToken);
+            return;
+          }
           const refreshed = await signInWithGoogleCalendar();
           loadedGoogleTokenRef.current = refreshed.accessToken;
           setGoogleUser(refreshed.user);
@@ -1287,7 +1294,7 @@ export default function App() {
   const handleRefreshGoogleEvents = async (
     tokenOverride?: string,
   ): Promise<GoogleCalendarEvent[]> => {
-    const token = tokenOverride || getCalendarAccessToken();
+    const token = tokenOverride || getCalendarAccessToken() || (await tryRefreshGoogleAccessToken());
     if (!token) {
       setGoogleUser(null);
       setGoogleCalendarDiagnostics(null);
@@ -1414,7 +1421,7 @@ export default function App() {
   };
 
   const handleConfirmSyncMissions = async (missionsToSync: Mission[]) => {
-    const token = getCalendarAccessToken();
+    const token = getCalendarAccessToken() || (await tryRefreshGoogleAccessToken());
     if (!token) {
       setGoogleUser(null);
       setCalendarAuthError('Sua sessão expirou. Clique em "Entrar com Google" para continuar.');

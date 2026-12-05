@@ -393,6 +393,9 @@ export function detectCalendarWriteIntent(text: string): boolean {
  */
 export function detectCalendarReadOnlyIntent(text: string): boolean {
   const normalized = normalizePromptKey(text);
+  if (/\b(acabei de conectar|ja conectei|pode continuar)\b/.test(normalized)) {
+    return false;
+  }
   const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
     normalized,
   );

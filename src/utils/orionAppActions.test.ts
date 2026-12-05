@@ -293,3 +293,167 @@ test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action 
   assert.equal(desc.operationCount, 4);
 });
 
+test('resolveAppOperationsWithFallback recovers BOTH missions (with [HH:MM - HH:MM] range) and daily habits from screenshot scenario', () => {
+  const state = createSeedState();
+  const aiMarkdown = [
+    'Sensacional, Gustavo! Montei um plano completo e equilibrado para a sua nova rotina.',
+    '### 📋 O que foi preparado no App META:',
+    'Missões para Hoje (05/12):',
+    '- 🎯 [14:00 - 17:00] Dev & Projetos AI Studio (180 min | Pilar Projetos)',
+    '- 💼 [17:15 - 18:15] Pesquisa & Prospecção de Freelances IA (60 min | Pilar Negócio)',
+    '- 🏋️ [19:00 - 20:00] Treino de Calistenia em Casa (60 min | Pilar Saúde)',
+    '- 🚀 [20:30 - 22:30] Sprint GitHub & Melhorias no Código (120 min | Pilar Projetos)',
+    'Hábitos Diários Inclusos:',
+    '- 🌅 Rotina Matinal & Alinhamento de Prompts (Manhã)',
+    '- 💧 Hidratação & Pausas Ativas na Reforma (Ao longo do dia)',
+    '- 📚 Leitura / Estudo Teórico de IA (Tarde/Noite)',
+    'Por favor, toque em "Permitir uma vez" no pop-up de permissão que apareceu na tela.',
+  ].join('\n');
+
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Pode sim. Crie as missões no meta e habitos, e também adicione em meu google calendar',
+    aiMarkdown,
+    state,
+    '2026-12-05',
+  );
+
+  const addMissionsOp = ops.find((op) => op.tipo === 'adicionar_missoes');
+  const addHabitsOp = ops.find((op) => op.tipo === 'adicionar_habitos');
+
+  assert.ok(addMissionsOp, 'Must emit adicionar_missoes operation');
+  assert.ok(addHabitsOp, 'Must emit adicionar_habitos operation');
+  assert.equal(addMissionsOp.missoes?.length, 4);
+  assert.equal(addMissionsOp.missoes?.[0].titulo, 'Dev & Projetos AI Studio');
+  assert.equal(addMissionsOp.missoes?.[0].horario, '14:00');
+  assert.equal(addMissionsOp.missoes?.[0].duracaoMin, 180);
+  assert.equal(addMissionsOp.missoes?.[3].duracaoMin, 120);
+
+  assert.equal(addHabitsOp.habitos?.length, 3);
+  assert.equal(addHabitsOp.habitos?.[0].titulo, 'Rotina Matinal & Alinhamento de Prompts');
+
+  const desc = buildAppPermissionDescriptor(ops, state, '2026-12-05');
+  assert.ok(desc);
+  assert.equal(desc.operationCount, 7);
+});
+
+test('full App CRUD operations edit/complete habits, edit attributes, manage rewards, record focus, save review, and update profile', () => {
+  const initial = createSeedState();
+  const firstHabit = initial.habits[0];
+  const firstAttr = initial.attributes[0];
+  const firstReward = initial.rewards[0];
+  assert.ok(firstHabit && firstAttr && firstReward);
+
+  // Ensure 2026-12-05 is not pre-marked so concluding adds +1 cleanly
+  initial.habits[0] = {
+    ...firstHabit,
+    completedDates: firstHabit.completedDates.filter((d) => d !== '2026-12-05'),
+  };
+  const initialCompletedCount = initial.habits[0].completedDates.length;
+  const initialCoins = initial.coins;
+
+  const result = executeAppMutationsInState(
+    initial,
+    [
+      {
+        tipo: 'editar_habitos',
+        edicoesHabitos: [
+          {
+            habitId: firstHabit.id,
+            tituloAtual: firstHabit.title,
+            novoTitulo: 'Hábito Atualizado Foco',
+            atributo: firstAttr.name,
+          },
+        ],
+      },
+      {
+        tipo: 'concluir_habitos',
+        ids: [firstHabit.id],
+        concluida: true,
+      },
+      {
+        tipo: 'editar_atributos',
+        edicoesAtributos: [
+          {
+            attributeId: firstAttr.id,
+            nomeAtual: firstAttr.name,
+            novoNome: 'Deep Projetos',
+            cor: 'sage',
+          },
+        ],
+      },
+      {
+        tipo: 'editar_recompensas',
+        edicoesRecompensas: [
+          {
+            rewardId: firstReward.id,
+            tituloAtual: firstReward.title,
+            novoCusto: 10,
+          },
+        ],
+      },
+      {
+        tipo: 'registrar_foco',
+        sessoesFoco: [
+          {
+            titulo: 'Sprint AI Studio',
+            duracaoMin: 50,
+            distracoesBloqueadas: 3,
+          },
+        ],
+        distracoes: ['Notificação WhatsApp'],
+      },
+      {
+        tipo: 'salvar_revisao',
+        revisao: {
+          weekStart: '2026-12-01',
+          conversas: 5,
+          entregas: 3,
+          funcionou: 'Entreguei a v1.0.6 com sessão persistente',
+          atrapalhou: 'Distração no meio da tarde',
+        },
+      },
+      {
+        tipo: 'atualizar_perfil',
+        perfil: {
+          metaPrincipal: 'Engenharia & Negócios',
+          horarioLembrete: '08:30',
+        },
+      },
+    ],
+    '2026-12-05',
+  );
+
+  const editedHabit = result.nextState.habits.find((h) => h.id === firstHabit.id);
+  assert.equal(editedHabit?.title, 'Hábito Atualizado Foco');
+  assert.equal(editedHabit?.completedDates.includes('2026-12-05'), true);
+  assert.equal(editedHabit?.completedDates.length, initialCompletedCount + 1);
+
+  const editedAttr = result.nextState.attributes.find((a) => a.id === firstAttr.id);
+  assert.equal(editedAttr?.name, 'Deep Projetos');
+  assert.equal(editedAttr?.color, 'sage');
+
+  const editedReward = result.nextState.rewards.find((r) => r.id === firstReward.id);
+  assert.equal(editedReward?.cost, 10);
+
+  assert.ok(result.nextState.focusSessions.some((s) => s.missionTitle === 'Sprint AI Studio'));
+  assert.ok(result.nextState.blockedDistractions.includes('Notificação WhatsApp'));
+  assert.equal(
+    result.nextState.sundayReviews[0].whatWorked,
+    'Entreguei a v1.0.6 com sessão persistente',
+  );
+  assert.equal(result.nextState.profile.primaryGoal, 'Engenharia & Negócios');
+  assert.equal(result.nextState.profile.dailyReminderTime, '08:30');
+  assert.ok(result.nextState.coins >= initialCoins);
+
+  // Now test resgatar_recompensas using the discounted cost
+  const redeemRes = executeAppMutationsInState(
+    result.nextState,
+    [{ tipo: 'resgatar_recompensas', ids: [firstReward.id] }],
+    '2026-12-05',
+  );
+  assert.equal(redeemRes.nextState.coins, result.nextState.coins - 10);
+  assert.equal(redeemRes.nextState.redemptions.length, result.nextState.redemptions.length + 1);
+});
+
+

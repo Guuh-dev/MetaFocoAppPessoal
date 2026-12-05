@@ -454,3 +454,173 @@ test('GET /api/ota/manifest and GET /api/ota/bundle proxy both private token API
     },
   );
 });
+
+test('Google OAuth bridge issues sealed sessionHandle on exchange and refreshes/rotates tokens securely', async () => {
+  let refreshCallCount = 0;
+  let shouldRevokeRefresh = false;
+
+  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const bodyStr = String(init?.body ?? '');
+      const params = new URLSearchParams(bodyStr);
+      const grantType = params.get('grant_type');
+
+      if (grantType === 'authorization_code') {
+        return new Response(
+          JSON.stringify({
+            access_token: 'ya29.initial-access-token',
+            refresh_token: '1//initial-refresh-token',
+            expires_in: 3600,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (grantType === 'refresh_token') {
+        refreshCallCount += 1;
+        if (shouldRevokeRefresh) {
+          return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        assert.equal(
+          params.get('refresh_token'),
+          refreshCallCount === 1 ? '1//initial-refresh-token' : '1//rotated-refresh-token',
+        );
+        return new Response(
+          JSON.stringify({
+            access_token: `ya29.refreshed-token-${refreshCallCount}`,
+            refresh_token: refreshCallCount === 1 ? '1//rotated-refresh-token' : undefined,
+            expires_in: 3599,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+    }
+
+    if (url === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+      return new Response(
+        JSON.stringify({
+          email: 'gustavo@metafoco.app',
+          name: 'Gustavo Dev',
+          picture: 'https://example.com/avatar.png',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+
+  await withEphemeralServer(
+    {
+      env: {
+        NODE_ENV: 'production',
+        META_API_KEY: 'oauth-meta-key',
+        APP_URL: 'https://api.metafoco.app',
+        GOOGLE_OAUTH_CLIENT_ID: 'client-123.apps.googleusercontent.com',
+        GOOGLE_OAUTH_CLIENT_SECRET: 'client-secret-xyz',
+      },
+      fetchImpl: mockFetch,
+    },
+    async (baseUrl) => {
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        'X-META-API-Key': 'oauth-meta-key',
+      };
+
+      // 1. /api/auth/google/refresh must reject unauthenticated calls when META_API_KEY is active
+      const unauthRefresh = await fetch(`${baseUrl}/api/auth/google/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionHandle: 'meta-grt-v1.abc.def.ghi' }),
+      });
+      assert.equal(unauthRefresh.status, 401);
+
+      // 2. Start OAuth flow
+      const startRes = await fetch(`${baseUrl}/api/auth/google/start`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      assert.equal(startRes.status, 200);
+      const startJson = (await startRes.json()) as { authUrl: string; state: string };
+      assert.match(startJson.authUrl, /accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+
+      // 3. Simulated callback -> returns deep link containing handoff
+      const callbackRes = await fetch(
+        `${baseUrl}/api/auth/google/callback?state=${encodeURIComponent(startJson.state)}&code=auth-code-123`,
+      );
+      assert.equal(callbackRes.status, 200);
+      const callbackHtml = await callbackRes.text();
+      const handoffMatch = callbackHtml.match(/handoff=([A-Za-z0-9_-]+)/);
+      assert.ok(handoffMatch?.[1]);
+
+      // 4. Exchange handoff -> returns accessToken, user, and AES-GCM sealed sessionHandle
+      const exchangeRes = await fetch(`${baseUrl}/api/auth/google/exchange`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ handoff: handoffMatch[1] }),
+      });
+      assert.equal(exchangeRes.status, 200);
+      const exchangeJson = (await exchangeRes.json()) as {
+        accessToken: string;
+        sessionHandle?: string;
+        user?: { email?: string; name?: string };
+      };
+      assert.equal(exchangeJson.accessToken, 'ya29.initial-access-token');
+      assert.equal(exchangeJson.user?.email, 'gustavo@metafoco.app');
+      assert.ok(exchangeJson.sessionHandle?.startsWith('meta-grt-v1.'));
+      // Raw refresh token must NEVER appear in exchange response JSON
+      assert.equal(JSON.stringify(exchangeJson).includes('1//initial-refresh-token'), false);
+
+      // 5. Tampered or malformed sessionHandle -> 401 INVALID_SESSION_HANDLE
+      const tamperedHandle = `${exchangeJson.sessionHandle}tampered`;
+      const tamperedRes = await fetch(`${baseUrl}/api/auth/google/refresh`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ sessionHandle: tamperedHandle }),
+      });
+      assert.equal(tamperedRes.status, 401);
+
+      // 6. Valid refresh -> returns fresh accessToken and rotated sessionHandle
+      const refreshRes1 = await fetch(`${baseUrl}/api/auth/google/refresh`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ sessionHandle: exchangeJson.sessionHandle }),
+      });
+      assert.equal(refreshRes1.status, 200);
+      const refreshJson1 = (await refreshRes1.json()) as {
+        accessToken: string;
+        sessionHandle?: string;
+        user?: { email?: string };
+      };
+      assert.equal(refreshJson1.accessToken, 'ya29.refreshed-token-1');
+      assert.equal(refreshJson1.user?.email, 'gustavo@metafoco.app');
+      assert.ok(refreshJson1.sessionHandle?.startsWith('meta-grt-v1.'));
+
+      // 7. Second refresh using rotated handle works cleanly
+      const refreshRes2 = await fetch(`${baseUrl}/api/auth/google/refresh`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ sessionHandle: refreshJson1.sessionHandle }),
+      });
+      assert.equal(refreshRes2.status, 200);
+      const refreshJson2 = (await refreshRes2.json()) as { accessToken: string };
+      assert.equal(refreshJson2.accessToken, 'ya29.refreshed-token-2');
+
+      // 8. Upstream invalid_grant -> 401 REFRESH_REVOKED
+      shouldRevokeRefresh = true;
+      const revokedRes = await fetch(`${baseUrl}/api/auth/google/refresh`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ sessionHandle: refreshJson1.sessionHandle }),
+      });
+      assert.equal(revokedRes.status, 401);
+      const revokedJson = (await revokedRes.json()) as { code?: string };
+      assert.equal(revokedJson.code, 'REFRESH_REVOKED');
+    },
+  );
+});
+

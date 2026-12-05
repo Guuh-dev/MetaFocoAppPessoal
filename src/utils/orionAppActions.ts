@@ -12,11 +12,16 @@ import type {
   OrionTraceStep,
   Reward,
   SuggestedMission,
+  SundayReview,
 } from '../types/meta';
 import {
+  FOCUS_BONUS_REWARD,
+  getWeekStartISO,
   isMissionOverdue,
+  toggleHabitForDateInState,
   toggleMissionCompletionInState,
 } from './metaEngine';
+import { getProfessionById } from './professionsData';
 import {
   normalizeTextKey as normalizeKey,
   parseDayMonthToISO,
@@ -63,12 +68,12 @@ function resolveAttributeId(attributes: Attribute[], nameOrId?: string): string 
 }
 
 function mapSuggestedMission(
-  item: SuggestedMission,
+  item: SuggestedMission & { notas?: string; lembrete?: boolean },
   attributes: Attribute[],
   todayStr: string,
   idx: number,
 ): Mission {
-  const duration = Math.max(15, Math.min(90, Math.round(item.duracaoMin || 30)));
+  const duration = Math.max(15, Math.min(240, Math.round(item.duracaoMin || 30)));
   const difficulty = duration <= 20 ? 'P' : duration <= 40 ? 'M' : 'G';
   const cfg = DIFFICULTY_DEFAULTS[difficulty];
   return {
@@ -83,7 +88,8 @@ function mapSuggestedMission(
     coins: Math.max(5, Math.min(80, Math.round(item.moedas || cfg.coins))),
     completed: false,
     priority: Boolean(item.prioridade),
-    reminder: true,
+    reminder: item.lembrete !== undefined ? Boolean(item.lembrete) : true,
+    ...(typeof item.notas === 'string' && item.notas.trim() ? { notes: item.notas.trim().slice(0, 400) } : {}),
   };
 }
 
@@ -114,6 +120,7 @@ export function executeAppMutationsInState(
     missions: [...prevState.missions],
     habits: [...prevState.habits],
     rewards: [...prevState.rewards],
+    redemptions: [...prevState.redemptions],
     freeWindows: [...prevState.freeWindows],
     focusSessions: [...prevState.focusSessions],
     blockedDistractions: [...prevState.blockedDistractions],
@@ -267,7 +274,7 @@ export function executeAppMutationsInState(
 
             const nextDuration =
               typeof match.novaDuracaoMin === 'number' && match.novaDuracaoMin >= 10
-                ? Math.max(15, Math.min(90, Math.round(match.novaDuracaoMin)))
+                ? Math.max(15, Math.min(240, Math.round(match.novaDuracaoMin)))
                 : m.durationMin;
             const nextDifficulty = nextDuration <= 20 ? 'P' : nextDuration <= 40 ? 'M' : 'G';
             const cfg = DIFFICULTY_DEFAULTS[nextDifficulty];
@@ -279,6 +286,10 @@ export function executeAppMutationsInState(
             const nextAttrId = match.atributo
               ? resolveAttributeId(state.attributes, match.atributo)
               : m.attributeId;
+            const nextNotes =
+              typeof match.notas === 'string' ? match.notas.trim().slice(0, 400) || undefined : m.notes;
+            const nextReminder =
+              typeof match.lembrete === 'boolean' ? match.lembrete : m.reminder;
 
             const changeDesc = [
               match.novaData && match.novaData !== m.date ? `${m.date} → ${nextDate}` : null,
@@ -302,6 +313,8 @@ export function executeAppMutationsInState(
               coins: match.novaDuracaoMin ? cfg.coins : m.coins,
               priority: typeof match.prioridade === 'boolean' ? match.prioridade : m.priority,
               attributeId: nextAttrId,
+              notes: nextNotes,
+              reminder: nextReminder,
             };
           }),
           aiDeviationDismissedDate: todayStr,
@@ -459,6 +472,77 @@ export function executeAppMutationsInState(
         break;
       }
 
+      case 'editar_habitos': {
+        const edits = Array.isArray(op.edicoesHabitos) ? op.edicoesHabitos : [];
+        if (edits.length === 0) break;
+        const editedTitles: string[] = [];
+        state = {
+          ...state,
+          habits: state.habits.map((h) => {
+            const norm = normalizeKey(h.title);
+            const match = edits.find((e) => {
+              if (e.habitId && e.habitId === h.id) return true;
+              const target = normalizeKey(e.tituloAtual || '');
+              return target.length > 0 && (norm === target || norm.includes(target) || target.includes(norm));
+            });
+            if (!match) return h;
+            const nextTitle = match.novoTitulo?.trim() ? match.novoTitulo.trim().slice(0, 100) : h.title;
+            const nextAttrId = match.atributo ? resolveAttributeId(state.attributes, match.atributo) : h.attributeId;
+            editedTitles.push(nextTitle !== h.title ? `${h.title} → ${nextTitle}` : h.title);
+            return {
+              ...h,
+              title: nextTitle,
+              attributeId: nextAttrId,
+              color: match.cor && VALID_COLORS.includes(match.cor) ? match.cor : h.color,
+              icon: match.icone && VALID_ICONS.includes(match.icone) ? match.icone : h.icon,
+            };
+          }),
+        };
+        if (editedTitles.length > 0) {
+          changedCount += editedTitles.length;
+          const title = `Editou ${editedTitles.length} ${editedTitles.length === 1 ? 'hábito' : 'hábitos'}`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: editedTitles,
+            status: 'done',
+          });
+        }
+        break;
+      }
+
+      case 'concluir_habitos': {
+        const idSet = new Set((op.ids || []).filter(Boolean));
+        const titleNorms = (op.titulos || []).map(normalizeKey).filter(Boolean);
+        const targetCompleted = op.concluida !== false;
+        const updatedTitles: string[] = [];
+        for (const h of [...state.habits]) {
+          const matches =
+            idSet.has(h.id) ||
+            titleNorms.some((t) => normalizeKey(h.title).includes(t) || t.includes(normalizeKey(h.title)));
+          const isDoneToday = h.completedDates.includes(todayStr);
+          if (matches && isDoneToday !== targetCompleted) {
+            state = toggleHabitForDateInState(state, h.id, todayStr).nextState;
+            updatedTitles.push(h.title);
+          }
+        }
+        if (updatedTitles.length > 0) {
+          changedCount += updatedTitles.length;
+          const title = `${targetCompleted ? 'Concluiu' : 'Desmarcou'} ${updatedTitles.length} ${updatedTitles.length === 1 ? 'hábito' : 'hábitos'}`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: updatedTitles,
+            status: 'done',
+          });
+        }
+        break;
+      }
+
       case 'adicionar_atributos': {
         const raw = Array.isArray(op.atributos) ? op.atributos.filter((a) => a && a.nome) : [];
         if (raw.length === 0) break;
@@ -540,6 +624,112 @@ export function executeAppMutationsInState(
             items: removed.map((a) => a.name),
             status: 'done',
           });
+        }
+        break;
+      }
+
+      case 'editar_atributos': {
+        const edits = Array.isArray(op.edicoesAtributos) ? op.edicoesAtributos : [];
+        if (edits.length === 0) break;
+        const editedNames: string[] = [];
+        state = {
+          ...state,
+          attributes: state.attributes.map((a) => {
+            const norm = normalizeKey(a.name);
+            const match = edits.find((e) => {
+              if (e.attributeId && e.attributeId === a.id) return true;
+              const target = normalizeKey(e.nomeAtual || '');
+              return target.length > 0 && (norm === target || norm.includes(target) || target.includes(norm));
+            });
+            if (!match) return a;
+            const nextName = match.novoNome?.trim() ? match.novoNome.trim().slice(0, 40) : a.name;
+            editedNames.push(nextName !== a.name ? `${a.name} → ${nextName}` : a.name);
+            return {
+              ...a,
+              name: nextName,
+              color: match.cor && VALID_COLORS.includes(match.cor) ? match.cor : a.color,
+              icon: match.icone && VALID_ICONS.includes(match.icone) ? match.icone : a.icon,
+            };
+          }),
+        };
+        if (editedNames.length > 0) {
+          changedCount += editedNames.length;
+          const title = `Editou ${editedNames.length} ${editedNames.length === 1 ? 'atributo' : 'atributos'}`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: editedNames,
+            status: 'done',
+          });
+        }
+        break;
+      }
+
+      case 'registrar_foco': {
+        const items = Array.isArray(op.sessoesFoco) ? op.sessoesFoco.filter((s) => s && s.titulo) : [];
+        const distractions = Array.isArray(op.distracoes)
+          ? op.distracoes.map((d) => String(d).trim()).filter(Boolean)
+          : [];
+        const nowISO = new Date().toISOString();
+
+        if (items.length > 0) {
+          const addedSessions = items.map((s, idx) => ({
+            id: makeEntityId('foc-orion', idx),
+            missionId: s.missionId,
+            missionTitle: String(s.titulo).trim().slice(0, 120),
+            durationMin: Math.max(5, Math.min(240, Math.round(s.duracaoMin || 25))),
+            distractionsBlocked: Math.max(0, Math.round(s.distracoesBloqueadas || 0)),
+            completedAt: nowISO,
+          }));
+          const bonusXp = addedSessions.length * FOCUS_BONUS_REWARD.xp;
+          const bonusCoins = addedSessions.length * FOCUS_BONUS_REWARD.coins;
+          state = {
+            ...state,
+            totalXp: state.totalXp + bonusXp,
+            coins: state.coins + bonusCoins,
+            focusSessions: [...addedSessions, ...state.focusSessions],
+          };
+          for (const s of items) {
+            if (s.concluirMissao && s.missionId) {
+              const target = state.missions.find((m) => m.id === s.missionId && !m.completed);
+              if (target) {
+                state = toggleMissionCompletionInState(state, target.id, nowISO).nextState;
+              }
+            }
+          }
+          changedCount += addedSessions.length;
+          const title = `Registrou ${addedSessions.length} ${addedSessions.length === 1 ? 'sessão de foco' : 'sessões de foco'}`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: addedSessions.map((s) => `${s.missionTitle} (${s.durationMin} min)`),
+            status: 'done',
+          });
+        }
+
+        if (distractions.length > 0) {
+          const seen = new Set(state.blockedDistractions.map((d) => normalizeKey(d)));
+          const uniqueNew = distractions.filter((d) => !seen.has(normalizeKey(d)));
+          if (uniqueNew.length > 0) {
+            state = {
+              ...state,
+              blockedDistractions: [...state.blockedDistractions, ...uniqueNew],
+            };
+            changedCount += uniqueNew.length;
+            const title = `Atualizou lista de distrações (+${uniqueNew.length})`;
+            summaryLines.push(title);
+            traceSteps.push({
+              id: `${stepId}-dist`,
+              kind: 'tool',
+              title,
+              items: uniqueNew,
+              status: 'done',
+            });
+          }
         }
         break;
       }
@@ -641,6 +831,93 @@ export function executeAppMutationsInState(
         break;
       }
 
+      case 'editar_recompensas': {
+        const edits = Array.isArray(op.edicoesRecompensas) ? op.edicoesRecompensas : [];
+        if (edits.length === 0) break;
+        const editedTitles: string[] = [];
+        state = {
+          ...state,
+          rewards: state.rewards.map((r) => {
+            const norm = normalizeKey(r.title);
+            const match = edits.find((e) => {
+              if (e.rewardId && e.rewardId === r.id) return true;
+              const target = normalizeKey(e.tituloAtual || '');
+              return target.length > 0 && (norm === target || norm.includes(target) || target.includes(norm));
+            });
+            if (!match) return r;
+            const nextTitle = match.novoTitulo?.trim() ? match.novoTitulo.trim().slice(0, 80) : r.title;
+            editedTitles.push(nextTitle);
+            return {
+              ...r,
+              title: nextTitle,
+              subtitle: match.novoSubtitulo?.trim() ? match.novoSubtitulo.trim().slice(0, 100) : r.subtitle,
+              cost:
+                typeof match.novoCusto === 'number' && Number.isFinite(match.novoCusto)
+                  ? Math.max(10, Math.min(2000, Math.round(match.novoCusto)))
+                  : r.cost,
+              icon: match.icone && VALID_ICONS.includes(match.icone) ? match.icone : r.icon,
+            };
+          }),
+        };
+        if (editedTitles.length > 0) {
+          changedCount += editedTitles.length;
+          const title = `Editou ${editedTitles.length} ${editedTitles.length === 1 ? 'recompensa' : 'recompensas'} da loja`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: editedTitles,
+            status: 'done',
+          });
+        }
+        break;
+      }
+
+      case 'resgatar_recompensas': {
+        const idSet = new Set((op.ids || []).filter(Boolean));
+        const titleNorms = (op.titulos || []).map(normalizeKey).filter(Boolean);
+        const nowISO = new Date().toISOString();
+        const redeemedTitles: string[] = [];
+
+        state.rewards.forEach((r, idx) => {
+          const matches =
+            idSet.has(r.id) ||
+            titleNorms.some((t) => normalizeKey(r.title).includes(t) || t.includes(normalizeKey(r.title)));
+          if (matches && state.coins >= r.cost) {
+            state = {
+              ...state,
+              coins: state.coins - r.cost,
+              redemptions: [
+                {
+                  id: makeEntityId('red-orion', idx),
+                  rewardId: r.id,
+                  rewardTitle: r.title,
+                  cost: r.cost,
+                  redeemedAt: nowISO,
+                },
+                ...state.redemptions,
+              ],
+            };
+            redeemedTitles.push(`${r.title} (-${r.cost} moedas)`);
+          }
+        });
+
+        if (redeemedTitles.length > 0) {
+          changedCount += redeemedTitles.length;
+          const title = `Resgatou ${redeemedTitles.length} ${redeemedTitles.length === 1 ? 'recompensa' : 'recompensas'}`;
+          summaryLines.push(title);
+          traceSteps.push({
+            id: stepId,
+            kind: 'tool',
+            title,
+            items: redeemedTitles,
+            status: 'done',
+          });
+        }
+        break;
+      }
+
       case 'atualizar_janelas': {
         const valid = (op.janelas || []).filter(
           (w) =>
@@ -677,6 +954,45 @@ export function executeAppMutationsInState(
         break;
       }
 
+      case 'salvar_revisao': {
+        if (!op.revisao) break;
+        const rev = op.revisao;
+        const targetWeekStart =
+          rev.weekStart && /^\d{4}-\d{2}-\d{2}$/.test(rev.weekStart)
+            ? rev.weekStart
+            : getWeekStartISO(todayStr);
+        const existing = state.sundayReviews.find((r) => r.weekStart === targetWeekStart);
+        const nextReview: SundayReview = {
+          id: existing?.id || makeEntityId('rev-orion', 0),
+          weekStart: targetWeekStart,
+          createdAt: new Date().toISOString(),
+          conversations: typeof rev.conversas === 'number' ? rev.conversas : existing?.conversations ?? 0,
+          deliveries: typeof rev.entregas === 'number' ? rev.entregas : existing?.deliveries ?? 0,
+          fixedCost: typeof rev.custoFixo === 'string' ? rev.custoFixo : existing?.fixedCost ?? '',
+          marginPerSale: typeof rev.margemVenda === 'string' ? rev.margemVenda : existing?.marginPerSale ?? '',
+          whatWorked: typeof rev.funcionou === 'string' ? rev.funcionou : existing?.whatWorked ?? '',
+          whatBlocked: typeof rev.atrapalhou === 'string' ? rev.atrapalhou : existing?.whatBlocked ?? '',
+        };
+        state = {
+          ...state,
+          sundayReviews: [
+            nextReview,
+            ...state.sundayReviews.filter((r) => r.weekStart !== targetWeekStart),
+          ],
+        };
+        changedCount += 1;
+        const title = `Salvou revisão semanal (${targetWeekStart})`;
+        summaryLines.push(title);
+        traceSteps.push({
+          id: stepId,
+          kind: 'tool',
+          title,
+          detail: op.motivo || 'Revisão semanal atualizada no histórico.',
+          status: 'done',
+        });
+        break;
+      }
+
       case 'limpar_revisoes': {
         const count = state.sundayReviews.length;
         state = { ...state, sundayReviews: [] };
@@ -690,6 +1006,47 @@ export function executeAppMutationsInState(
           id: stepId,
           kind: 'tool',
           title,
+          status: 'done',
+        });
+        break;
+      }
+
+      case 'atualizar_perfil': {
+        if (!op.perfil) break;
+        const p = op.perfil;
+        const profObj =
+          typeof p.profissaoTema === 'string' && p.profissaoTema.trim()
+            ? getProfessionById(p.profissaoTema.trim())
+            : undefined;
+        state = {
+          ...state,
+          profile: {
+            ...state.profile,
+            ...(typeof p.metaPrincipal === 'string' ? { primaryGoal: p.metaPrincipal.trim().slice(0, 160) } : {}),
+            ...(profObj
+              ? { profession: profObj.id }
+              : typeof p.profissaoTema === 'string' && p.profissaoTema.trim()
+                ? { professionCustomTopic: p.profissaoTema.trim().slice(0, 80) }
+                : {}),
+            ...(typeof p.lembreteDomingo === 'boolean'
+              ? { weeklyReviewReminderEnabled: p.lembreteDomingo }
+              : {}),
+            ...(typeof p.horarioLembrete === 'string' && /^\d{2}:\d{2}$/.test(p.horarioLembrete)
+              ? { dailyReminderTime: p.horarioLembrete }
+              : {}),
+            ...(typeof p.notificacoesAtivas === 'boolean'
+              ? { notificationsEnabled: p.notificacoesAtivas }
+              : {}),
+          },
+        };
+        changedCount += 1;
+        const title = 'Atualizou metas e preferências do perfil';
+        summaryLines.push(title);
+        traceSteps.push({
+          id: stepId,
+          kind: 'tool',
+          title,
+          detail: op.motivo || 'Preferências operacionais da rotina atualizadas.',
           status: 'done',
         });
         break;
@@ -892,6 +1249,32 @@ export function buildAppPermissionDescriptor(
         break;
       }
 
+      case 'editar_habitos': {
+        (op.edicoesHabitos || []).forEach((eh) => {
+          details.push({
+            actionLabel: 'Editar',
+            title: eh.tituloAtual,
+            subtitle: eh.novoTitulo ? `Novo nome: ${eh.novoTitulo}` : op.motivo || 'Editar hábito diário',
+            isDelete: false,
+          });
+        });
+        break;
+      }
+
+      case 'concluir_habitos': {
+        const label = op.concluida === false ? 'Desmarcar hábito' : 'Concluir hábito hoje';
+        const titles = (op.titulos || []).length > 0 ? op.titulos! : (op.ids || []);
+        titles.forEach((t) => {
+          details.push({
+            actionLabel: 'Editar',
+            title: t,
+            subtitle: op.motivo || label,
+            isDelete: false,
+          });
+        });
+        break;
+      }
+
       case 'excluir_atributos': {
         const names = (op.titulos || []).length > 0 ? op.titulos! : (op.ids || []);
         names.forEach((n) => {
@@ -914,6 +1297,38 @@ export function buildAppPermissionDescriptor(
             isDelete: false,
           });
         });
+        break;
+      }
+
+      case 'editar_atributos': {
+        (op.edicoesAtributos || []).forEach((ea) => {
+          details.push({
+            actionLabel: 'Editar',
+            title: `Atributo: ${ea.nomeAtual}`,
+            subtitle: ea.novoNome ? `Renomear para: ${ea.novoNome}` : op.motivo || 'Editar pilar no RPG',
+            isDelete: false,
+          });
+        });
+        break;
+      }
+
+      case 'registrar_foco': {
+        (op.sessoesFoco || []).forEach((s) => {
+          details.push({
+            actionLabel: 'Criar',
+            title: s.titulo,
+            subtitle: `Sessão de foco · ${s.duracaoMin} min`,
+            isDelete: false,
+          });
+        });
+        if (Array.isArray(op.distracoes) && op.distracoes.length > 0) {
+          details.push({
+            actionLabel: 'Editar',
+            title: 'Lista de distrações bloqueadas',
+            subtitle: op.distracoes.join(', '),
+            isDelete: false,
+          });
+        }
         break;
       }
 
@@ -964,6 +1379,36 @@ export function buildAppPermissionDescriptor(
         break;
       }
 
+      case 'editar_recompensas': {
+        (op.edicoesRecompensas || []).forEach((er) => {
+          details.push({
+            actionLabel: 'Editar',
+            title: er.tituloAtual,
+            subtitle: [
+              er.novoTitulo ? `Novo nome: ${er.novoTitulo}` : null,
+              typeof er.novoCusto === 'number' ? `${er.novoCusto} moedas` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Editar recompensa na loja',
+            isDelete: false,
+          });
+        });
+        break;
+      }
+
+      case 'resgatar_recompensas': {
+        const titles = (op.titulos || []).length > 0 ? op.titulos! : (op.ids || []);
+        titles.forEach((t) => {
+          details.push({
+            actionLabel: 'Editar',
+            title: `Resgatar: ${t}`,
+            subtitle: op.motivo || 'Consumir moedas na loja de recompensas',
+            isDelete: false,
+          });
+        });
+        break;
+      }
+
       case 'atualizar_janelas': {
         details.push({
           actionLabel: 'Editar',
@@ -974,6 +1419,18 @@ export function buildAppPermissionDescriptor(
         break;
       }
 
+      case 'salvar_revisao': {
+        if (op.revisao) {
+          details.push({
+            actionLabel: 'Criar',
+            title: 'Salvar revisão semanal',
+            subtitle: op.motivo || op.revisao.funcionou || 'Registrar balanço semanal no histórico',
+            isDelete: false,
+          });
+        }
+        break;
+      }
+
       case 'limpar_revisoes': {
         details.push({
           actionLabel: 'Excluir',
@@ -981,6 +1438,18 @@ export function buildAppPermissionDescriptor(
           subtitle: op.motivo || 'Remover histórico de revisões semanais',
           isDelete: true,
         });
+        break;
+      }
+
+      case 'atualizar_perfil': {
+        if (op.perfil) {
+          details.push({
+            actionLabel: 'Editar',
+            title: 'Atualizar metas e preferências do perfil',
+            subtitle: op.perfil.metaPrincipal || op.motivo || 'Ajustar objetivo principal ou lembretes',
+            isDelete: false,
+          });
+        }
         break;
       }
     }
@@ -1121,14 +1590,22 @@ const VALID_APP_MUTATION_TYPES = new Set<string>([
   'limpar_habitos',
   'excluir_habitos',
   'adicionar_habitos',
+  'editar_habitos',
+  'concluir_habitos',
   'excluir_atributos',
   'adicionar_atributos',
+  'editar_atributos',
   'limpar_foco',
+  'registrar_foco',
   'limpar_recompensas',
   'excluir_recompensas',
   'adicionar_recompensas',
+  'editar_recompensas',
+  'resgatar_recompensas',
   'atualizar_janelas',
+  'salvar_revisao',
   'limpar_revisoes',
+  'atualizar_perfil',
   'limpar_tudo_rotina',
 ]);
 
@@ -1136,16 +1613,16 @@ function inferAttributeNameFromText(text: string, attributes: Attribute[]): stri
   const norm = normalizeKey(text);
   const exact = attributes.find((a) => norm.includes(normalizeKey(a.name)));
   if (exact) return exact.name;
-  if (/estud|curso|livro|leitura|engenharia|idioma|ingles|aula|revisao/.test(norm)) {
+  if (/estud|curso|livro|leitura|engenharia|idioma|ingles|aula|revisao|teoric/.test(norm)) {
     return attributes.find((a) => /estud/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Estudo';
   }
-  if (/saude|pausa|desconex|treino|academia|sono|caminh|medit|agua/.test(norm)) {
+  if (/saude|pausa|desconex|treino|academia|sono|caminh|medit|agua|calistenia|hidrat/.test(norm)) {
     return attributes.find((a) => /saud/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Saúde';
   }
-  if (/negoci|client|venda|receita|financ|proposta/.test(norm)) {
+  if (/negoci|client|venda|receita|financ|proposta|freelance|monetiz|prospeccao/.test(norm)) {
     return attributes.find((a) => /negoc/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Negócio';
   }
-  if (/codigo|deep work|arquitetura|projeto|app|sistema|dev|planej|semana/.test(norm)) {
+  if (/codigo|deep work|arquitetura|projeto|app|sistema|dev|planej|semana|github|prompt/.test(norm)) {
     return attributes.find((a) => /projet/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Projetos';
   }
   return attributes[0]?.name || 'Geral';
@@ -1155,16 +1632,16 @@ function normalizeSuggestedMissionList(
   rawList: unknown,
   attributes: Attribute[],
   todayStr: string,
-): SuggestedMission[] {
+): (SuggestedMission & { notas?: string; lembrete?: boolean })[] {
   if (!Array.isArray(rawList)) return [];
-  const items: SuggestedMission[] = [];
+  const items: (SuggestedMission & { notas?: string; lembrete?: boolean })[] = [];
   rawList.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
     const rec = raw as Record<string, unknown>;
     const titulo = String(rec.titulo ?? rec.title ?? rec.nome ?? '').trim();
     if (!titulo) return;
     const duracaoRaw = Number(rec.duracaoMin ?? rec.durationMin ?? rec.duracao ?? 30);
-    const duracaoMin = Number.isFinite(duracaoRaw) ? Math.max(15, Math.min(90, Math.round(duracaoRaw))) : 30;
+    const duracaoMin = Number.isFinite(duracaoRaw) ? Math.max(15, Math.min(240, Math.round(duracaoRaw))) : 30;
     const difficulty = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
     const cfg = DIFFICULTY_DEFAULTS[difficulty];
     const xpRaw = Number(rec.xp);
@@ -1172,6 +1649,7 @@ function normalizeSuggestedMissionList(
     const dataRaw = String(rec.data ?? rec.date ?? '').trim();
     const horarioRaw = String(rec.horario ?? rec.time ?? '').trim();
     const attrRaw = String(rec.atributo ?? rec.attribute ?? '').trim();
+    const notasRaw = typeof rec.notas === 'string' ? rec.notas.trim() : typeof rec.notes === 'string' ? rec.notes.trim() : '';
 
     items.push({
       titulo: titulo.slice(0, 140),
@@ -1182,6 +1660,8 @@ function normalizeSuggestedMissionList(
       xp: Number.isFinite(xpRaw) && xpRaw > 0 ? Math.round(xpRaw) : cfg.xp,
       moedas: Number.isFinite(moedasRaw) && moedasRaw > 0 ? Math.round(moedasRaw) : cfg.coins,
       prioridade: Boolean(rec.prioridade ?? rec.priority),
+      ...(notasRaw ? { notas: notasRaw.slice(0, 400) } : {}),
+      ...(typeof rec.lembrete === 'boolean' ? { lembrete: rec.lembrete } : {}),
     });
   });
   return items;
@@ -1199,10 +1679,10 @@ export function extractSuggestedMissionsFromMarkdown(
   const extracted: SuggestedMission[] = [];
 
   for (const entry of parseMarkdownBulletEntries(markdownText, 5)) {
-    const { combined, title, normTitle, timeMatch, dateMatch, durMatch } = entry;
+    const { combined, title, normTitle, timeMatch, dateMatch, durMatch, rangeMinutes } = entry;
     const xpMatch = combined.match(/\+?(\d{1,3})\s*XP\b/i);
     const coinsMatch = combined.match(/\+?(\d{1,3})\s*moedas?\b/i);
-    const attrInlineMatch = combined.match(/Atributo:\s*([^|\n·]+)/i);
+    const attrInlineMatch = combined.match(/(?:Atributo|Pilar)\s*:\s*([^|\n·)]+)/i) || combined.match(/\|\s*Pilar\s+([^|\n·)]+)/i);
 
     if (!timeMatch && !(durMatch && (xpMatch || dateMatch))) continue;
     if (/^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle)) continue;
@@ -1215,7 +1695,9 @@ export function extractSuggestedMissionsFromMarkdown(
     const horario = timeMatch
       ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`
       : '19:00';
-    const duracaoMin = durMatch ? Math.max(15, Math.min(90, Number(durMatch[1]))) : 30;
+    const duracaoMin = durMatch
+      ? Math.max(15, Math.min(240, Number(durMatch[1])))
+      : rangeMinutes ?? 30;
     const difficulty = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
     const cfg = DIFFICULTY_DEFAULTS[difficulty];
 
@@ -1233,6 +1715,63 @@ export function extractSuggestedMissionsFromMarkdown(
   return extracted;
 }
 
+/**
+ * Extracts daily habit proposals written in markdown sections (e.g. "Hábitos Diários Inclusos:")
+ * when Orion lists habits in prose without populating `operacoesApp`.
+ */
+export function extractSuggestedHabitsFromMarkdown(
+  markdownText: string,
+  attributes: Attribute[],
+): { titulo: string; atributo?: string }[] {
+  if (!markdownText || !markdownText.trim()) return [];
+  const lines = markdownText.split(/\r?\n/);
+  const sectionLines: string[] = [];
+  let inHabitSection = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (inHabitSection) sectionLines.push('');
+      continue;
+    }
+    const isBullet = /^[-*•\d.)]+\s+/.test(trimmed);
+    const norm = normalizeKey(trimmed);
+
+    if (!isBullet) {
+      if (/\bhabit[oa]s?\b/.test(norm) && /[:#*]|\bdiario|\bsugerid|\binclus|\bno meta\b/.test(norm)) {
+        inHabitSection = true;
+        continue;
+      }
+      if (/^(#+|por favor|clique|toque|missoes|agenda|resumo|google calendar)/.test(norm)) {
+        inHabitSection = false;
+      }
+      continue;
+    }
+
+    if (inHabitSection) {
+      sectionLines.push(rawLine);
+    }
+  }
+
+  if (sectionLines.length === 0) return [];
+
+  const extracted: { titulo: string; atributo?: string }[] = [];
+  const seen = new Set<string>();
+  for (const entry of parseMarkdownBulletEntries(sectionLines.join('\n'), 2)) {
+    const { title, normTitle, combined } = entry;
+    if (entry.timeMatch) continue;
+    if (/^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle)) continue;
+    if (seen.has(normTitle)) continue;
+    seen.add(normTitle);
+    const attrInlineMatch = combined.match(/(?:Atributo|Pilar)\s*:\s*([^|\n·)]+)/i) || combined.match(/\|\s*Pilar\s+([^|\n·)]+)/i);
+    extracted.push({
+      titulo: title.slice(0, 100),
+      atributo: attrInlineMatch?.[1]?.trim() || inferAttributeNameFromText(`${title} ${combined}`, attributes),
+    });
+  }
+  return extracted;
+}
+
 function normalizeRawAppOperation(
   raw: AppMutationOperation,
   attributes: Attribute[] = [],
@@ -1246,6 +1785,13 @@ function normalizeRawAppOperation(
       const normalizedMissions = normalizeSuggestedMissionList(raw.missoes, attributes, todayStr);
       if (normalizedMissions.length === 0) return [];
       return [{ ...raw, tipo: 'adicionar_missoes', missoes: normalizedMissions }];
+    }
+    if (t === 'adicionar_habitos') {
+      const habits = Array.isArray(raw.habitos)
+        ? raw.habitos.filter((h) => h && typeof h.titulo === 'string' && h.titulo.trim().length > 0)
+        : [];
+      if (habits.length === 0) return [];
+      return [{ ...raw, tipo: 'adicionar_habitos', habitos: habits }];
     }
     return [{ ...raw, tipo: t as AppMutationOperation['tipo'] }];
   }
@@ -1289,6 +1835,12 @@ function normalizeRawAppOperation(
   if ((t.includes('conclu') || t.includes('complet')) && (t.includes('miss') || t.includes('taref'))) {
     return [{ ...raw, tipo: 'concluir_missoes' }];
   }
+  if ((t.includes('conclu') || t.includes('complet') || t.includes('marc')) && t.includes('habit')) {
+    return [{ ...raw, tipo: 'concluir_habitos' }];
+  }
+  if ((t.includes('edit') || t.includes('atualiz') || t.includes('renome')) && t.includes('habit')) {
+    return [{ ...raw, tipo: 'editar_habitos' }];
+  }
   if ((t.includes('limp') || t.includes('zerar') || t.includes('tod')) && (t.includes('miss') || t.includes('objetiv') || t.includes('taref'))) {
     return [{ ...raw, tipo: 'limpar_missoes', escopo: raw.escopo || 'todas' }];
   }
@@ -1310,11 +1862,29 @@ function normalizeRawAppOperation(
     }
     return [{ tipo: 'limpar_habitos', motivo: raw.motivo }];
   }
+  if ((t.includes('edit') || t.includes('renome')) && t.includes('atribut')) {
+    return [{ ...raw, tipo: 'editar_atributos' }];
+  }
+  if ((t.includes('registr') || t.includes('adicion') || t.includes('salv')) && t.includes('foco')) {
+    return [{ ...raw, tipo: 'registrar_foco' }];
+  }
   if (t.includes('foco') && (t.includes('limp') || t.includes('exclu') || t.includes('apag'))) {
     return [{ ...raw, tipo: 'limpar_foco', incluirDistracoes: raw.incluirDistracoes ?? true }];
   }
+  if ((t.includes('edit') || t.includes('atualiz')) && (t.includes('recompens') || t.includes('loja'))) {
+    return [{ ...raw, tipo: 'editar_recompensas' }];
+  }
+  if ((t.includes('resgat') || t.includes('compr')) && (t.includes('recompens') || t.includes('loja'))) {
+    return [{ ...raw, tipo: 'resgatar_recompensas' }];
+  }
   if ((t.includes('recompens') || t.includes('loja')) && (t.includes('limp') || t.includes('exclu'))) {
     return [{ ...raw, tipo: 'limpar_recompensas' }];
+  }
+  if ((t.includes('salv') || t.includes('cri')) && t.includes('revis')) {
+    return [{ ...raw, tipo: 'salvar_revisao' }];
+  }
+  if ((t.includes('atualiz') || t.includes('edit')) && (t.includes('perfil') || t.includes('meta_principal'))) {
+    return [{ ...raw, tipo: 'atualizar_perfil' }];
   }
   return [];
 }
@@ -1346,9 +1916,12 @@ export function resolveAppOperationsWithFallback(
   const normPrompt = normalizeKey(userPrompt);
   const normAi = normalizeKey(aiResponseText);
 
+  const mentionsAppDomain =
+    /\b(miss\w*|habit\w*|rotina|atribut\w*|recompens\w*|foco|revis\w*|no meta|no app)\b/.test(
+      normPrompt,
+    );
   const isPureCalendarRequest =
-    /\b(google calendar|calendario)\b/.test(normPrompt) &&
-    !/\b(aprov|adicion|cria|salv)\w*\s+(as\s+)?(miss|rotina|no meta|no app)\b/.test(normPrompt);
+    /\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) && !mentionsAppDomain;
 
   // Fallback 1: Legacy `acao.tipo === 'adicionar_missoes'` without Google Calendar override -> open App META permission popup
   if (
@@ -1521,32 +2094,44 @@ export function resolveAppOperationsWithFallback(
     }
   }
 
-  // Fallback 3: Mission creation / approval described in AI response or recent chat history
-  // (e.g. Orion writes "- 🎯 Deep Work (05/12 às 14:00 - 60 min) ... toque em Permitir uma vez no pop-up")
+  // Fallback 3: Mission and habit creation / approval described in AI response or recent chat history
   if (!isPureCalendarRequest) {
     const aiPromisesPopupOrProposal =
-      /(pop-?up|permitir uma vez|permissao para salvar|aprov\w* (?:a |as |esses )?miss|preparei as \d+ miss|criei a proposta no app|\b(preparei|criei|montei|adicionei|agendei|organizei)\b[^.\n]{0,45}\b(miss|bloc|rotina)\b)/.test(
+      /(pop-?up|permitir uma vez|permissao para salvar|aprov\w* (?:a |as |esses )?(?:miss|habit)|preparei (?:as|os|todas as|todos os) (?:\d+ )?(?:miss|habit)|criei a proposta no app|\b(preparei|criei|montei|adicionei|agendei|organizei)\b[^.\n]{0,55}\b(miss|habit|bloc|rotina)\b)/.test(
         normAi,
       );
     const userAsksToApproveOrAdd =
-      /\b(aprov\w*|cria\w*|adicion\w*|salv\w*|inclu\w*|mont\w*|fazer isso|pode criar|pode aplicar)\b/.test(
+      /\b(aprov\w*|cri[ae]\w*|adicion\w*|salv\w*|inclu\w*|mont\w*|aplic\w*|fazer isso|pode criar|pode aplicar|pode sim)\b/.test(
         normPrompt,
-      ) && /\b(miss\w*|rotina|bloc\w*|meta|no app)\b/.test(normPrompt);
+      ) && /\b(miss\w*|habit\w*|rotina|bloc\w*|atribut\w*|recompens\w*|meta|no app)\b/.test(normPrompt);
 
     if (aiPromisesPopupOrProposal || userAsksToApproveOrAdd) {
-      const fromCurrentText = extractSuggestedMissionsFromMarkdown(
+      const fromCurrentMissions = extractSuggestedMissionsFromMarkdown(
         aiResponseText,
         state.attributes,
         todayStr,
       );
-      if (fromCurrentText.length > 0) {
-        return [
-          {
-            tipo: 'adicionar_missoes',
-            motivo: 'Adicionar missões propostas pelo Orion no app META',
-            missoes: fromCurrentText,
-          },
-        ];
+      const fromCurrentHabits = extractSuggestedHabitsFromMarkdown(
+        aiResponseText,
+        state.attributes,
+      );
+      const currentOps: AppMutationOperation[] = [];
+      if (fromCurrentMissions.length > 0) {
+        currentOps.push({
+          tipo: 'adicionar_missoes',
+          motivo: 'Adicionar missões propostas pelo Orion no app META',
+          missoes: fromCurrentMissions,
+        });
+      }
+      if (fromCurrentHabits.length > 0) {
+        currentOps.push({
+          tipo: 'adicionar_habitos',
+          motivo: 'Adicionar hábitos diários propostos pelo Orion no app META',
+          habitos: fromCurrentHabits,
+        });
+      }
+      if (currentOps.length > 0) {
+        return currentOps;
       }
 
       const history = extraContext?.conversationHistory || [];
@@ -1556,28 +2141,37 @@ export function resolveAppOperationsWithFallback(
         if (Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0 && msg.operacoesAppStatus !== 'aplicado') {
           return msg.operacoesAppPropostas;
         }
+        const historyOps: AppMutationOperation[] = [];
         if (msg.acao?.tipo === 'adicionar_missoes' && Array.isArray(msg.acao.missoesParaAdicionar) && msg.acao.missoesParaAdicionar.length > 0) {
-          return [
-            {
+          historyOps.push({
+            tipo: 'adicionar_missoes',
+            motivo: 'Adicionar missões propostas pelo Orion no app META',
+            missoes: msg.acao.missoesParaAdicionar,
+          });
+        } else {
+          const fromHistMissions = extractSuggestedMissionsFromMarkdown(
+            msg.content,
+            state.attributes,
+            todayStr,
+          );
+          if (fromHistMissions.length > 0) {
+            historyOps.push({
               tipo: 'adicionar_missoes',
               motivo: 'Adicionar missões propostas pelo Orion no app META',
-              missoes: msg.acao.missoesParaAdicionar,
-            },
-          ];
+              missoes: fromHistMissions,
+            });
+          }
         }
-        const fromHistoryText = extractSuggestedMissionsFromMarkdown(
-          msg.content,
-          state.attributes,
-          todayStr,
-        );
-        if (fromHistoryText.length > 0) {
-          return [
-            {
-              tipo: 'adicionar_missoes',
-              motivo: 'Adicionar missões propostas pelo Orion no app META',
-              missoes: fromHistoryText,
-            },
-          ];
+        const fromHistHabits = extractSuggestedHabitsFromMarkdown(msg.content, state.attributes);
+        if (fromHistHabits.length > 0) {
+          historyOps.push({
+            tipo: 'adicionar_habitos',
+            motivo: 'Adicionar hábitos diários propostos pelo Orion no app META',
+            habitos: fromHistHabits,
+          });
+        }
+        if (historyOps.length > 0) {
+          return historyOps;
         }
       }
     }

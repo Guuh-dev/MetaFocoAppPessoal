@@ -51,6 +51,7 @@ import { requestOrionChat } from '../services/aiService';
 import {
   getCalendarAccessToken,
   getLastCalendarSyncDiagnostics,
+  tryRefreshGoogleAccessToken,
 } from '../services/googleCalendarService';
 import {
   GmailAuthError,
@@ -312,8 +313,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   // Claude Desktop-style permission popup state (Calendar, META App, Gmail, WhatsApp)
   const [pendingPermission, setPendingPermission] = useState<
-    | { kind: 'calendar'; messageId: string; action: ChatActionPayload }
-    | { kind: 'gmail'; messageId: string; gmailAction: GmailActionPayload }
+    | {
+        kind: 'calendar';
+        messageId: string;
+        action: ChatActionPayload;
+        followUpGmail?: GmailActionPayload;
+        followUpWhatsApp?: WhatsAppActionPayload;
+      }
+    | {
+        kind: 'gmail';
+        messageId: string;
+        gmailAction: GmailActionPayload;
+        followUpWhatsApp?: WhatsAppActionPayload;
+      }
     | { kind: 'whatsapp'; messageId: string; whatsappAction: WhatsAppActionPayload }
     | {
         kind: 'app';
@@ -483,6 +495,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
           );
 
           const queuedCalAction = committedMsg.acao;
+          const queuedGmail =
+            googleCalendarConnected && !gmailAuthNeeded ? committedMsg.acaoGmail : undefined;
+          const queuedWhatsApp = whatsappConnected ? committedMsg.acaoWhatsApp : undefined;
+
           if (
             googleCalendarConnected &&
             queuedCalAction &&
@@ -491,9 +507,38 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ) {
             const calDesc = buildCalendarPermissionDescriptor(queuedCalAction);
             if (calDesc) {
-              setPendingPermission({ kind: 'calendar', messageId: committedMsg.id, action: queuedCalAction });
-              return;
+              if (alwaysAllowCalendarWrites && calDesc.canAlwaysAllow) {
+                await onExecuteGoogleCalendarAction(queuedCalAction);
+                markActionState(committedMsg.id, { aplicado: true, recusado: false });
+              } else {
+                setPendingPermission({
+                  kind: 'calendar',
+                  messageId: committedMsg.id,
+                  action: queuedCalAction,
+                  followUpGmail: queuedGmail,
+                  followUpWhatsApp: queuedWhatsApp,
+                });
+                return;
+              }
             }
+          }
+
+          if (queuedGmail && queuedGmail.tipo !== 'nenhuma') {
+            setPendingPermission({
+              kind: 'gmail',
+              messageId: committedMsg.id,
+              gmailAction: queuedGmail,
+              followUpWhatsApp: queuedWhatsApp,
+            });
+            return;
+          }
+          if (queuedWhatsApp && queuedWhatsApp.tipo === 'enviar_mensagem') {
+            setPendingPermission({
+              kind: 'whatsapp',
+              messageId: committedMsg.id,
+              whatsappAction: queuedWhatsApp,
+            });
+            return;
           }
         } else {
           onUpdateActiveThreadMessages((prev) =>
@@ -525,27 +570,45 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     if (pendingPermission.kind === 'gmail') {
-      const { messageId, gmailAction } = pendingPermission;
+      const { messageId, gmailAction, followUpWhatsApp } = pendingPermission;
       setExecutingPermission(true);
       setPermissionError(null);
-      try {
-        const token = getCalendarAccessToken();
-        if (!token) {
-          throw new Error('Sessão do Gmail expirada. Reconecte sua conta Google.');
-        }
+      const runGmailWithToken = async (tok: string) => {
         if (gmailAction.tipo === 'enviar_email') {
           if (!gmailAction.para || !gmailAction.corpo) {
             throw new Error('Destinatário ou conteúdo do e-mail ausente.');
           }
-          await sendGmailMessage(token, {
+          await sendGmailMessage(tok, {
             to: gmailAction.para,
             subject: gmailAction.assunto || '(Sem assunto)',
             body: gmailAction.corpo,
           });
         } else if (gmailAction.tipo === 'arquivar_email' && gmailAction.messageId) {
-          await modifyGmailMessage(token, gmailAction.messageId, 'archive');
+          await modifyGmailMessage(tok, gmailAction.messageId, 'archive');
         } else if (gmailAction.tipo === 'marcar_lido' && gmailAction.messageId) {
-          await modifyGmailMessage(token, gmailAction.messageId, 'mark_read');
+          await modifyGmailMessage(tok, gmailAction.messageId, 'mark_read');
+        }
+      };
+
+      try {
+        let token = getCalendarAccessToken() || (await tryRefreshGoogleAccessToken());
+        if (!token) {
+          throw new Error('Sessão do Gmail expirada. Reconecte sua conta Google.');
+        }
+        try {
+          await runGmailWithToken(token);
+        } catch (firstErr) {
+          if (firstErr instanceof GmailAuthError) {
+            const refreshed = await tryRefreshGoogleAccessToken();
+            if (refreshed && refreshed !== token) {
+              token = refreshed;
+              await runGmailWithToken(token);
+            } else {
+              throw firstErr;
+            }
+          } else {
+            throw firstErr;
+          }
         }
         onUpdateActiveThreadMessages((prev) =>
           prev.map((m) =>
@@ -554,6 +617,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
               : m,
           ),
         );
+        if (followUpWhatsApp && followUpWhatsApp.tipo === 'enviar_mensagem' && whatsappConnected) {
+          setPendingPermission({
+            kind: 'whatsapp',
+            messageId,
+            whatsappAction: followUpWhatsApp,
+          });
+          return;
+        }
         setPendingPermission(null);
       } catch (err) {
         setPermissionError(
@@ -592,7 +663,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       return;
     }
 
-    const { messageId, action } = pendingPermission;
+    const { messageId, action, followUpGmail, followUpWhatsApp } = pendingPermission;
     setExecutingPermission(true);
     setPermissionError(null);
     try {
@@ -601,6 +672,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onEnableAlwaysAllowCalendar();
       }
       markActionState(messageId, { aplicado: true, recusado: false });
+      if (followUpGmail && followUpGmail.tipo !== 'nenhuma' && googleCalendarConnected && !gmailAuthNeeded) {
+        setPendingPermission({
+          kind: 'gmail',
+          messageId,
+          gmailAction: followUpGmail,
+          followUpWhatsApp,
+        });
+        return;
+      }
+      if (followUpWhatsApp && followUpWhatsApp.tipo === 'enviar_mensagem' && whatsappConnected) {
+        setPendingPermission({
+          kind: 'whatsapp',
+          messageId,
+          whatsappAction: followUpWhatsApp,
+        });
+        return;
+      }
       setPendingPermission(null);
     } catch (err) {
       setPermissionError(
@@ -707,7 +795,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           );
         } else {
           void sendMessage(
-            'Acabei de conectar o Google Calendar. Pode olhar minha agenda agora e continuar!',
+            'Acabei de conectar o Google Calendar. Pode continuar!',
             'geral',
             { googleConnectedOverride: true, calendarEventsOverride: freshEvents },
           );
@@ -798,7 +886,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       let isGmailConnectedNow = runtimeOverrides?.gmailReadyOverride
         ? true
         : isGoogleConnectedNow && !gmailAuthNeeded;
-      const googleToken = isGoogleConnectedNow ? getCalendarAccessToken() : null;
+      const googleToken = isGoogleConnectedNow
+        ? getCalendarAccessToken() || (await tryRefreshGoogleAccessToken())
+        : null;
       const mentionsGmail = /\bgmail\b|e-?mail|caixa de entrada|correio/i.test(text);
       if (
         isGoogleConnectedNow &&
@@ -813,10 +903,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
           isGmailConnectedNow = true;
         } catch (err) {
           if (err instanceof GmailAuthError) {
-            isGmailConnectedNow = false;
-            setGmailAuthNeeded(true);
-            setGmailMessages([]);
-            activeGmailMessages = [];
+            const refreshed = await tryRefreshGoogleAccessToken();
+            if (refreshed && refreshed !== googleToken) {
+              try {
+                const retryFetched = await fetchRecentGmailMessages(refreshed, 15);
+                activeGmailMessages = retryFetched;
+                setGmailMessages(retryFetched);
+                setGmailAuthNeeded(false);
+                isGmailConnectedNow = true;
+              } catch {
+                isGmailConnectedNow = false;
+                setGmailAuthNeeded(true);
+                setGmailMessages([]);
+                activeGmailMessages = [];
+              }
+            } else {
+              isGmailConnectedNow = false;
+              setGmailAuthNeeded(true);
+              setGmailMessages([]);
+              activeGmailMessages = [];
+            }
           }
           // Otherwise keep existing cached Gmail messages
         }
@@ -905,6 +1011,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         conversationHistory: messages,
         stateMissions: state.missions,
         attributes: state.attributes,
+        currentAppOps: proposedAppOps,
       });
 
       const appHandlesMissionCreateOnly =

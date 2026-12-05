@@ -1,4 +1,5 @@
 import type {
+  AppMutationOperation,
   Attribute,
   ChatActionPayload,
   ChatMessage,
@@ -277,7 +278,7 @@ export function extractCalendarEventsFromMarkdown(
   const items: GoogleCalendarCreateItem[] = [];
 
   for (const entry of parseMarkdownBulletEntries(markdownText, 4)) {
-    const { combined, title, normTitle, timeMatch, dateMatch, durMatch } = entry;
+    const { combined, title, normTitle, timeMatch, dateMatch, durMatch, rangeMinutes } = entry;
     if (!timeMatch) continue;
 
     const colorMatch = combined.match(/Cor:\s*([^\n·)]+)/i);
@@ -296,7 +297,9 @@ export function extractCalendarEventsFromMarkdown(
       titulo: title.slice(0, 140),
       data,
       horario: `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`,
-      duracaoMin: durMatch ? Math.max(15, Math.min(240, Number(durMatch[1]))) : defaultDuration,
+      duracaoMin: durMatch
+        ? Math.max(15, Math.min(240, Number(durMatch[1])))
+        : rangeMinutes ?? defaultDuration,
       colorId: inferGoogleColorIdFromText(colorMatch?.[1] || `${title} ${combined}`),
       descricao: 'Sincronizado pelo Orion (META — Rotina & Disciplina)',
       lembreteMinutos: 15,
@@ -334,6 +337,9 @@ function normalizeCreateCalendarItems(
       data: /^\d{4}-\d{2}-\d{2}$/.test(rawData) ? rawData : todayStr,
       horario: /^\d{2}:\d{2}$/.test(rawHorario) ? rawHorario : '19:00',
       duracaoMin: Number.isFinite(rawDur) && rawDur >= 15 ? Math.min(240, Math.round(rawDur)) : 45,
+      ...(typeof rec.calendarId === 'string' && rec.calendarId.trim()
+        ? { calendarId: rec.calendarId.trim() }
+        : {}),
       descricao:
         typeof rec.descricao === 'string' && rec.descricao.trim()
           ? rec.descricao.trim()
@@ -517,6 +523,7 @@ export function resolveCalendarActionWithFallback(params: {
   stateMissions?: Mission[];
   attributes?: Attribute[];
   calendarEvents?: GoogleCalendarEvent[];
+  currentAppOps?: AppMutationOperation[];
 }): ChatActionPayload | undefined {
   const {
     rawAction,
@@ -528,12 +535,30 @@ export function resolveCalendarActionWithFallback(params: {
     stateMissions = [],
     attributes = [],
     calendarEvents = [],
+    currentAppOps = [],
   } = params;
 
+  const normUser = normalizeTextKey(userPrompt);
+  const isContinuationPrompt =
+    /\b(acabei de conectar|ja conectei)\b/.test(normUser) && /\bcontinuar\b/.test(normUser);
+  const lastUserPrompts = conversationHistory
+    .filter((m) => m.role === 'user')
+    .slice(-3)
+    .map((m) => m.content);
+  const continuationWritePrompt = isContinuationPrompt
+    ? lastUserPrompts.find((p) => detectCalendarWriteIntent(p))
+    : undefined;
+  const continuationDeletePrompt = isContinuationPrompt
+    ? lastUserPrompts.find((p) => detectCalendarDeleteIntent(p))
+    : undefined;
+
   const isReadOnly = detectCalendarReadOnlyIntent(userPrompt);
-  const isDeleteIntent = detectCalendarDeleteIntent(userPrompt);
-  const isWriteIntent = detectCalendarWriteIntent(userPrompt);
-  const wantsCal = Boolean(rawAction?.adicionarAoCalendario) || detectCalendarIntentInPrompt(userPrompt);
+  const isDeleteIntent = detectCalendarDeleteIntent(userPrompt) || Boolean(continuationDeletePrompt);
+  const isWriteIntent = detectCalendarWriteIntent(userPrompt) || Boolean(continuationWritePrompt);
+  const wantsCal =
+    Boolean(rawAction?.adicionarAoCalendario) ||
+    detectCalendarIntentInPrompt(userPrompt) ||
+    isWriteIntent;
 
   if (rawAction && rawAction.tipo !== 'nenhuma') {
     if (rawAction.tipo === 'gerenciar_google_calendar') {
@@ -591,7 +616,7 @@ export function resolveCalendarActionWithFallback(params: {
 
   // Deterministic delete fallback when user asks to delete/clear Google Calendar events
   if (isDeleteIntent && calendarEvents.length > 0) {
-    const deleteItems = buildDeleteFallbackItems(userPrompt, calendarEvents);
+    const deleteItems = buildDeleteFallbackItems(continuationDeletePrompt || userPrompt, calendarEvents);
     if (deleteItems.length > 0) {
       return {
         tipo: 'gerenciar_google_calendar',
@@ -617,7 +642,28 @@ export function resolveCalendarActionWithFallback(params: {
 
   if (!asksCalendarWrite) return undefined;
 
-  // 1. Extract directly from AI's current markdown bullets
+  // 1. If currentAppOps created META missions AND user asked to write to Calendar, mirror them directly
+  const currentAddMissions = currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+  if (currentAddMissions.length > 0) {
+    return {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard: 'Sincronizar blocos no Google Calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: currentAddMissions.map((m) => ({
+        titulo: m.titulo,
+        data: m.data || todayStr,
+        horario: m.horario || '19:00',
+        duracaoMin: m.duracaoMin || 45,
+        colorId: inferGoogleColorIdFromText(`${m.atributo} ${m.titulo}`),
+        descricao: `Atributo: ${m.atributo} · +${m.xp} XP · +${m.moedas} moedas`,
+        lembreteMinutos: 15,
+      })),
+      aplicado: false,
+      recusado: false,
+    };
+  }
+
+  // 2. Extract directly from AI's current markdown bullets
   const fromCurrentAi = extractCalendarEventsFromMarkdown(aiResponseText, todayStr);
   if (fromCurrentAi.length > 0) {
     return {

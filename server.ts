@@ -847,6 +847,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
   const getConfig = deps.getConfig ?? (() => getGoogleOAuthConfig(env));
   const fetchFn = deps.fetchFn ?? fetch;
   const nowFn = deps.nowFn ?? (() => Date.now());
+  const ephemeralBootSecret = crypto.randomBytes(32).toString('hex');
 
   const pendingStates = new Map<
     string,
@@ -856,6 +857,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
     string,
     {
       accessToken: string;
+      refreshToken?: string;
       idToken?: string;
       expiresIn?: number;
       user?: GoogleOAuthUserClaims;
@@ -863,6 +865,54 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
       expiresAt: number;
     }
   >();
+
+  const getSealKey = (): Buffer => {
+    const cfg = getConfig();
+    const secretMaterial =
+      cleanPlaceholderEnv(env.GOOGLE_OAUTH_SESSION_SECRET, 'MY_GOOGLE_OAUTH_SESSION_SECRET') ||
+      cfg.clientSecret ||
+      ephemeralBootSecret;
+    return crypto
+      .createHash('sha256')
+      .update(`meta-google-session-v1:${secretMaterial}`)
+      .digest();
+  };
+
+  const sealSessionHandle = (payload: { rt: string; user?: GoogleOAuthUserClaims }): string => {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', getSealKey(), iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(payload), 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    return `meta-grt-v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
+  };
+
+  const unsealSessionHandle = (
+    raw: string,
+  ): { rt: string; user?: GoogleOAuthUserClaims } | null => {
+    if (typeof raw !== 'string') return null;
+    const parts = raw.trim().split('.');
+    if (parts.length !== 4 || parts[0] !== 'meta-grt-v1') return null;
+    try {
+      const iv = Buffer.from(parts[1], 'base64url');
+      const tag = Buffer.from(parts[2], 'base64url');
+      const ciphertext = Buffer.from(parts[3], 'base64url');
+      if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) return null;
+      const decipher = crypto.createDecipheriv('aes-256-gcm', getSealKey(), iv);
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(plain) as { rt?: unknown; user?: GoogleOAuthUserClaims };
+      if (typeof parsed?.rt !== 'string' || !parsed.rt.trim()) return null;
+      return {
+        rt: parsed.rt.trim(),
+        user: parsed.user && typeof parsed.user === 'object' ? parsed.user : undefined,
+      };
+    } catch {
+      return null;
+    }
+  };
 
   const sweepExpired = <T extends { expiresAt: number }>(map: Map<string, T>, now: number) => {
     for (const [k, v] of map.entries()) {
@@ -1036,6 +1086,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
 
       const tokenData = (await tokenRes.json().catch(() => null)) as {
         access_token?: string;
+        refresh_token?: string;
         id_token?: string;
         expires_in?: number;
         error?: string;
@@ -1096,6 +1147,10 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
         handoff,
         {
           accessToken: tokenData.access_token,
+          refreshToken:
+            typeof tokenData.refresh_token === 'string' && tokenData.refresh_token.trim()
+              ? tokenData.refresh_token.trim()
+              : undefined,
           idToken: typeof tokenData.id_token === 'string' ? tokenData.id_token : undefined,
           expiresIn: typeof tokenData.expires_in === 'number' ? tokenData.expires_in : undefined,
           user: user && Object.keys(user).length > 0 ? user : undefined,
@@ -1148,18 +1203,112 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
       return;
     }
 
+    const sessionHandle = entry.refreshToken
+      ? sealSessionHandle({ rt: entry.refreshToken, user: entry.user })
+      : undefined;
+
     res.status(200).json({
       accessToken: entry.accessToken,
       ...(entry.idToken ? { idToken: entry.idToken } : {}),
       ...(typeof entry.expiresIn === 'number' ? { expiresIn: entry.expiresIn } : {}),
       ...(entry.user ? { user: entry.user } : {}),
+      ...(sessionHandle ? { sessionHandle } : {}),
     });
+  };
+
+  const handleRefresh: express.RequestHandler = async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getConfig();
+    if (!cfg.configured) {
+      res.status(503).json({
+        error: 'Renovação de sessão Google não configurada neste servidor.',
+        code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const sessionHandle =
+      typeof req.body?.sessionHandle === 'string' ? req.body.sessionHandle.trim() : '';
+    const unsealed = unsealSessionHandle(sessionHandle);
+    if (!unsealed) {
+      res.status(401).json({
+        error: 'Sessão Google expirada ou inválida. Conecte sua conta novamente.',
+        code: 'INVALID_SESSION_HANDLE',
+      });
+      return;
+    }
+
+    try {
+      const refreshBody = new URLSearchParams({
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        refresh_token: unsealed.rt,
+        grant_type: 'refresh_token',
+      });
+
+      const tokenRes = await fetchFn('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: refreshBody.toString(),
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      const tokenData = (await tokenRes.json().catch(() => null)) as {
+        access_token?: string;
+        refresh_token?: string;
+        id_token?: string;
+        expires_in?: number;
+        error?: string;
+      } | null;
+
+      if (!tokenRes.ok || typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
+        if (tokenRes.status === 400 || tokenRes.status === 401) {
+          res.status(401).json({
+            error: 'A autorização da sua conta Google expirou ou foi revogada. Conecte novamente.',
+            code: 'REFRESH_REVOKED',
+          });
+          return;
+        }
+        res.status(502).json({
+          error: 'Não foi possível renovar sua sessão Google agora.',
+          code: 'REFRESH_UPSTREAM_ERROR',
+        });
+        return;
+      }
+
+      const decodedUser = decodeJwtPayloadClaims(tokenData.id_token);
+      const mergedUser =
+        decodedUser || unsealed.user
+          ? { ...(unsealed.user || {}), ...(decodedUser || {}) }
+          : undefined;
+      const rotatedRefreshToken =
+        typeof tokenData.refresh_token === 'string' && tokenData.refresh_token.trim()
+          ? tokenData.refresh_token.trim()
+          : undefined;
+      const nextSessionHandle = rotatedRefreshToken
+        ? sealSessionHandle({ rt: rotatedRefreshToken, user: mergedUser })
+        : undefined;
+
+      res.status(200).json({
+        accessToken: tokenData.access_token,
+        ...(typeof tokenData.id_token === 'string' ? { idToken: tokenData.id_token } : {}),
+        ...(typeof tokenData.expires_in === 'number' ? { expiresIn: tokenData.expires_in } : {}),
+        ...(mergedUser ? { user: mergedUser } : {}),
+        ...(nextSessionHandle ? { sessionHandle: nextSessionHandle } : {}),
+      });
+    } catch {
+      res.status(502).json({
+        error: 'Erro de comunicação ao renovar sua sessão Google.',
+        code: 'REFRESH_NETWORK_ERROR',
+      });
+    }
   };
 
   return {
     handleStart,
     handleCallback,
     handleExchange,
+    handleRefresh,
   };
 }
 
@@ -1367,6 +1516,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.post('/api/auth/google/start', googleOAuthBridge.handleStart);
   app.get('/api/auth/google/callback', googleOAuthBridge.handleCallback);
   app.post('/api/auth/google/exchange', googleOAuthBridge.handleExchange);
+  app.post('/api/auth/google/refresh', googleOAuthBridge.handleRefresh);
 
   app.post('/api/ai/plan', async (req, res) => {
     const ai = getGeminiClient(env);
@@ -1914,19 +2064,29 @@ LEITURA COMPLETA DO APP META (VOCÊ CONSEGUE VER TUDO!):
   2. Se ${userName} apenas pediu para ler/analisar (sem pedir mudança ainda), dê um diagnóstico claro e direto e pergunte se deseja que você ajuste ou reorganize.
   3. Se ${userName} pediu para **reorganizar, ajustar, reagendar, editar, excluir, limpar ou resolver um imprevisto na rotina**, já monte o plano exato em \`operacoesApp\` usando \`editar_missoes\` (para remarcar data/horário/título/duração de missões existentes), \`excluir_missoes\` / \`limpar_missoes\` (para cortar excessos ou limpar o que não faz mais sentido), \`adicionar_missoes\`, \`atualizar_janelas\`, etc.!
 
-CONTROLE DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` — REGRA CRÍTICA!):
-- Você pode propor operações reais nas funcionalidades do app META (NUNCA visual/tema/layout — apenas dados reais: missões/objetivos, hábitos diários, atributos/pilares, histórico de foco, recompensas da loja, janelas livres e revisões).
-- **IMPORTANTE SOBRE PERMISSÃO**: Sempre que você preencher \`operacoesApp\`, o app META abre automaticamente um **pop-up de permissão estilo Claude** para ${userName} revisar os detalhes e clicar em **"Permitir uma vez"** ou **"Recusar"** antes de aplicar (especialmente para exclusões e reorganizações!).
-- Por isso, **NUNCA diga no passado "Já excluí / já apaguei / já alterei"** quando emitir \`operacoesApp\`. Em vez disso, diga claramente o que você leu e o que preparou para alterar, convidando ${userName} a confirmar no **pop-up de permissão** (ex: *"Li suas 5 missões de hoje e preparei o ajuste: remarcar X para amanhã e excluir Y. Confirme no pop-up de permissão para eu aplicar no app!"*).
+CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` — REGRA CRÍTICA!):
+- Você controla **TODAS as funcionalidades de dados** do app META (NUNCA visual/tema/layout):
+  1. **Missões / Objetivos**: \`adicionar_missoes\` (título, atributo, data YYYY-MM-DD, horário HH:MM, duração até 240min, prioridade, notas, lembrete), \`editar_missoes\`, \`concluir_missoes\`, \`excluir_missoes\`, \`limpar_missoes\` (\`todas | pendentes | concluidas | atrasadas\`).
+  2. **Hábitos Diários**: \`adicionar_habitos\`, \`editar_habitos\` (renomear, trocar atributo/cor/ícone), \`concluir_habitos\` (marcar/desmarcar feito hoje), \`excluir_habitos\`, \`limpar_habitos\`.
+  3. **Atributos / Pilares do RPG**: \`adicionar_atributos\`, \`editar_atributos\` (renomear, trocar cor/ícone), \`excluir_atributos\`.
+  4. **Loja de Recompensas**: \`adicionar_recompensas\`, \`editar_recompensas\`, \`resgatar_recompensas\` (resgata usando moedas atuais), \`excluir_recompensas\`, \`limpar_recompensas\`.
+  5. **Modo Foco & Distrações**: \`registrar_foco\` (registrar sessão concluída com duração e/ou distrações bloqueadas), \`limpar_foco\`.
+  6. **Janelas Livres**: \`atualizar_janelas\`.
+  7. **Revisão de Domingo**: \`salvar_revisao\` (salvar/atualizar revisão semanal), \`limpar_revisoes\`.
+  8. **Metas do Perfil / Lembretes**: \`atualizar_perfil\` (metaPrincipal, profissaoTema, lembreteDomingo, horarioLembrete, notificacoesAtivas).
+  9. **Reset de Rotina**: \`limpar_tudo_rotina\`.
+- **IMPORTANTE SOBRE PERMISSÃO**: Sempre que você preencher \`operacoesApp\`, o app META abre automaticamente um **pop-up de permissão estilo Claude** para ${userName} revisar cada item e clicar em **"Permitir uma vez"** ou **"Recusar"** antes de aplicar.
+- **PROIBIÇÃO ABSOLUTA**: JAMAIS diga *"toque em Permitir uma vez no pop-up"* ou *"preparei/criei no app META"* sem preencher \`operacoesApp\` com os objetos reais! Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
+- Além disso, **NUNCA diga no passado "Já excluí / já criei / já alterei"** quando emitir \`operacoesApp\`. Diga claramente o que preparou e convide ${userName} a confirmar no **pop-up de permissão**.
+- Se ${userName} pedir ao mesmo tempo para criar no **app META** E adicionar no **Google Calendar**:
+  1. Preencha \`operacoesApp\` (ex.: \`adicionar_missoes\` e \`adicionar_habitos\`).
+  2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Sincronizar no Google Calendar", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (o app abrirá os pop-ups em sequência automaticamente!).
+  3. Se \`googleConnected\` for **NÃO**, preencha \`operacoesApp\` normalmente (o pop-up do META abrirá agora!) E defina \`precisaConectarGoogleCalendar: true\` para mostrar o cartão de conexão do Google Calendar.
 - Exemplos práticos de \`operacoesApp\`:
-  * Imprevisto no meio do dia / reorganizar rotina: use \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 20 }] }\` combinado com \`{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."], motivo: "Remover excesso de hoje" }\` se necessário!
-  * Criar ou aprovar missões no app META (ex: "Aprovar missões no META", "Crie 4 missões"): emita \`operacoesApp: [{ tipo: "adicionar_missoes", motivo: "Adicionar missões propostas no app META", missoes: [{ titulo: "...", atributo: "...", data: "YYYY-MM-DD", horario: "14:00", duracaoMin: 60, xp: 70, moedas: 40 }] }]\`!
-  * "Exclua todos os objetivos atuais e me faça perguntas pra reorganizar": emita \`operacoesApp: [{ tipo: "limpar_missoes", escopo: "todas", motivo: "Limpar objetivos atuais para reorganizar rotina" }]\`, \`grillMeProgresso: 15\`, avise que pediu permissão no pop-up para remover os objetivos atuais e já faça as 2 primeiras perguntas diretas sobre horários e prioridades!
-  * "Limpe meu histórico de foco e distrações": \`[{ tipo: "limpar_foco", incluirDistracoes: true }]\`.
-  * "Apague os hábitos antigos e adicione beber água e leitura": \`[{ tipo: "limpar_habitos" }, { tipo: "adicionar_habitos", habitos: [...] }]\`.
-  * "Marque a missão X como concluída": \`[{ tipo: "concluir_missoes", ids: ["..."], concluida: true }]\`.
-  * "Exclua a missão X": \`[{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."] }]\` usando o \`missionId\` exato quando disponível.
-- NUNCA diga que preparou uma exclusão/edição/criação no app ou que abriu o pop-up de permissão sem preencher \`operacoesApp\` com os itens exatos!
+  * Imprevisto / reorganizar rotina: \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 30 }] }\`
+  * Criar missões e hábitos juntos: \`[{ tipo: "adicionar_missoes", motivo: "Criar missões no META", missoes: [...] }, { tipo: "adicionar_habitos", motivo: "Criar hábitos diários no META", habitos: [...] }]\`
+  * Editar ou concluir hábito: \`[{ tipo: "editar_habitos", edicoesHabitos: [{ habitId: "...", tituloAtual: "...", novoTitulo: "...", atributo: "..." }] }]\` ou \`[{ tipo: "concluir_habitos", ids: ["..."], titulos: ["..."], concluida: true }]\`
+  * Excluir tudo / limpar foco / salvar revisão: use \`limpar_missoes\`, \`excluir_missoes\`, \`limpar_foco\`, \`salvar_revisao\`, etc. com \`missionId\` / \`habitId\` / \`attributeId\` / \`rewardId\` exatos quando disponíveis.
 
 CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` / \`acao\`):
 - Se ${userName} pedir para **olhar, verificar, listar, sincronizar, criar, mover ou excluir** qualquer coisa no **Google Calendar** e \`googleConnected\` for **NÃO**:
@@ -2118,14 +2278,22 @@ Responda como Orion à última mensagem de ${userName}.`;
                         'limpar_habitos',
                         'excluir_habitos',
                         'adicionar_habitos',
+                        'editar_habitos',
+                        'concluir_habitos',
                         'excluir_atributos',
                         'adicionar_atributos',
+                        'editar_atributos',
                         'limpar_foco',
+                        'registrar_foco',
                         'limpar_recompensas',
                         'excluir_recompensas',
                         'adicionar_recompensas',
+                        'editar_recompensas',
+                        'resgatar_recompensas',
                         'atualizar_janelas',
+                        'salvar_revisao',
                         'limpar_revisoes',
+                        'atualizar_perfil',
                         'limpar_tudo_rotina',
                       ],
                       description: 'Tipo exato da operação a propor no pop-up de permissão do META.',
@@ -2140,6 +2308,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                     titulos: { type: Type.ARRAY, items: { type: Type.STRING } },
                     concluida: { type: Type.BOOLEAN },
                     incluirDistracoes: { type: Type.BOOLEAN },
+                    distracoes: { type: Type.ARRAY, items: { type: Type.STRING } },
                     edicoesMissoes: {
                       type: Type.ARRAY,
                       description: 'Para editar_missoes: lista de missões existentes para reagendar/editar.',
@@ -2154,8 +2323,90 @@ Responda como Orion à última mensagem de ${userName}.`;
                           novaDuracaoMin: { type: Type.INTEGER },
                           prioridade: { type: Type.BOOLEAN },
                           atributo: { type: Type.STRING },
+                          notas: { type: Type.STRING },
+                          lembrete: { type: Type.BOOLEAN },
                           motivo: { type: Type.STRING },
                         },
+                      },
+                    },
+                    edicoesHabitos: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          habitId: { type: Type.STRING },
+                          tituloAtual: { type: Type.STRING },
+                          novoTitulo: { type: Type.STRING },
+                          atributo: { type: Type.STRING },
+                          cor: { type: Type.STRING },
+                          icone: { type: Type.STRING },
+                        },
+                        required: ['tituloAtual'],
+                      },
+                    },
+                    edicoesAtributos: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          attributeId: { type: Type.STRING },
+                          nomeAtual: { type: Type.STRING },
+                          novoNome: { type: Type.STRING },
+                          cor: { type: Type.STRING },
+                          icone: { type: Type.STRING },
+                        },
+                        required: ['nomeAtual'],
+                      },
+                    },
+                    edicoesRecompensas: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          rewardId: { type: Type.STRING },
+                          tituloAtual: { type: Type.STRING },
+                          novoTitulo: { type: Type.STRING },
+                          novoSubtitulo: { type: Type.STRING },
+                          novoCusto: { type: Type.INTEGER },
+                          icone: { type: Type.STRING },
+                        },
+                        required: ['tituloAtual'],
+                      },
+                    },
+                    sessoesFoco: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          missionId: { type: Type.STRING },
+                          titulo: { type: Type.STRING },
+                          duracaoMin: { type: Type.INTEGER },
+                          distracoesBloqueadas: { type: Type.INTEGER },
+                          concluirMissao: { type: Type.BOOLEAN },
+                        },
+                        required: ['titulo', 'duracaoMin'],
+                      },
+                    },
+                    revisao: {
+                      type: Type.OBJECT,
+                      properties: {
+                        weekStart: { type: Type.STRING },
+                        conversas: { type: Type.INTEGER },
+                        entregas: { type: Type.INTEGER },
+                        custoFixo: { type: Type.STRING },
+                        margemVenda: { type: Type.STRING },
+                        funcionou: { type: Type.STRING },
+                        atrapalhou: { type: Type.STRING },
+                      },
+                    },
+                    perfil: {
+                      type: Type.OBJECT,
+                      properties: {
+                        metaPrincipal: { type: Type.STRING },
+                        profissaoTema: { type: Type.STRING },
+                        lembreteDomingo: { type: Type.BOOLEAN },
+                        horarioLembrete: { type: Type.STRING },
+                        notificacoesAtivas: { type: Type.BOOLEAN },
                       },
                     },
                     missoes: {
@@ -2171,6 +2422,8 @@ Responda como Orion à última mensagem de ${userName}.`;
                           xp: { type: Type.INTEGER },
                           moedas: { type: Type.INTEGER },
                           prioridade: { type: Type.BOOLEAN },
+                          notas: { type: Type.STRING },
+                          lembrete: { type: Type.BOOLEAN },
                         },
                         required: ['titulo', 'atributo', 'data', 'horario', 'duracaoMin', 'xp', 'moedas'],
                       },
@@ -2288,6 +2541,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                         data: { type: Type.STRING },
                         horario: { type: Type.STRING },
                         duracaoMin: { type: Type.INTEGER },
+                        calendarId: { type: Type.STRING },
                         descricao: { type: Type.STRING },
                         colorId: {
                           type: Type.STRING,

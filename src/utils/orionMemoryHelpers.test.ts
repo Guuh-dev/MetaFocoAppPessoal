@@ -286,5 +286,107 @@ test('resolveCalendarActionWithFallback strips Google birthday/fromGmail read-on
   assert.equal(resolved.eventosGoogleParaExcluir?.[0].googleEventId, 'evt-normal-1');
 });
 
+test('resolveCalendarActionWithFallback mirrors currentAppOps missions into Google Calendar create popup and preserves calendarId', () => {
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Pode sim. Crie as missões no meta e habitos, e também adicione em meu google calendar',
+    aiResponseText: 'Preparei tudo no META e no Google Calendar!',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    currentAppOps: [
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Dev & Projetos AI Studio',
+            atributo: 'Projetos',
+            data: '2026-12-05',
+            horario: '14:00',
+            duracaoMin: 180,
+            xp: 80,
+            moedas: 40,
+          },
+          {
+            titulo: 'Treino de Calistenia',
+            atributo: 'Saúde',
+            data: '2026-12-05',
+            horario: '19:00',
+            duracaoMin: 60,
+            xp: 60,
+            moedas: 30,
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.eventosGoogleParaCriar?.length, 2);
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].titulo, 'Dev & Projetos AI Studio');
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].duracaoMin, 180);
+
+  // Preserves calendarId when explicitly passed on rawAction
+  const withCalendarId = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      eventosGoogleParaCriar: [
+        {
+          calendarId: 'trabalho@group.calendar.google.com',
+          titulo: 'Reunião de Cliente',
+          data: '2026-12-06',
+          horario: '10:00',
+          duracaoMin: 45,
+        },
+      ],
+    },
+    userPrompt: 'Adicione na agenda de trabalho',
+    aiResponseText: 'Pronto!',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+  });
+  assert.equal(
+    withCalendarId?.eventosGoogleParaCriar?.[0].calendarId,
+    'trabalho@group.calendar.google.com',
+  );
+});
+
+test('resolveCalendarActionWithFallback recovers prior Google Calendar intent after post-connect continuation prompt', () => {
+  const history: ChatMessage[] = [
+    {
+      id: 'u1',
+      role: 'user',
+      content: 'Pode sim. Crie as missões no meta e habitos, e também adicione em meu google calendar',
+      createdAt: '2026-12-05T12:38:00Z',
+    },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: [
+        'Missões para Hoje (05/12):',
+        '- 🎯 [14:00 - 17:00] Dev & Projetos AI Studio (180 min | Pilar Projetos)',
+        '- 🚀 [20:30 - 22:30] Sprint GitHub & Melhorias no Código (120 min | Pilar Projetos)',
+      ].join('\n'),
+      createdAt: '2026-12-05T12:38:05Z',
+    },
+  ];
+
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Acabei de conectar o Google Calendar. Pode continuar!',
+    aiResponseText: 'Perfeito! Agora que conectou, toque em Permitir uma vez no pop-up da agenda.',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    conversationHistory: history,
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.eventosGoogleParaCriar?.length, 2);
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].titulo, 'Dev & Projetos AI Studio');
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].duracaoMin, 180);
+});
+
+
 
 

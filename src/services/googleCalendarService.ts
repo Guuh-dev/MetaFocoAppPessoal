@@ -11,6 +11,7 @@ import {
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { Preferences } from '@capacitor/preferences';
 import type {
   GoogleCalendarCreateItem,
   GoogleCalendarEvent,
@@ -30,6 +31,7 @@ import { auth } from './firebaseClient';
 export const GOOGLE_NATIVE_CALLBACK_SCHEME = 'app.metafoco.android';
 export const GOOGLE_NATIVE_CALLBACK_HOST = 'auth';
 export const GOOGLE_NATIVE_CALLBACK_PATH = '/callback';
+export const NATIVE_GOOGLE_SESSION_STORAGE_KEY = 'meta_google_oauth_session_v1';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
@@ -46,14 +48,32 @@ export interface ExtraGoogleAccount {
   email: string;
   displayName: string | null;
   accessToken: string;
+  sessionHandle?: string;
+}
+
+interface PersistedNativeGoogleAccount {
+  sessionHandle: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  uid?: string;
+}
+
+interface PersistedNativeGoogleSessions {
+  primary?: PersistedNativeGoogleAccount;
+  extras?: PersistedNativeGoogleAccount[];
 }
 
 // Keep access tokens strictly in memory — never in localStorage or sessionStorage.
+// On native Android, only the server-sealed opaque sessionHandle + public profile are stored in SharedPreferences.
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedPrimaryEmail: string | null = null;
+let cachedPrimaryUser: GoogleCalendarUser | null = null;
+let cachedPrimarySessionHandle: string | null = null;
 let extraGoogleAccounts: ExtraGoogleAccount[] = [];
 let lastSyncDiagnostics: GoogleCalendarSyncDiagnostics | null = null;
+let inFlightPrimaryRefresh: Promise<string | null> | null = null;
 
 interface GoogleTokenResponse {
   access_token?: string;
@@ -403,32 +423,314 @@ export async function consumeGoogleRedirectResult(deps?: {
   return inFlightRedirectRecovery;
 }
 
+async function loadPersistedNativeGoogleSessions(): Promise<PersistedNativeGoogleSessions | null> {
+  if (!isNativeGoogleAuthPlatform()) return null;
+  try {
+    const { value } = await Preferences.get({ key: NATIVE_GOOGLE_SESSION_STORAGE_KEY });
+    if (!value) return null;
+    const parsed = JSON.parse(value) as PersistedNativeGoogleSessions | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function persistNativeGoogleSessions(): Promise<void> {
+  if (!isNativeGoogleAuthPlatform()) return;
+  try {
+    const hasPrimary = Boolean(cachedPrimarySessionHandle);
+    const persistedExtras: PersistedNativeGoogleAccount[] = extraGoogleAccounts
+      .filter((acc) => typeof acc.sessionHandle === 'string' && acc.sessionHandle.length > 0)
+      .map((acc) => ({
+        sessionHandle: acc.sessionHandle!,
+        email: acc.email,
+        displayName: acc.displayName,
+        photoURL: null,
+      }));
+
+    if (!hasPrimary && persistedExtras.length === 0) {
+      await Preferences.remove({ key: NATIVE_GOOGLE_SESSION_STORAGE_KEY });
+      return;
+    }
+
+    const payload: PersistedNativeGoogleSessions = {
+      ...(hasPrimary
+        ? {
+            primary: {
+              sessionHandle: cachedPrimarySessionHandle!,
+              email: cachedPrimaryUser?.email ?? cachedPrimaryEmail,
+              displayName: cachedPrimaryUser?.displayName ?? null,
+              photoURL: cachedPrimaryUser?.photoURL ?? null,
+              uid: cachedPrimaryUser?.uid,
+            },
+          }
+        : {}),
+      ...(persistedExtras.length > 0 ? { extras: persistedExtras } : {}),
+    };
+    await Preferences.set({
+      key: NATIVE_GOOGLE_SESSION_STORAGE_KEY,
+      value: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-fatal: Preferences unavailable
+  }
+}
+
+async function clearPersistedNativeGoogleSessions(): Promise<void> {
+  if (!isNativeGoogleAuthPlatform()) return;
+  try {
+    await Preferences.remove({ key: NATIVE_GOOGLE_SESSION_STORAGE_KEY });
+  } catch {
+    // Non-fatal
+  }
+}
+
+interface GoogleSessionRefreshResult {
+  status: 'ok' | 'revoked' | 'transient_error';
+  accessToken?: string;
+  sessionHandle?: string;
+  user?: { email?: string; name?: string; picture?: string };
+}
+
+async function requestSessionRefresh(
+  sessionHandle: string,
+  fetchApi: typeof apiFetch = apiFetch,
+): Promise<GoogleSessionRefreshResult> {
+  try {
+    const res = await fetchApi('/api/auth/google/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionHandle }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      accessToken?: string;
+      sessionHandle?: string;
+      user?: { email?: string; name?: string; picture?: string };
+    };
+    if (res.ok && typeof data.accessToken === 'string' && data.accessToken) {
+      return {
+        status: 'ok',
+        accessToken: data.accessToken,
+        sessionHandle: data.sessionHandle || sessionHandle,
+        user: data.user,
+      };
+    }
+    if (res.status === 401) {
+      return { status: 'revoked' };
+    }
+    return { status: 'transient_error' };
+  } catch {
+    return { status: 'transient_error' };
+  }
+}
+
+async function restoreExtraNativeAccounts(
+  extras: PersistedNativeGoogleAccount[] | undefined,
+): Promise<void> {
+  if (!Array.isArray(extras) || extras.length === 0) return;
+  const restored: ExtraGoogleAccount[] = [];
+  for (const item of extras) {
+    if (!item?.sessionHandle || !item.email) continue;
+    const refresh = await requestSessionRefresh(item.sessionHandle);
+    if (refresh.status === 'ok' && refresh.accessToken) {
+      restored.push({
+        email: refresh.user?.email || item.email,
+        displayName: refresh.user?.name || item.displayName,
+        accessToken: refresh.accessToken,
+        sessionHandle: refresh.sessionHandle || item.sessionHandle,
+      });
+    } else if (refresh.status === 'transient_error') {
+      // Preserve handle for future retry while skipping offline token
+      restored.push({
+        email: item.email,
+        displayName: item.displayName,
+        accessToken: '',
+        sessionHandle: item.sessionHandle,
+      });
+    }
+  }
+  const cleanActive = restored.filter((a) => a.accessToken.length > 0);
+  if (cleanActive.length > 0) {
+    extraGoogleAccounts = cleanActive;
+  } else if (restored.length > 0) {
+    extraGoogleAccounts = restored;
+  }
+}
+
+export async function restoreNativeGoogleSession(): Promise<{
+  user: GoogleCalendarUser;
+  accessToken: string;
+} | null> {
+  const saved = await loadPersistedNativeGoogleSessions();
+  if (!saved?.primary?.sessionHandle) return null;
+
+  const refreshed = await requestSessionRefresh(saved.primary.sessionHandle);
+  if (refreshed.status === 'revoked') {
+    cachedAccessToken = null;
+    cachedPrimarySessionHandle = null;
+    cachedPrimaryUser = null;
+    await clearPersistedNativeGoogleSessions();
+    return null;
+  }
+
+  if (refreshed.status !== 'ok' || !refreshed.accessToken) {
+    // Keep saved session handle on transient/network failure so next attempt works
+    return null;
+  }
+
+  const restoredUser: GoogleCalendarUser = {
+    uid: auth.currentUser?.uid || saved.primary.uid || 'google-calendar-oauth',
+    displayName:
+      refreshed.user?.name ||
+      saved.primary.displayName ||
+      auth.currentUser?.displayName ||
+      'Google Calendar',
+    email: refreshed.user?.email || saved.primary.email || auth.currentUser?.email || null,
+    photoURL: refreshed.user?.picture || saved.primary.photoURL || auth.currentUser?.photoURL || null,
+  };
+
+  cachedAccessToken = refreshed.accessToken;
+  cachedPrimarySessionHandle = refreshed.sessionHandle || saved.primary.sessionHandle;
+  cachedPrimaryUser = restoredUser;
+  if (restoredUser.email) {
+    cachedPrimaryEmail = restoredUser.email;
+  }
+
+  await restoreExtraNativeAccounts(saved.extras);
+  await persistNativeGoogleSessions();
+
+  return { user: restoredUser, accessToken: refreshed.accessToken };
+}
+
+export async function tryRefreshGoogleAccessToken(accountEmail?: string): Promise<string | null> {
+  if (accountEmail) {
+    const norm = accountEmail.trim().toLowerCase();
+    const extraIdx = extraGoogleAccounts.findIndex((a) => a.email.toLowerCase() === norm);
+    if (extraIdx >= 0) {
+      const target = extraGoogleAccounts[extraIdx];
+      if (!target.sessionHandle) return null;
+      const res = await requestSessionRefresh(target.sessionHandle);
+      if (res.status === 'ok' && res.accessToken) {
+        extraGoogleAccounts[extraIdx] = {
+          ...target,
+          accessToken: res.accessToken,
+          sessionHandle: res.sessionHandle || target.sessionHandle,
+        };
+        await persistNativeGoogleSessions();
+        return res.accessToken;
+      }
+      if (res.status === 'revoked') {
+        removeExtraGoogleAccount(target.email);
+      }
+      return null;
+    }
+  }
+
+  if (inFlightPrimaryRefresh) {
+    return inFlightPrimaryRefresh;
+  }
+
+  inFlightPrimaryRefresh = (async () => {
+    let handle = cachedPrimarySessionHandle;
+    let savedPrimary: PersistedNativeGoogleAccount | undefined;
+    if (!handle) {
+      const saved = await loadPersistedNativeGoogleSessions();
+      savedPrimary = saved?.primary;
+      handle = savedPrimary?.sessionHandle || null;
+    }
+    if (!handle) return null;
+
+    const refreshed = await requestSessionRefresh(handle);
+    if (refreshed.status === 'ok' && refreshed.accessToken) {
+      cachedAccessToken = refreshed.accessToken;
+      cachedPrimarySessionHandle = refreshed.sessionHandle || handle;
+      cachedPrimaryUser = {
+        uid: cachedPrimaryUser?.uid || savedPrimary?.uid || auth.currentUser?.uid || 'google-calendar-oauth',
+        displayName:
+          refreshed.user?.name ||
+          cachedPrimaryUser?.displayName ||
+          savedPrimary?.displayName ||
+          'Google Calendar',
+        email:
+          refreshed.user?.email ||
+          cachedPrimaryUser?.email ||
+          savedPrimary?.email ||
+          cachedPrimaryEmail,
+        photoURL:
+          refreshed.user?.picture ||
+          cachedPrimaryUser?.photoURL ||
+          savedPrimary?.photoURL ||
+          null,
+      };
+      if (cachedPrimaryUser.email) {
+        cachedPrimaryEmail = cachedPrimaryUser.email;
+      }
+      await persistNativeGoogleSessions();
+      return refreshed.accessToken;
+    }
+    if (refreshed.status === 'revoked') {
+      cachedAccessToken = null;
+      cachedPrimarySessionHandle = null;
+      cachedPrimaryUser = null;
+      await clearPersistedNativeGoogleSessions();
+    }
+    return null;
+  })().finally(() => {
+    inFlightPrimaryRefresh = null;
+  });
+
+  return inFlightPrimaryRefresh;
+}
+
 export function initGoogleCalendarAuth(
   onAuthSuccess?: (user: GoogleCalendarUser, token: string) => void,
   onAuthDisconnected?: () => void,
 ): () => void {
   let disposed = false;
-  let checkingRedirect = true;
+  let checkingBoot = true;
 
   const unsubscribe = onAuthStateChanged(auth, (user) => {
     if (disposed) return;
     if (user && cachedAccessToken) {
       onAuthSuccess?.(toPublicUser(user), cachedAccessToken);
-    } else if (!isSigningIn && !checkingRedirect) {
-      cachedAccessToken = null;
+    } else if (
+      !user &&
+      !cachedAccessToken &&
+      !cachedPrimarySessionHandle &&
+      !isSigningIn &&
+      !checkingBoot
+    ) {
       onAuthDisconnected?.();
     }
   });
 
-  void consumeGoogleRedirectResult().then((recovered) => {
-    checkingRedirect = false;
+  void (async () => {
+    const recovered = await consumeGoogleRedirectResult();
     if (disposed) return;
     if (recovered) {
+      checkingBoot = false;
+      cachedPrimaryUser = recovered.user;
+      if (recovered.user.email) cachedPrimaryEmail = recovered.user.email;
       onAuthSuccess?.(recovered.user, recovered.accessToken);
-    } else if (!cachedAccessToken && !isSigningIn) {
+      return;
+    }
+
+    if (!cachedAccessToken && !isSigningIn && isNativeGoogleAuthPlatform()) {
+      const restored = await restoreNativeGoogleSession();
+      if (disposed) return;
+      checkingBoot = false;
+      if (restored) {
+        onAuthSuccess?.(restored.user, restored.accessToken);
+        return;
+      }
+    }
+
+    checkingBoot = false;
+    if (!disposed && !cachedAccessToken && !isSigningIn) {
       onAuthDisconnected?.();
     }
-  });
+  })();
 
   return () => {
     disposed = true;
@@ -463,6 +765,7 @@ export interface NativeGoogleSignInDeps {
 interface NativeOAuthExchangeResult {
   accessToken: string;
   idToken?: string;
+  sessionHandle?: string;
   user?: { email?: string; name?: string; picture?: string };
 }
 
@@ -614,6 +917,7 @@ async function runNativeGoogleOAuthExchange(
   const exchangeData = (await exchangeRes.json().catch(() => ({}))) as {
     accessToken?: string;
     idToken?: string;
+    sessionHandle?: string;
     expiresIn?: number;
     user?: { email?: string; name?: string; picture?: string };
     error?: string;
@@ -629,6 +933,7 @@ async function runNativeGoogleOAuthExchange(
   return {
     accessToken: exchangeData.accessToken,
     idToken: exchangeData.idToken,
+    sessionHandle: exchangeData.sessionHandle,
     user: exchangeData.user,
   };
 }
@@ -646,6 +951,9 @@ export async function signInWithGoogleCalendarNative(
   const exchangeData = await runNativeGoogleOAuthExchange(deps);
 
   cachedAccessToken = exchangeData.accessToken;
+  if (exchangeData.sessionHandle) {
+    cachedPrimarySessionHandle = exchangeData.sessionHandle;
+  }
   if (exchangeData.user?.email) {
     cachedPrimaryEmail = exchangeData.user.email;
   }
@@ -659,6 +967,8 @@ export async function signInWithGoogleCalendarNative(
       const fbRes = await signInWithCred(auth, fbCred);
       const pub = toPublicUser(fbRes.user);
       if (pub.email) cachedPrimaryEmail = pub.email;
+      cachedPrimaryUser = pub;
+      await persistNativeGoogleSessions();
       return {
         user: pub,
         accessToken: cachedAccessToken,
@@ -675,6 +985,8 @@ export async function signInWithGoogleCalendarNative(
     photoURL: exchangeData.user?.picture || auth.currentUser?.photoURL || null,
   };
   if (fallbackUser.email) cachedPrimaryEmail = fallbackUser.email;
+  cachedPrimaryUser = fallbackUser;
+  await persistNativeGoogleSessions();
 
   return {
     user: fallbackUser,
@@ -753,8 +1065,11 @@ export async function signInWithGoogleCalendar(): Promise<{
 export async function signOutGoogleCalendar(): Promise<void> {
   cachedAccessToken = null;
   cachedPrimaryEmail = null;
+  cachedPrimaryUser = null;
+  cachedPrimarySessionHandle = null;
   extraGoogleAccounts = [];
   lastSyncDiagnostics = null;
+  await clearPersistedNativeGoogleSessions();
   await auth.signOut().catch(() => {});
 }
 
@@ -769,13 +1084,14 @@ export function getExtraGoogleAccounts(): Array<{ email: string; displayName: st
 export function removeExtraGoogleAccount(email: string): void {
   const norm = email.trim().toLowerCase();
   extraGoogleAccounts = extraGoogleAccounts.filter((acc) => acc.email.toLowerCase() !== norm);
+  void persistNativeGoogleSessions();
 }
 
 export function getAccessTokenForGoogleAccount(accountEmail?: string): string | null {
   if (accountEmail) {
     const norm = accountEmail.trim().toLowerCase();
     const extra = extraGoogleAccounts.find((a) => a.email.toLowerCase() === norm);
-    if (extra) return extra.accessToken;
+    if (extra && extra.accessToken) return extra.accessToken;
   }
   return cachedAccessToken;
 }
@@ -789,6 +1105,7 @@ export async function addExtraGoogleAccount(): Promise<{
   displayName: string | null;
 }> {
   let token = '';
+  let sessionHandle: string | undefined;
   let email: string | null = null;
   let displayName: string | null = null;
 
@@ -796,6 +1113,7 @@ export async function addExtraGoogleAccount(): Promise<{
     try {
       const res = await runNativeGoogleOAuthExchange();
       token = res.accessToken;
+      sessionHandle = res.sessionHandle;
       email = res.user?.email?.trim() || null;
       displayName = res.user?.name?.trim() || null;
     } catch (err) {
@@ -830,6 +1148,8 @@ export async function addExtraGoogleAccount(): Promise<{
   if (cachedPrimaryEmail && resolvedEmail.toLowerCase() === cachedPrimaryEmail.toLowerCase()) {
     // Refresh primary token cleanly in place
     cachedAccessToken = token;
+    if (sessionHandle) cachedPrimarySessionHandle = sessionHandle;
+    await persistNativeGoogleSessions();
     return { email: resolvedEmail, displayName };
   }
 
@@ -840,12 +1160,14 @@ export async function addExtraGoogleAccount(): Promise<{
     email: resolvedEmail,
     displayName,
     accessToken: token,
+    ...(sessionHandle ? { sessionHandle } : {}),
   };
   if (existingIdx >= 0) {
     extraGoogleAccounts[existingIdx] = entry;
   } else {
     extraGoogleAccounts = [...extraGoogleAccounts, entry];
   }
+  await persistNativeGoogleSessions();
   return { email: resolvedEmail, displayName };
 }
 
@@ -866,9 +1188,28 @@ export interface GoogleCalendarListEntry {
   hidden?: boolean;
 }
 
-async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
+async function tryRefreshForUsedToken(usedToken: string, accountEmail?: string): Promise<string | null> {
+  if (accountEmail) {
+    return tryRefreshGoogleAccessToken(accountEmail);
+  }
+  const matchedExtra = extraGoogleAccounts.find((a) => a.accessToken === usedToken);
+  if (matchedExtra) {
+    return tryRefreshGoogleAccessToken(matchedExtra.email);
+  }
+  if (!cachedAccessToken || usedToken === cachedAccessToken) {
+    return tryRefreshGoogleAccessToken();
+  }
+  return null;
+}
+
+async function listGoogleCalendarsWithStatus(
+  accessToken: string,
+  accountEmail?: string,
+  retried = false,
+): Promise<{
   calendars: GoogleCalendarListEntry[];
   missingScope403: boolean;
+  activeToken: string;
 }> {
   const calendars: GoogleCalendarListEntry[] = [];
   let pageToken: string | undefined;
@@ -893,7 +1234,13 @@ async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
     );
 
     if (res.status === 401) {
-      if (accessToken === cachedAccessToken) {
+      if (!retried) {
+        const refreshed = await tryRefreshForUsedToken(accessToken, accountEmail);
+        if (refreshed && refreshed !== accessToken) {
+          return listGoogleCalendarsWithStatus(refreshed, accountEmail, true);
+        }
+      }
+      if (!accountEmail && accessToken === cachedAccessToken) {
         cachedAccessToken = null;
       }
       throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
@@ -912,6 +1259,7 @@ async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
           },
         ],
         missingScope403,
+        activeToken: accessToken,
       };
     }
 
@@ -927,6 +1275,7 @@ async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
           },
         ],
         missingScope403: false,
+        activeToken: accessToken,
       };
     }
 
@@ -973,12 +1322,13 @@ async function listGoogleCalendarsWithStatus(accessToken: string): Promise<{
         },
       ],
       missingScope403: false,
+      activeToken: accessToken,
     };
   }
 
   // Primary calendar first
   calendars.sort((a, b) => (a.primary ? -1 : b.primary ? 1 : a.summary.localeCompare(b.summary)));
-  return { calendars, missingScope403 };
+  return { calendars, missingScope403, activeToken: accessToken };
 }
 
 export async function listGoogleCalendars(
@@ -1040,15 +1390,19 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
     let calendars: GoogleCalendarListEntry[] = [];
     let missingScope403 = false;
     try {
-      const res = await listGoogleCalendarsWithStatus(account.token);
+      const res = await listGoogleCalendarsWithStatus(
+        account.token,
+        account.isPrimaryAccount ? undefined : account.email,
+      );
       calendars = res.calendars;
       missingScope403 = res.missingScope403;
+      account.token = res.activeToken;
       if (missingScope403 && account.isPrimaryAccount) {
         missingScope403Any = true;
       }
     } catch (err) {
       if (account.isPrimaryAccount) throw err;
-      // Extra account expired: drop it gracefully so primary account continues working
+      // Extra account expired and could not refresh: drop it gracefully so primary account continues working
       if (account.email) removeExtraGoogleAccount(account.email);
       continue;
     }
@@ -1061,6 +1415,7 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
     }> => {
       const collected: GoogleCalendarEvent[] = [];
       let pageToken: string | undefined;
+      let retriedAuth = false;
       const canEdit = cal.accessRole === 'owner' || cal.accessRole === 'writer' || !cal.accessRole;
 
       for (let page = 0; page < 10; page += 1) {
@@ -1090,6 +1445,17 @@ export async function listUpcomingGoogleEventsWithDiagnostics(
         );
 
         if (res.status === 401) {
+          if (!retriedAuth) {
+            retriedAuth = true;
+            const refreshed = await tryRefreshGoogleAccessToken(
+              account.isPrimaryAccount ? undefined : account.email,
+            );
+            if (refreshed && refreshed !== account.token) {
+              account.token = refreshed;
+              page -= 1;
+              continue;
+            }
+          }
           if (account.isPrimaryAccount) {
             cachedAccessToken = null;
             throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
@@ -1202,6 +1568,7 @@ export async function getGoogleCalendarEvent(
   accessToken: string,
   googleEventId: string,
   calendarId = 'primary',
+  retried = false,
 ): Promise<RawGoogleCalendarEvent> {
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId || 'primary')}/events/${encodeURIComponent(googleEventId)}`,
@@ -1213,7 +1580,15 @@ export async function getGoogleCalendarEvent(
   );
 
   if (res.status === 401) {
-    cachedAccessToken = null;
+    if (!retried) {
+      const refreshed = await tryRefreshForUsedToken(accessToken);
+      if (refreshed && refreshed !== accessToken) {
+        return getGoogleCalendarEvent(refreshed, googleEventId, calendarId, true);
+      }
+    }
+    if (accessToken === cachedAccessToken) {
+      cachedAccessToken = null;
+    }
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
 
@@ -1231,6 +1606,7 @@ export async function syncMissionToGoogleCalendar(
   accessToken: string,
   mission: Mission,
   attributeName: string,
+  retried = false,
 ): Promise<{ eventId: string; htmlLink?: string; updated: boolean }> {
   const timeZone = getBrowserTimeZone();
   const payload = buildGoogleEventPayload(mission, attributeName, timeZone);
@@ -1250,6 +1626,12 @@ export async function syncMissionToGoogleCalendar(
   });
 
   if (res.status === 401) {
+    if (!retried) {
+      const refreshed = await tryRefreshForUsedToken(accessToken);
+      if (refreshed && refreshed !== accessToken) {
+        return syncMissionToGoogleCalendar(refreshed, mission, attributeName, true);
+      }
+    }
     cachedAccessToken = null;
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
@@ -1260,6 +1642,7 @@ export async function syncMissionToGoogleCalendar(
       accessToken,
       { ...mission, googleEventId: undefined },
       attributeName,
+      retried,
     );
   }
 
@@ -1288,6 +1671,7 @@ export async function deleteMissionFromGoogleCalendar(
   accessToken: string,
   googleEventId: string,
   calendarId = 'primary',
+  retried = false,
 ): Promise<{ deleted: boolean; skippedReason?: string }> {
   const res = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId || 'primary')}/events/${encodeURIComponent(googleEventId)}`,
@@ -1300,7 +1684,15 @@ export async function deleteMissionFromGoogleCalendar(
   );
 
   if (res.status === 401) {
-    cachedAccessToken = null;
+    if (!retried) {
+      const refreshed = await tryRefreshForUsedToken(accessToken);
+      if (refreshed && refreshed !== accessToken) {
+        return deleteMissionFromGoogleCalendar(refreshed, googleEventId, calendarId, true);
+      }
+    }
+    if (accessToken === cachedAccessToken) {
+      cachedAccessToken = null;
+    }
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
 
@@ -1426,8 +1818,9 @@ export async function createDirectGoogleCalendarEvent(
     body.recurrence = item.recorrencia.filter((r) => typeof r === 'string' && r.trim().length > 0);
   }
 
+  const targetCalendarId = item.calendarId?.trim() || 'primary';
   const res = await fetch(
-    'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events`,
     {
       method: 'POST',
       headers: {
@@ -1439,6 +1832,10 @@ export async function createDirectGoogleCalendarEvent(
   );
 
   if (res.status === 401) {
+    const refreshedToken = await tryRefreshGoogleAccessToken();
+    if (refreshedToken && refreshedToken !== accessToken) {
+      return createDirectGoogleCalendarEvent(refreshedToken, item);
+    }
     cachedAccessToken = null;
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
@@ -1460,6 +1857,7 @@ export async function updateDirectGoogleCalendarEvent(
   accessToken: string,
   item: GoogleCalendarUpdateItem,
   fallbackDate: string,
+  retried = false,
 ): Promise<void> {
   const timeZone = getBrowserTimeZone();
   const patchBody: Record<string, unknown> = {};
@@ -1532,7 +1930,15 @@ export async function updateDirectGoogleCalendarEvent(
   );
 
   if (res.status === 401) {
-    cachedAccessToken = null;
+    if (!retried) {
+      const refreshed = await tryRefreshForUsedToken(accessToken, item.accountEmail);
+      if (refreshed && refreshed !== accessToken) {
+        return updateDirectGoogleCalendarEvent(refreshed, item, fallbackDate, true);
+      }
+    }
+    if (!item.accountEmail && accessToken === cachedAccessToken) {
+      cachedAccessToken = null;
+    }
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
 
