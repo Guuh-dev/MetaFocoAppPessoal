@@ -4,7 +4,10 @@ import {
   buildGoogleCalendarTemplateUrl,
   buildGoogleEventPayload,
   buildLocalDateTimeString,
+  detectCalendarDeleteIntent,
   detectCalendarIntentInPrompt,
+  detectCalendarReadOnlyIntent,
+  detectCalendarWriteIntent,
   generateCustomICS,
   GOOGLE_CALENDAR_COLORS,
   isValidGoogleColorId,
@@ -121,11 +124,63 @@ test('normalizeGoogleCalendarItem handles timed and all-day events and preserves
   );
 });
 
+test('normalizeGoogleCalendarItem attaches secondary calendar metadata and ignores cancelled/self-declined events', () => {
+  const secondary = normalizeGoogleCalendarItem(
+    {
+      id: 'evt-sec-1',
+      summary: 'PROSPECÇÃO: verificar leads da semana',
+      start: { dateTime: '2026-12-05T10:00:00-03:00' },
+      end: { dateTime: '2026-12-05T11:00:00-03:00' },
+    },
+    {
+      calendarId: 'work_team@group.calendar.google.com',
+      calendarName: 'Prospecção & Leads',
+      calendarPrimary: false,
+      canEdit: true,
+    },
+  );
+  assert.ok(secondary);
+  assert.equal(secondary.calendarId, 'work_team@group.calendar.google.com');
+  assert.equal(secondary.calendarName, 'Prospecção & Leads');
+  assert.equal(secondary.calendarPrimary, false);
+  assert.equal(secondary.canEdit, true);
+
+  const cancelled = normalizeGoogleCalendarItem({
+    id: 'evt-cancelled',
+    status: 'cancelled',
+    summary: 'Evento cancelado',
+    start: { date: '2026-12-05' },
+  });
+  assert.equal(cancelled, null);
+
+  const declined = normalizeGoogleCalendarItem({
+    id: 'evt-declined',
+    summary: 'Convite recusado',
+    attendees: [{ self: true, responseStatus: 'declined' }],
+    start: { date: '2026-12-05' },
+  });
+  assert.equal(declined, null);
+});
+
 test('detectCalendarIntentInPrompt identifies Portuguese calendar requests accurately', () => {
   assert.equal(detectCalendarIntentInPrompt('Organize meus estudos e adicione no Google Calendar'), true);
   assert.equal(detectCalendarIntentInPrompt('Coloca na minha agenda da semana'), true);
   assert.equal(detectCalendarIntentInPrompt('Quero vincular no calendário do celular'), true);
   assert.equal(detectCalendarIntentInPrompt('Quero estudar inglês 3x na semana'), false);
+});
+
+test('Read-only vs Delete vs Write Google Calendar intent detectors distinguish prompts cleanly', () => {
+  assert.equal(detectCalendarReadOnlyIntent('Olhe meu google calendar atual inteiro'), true);
+  assert.equal(detectCalendarDeleteIntent('Olhe meu google calendar atual inteiro'), false);
+  assert.equal(detectCalendarWriteIntent('Olhe meu google calendar atual inteiro'), false);
+
+  assert.equal(detectCalendarDeleteIntent('Exclua tudo do meu Google Calendar'), true);
+  assert.equal(detectCalendarReadOnlyIntent('Exclua tudo do meu Google Calendar'), false);
+
+  assert.equal(detectCalendarWriteIntent('Adicione Deep Work amanhã às 14:00 no Google Calendar'), true);
+  assert.equal(detectCalendarReadOnlyIntent('Adicione Deep Work amanhã às 14:00 no Google Calendar'), false);
+
+  assert.equal(detectCalendarReadOnlyIntent('Leia meu Google Calendar e veja se precisa mudar algo'), true);
 });
 
 test('generateCustomICS exports single mission with VCALENDAR and VALARM', () => {

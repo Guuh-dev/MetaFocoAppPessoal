@@ -3,6 +3,9 @@ import type {
   ChatActionPayload,
   ChatMessage,
   GoogleCalendarCreateItem,
+  GoogleCalendarDeleteItem,
+  GoogleCalendarEvent,
+  GoogleCalendarUpdateItem,
   MemoryCategory,
   Mission,
   OrionMemory,
@@ -10,7 +13,10 @@ import type {
 import {
   GOOGLE_CALENDAR_COLORS,
   type GoogleCalendarColorId,
+  detectCalendarDeleteIntent,
   detectCalendarIntentInPrompt,
+  detectCalendarReadOnlyIntent,
+  detectCalendarWriteIntent,
   isValidGoogleColorId,
   resolveColorIdForCategory,
   resolveMissionColorId,
@@ -275,6 +281,21 @@ export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId 
   return resolveColorIdForCategory(text);
 }
 
+const METADATA_LABEL_PREFIX_RE =
+  /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|dica|lembrete|calendario|agenda|status|prioridade)\s*:/i;
+
+function stripMarkdownAndLeadingEmojis(value: string): string {
+  return value
+    .replace(/[*_`]/g, '')
+    .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D\s]+/gu, '')
+    .trim();
+}
+
+function isMetadataSubBulletLabel(rawStripped: string): boolean {
+  const cleaned = normalizeTextKey(stripMarkdownAndLeadingEmojis(rawStripped));
+  return METADATA_LABEL_PREFIX_RE.test(cleaned);
+}
+
 /**
  * Extracts Google Calendar create payloads from Orion's markdown bullets when the LLM
  * wrote "- 🎯 **Deep Work** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*" in prose
@@ -292,8 +313,7 @@ export function extractCalendarEventsFromMarkdown(
     const rawLine = lines[i].trim();
     if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
     const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
-    const normLine = normalizeTextKey(stripped);
-    if (/^(horario|data|atributo|recompensa|objetivo|motivo|cor)\s*:/.test(normLine)) {
+    if (isMetadataSubBulletLabel(stripped)) {
       continue;
     }
 
@@ -301,9 +321,9 @@ export function extractCalendarEventsFromMarkdown(
     for (let j = i + 1; j < lines.length && j <= i + 4; j++) {
       const nextTrim = lines[j].trim();
       if (!nextTrim) break;
-      const nextNorm = normalizeTextKey(nextTrim.replace(/^[-*•]+\s+/, ''));
+      const nextStripped = nextTrim.replace(/^[-*•]+\s+/, '').trim();
       if (
-        /^(horario|data|atributo|recompensa|objetivo|cor|local|descricao)\s*:/.test(nextNorm) ||
+        isMetadataSubBulletLabel(nextStripped) ||
         /^\s{2,}[-*•]/.test(lines[j]) ||
         /^\*[^*]+\*$/.test(nextTrim)
       ) {
@@ -329,11 +349,15 @@ export function extractCalendarEventsFromMarkdown(
     } else {
       title = stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
     }
-    title = title
-      .replace(/\*\*/g, '')
-      .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\s]+/u, '')
-      .trim();
-    if (title.length < 3) continue;
+    title = stripMarkdownAndLeadingEmojis(title);
+    const normTitle = normalizeTextKey(title);
+    if (
+      title.length < 3 ||
+      METADATA_LABEL_PREFIX_RE.test(normTitle) ||
+      /^(horario|data|cor|local|objetivo|atributo|recompensa|lembrete):?$/i.test(normTitle)
+    ) {
+      continue;
+    }
 
     const data = dateMatch
       ? dateMatch[0].includes('-')
@@ -341,7 +365,6 @@ export function extractCalendarEventsFromMarkdown(
         : parseCalendarDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
       : todayStr;
     const horario = `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`;
-    const normTitle = normalizeTextKey(title);
     const defaultDuration = /pausa|descanso|desconex|along/.test(normTitle)
       ? 20
       : /deep work|codigo|engenharia|arquitetura|projeto/.test(normTitle)
@@ -375,8 +398,15 @@ function normalizeCreateCalendarItems(
   rawItems.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
     const rec = raw as Record<string, unknown>;
-    const titulo = String(rec.titulo ?? rec.title ?? rec.summary ?? '').trim();
-    if (!titulo) return;
+    const rawTitle = String(rec.titulo ?? rec.title ?? rec.summary ?? '').trim();
+    const titulo = stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle;
+    const normTitle = normalizeTextKey(titulo);
+    if (
+      !titulo ||
+      /^(horario|data|cor|local|objetivo|atributo|recompensa|lembrete):?$/i.test(normTitle)
+    ) {
+      return;
+    }
     const rawData = String(rec.data ?? rec.date ?? '').trim();
     const rawHorario = String(rec.horario ?? rec.time ?? '').trim();
     const rawDur = Number(rec.duracaoMin ?? rec.durationMin ?? 45);
@@ -409,6 +439,138 @@ function normalizeCreateCalendarItems(
   return normalized;
 }
 
+function attachCalendarIdsToMutations(
+  rawAction: ChatActionPayload,
+  calendarEvents: GoogleCalendarEvent[],
+): ChatActionPayload {
+  const byEventId = new Map(calendarEvents.map((e) => [e.id, e]));
+  const findByTitle = (title?: string) => {
+    const target = normalizeTextKey(title || '');
+    if (!target) return undefined;
+    return calendarEvents.find((e) => {
+      const s = normalizeTextKey(e.summary);
+      return s === target || s.includes(target) || target.includes(s);
+    });
+  };
+
+  const edits: GoogleCalendarUpdateItem[] | undefined = Array.isArray(rawAction.eventosGoogleParaEditar)
+    ? rawAction.eventosGoogleParaEditar.map((ev) => {
+        const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.tituloAtual);
+        return {
+          ...ev,
+          googleEventId: matched?.id || ev.googleEventId,
+          calendarId: ev.calendarId || matched?.calendarId,
+        };
+      })
+    : undefined;
+
+  const deletes: GoogleCalendarDeleteItem[] | undefined = Array.isArray(
+    rawAction.eventosGoogleParaExcluir,
+  )
+    ? rawAction.eventosGoogleParaExcluir.map((ev) => {
+        const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.titulo);
+        return {
+          ...ev,
+          googleEventId: matched?.id || ev.googleEventId,
+          calendarId: ev.calendarId || matched?.calendarId,
+          data: ev.data || matched?.date,
+          horario: ev.horario || matched?.startTime,
+        };
+      })
+    : undefined;
+
+  return {
+    ...rawAction,
+    eventosGoogleParaEditar: edits,
+    eventosGoogleParaExcluir: deletes,
+  };
+}
+
+function buildDeleteFallbackItems(
+  userPrompt: string,
+  calendarEvents: GoogleCalendarEvent[],
+): GoogleCalendarDeleteItem[] {
+  const editable = calendarEvents.filter((e) => e.canEdit !== false);
+  const normPrompt = normalizeTextKey(userPrompt);
+  const deleteAll = /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt);
+
+  let selected = editable;
+  if (!deleteAll) {
+    const stopWords = new Set([
+      'excluir',
+      'exclua',
+      'apagar',
+      'apague',
+      'remover',
+      'remova',
+      'deletar',
+      'delete',
+      'evento',
+      'eventos',
+      'google',
+      'calendar',
+      'calendario',
+      'agenda',
+      'esse',
+      'esses',
+      'essa',
+      'essas',
+      'todos',
+      'todas',
+      'tudo',
+      'para',
+      'com',
+      'que',
+      'esta',
+      'estao',
+      'meu',
+      'minha',
+      'dos',
+      'das',
+      'por',
+      'favor',
+      'duplicado',
+      'duplicados',
+      'repetido',
+      'repetidos',
+    ]);
+    const tokens = normPrompt
+      .split(/[^a-z0-9:]+/)
+      .filter((t) => t.length >= 3 && !stopWords.has(t));
+
+    const matched = editable.filter((ev) => {
+      const hay = normalizeTextKey(`${ev.summary} ${ev.date} ${ev.startTime || ''}`);
+      return tokens.some((tok) => hay.includes(tok));
+    });
+
+    if (matched.length > 0) {
+      selected = matched;
+    } else if (/duplicad|repetid|errad|lixo/.test(normPrompt)) {
+      const seen = new Set<string>();
+      const dupOrGarbage = editable.filter((ev) => {
+        const cleanTitle = normalizeTextKey(ev.summary);
+        if (/^(horario|data|cor):?$/i.test(cleanTitle)) return true;
+        const key = `${cleanTitle}::${ev.date}::${ev.startTime || ''}`;
+        if (seen.has(key)) return true;
+        seen.add(key);
+        return false;
+      });
+      selected = dupOrGarbage;
+    } else {
+      selected = [];
+    }
+  }
+
+  return selected.slice(0, 60).map((ev) => ({
+    googleEventId: ev.id,
+    calendarId: ev.calendarId,
+    titulo: ev.summary,
+    data: ev.date,
+    horario: ev.allDay ? 'Dia todo' : ev.startTime,
+    motivo: deleteAll ? 'Limpeza completa solicitada pelo usuário' : 'Exclusão solicitada pelo usuário',
+  }));
+}
+
 /**
  * Guarantees a valid `ChatActionPayload` for Google Calendar permission popup & sync
  * whenever the user requested Calendar sync or the LLM promised a Calendar popup in prose
@@ -423,6 +585,7 @@ export function resolveCalendarActionWithFallback(params: {
   conversationHistory?: ChatMessage[];
   stateMissions?: Mission[];
   attributes?: Attribute[];
+  calendarEvents?: GoogleCalendarEvent[];
 }): ChatActionPayload | undefined {
   const {
     rawAction,
@@ -433,10 +596,13 @@ export function resolveCalendarActionWithFallback(params: {
     conversationHistory = [],
     stateMissions = [],
     attributes = [],
+    calendarEvents = [],
   } = params;
 
-  const wantsCal =
-    Boolean(rawAction?.adicionarAoCalendario) || detectCalendarIntentInPrompt(userPrompt);
+  const isReadOnly = detectCalendarReadOnlyIntent(userPrompt);
+  const isDeleteIntent = detectCalendarDeleteIntent(userPrompt);
+  const isWriteIntent = detectCalendarWriteIntent(userPrompt);
+  const wantsCal = Boolean(rawAction?.adicionarAoCalendario) || detectCalendarIntentInPrompt(userPrompt);
 
   if (rawAction && rawAction.tipo !== 'nenhuma') {
     if (rawAction.tipo === 'gerenciar_google_calendar') {
@@ -451,21 +617,29 @@ export function resolveCalendarActionWithFallback(params: {
         Array.isArray(rawAction.eventosGoogleParaExcluir) &&
         rawAction.eventosGoogleParaExcluir.length > 0;
 
-      if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
-        return {
-          ...rawAction,
-          tipo: 'gerenciar_google_calendar',
-          adicionarAoCalendario: true,
-          eventosGoogleParaCriar: normalizedCreate,
-          aplicado: false,
-          recusado: false,
-        };
+      // If user explicitly asked ONLY to read/inspect Google Calendar, suppress spurious unrequested creates
+      if (isReadOnly && !hasEdits && !hasDeletes) {
+        return undefined;
       }
-      // Fall through to prose/history/mission recovery if the model returned empty arrays
+
+      if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
+        return attachCalendarIdsToMutations(
+          {
+            ...rawAction,
+            tipo: 'gerenciar_google_calendar',
+            adicionarAoCalendario: true,
+            eventosGoogleParaCriar: normalizedCreate,
+            aplicado: false,
+            recusado: false,
+          },
+          calendarEvents,
+        );
+      }
+      // Fall through to prose/history/delete recovery if the model returned empty arrays
     } else {
       return {
         ...rawAction,
-        adicionarAoCalendario: wantsCal,
+        adicionarAoCalendario: isReadOnly ? false : wantsCal,
         aplicado: false,
         recusado: false,
       };
@@ -474,16 +648,38 @@ export function resolveCalendarActionWithFallback(params: {
 
   if (!googleConnected) return undefined;
 
-  const normPrompt = normalizeTextKey(userPrompt);
+  // Never invent Calendar creations on pure read-only queries ("Olhe meu google calendar atual inteiro")
+  if (isReadOnly) {
+    return undefined;
+  }
+
+  // Deterministic delete fallback when user asks to delete/clear Google Calendar events
+  if (isDeleteIntent && calendarEvents.length > 0) {
+    const deleteItems = buildDeleteFallbackItems(userPrompt, calendarEvents);
+    if (deleteItems.length > 0) {
+      return {
+        tipo: 'gerenciar_google_calendar',
+        tituloCard:
+          deleteItems.length === 1
+            ? `Excluir "${deleteItems[0].titulo}" do Google Calendar`
+            : `Excluir ${deleteItems.length} eventos do Google Calendar`,
+        adicionarAoCalendario: true,
+        eventosGoogleParaExcluir: deleteItems,
+        aplicado: false,
+        recusado: false,
+      };
+    }
+    return undefined;
+  }
+
   const normAi = normalizeTextKey(aiResponseText);
-  const asksCalendarSync =
-    wantsCal ||
-    /\b(google calendar|calendario|agenda)\b/.test(normPrompt) ||
-    /(pop-?up de permissao[^\n.]{0,50}google calendar|sincroniz\w*[^\n.]{0,40}google calendar|eventos estarao salvos na sua agenda)/.test(
+  const aiPromisedPopup =
+    /(pop-?up de permissao[^\n.]{0,60}google calendar|sincroniz\w*[^\n.]{0,40}google calendar|eventos estarao salvos na sua agenda)/.test(
       normAi,
     );
+  const asksCalendarWrite = isWriteIntent || aiPromisedPopup;
 
-  if (!asksCalendarSync) return undefined;
+  if (!asksCalendarWrite) return undefined;
 
   // 1. Extract directly from AI's current markdown bullets
   const fromCurrentAi = extractCalendarEventsFromMarkdown(aiResponseText, todayStr);

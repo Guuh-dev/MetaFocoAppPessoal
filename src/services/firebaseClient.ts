@@ -6,7 +6,11 @@ import firebaseConfig from '../../firebase-applet-config.json';
 export const firebaseApp =
   getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+const configuredDbId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-metarotinadiscip-bbaea33a-e937-4f37-9eae-9b81397f1c43';
+
+export const db = getFirestore(firebaseApp, configuredDbId);
 export const auth = getAuth(firebaseApp);
 
 export enum OperationType {

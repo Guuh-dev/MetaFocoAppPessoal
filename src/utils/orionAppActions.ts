@@ -1220,14 +1220,23 @@ export function extractSuggestedMissionsFromMarkdown(
   const lines = markdownText.split(/\r?\n/);
   const extracted: SuggestedMission[] = [];
 
+  const stripDecor = (s: string) =>
+    s
+      .replace(/[*_`]/g, '')
+      .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D\s]+/gu, '')
+      .trim();
+  const isMetaLabel = (s: string) =>
+    /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|dica|lembrete|calendario|agenda)\s*:/i.test(
+      normalizeKey(stripDecor(s)),
+    );
+
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i].trim();
     if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
 
     const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
-    const normLine = normalizeKey(stripped);
-    // Skip detail sub-bullets (Horario:, Atributo:, Substituir...) that belong to the block above
-    if (/^(horario|data|atributo|recompensa|objetivo|motivo|cor)\s*:/.test(normLine)) {
+    // Skip detail sub-bullets (Horario:, Data:, Cor:, Atributo...) even when prefixed by emojis or bold
+    if (isMetaLabel(stripped)) {
       continue;
     }
 
@@ -1236,9 +1245,9 @@ export function extractSuggestedMissionsFromMarkdown(
     for (let j = i + 1; j < lines.length && j <= i + 5; j++) {
       const nextTrim = lines[j].trim();
       if (!nextTrim) break;
-      const nextNorm = normalizeKey(nextTrim.replace(/^[-*•]+\s+/, ''));
+      const nextStripped = nextTrim.replace(/^[-*•]+\s+/, '').trim();
       if (
-        /^(horario|data|atributo|recompensa|dica|objetivo|cor)\s*:/.test(nextNorm) ||
+        isMetaLabel(nextStripped) ||
         /^\s{2,}[-*•]/.test(lines[j]) ||
         /^\*[^*]+\*$/.test(nextTrim)
       ) {
@@ -1271,11 +1280,13 @@ export function extractSuggestedMissionsFromMarkdown(
       title = stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
     }
     // Strip markdown bold & leading emojis/symbols cleanly
-    title = title
-      .replace(/\*\*/g, '')
-      .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\s]+/u, '')
-      .trim();
-    if (title.length < 3 || /^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normalizeKey(title))) {
+    title = stripDecor(title);
+    const normTitle = normalizeKey(title);
+    if (
+      title.length < 3 ||
+      /^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle) ||
+      /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|lembrete):?$/i.test(normTitle)
+    ) {
       continue;
     }
 

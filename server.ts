@@ -678,6 +678,7 @@ export const GOOGLE_OAUTH_SCOPES = [
   'email',
   'profile',
   'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ] as const;
@@ -1740,10 +1741,13 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const calendarText =
       Array.isArray(calendarEvents) && calendarEvents.length > 0
         ? calendarEvents
-            .slice(0, 25)
+            .slice(0, 80)
             .map(
               (e: {
                 id?: string;
+                calendarId?: string;
+                calendarName?: string;
+                canEdit?: boolean;
                 summary: string;
                 date: string;
                 startTime?: string;
@@ -1756,6 +1760,10 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                 const colorLabel = e.colorId
                   ? `colorId=${e.colorId} (${GOOGLE_COLOR_NAMES[e.colorId] || 'Cor'})`
                   : 'colorId=sem-cor';
+                const calLabel = e.calendarName
+                  ? ` | agenda="${e.calendarName}" | calendarId=${e.calendarId || 'primary'}`
+                  : '';
+                const editLabel = e.canEdit === false ? ' | somenteLeitura=sim' : '';
                 const timeLabel = e.allDay
                   ? `${e.date} (dia todo)`
                   : `${e.date} ${e.startTime || ''}${e.endTime ? `–${e.endTime}` : ''}`;
@@ -1763,12 +1771,12 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                 const descSnippet = e.description
                   ? ` | desc="${String(e.description).replace(/\s+/g, ' ').slice(0, 140)}"`
                   : '';
-                return `- [googleEventId=${e.id || 'sem-id'} | ${colorLabel}] ${timeLabel}: ${e.summary}${locLabel}${descSnippet}`;
+                return `- [googleEventId=${e.id || 'sem-id'}${calLabel}${editLabel} | ${colorLabel}] ${timeLabel}: ${e.summary}${locLabel}${descSnippet}`;
               },
             )
             .join('\n')
         : googleConnected
-          ? 'Google Calendar conectado, nenhum evento nos próximos 14 dias.'
+          ? 'Google Calendar conectado, nenhum evento encontrado na janela consultada.'
           : 'Google Calendar NÃO conectado nesta sessão.';
 
     const memoriesText =
@@ -1814,17 +1822,22 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
           ? 'Gmail conectado, caixa de entrada sem e-mails recentes.'
           : 'Gmail NÃO conectado nesta sessão.';
 
+    const waContactsList = waStatusNow.knownContacts || [];
+    const waContactsLine =
+      waContactsList.length > 0
+        ? `\nContatos conhecidos: ${waContactsList.map((c) => `${c.name} (${c.jid})`).join(', ')}`
+        : '';
     const whatsappText =
       whatsappConnected && waRecent.length > 0
         ? waRecent
-            .slice(0, 15)
+            .slice(0, 18)
             .map(
               (w) =>
                 `- [jid=${w.chatJid}] ${w.fromMe ? 'Você' : w.senderName}: "${w.text.slice(0, 180)}" (${w.timestamp.slice(0, 16)})`,
             )
-            .join('\n')
+            .join('\n') + waContactsLine
         : whatsappConnected
-          ? 'WhatsApp conectado, aguardando mensagens recentes.'
+          ? `WhatsApp conectado (${waStatusNow.name || waStatusNow.phoneNumber || 'ativo'}), sem mensagens recentes capturadas ainda.${waContactsLine}`
           : 'WhatsApp NÃO conectado nesta sessão.';
 
     const webSearchText =
@@ -1861,12 +1874,20 @@ CONTROLE DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` �
   * "Exclua a missão X": \`[{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."] }]\` usando o \`missionId\` exato quando disponível.
 - NUNCA diga que preparou uma exclusão/edição/criação no app ou que abriu o pop-up de permissão sem preencher \`operacoesApp\` com os itens exatos!
 
-CONEXÃO INLINE DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\`):
+CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` / \`acao\`):
 - Se ${userName} pedir para **olhar, verificar, listar, sincronizar, criar, mover ou excluir** qualquer coisa no **Google Calendar** e \`googleConnected\` for **NÃO**:
   * Defina \`precisaConectarGoogleCalendar: true\`.
   * O app exibirá automaticamente um cartão elegante estilo Claude com o ícone do Google Calendar e o botão **"Conectar"** direto no chat!
   * Na sua \`resposta\`, seja breve e natural: avise que precisa do acesso ao Google Calendar para continuar e peça para tocar em **Conectar** no cartão acima (sem inventar eventos que você não viu!).
-- Se \`googleConnected\` for **SIM** e ${userName} pedir para sincronizar, criar, editar, colorir, decorar, organizar ou excluir eventos no Google Calendar, preencha SEMPRE \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\` / \`eventosGoogleParaExcluir\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\` (o app abrirá o pop-up de permissão estilo Claude imediatamente). NUNCA diga que abriu o pop-up do Google Calendar deixando \`acao.eventosGoogleParaCriar\` vazio!
+- Se \`googleConnected\` for **SIM**, diferencie rigorosamente a intenção de ${userName}:
+  1. **LEITURA APENAS** (*"Olhe meu Google Calendar"*, *"Quais compromissos tenho?"*, *"Leia toda minha agenda"*):
+     * Leia TODOS os eventos fornecidos abaixo (de todas as agendas/calendários listados, incluindo eventos pré-existentes que não foram criados pelo META!) e apresente um resumo limpo por dia/horário.
+     * **NUNCA** proponha criar novos eventos extras nem abra pop-up de criação quando o usuário só pediu para **ler/ver** o calendário! Mantenha \`acao: { tipo: "nenhuma" }\`.
+  2. **EXCLUSÃO / LIMPEZA** (*"Exclua tudo do Google Calendar"*, *"Apague os eventos X"*, *"Limpe minha agenda"*):
+     * Inspecione \`googleEventId\` e \`calendarId\` dos eventos reais abaixo (ignorando os que têm \`somenteLeitura=sim\`) e preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Excluir eventos do Google Calendar", adicionarAoCalendario: true, eventosGoogleParaExcluir: [{ googleEventId, calendarId, titulo, data, horario, motivo }] }\`!
+     * Avise na \`resposta\` quantos eventos encontrou e que abriu o **pop-up de permissão** para ${userName} confirmar a exclusão.
+  3. **CRIAÇÃO, EDIÇÃO OU ORGANIZAÇÃO COM CORES** (apenas quando ${userName} pedir explicitamente para criar, adicionar, editar, mover, colorir ou sincronizar):
+     * Preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\`, preservando \`googleEventId\` e \`calendarId\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\`. NUNCA diga que abriu o pop-up deixando esses arrays vazios!
 
 SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
 ${googleCalendarSkill}
@@ -2232,6 +2253,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                       type: Type.OBJECT,
                       properties: {
                         googleEventId: { type: Type.STRING },
+                        calendarId: { type: Type.STRING },
                         tituloAtual: { type: Type.STRING },
                         novoTitulo: { type: Type.STRING },
                         novaData: { type: Type.STRING },
@@ -2255,6 +2277,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                       type: Type.OBJECT,
                       properties: {
                         googleEventId: { type: Type.STRING },
+                        calendarId: { type: Type.STRING },
                         titulo: { type: Type.STRING },
                         data: { type: Type.STRING },
                         horario: { type: Type.STRING },

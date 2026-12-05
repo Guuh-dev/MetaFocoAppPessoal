@@ -302,8 +302,11 @@ export async function requestOrionChat(params: {
           conversations: latestReview.conversations,
         }
       : null,
-    calendarEvents: (params.calendarEvents || []).slice(0, 25).map((e) => ({
+    calendarEvents: (params.calendarEvents || []).slice(0, 80).map((e) => ({
       id: e.id,
+      calendarId: e.calendarId,
+      calendarName: e.calendarName,
+      canEdit: e.canEdit !== false,
       summary: e.summary,
       date: e.date,
       startTime: e.startTime,

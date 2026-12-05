@@ -134,3 +134,92 @@ test('extractCalendarEventsFromMarkdown & resolveCalendarActionWithFallback reco
   assert.equal(descriptor.details[0].colorName, 'Uva');
 });
 
+test('extractCalendarEventsFromMarkdown skips emoji metadata bullets like Data/Horário and prevents bogus events', () => {
+  const markdown = [
+    'Aqui está sua agenda atual:',
+    '- 📅 **Data:** Hoje (05/12/2026)',
+    '- ⏰ **Horário:** 14:00 às 14:45',
+    '- 🎨 **Cor:** Uva (Foco Profundo)',
+    '- 🎯 **Deep Work: Arquitetura de Software**',
+    '  - 📅 Data: Hoje (05/12/2026)',
+    '  - ⏰ Horário: 14:00 às 15:00',
+    '  - 🎨 Cor: Uva (Foco Profundo)',
+  ].join('\n');
+
+  const events = extractCalendarEventsFromMarkdown(markdown, '2026-12-05');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].titulo, 'Deep Work: Arquitetura de Software');
+  assert.equal(events[0].horario, '14:00');
+});
+
+test('resolveCalendarActionWithFallback suppresses creations on read-only queries and builds delete pop-up with calendarId', () => {
+  const sampleEvents = [
+    {
+      id: 'evt-prosp-1',
+      calendarId: 'secondary@group.calendar.google.com',
+      calendarName: 'Prospecção',
+      calendarPrimary: false,
+      canEdit: true,
+      summary: 'PROSPECÇÃO: verificar leads da semana',
+      date: '2026-12-05',
+      startTime: '10:00',
+      endTime: '11:00',
+      allDay: false,
+      fromMeta: false,
+    },
+    {
+      id: 'evt-dw-1',
+      calendarId: 'primary',
+      calendarName: 'Agenda Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: 'Deep Work: Arquitetura de Software',
+      date: '2026-12-05',
+      startTime: '14:00',
+      endTime: '15:00',
+      allDay: false,
+      fromMeta: true,
+    },
+  ];
+
+  // Read-only query must NOT trigger a create pop-up even if AI wrote bullet summaries
+  const readOnlyResult = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      eventosGoogleParaCriar: [
+        { titulo: 'Horário:', data: '2026-12-05', horario: '14:00', duracaoMin: 45 },
+      ],
+    },
+    userPrompt: 'Olhe meu google calendar atual inteiro',
+    aiResponseText: '- 🎯 **Deep Work** (05/12 às 14:00)',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    calendarEvents: sampleEvents,
+  });
+  assert.equal(readOnlyResult, undefined);
+
+  // Explicit "Exclua tudo" must populate delete fallback with each event's calendarId
+  const deleteAllResult = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Exclua tudo do meu Google Calendar',
+    aiResponseText: 'Preparei a exclusão dos seus eventos no pop-up.',
+    todayStr: '2026-12-05',
+    googleConnected: true,
+    calendarEvents: sampleEvents,
+  });
+  assert.ok(deleteAllResult);
+  assert.equal(deleteAllResult.tipo, 'gerenciar_google_calendar');
+  assert.equal(deleteAllResult.eventosGoogleParaExcluir?.length, 2);
+  assert.equal(
+    deleteAllResult.eventosGoogleParaExcluir?.[0].calendarId,
+    'secondary@group.calendar.google.com',
+  );
+  assert.equal(deleteAllResult.eventosGoogleParaExcluir?.[1].calendarId, 'primary');
+
+  const desc = buildCalendarPermissionDescriptor(deleteAllResult);
+  assert.ok(desc);
+  assert.equal(desc.isDestructive, true);
+  assert.equal(desc.canAlwaysAllow, false);
+});
+
+

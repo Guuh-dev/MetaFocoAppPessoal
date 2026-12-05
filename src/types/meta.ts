@@ -84,6 +84,10 @@ export interface GoogleCalendarEvent {
   colorId?: string;
   description?: string;
   location?: string;
+  calendarId?: string;
+  calendarName?: string;
+  calendarPrimary?: boolean;
+  canEdit?: boolean;
 }
 
 export interface Habit {
@@ -257,6 +261,7 @@ export interface GoogleCalendarCreateItem {
 
 export interface GoogleCalendarUpdateItem {
   googleEventId: string;
+  calendarId?: string;
   tituloAtual: string;
   novoTitulo?: string;
   novaData?: string; // YYYY-MM-DD
@@ -271,6 +276,7 @@ export interface GoogleCalendarUpdateItem {
 
 export interface GoogleCalendarDeleteItem {
   googleEventId: string;
+  calendarId?: string;
   titulo: string;
   data?: string;
   horario?: string;

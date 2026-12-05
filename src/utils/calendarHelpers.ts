@@ -224,22 +224,44 @@ export function buildGoogleEventPayload(
 /**
  * Normalizes a raw Google Calendar API v3 event item into a META GoogleCalendarEvent.
  */
-export function normalizeGoogleCalendarItem(raw: {
-  id?: string;
-  summary?: string;
-  description?: string;
-  location?: string;
-  colorId?: string;
-  htmlLink?: string;
-  start?: { dateTime?: string; date?: string };
-  end?: { dateTime?: string; date?: string };
-  extendedProperties?: { private?: { metaMissionId?: string } };
-}): GoogleCalendarEvent | null {
+export function normalizeGoogleCalendarItem(
+  raw: {
+    id?: string;
+    status?: string;
+    summary?: string;
+    description?: string;
+    location?: string;
+    colorId?: string;
+    htmlLink?: string;
+    start?: { dateTime?: string; date?: string };
+    end?: { dateTime?: string; date?: string };
+    attendees?: { self?: boolean; responseStatus?: string }[];
+    extendedProperties?: { private?: { metaMissionId?: string } };
+  },
+  calendarMeta?: {
+    calendarId?: string;
+    calendarName?: string;
+    calendarPrimary?: boolean;
+    canEdit?: boolean;
+  },
+): GoogleCalendarEvent | null {
   if (!raw.id || !raw.start) return null;
+  if (raw.status === 'cancelled') return null;
+  if (Array.isArray(raw.attendees) && raw.attendees.some((a) => a.self && a.responseStatus === 'declined')) {
+    return null;
+  }
 
   const colorId = isValidGoogleColorId(raw.colorId) ? raw.colorId : undefined;
   const description = typeof raw.description === 'string' && raw.description.trim() ? raw.description : undefined;
   const location = typeof raw.location === 'string' && raw.location.trim() ? raw.location : undefined;
+  const calendarFields = calendarMeta
+    ? {
+        calendarId: calendarMeta.calendarId,
+        calendarName: calendarMeta.calendarName,
+        calendarPrimary: calendarMeta.calendarPrimary,
+        canEdit: calendarMeta.canEdit,
+      }
+    : {};
 
   if (raw.start.date) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(raw.start.date)) return null;
@@ -253,6 +275,7 @@ export function normalizeGoogleCalendarItem(raw: {
       colorId,
       description,
       location,
+      ...calendarFields,
     };
   }
 
@@ -280,23 +303,83 @@ export function normalizeGoogleCalendarItem(raw: {
       colorId,
       description,
       location,
+      ...calendarFields,
     };
   }
 
   return null;
 }
 
-/**
- * Detects whether a user's Portuguese prompt explicitly asks to add/link
- * planned items into Google Calendar or the phone's calendar.
- */
-export function detectCalendarIntentInPrompt(text: string): boolean {
-  const normalized = text
+function normalizePromptKey(text: string): string {
+  return text
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Detects whether a user's Portuguese prompt mentions Google Calendar / agenda / scheduling.
+ */
+export function detectCalendarIntentInPrompt(text: string): boolean {
+  const normalized = normalizePromptKey(text);
 
   return /(google\s*calendar|calendario|agenda|agendar\s+no|colocar\s+na\s+agenda|vincular\s+no\s+calendario|adicionar\s+no\s+calendario|sincronizar\s+agenda|marcar\s+na\s+agenda)/i.test(
+    normalized,
+  );
+}
+
+/**
+ * Detects explicit request to delete / clear / remove events from Google Calendar.
+ */
+export function detectCalendarDeleteIntent(text: string): boolean {
+  const normalized = normalizePromptKey(text);
+  const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
+    normalized,
+  );
+  if (!mentionsCal) return false;
+  return /\b(exclu\w*|apag\w*|remov\w*|delet\w*|limp\w*|zer\w*)\b/i.test(normalized);
+}
+
+/**
+ * Detects explicit request to create, add, edit, color, decorate, move, or sync Google Calendar events.
+ */
+export function detectCalendarWriteIntent(text: string): boolean {
+  const normalized = normalizePromptKey(text);
+  if (detectCalendarDeleteIntent(normalized)) return false;
+
+  const withoutConditionals = normalized
+    .replace(/\bse\s+(precis\w*|dev\w*|tem\s+que|ha\s+algo|vale)\s+[a-z]+\b/g, ' ')
+    .trim();
+
+  const hasExplicitAction =
+    /\b(cri\w*|adicion\w*|agend\w*|coloc\w*|inser\w*|marc\w*|edit\w*|alter\w*|mud\w*|mov\w*|remarc\w*|reagend\w*|color\w*|decor\w*|reorganiz\w*|atualiz\w*|sincroniz\w*|envi\w*|preench\w*|lanc\w*|mont\w*)\b/i.test(
+      withoutConditionals,
+    );
+  const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
+    withoutConditionals,
+  );
+
+  // "Organize meus estudos e adicione no Google Calendar" or "Coloca na minha agenda"
+  if (mentionsCal && hasExplicitAction) return true;
+  if (/(vincular\s+no\s+calendario|adicionar\s+no\s+calendario|sincronizar\s+agenda|colocar\s+na\s+agenda|agendar\s+no)/i.test(withoutConditionals)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detects read-only / inspection queries about Google Calendar ("Olhe meu google calendar atual inteiro").
+ */
+export function detectCalendarReadOnlyIntent(text: string): boolean {
+  const normalized = normalizePromptKey(text);
+  const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
+    normalized,
+  );
+  if (!mentionsCal) return false;
+  if (detectCalendarDeleteIntent(normalized) || detectCalendarWriteIntent(normalized)) {
+    return false;
+  }
+  return /\b(olh\w*|ver|veja|leia|ler|list\w*|mostr\w*|consult\w*|confer\w*|verific\w*|analis\w*|quais|como\s+esta|inteir[oa]|complet[oa]|atual|tudo)\b/i.test(
     normalized,
   );
 }

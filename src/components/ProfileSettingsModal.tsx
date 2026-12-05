@@ -5,6 +5,8 @@ import {
   Check,
   CloudDownload,
   Download,
+  Mail,
+  MessageCircle,
   Monitor,
   Moon,
   RefreshCw,
@@ -57,8 +59,10 @@ interface ProfileSettingsModalProps {
   systemPrefersLight?: boolean;
   googleConnected: boolean;
   googleUserEmail?: string | null;
+  whatsappConnectedLabel?: string | null;
   onClose: () => void;
   onOpenCalendarSync: () => void;
+  onOpenWhatsApp?: () => void;
   onUpdateProfile: (patch: Partial<AppState['profile']>) => void;
   onUpdateFreeWindows: (windows: FreeWindow[]) => void;
   onLaunchProfessionPrompt: (payload: ProfessionPromptLaunchPayload) => void;
@@ -121,8 +125,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   systemPrefersLight,
   googleConnected,
   googleUserEmail,
+  whatsappConnectedLabel,
   onClose,
   onOpenCalendarSync,
+  onOpenWhatsApp,
   onUpdateProfile,
   onUpdateFreeWindows,
   onLaunchProfessionPrompt,
@@ -687,9 +693,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               )}
             </div>
 
-            {/* Calendar Integration Card */}
+            {/* Calendar & Gmail Integration Card */}
             <div
-              className="rounded-[18px] p-4 border space-y-2.5"
+              className="rounded-[18px] p-4 border space-y-3"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: 'var(--border-subtle)',
@@ -699,11 +705,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Calendar size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-[14px] font-semibold">Google Calendar & Celular</p>
+                    <p className="text-[14px] font-semibold">Google Calendar & Gmail</p>
                     <p className="text-[12px] truncate" style={{ color: 'var(--text-secondary)' }}>
                       {googleConnected
                         ? `Conectado: ${googleUserEmail || 'Conta Google'}`
-                        : 'Vincule missões e planos da IA à sua agenda'}
+                        : 'Sincronize todas as agendas e leia/envie e-mails com o Orion'}
                     </p>
                   </div>
                 </div>
@@ -722,7 +728,57 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   {googleConnected ? 'Gerenciar' : 'Conectar'}
                 </button>
               </div>
+              <div
+                className="flex items-center gap-2 pt-2 border-t text-[12px]"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+              >
+                <Mail size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                <span>
+                  {googleConnected
+                    ? 'Gmail habilitado na mesma conta Google para leitura, arquivo e envio autorizado.'
+                    : 'Ao conectar o Google, o Calendar e o Gmail ficam disponíveis no Orion.'}
+                </span>
+              </div>
             </div>
+
+            {/* WhatsApp Integration Card */}
+            {onOpenWhatsApp && (
+              <div
+                className="rounded-[18px] p-4 border space-y-2.5"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MessageCircle size={18} style={{ color: '#25D366' }} className="shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold">WhatsApp · Orion</p>
+                      <p className="text-[12px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {whatsappConnectedLabel
+                          ? `Conectado: ${whatsappConnectedLabel}`
+                          : 'Pareie via número ou QR Code para ler e enviar mensagens'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenWhatsApp();
+                    }}
+                    className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-hero)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {whatsappConnectedLabel ? 'Gerenciar' : 'Conectar'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Backend Server Connection Card */}
             <div

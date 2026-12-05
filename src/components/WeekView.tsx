@@ -585,7 +585,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   className="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0"
                   style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
                 >
-                  Google
+                  {!evt.calendarPrimary && evt.calendarName ? evt.calendarName : 'Google'}
                 </span>
               </div>
             ))}

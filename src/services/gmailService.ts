@@ -2,13 +2,17 @@ import type { GmailMessageSummary } from '../types/meta';
 
 const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-function toBase64Url(str: string): string {
+function toBase64(str: string): string {
   const bytes = new TextEncoder().encode(str);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return btoa(binary);
+}
+
+function toBase64Url(str: string): string {
+  return toBase64(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function getHeader(
@@ -20,23 +24,37 @@ function getHeader(
   return headers.find((h) => h.name?.toLowerCase() === lower)?.value || '';
 }
 
+export class GmailAuthError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'GmailAuthError';
+    this.status = status;
+  }
+}
+
 export async function fetchRecentGmailMessages(
   accessToken: string,
-  maxResults = 10,
+  maxResults = 15,
+  query = 'in:inbox',
 ): Promise<GmailMessageSummary[]> {
   const listRes = await fetch(
-    `${GMAIL_API_BASE}/messages?maxResults=${maxResults}&q=${encodeURIComponent('in:inbox')}`,
+    `${GMAIL_API_BASE}/messages?maxResults=${maxResults}&q=${encodeURIComponent(query)}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
     },
   );
   if (!listRes.ok) {
     const errBody = await listRes.text().catch(() => '');
-    throw new Error(
-      listRes.status === 401
-        ? 'Sessão do Gmail expirada. Reconecte sua conta Google.'
-        : `Erro ao ler Gmail (${listRes.status}): ${errBody.slice(0, 120)}`,
-    );
+    if (listRes.status === 401 || listRes.status === 403) {
+      throw new GmailAuthError(
+        listRes.status === 401
+          ? 'Sessão do Gmail expirada. Reconecte sua conta Google.'
+          : 'Sua conta Google atual ainda não tem permissão do Gmail. Toque em Conectar para autorizar o Gmail.',
+        listRes.status,
+      );
+    }
+    throw new Error(`Erro ao ler Gmail (${listRes.status}): ${errBody.slice(0, 120)}`);
   }
 
   const listJson = (await listRes.json()) as {
@@ -83,7 +101,7 @@ export async function sendGmailMessage(
 ): Promise<void> {
   const rawLines = [
     `To: ${params.to.trim()}`,
-    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(params.subject.trim())))}?=`,
+    `Subject: =?UTF-8?B?${toBase64(params.subject.trim())}?=`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset="UTF-8"',
     'Content-Transfer-Encoding: 8bit',
@@ -103,6 +121,12 @@ export async function sendGmailMessage(
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');
+    if (res.status === 401 || res.status === 403) {
+      throw new GmailAuthError(
+        'Permissão do Gmail expirada ou ausente. Reconecte sua conta Google.',
+        res.status,
+      );
+    }
     throw new Error(`Não foi possível enviar o e-mail (${res.status}): ${errBody.slice(0, 140)}`);
   }
 }
@@ -127,6 +151,12 @@ export async function modifyGmailMessage(
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');
+    if (res.status === 401 || res.status === 403) {
+      throw new GmailAuthError(
+        'Permissão do Gmail expirada ou ausente. Reconecte sua conta Google.',
+        res.status,
+      );
+    }
     throw new Error(`Erro ao atualizar e-mail (${res.status}): ${errBody.slice(0, 140)}`);
   }
 }

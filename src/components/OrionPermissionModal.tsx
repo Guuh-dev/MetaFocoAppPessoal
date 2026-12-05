@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  Mail,
+  MessageCircle,
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
@@ -332,6 +334,10 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
                     ) : (
                       <SlidersHorizontal size={20} strokeWidth={1.75} />
                     )
+                  ) : isGmailScope ? (
+                    <Mail size={20} strokeWidth={1.75} />
+                  ) : isWhatsAppScope ? (
+                    <MessageCircle size={20} strokeWidth={1.75} />
                   ) : (
                     <Calendar size={20} strokeWidth={1.75} />
                   )}
@@ -451,12 +457,14 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
 
             {/* Pinned Footer */}
             <div className="shrink-0 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
-              {!isAppScope && !googleConnected && (
+              {!isAppScope && !isWhatsAppScope && !googleConnected && (
                 <p
                   className="text-[12px] text-center leading-snug px-1"
                   style={{ color: palette.mutedText }}
                 >
-                  Ao permitir, o login do Google será aberto uma vez para aplicar no seu Google Calendar.
+                  {isGmailScope
+                    ? 'Ao permitir, o login do Google será aberto uma vez para aplicar no seu Gmail.'
+                    : 'Ao permitir, o login do Google será aberto uma vez para aplicar no seu Google Calendar.'}
                 </p>
               )}
 

@@ -540,7 +540,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                     <span>
                       {loadingEvents
                         ? 'Buscando eventos...'
-                        : `${googleEvents.length} ${googleEvents.length === 1 ? 'evento encontrado' : 'eventos encontrados'} nos próximos 14 dias`}
+                        : `${googleEvents.length} ${googleEvents.length === 1 ? 'evento encontrado' : 'eventos encontrados'} na sua agenda`}
                     </span>
                     <button
                       type="button"
@@ -582,6 +582,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                                   {ev.allDay
                                     ? `${ev.date} · Dia todo`
                                     : `${ev.date} · ${ev.startTime || ''}${ev.endTime ? `–${ev.endTime}` : ''}`}
+                                  {!ev.calendarPrimary && ev.calendarName ? ` · ${ev.calendarName}` : ''}
                                   {ev.location ? ` · ${ev.location}` : ''}
                                 </p>
                               </div>

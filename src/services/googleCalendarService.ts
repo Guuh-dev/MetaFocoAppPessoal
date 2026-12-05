@@ -32,6 +32,7 @@ export const GOOGLE_NATIVE_CALLBACK_PATH = '/callback';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ];
@@ -725,54 +726,220 @@ function getBrowserTimeZone(): string {
   }
 }
 
+export interface GoogleCalendarListEntry {
+  id: string;
+  summary: string;
+  primary?: boolean;
+  accessRole?: string;
+  selected?: boolean;
+  hidden?: boolean;
+}
+
+export async function listGoogleCalendars(
+  accessToken: string,
+): Promise<GoogleCalendarListEntry[]> {
+  const calendars: GoogleCalendarListEntry[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 5; page += 1) {
+    const params = new URLSearchParams({
+      maxResults: '100',
+      minAccessRole: 'reader',
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
+
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/users/me/calendarList?${params.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+
+    if (res.status === 401) {
+      cachedAccessToken = null;
+      throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
+    }
+
+    // If a cached token from an earlier login lacks calendar.readonly, gracefully fall back to primary
+    if (res.status === 403 || res.status === 404) {
+      return [
+        {
+          id: 'primary',
+          summary: 'Agenda Principal',
+          primary: true,
+          accessRole: 'owner',
+          selected: true,
+        },
+      ];
+    }
+
+    if (!res.ok) {
+      return [
+        {
+          id: 'primary',
+          summary: 'Agenda Principal',
+          primary: true,
+          accessRole: 'owner',
+          selected: true,
+        },
+      ];
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      items?: Array<{
+        id?: string;
+        summary?: string;
+        summaryOverride?: string;
+        primary?: boolean;
+        accessRole?: string;
+        selected?: boolean;
+        hidden?: boolean;
+      }>;
+      nextPageToken?: string;
+    };
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    for (const cal of items) {
+      if (!cal.id || cal.hidden) continue;
+      if (cal.selected === false && !cal.primary) continue;
+      calendars.push({
+        id: cal.id,
+        summary: cal.summaryOverride || cal.summary || (cal.primary ? 'Agenda Principal' : cal.id),
+        primary: Boolean(cal.primary),
+        accessRole: cal.accessRole,
+        selected: cal.selected !== false,
+        hidden: Boolean(cal.hidden),
+      });
+    }
+
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  if (calendars.length === 0) {
+    return [
+      {
+        id: 'primary',
+        summary: 'Agenda Principal',
+        primary: true,
+        accessRole: 'owner',
+        selected: true,
+      },
+    ];
+  }
+
+  // Primary calendar first
+  calendars.sort((a, b) => (a.primary ? -1 : b.primary ? 1 : a.summary.localeCompare(b.summary)));
+  return calendars;
+}
+
 export async function listUpcomingGoogleEvents(
   accessToken: string,
-  options: number | { daysAhead?: number; query?: string } = 14,
+  options: number | { daysAhead?: number; daysBack?: number; query?: string } = {
+    daysBack: 7,
+    daysAhead: 60,
+  },
 ): Promise<GoogleCalendarEvent[]> {
-  const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? 14;
+  const daysAhead = typeof options === 'number' ? options : options.daysAhead ?? 60;
+  const daysBack = typeof options === 'number' ? 3 : options.daysBack ?? 7;
   const query = typeof options === 'object' ? options.query?.trim() : undefined;
 
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
+  if (daysBack > 0) {
+    start.setDate(start.getDate() - daysBack);
+  }
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
   end.setDate(end.getDate() + daysAhead);
 
-  const params = new URLSearchParams({
-    timeMin: start.toISOString(),
-    timeMax: end.toISOString(),
-    singleEvents: 'true',
-    orderBy: 'startTime',
-    maxResults: '50',
-  });
-  if (query) {
-    params.set('q', query);
+  const calendars = await listGoogleCalendars(accessToken);
+
+  const fetchCalendarEvents = async (
+    cal: GoogleCalendarListEntry,
+  ): Promise<GoogleCalendarEvent[]> => {
+    const collected: GoogleCalendarEvent[] = [];
+    let pageToken: string | undefined;
+    const canEdit = cal.accessRole === 'owner' || cal.accessRole === 'writer' || !cal.accessRole;
+
+    for (let page = 0; page < 4; page += 1) {
+      const params = new URLSearchParams({
+        timeMin: start.toISOString(),
+        timeMax: end.toISOString(),
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        maxResults: '250',
+      });
+      if (query) {
+        params.set('q', query);
+      }
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const calId = cal.primary ? 'primary' : cal.id;
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      );
+
+      if (res.status === 401) {
+        cachedAccessToken = null;
+        throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (cal.primary || calendars.length === 1) {
+          throw new Error(
+            data?.error?.message || 'Não foi possível carregar seus eventos do Google Calendar.',
+          );
+        }
+        return collected;
+      }
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      for (const rawItem of items) {
+        const normalized = normalizeGoogleCalendarItem(rawItem, {
+          calendarId: calId,
+          calendarName: cal.summary,
+          calendarPrimary: Boolean(cal.primary),
+          canEdit,
+        });
+        if (normalized) {
+          collected.push(normalized);
+        }
+      }
+
+      if (!data.nextPageToken) break;
+      pageToken = String(data.nextPageToken);
+    }
+
+    return collected;
+  };
+
+  const perCalendar = await Promise.all(calendars.map((cal) => fetchCalendarEvents(cal)));
+  const deduped = new Map<string, GoogleCalendarEvent>();
+  for (const list of perCalendar) {
+    for (const evt of list) {
+      const key = `${evt.calendarId || 'primary'}::${evt.id}`;
+      if (!deduped.has(key)) {
+        deduped.set(key, evt);
+      }
+    }
   }
 
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    },
+  return Array.from(deduped.values()).sort((a, b) =>
+    `${a.date} ${a.startTime || '00:00'}`.localeCompare(`${b.date} ${b.startTime || '00:00'}`),
   );
-
-  if (res.status === 401) {
-    cachedAccessToken = null;
-    throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
-  }
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      data?.error?.message || 'Não foi possível carregar seus eventos do Google Calendar.',
-    );
-  }
-
-  const items = Array.isArray(data.items) ? data.items : [];
-  return items
-    .map(normalizeGoogleCalendarItem)
-    .filter((evt: GoogleCalendarEvent | null): evt is GoogleCalendarEvent => Boolean(evt));
 }
 
 export interface RawGoogleCalendarEvent {
@@ -789,9 +956,10 @@ export interface RawGoogleCalendarEvent {
 export async function getGoogleCalendarEvent(
   accessToken: string,
   googleEventId: string,
+  calendarId = 'primary',
 ): Promise<RawGoogleCalendarEvent> {
   const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(googleEventId)}`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId || 'primary')}/events/${encodeURIComponent(googleEventId)}`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -867,9 +1035,10 @@ export async function syncMissionToGoogleCalendar(
 export async function deleteMissionFromGoogleCalendar(
   accessToken: string,
   googleEventId: string,
+  calendarId = 'primary',
 ): Promise<void> {
   const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(googleEventId)}`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId || 'primary')}/events/${encodeURIComponent(googleEventId)}`,
     {
       method: 'DELETE',
       headers: {
@@ -1055,11 +1224,13 @@ export async function updateDirectGoogleCalendarEvent(
     };
   }
 
+  const targetCalendarId = item.calendarId || 'primary';
+
   if (item.novaData || item.novoHorario || item.novaDuracaoMin) {
     let existingParts: ReturnType<typeof extractExistingDateTimeParts> = {};
     if (!item.novaData || !item.novoHorario || !item.novaDuracaoMin) {
       try {
-        const existing = await getGoogleCalendarEvent(accessToken, item.googleEventId);
+        const existing = await getGoogleCalendarEvent(accessToken, item.googleEventId, targetCalendarId);
         existingParts = extractExistingDateTimeParts(existing);
       } catch (err) {
         // Re-throw 401 expiration immediately; otherwise fall back gracefully.
@@ -1087,7 +1258,7 @@ export async function updateDirectGoogleCalendarEvent(
   }
 
   const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(item.googleEventId)}`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events/${encodeURIComponent(item.googleEventId)}`,
     {
       method: 'PATCH',
       headers: {

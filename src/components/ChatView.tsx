@@ -12,6 +12,8 @@ import {
   Compass,
   Download,
   Loader2,
+  Mail,
+  MessageCircle,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
@@ -37,6 +39,7 @@ import type {
   OrionTraceStep,
   SuggestedMission,
   WhatsAppActionPayload,
+  WhatsAppMessageSummary,
 } from '../types/meta';
 import { DAY_NAMES_SHORT } from '../utils/metaEngine';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
@@ -55,11 +58,16 @@ import { getProfessionById } from '../utils/professionsData';
 import { requestOrionChat } from '../services/aiService';
 import { getCalendarAccessToken } from '../services/googleCalendarService';
 import {
+  GmailAuthError,
   fetchRecentGmailMessages,
   modifyGmailMessage,
   sendGmailMessage,
 } from '../services/gmailService';
-import { fetchWhatsAppStatus, sendWhatsAppMessage } from '../services/whatsappService';
+import {
+  fetchWhatsAppMessages,
+  fetchWhatsAppStatus,
+  sendWhatsAppMessage,
+} from '../services/whatsappService';
 import { ChatSidebarDrawer } from './ChatSidebarDrawer';
 import { OrionPermissionModal } from './OrionPermissionModal';
 import { WhatsAppConnectModal } from './WhatsAppConnectModal';
@@ -109,6 +117,7 @@ interface ChatViewProps {
   onExportSuggestedICS: (missions: SuggestedMission[]) => void;
   onExecuteGoogleCalendarAction: (action: ChatActionPayload) => Promise<void>;
   onConnectGoogleCalendarFromChat: () => Promise<GoogleCalendarEvent[]>;
+  onRefreshGoogleEvents?: () => Promise<GoogleCalendarEvent[]>;
   onEnableAlwaysAllowCalendar: () => void;
   onEnableAlwaysAllowAppEdits: () => void;
   onRevokeAlwaysAllowCalendar: () => void;
@@ -284,6 +293,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onExportSuggestedICS,
   onExecuteGoogleCalendarAction,
   onConnectGoogleCalendarFromChat,
+  onRefreshGoogleEvents,
   onEnableAlwaysAllowCalendar,
   onEnableAlwaysAllowAppEdits,
   onRevokeAlwaysAllowCalendar,
@@ -315,7 +325,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [connectingCalendarInline, setConnectingCalendarInline] = useState(false);
   const [inlineCalendarError, setInlineCalendarError] = useState<string | null>(null);
   const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
+  const [gmailAuthNeeded, setGmailAuthNeeded] = useState(false);
   const [whatsappConnected, setWhatsappConnected] = useState(false);
+  const [whatsappMessages, setWhatsappMessages] = useState<WhatsAppMessageSummary[]>([]);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
 
   // Claude Desktop-style permission popup state (Calendar, META App, Gmail, WhatsApp)
@@ -341,9 +353,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     void fetchWhatsAppStatus()
-      .then((s) => setWhatsappConnected(s.status === 'connected'))
+      .then((s) => {
+        setWhatsappConnected(s.status === 'connected');
+        if (Array.isArray(s.recentMessages)) {
+          setWhatsappMessages(s.recentMessages);
+        }
+      })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!googleCalendarConnected) {
+      setGmailAuthNeeded(false);
+      setGmailMessages([]);
+    }
+  }, [googleCalendarConnected]);
 
   useEffect(() => {
     setActiveMode(activeThread.mode || 'geral');
@@ -686,25 +710,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setPendingPermission(null);
   };
 
-  const handleInlineGoogleCalendarConnect = async () => {
+  const handleInlineGoogleCalendarConnect = async (
+    source: 'calendar' | 'gmail' = 'calendar',
+  ) => {
     if (connectingCalendarInline) return;
     setConnectingCalendarInline(true);
     setInlineCalendarError(null);
     try {
       const freshEvents = await onConnectGoogleCalendarFromChat();
-      // Automatically continue the conversation with the newly connected Google Calendar!
+      setGmailAuthNeeded(false);
+      // Automatically continue the conversation with the newly connected Google account!
       if (!loading) {
-        void sendMessage(
-          'Acabei de conectar o Google Calendar. Pode olhar minha agenda agora e continuar!',
-          'agenda',
-          { googleConnectedOverride: true, calendarEventsOverride: freshEvents },
-        );
+        if (source === 'gmail') {
+          void sendMessage(
+            'Acabei de conectar minha conta Google com acesso ao Gmail. Pode ler meus e-mails e continuar!',
+            'geral',
+            {
+              googleConnectedOverride: true,
+              calendarEventsOverride: freshEvents,
+              gmailReadyOverride: true,
+            },
+          );
+        } else {
+          void sendMessage(
+            'Acabei de conectar o Google Calendar. Pode olhar minha agenda agora e continuar!',
+            'agenda',
+            { googleConnectedOverride: true, calendarEventsOverride: freshEvents },
+          );
+        }
       }
     } catch (err) {
       setInlineCalendarError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível conectar ao Google Calendar agora. Tente novamente.',
+          : source === 'gmail'
+            ? 'Não foi possível conectar ao Gmail agora. Tente novamente.'
+            : 'Não foi possível conectar ao Google Calendar agora. Tente novamente.',
       );
     } finally {
       setConnectingCalendarInline(false);
@@ -717,6 +758,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     runtimeOverrides?: {
       googleConnectedOverride?: boolean;
       calendarEventsOverride?: GoogleCalendarEvent[];
+      gmailReadyOverride?: boolean;
+      whatsappConnectedOverride?: boolean;
     },
   ) => {
     const text = (textOverride ?? input).trim();
@@ -751,19 +794,78 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setLoading(true);
 
     try {
+      const mentionsCalendarOrAgenda =
+        targetMode === 'agenda' ||
+        detectCalendarIntentInPrompt(text) ||
+        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso)\b/i.test(text);
+
+      let activeCalendarEvents = currentCalendarEvents;
+      if (
+        isGoogleConnectedNow &&
+        !runtimeOverrides?.calendarEventsOverride &&
+        onRefreshGoogleEvents &&
+        (mentionsCalendarOrAgenda || activeCalendarEvents.length === 0)
+      ) {
+        try {
+          const fresh = await onRefreshGoogleEvents();
+          if (Array.isArray(fresh) && (fresh.length > 0 || activeCalendarEvents.length === 0)) {
+            activeCalendarEvents = fresh;
+          }
+        } catch {
+          // Non-fatal: keep existing cached Calendar events
+        }
+      }
+
       let activeGmailMessages = gmailMessages;
+      let isGmailConnectedNow = runtimeOverrides?.gmailReadyOverride
+        ? true
+        : isGoogleConnectedNow && !gmailAuthNeeded;
       const googleToken = isGoogleConnectedNow ? getCalendarAccessToken() : null;
+      const mentionsGmail = /\bgmail\b|e-?mail|caixa de entrada|correio/i.test(text);
       if (
         isGoogleConnectedNow &&
         googleToken &&
-        (/\bgmail\b|e-?mail|caixa de entrada|correio/i.test(text) || activeGmailMessages.length === 0)
+        (mentionsGmail || activeGmailMessages.length === 0)
       ) {
         try {
-          const fetched = await fetchRecentGmailMessages(googleToken, 10);
+          const fetched = await fetchRecentGmailMessages(googleToken, 15);
           activeGmailMessages = fetched;
           setGmailMessages(fetched);
+          setGmailAuthNeeded(false);
+          isGmailConnectedNow = true;
+        } catch (err) {
+          if (err instanceof GmailAuthError) {
+            isGmailConnectedNow = false;
+            setGmailAuthNeeded(true);
+            setGmailMessages([]);
+            activeGmailMessages = [];
+          }
+          // Otherwise keep existing cached Gmail messages
+        }
+      }
+
+      let isWhatsAppConnectedNow =
+        runtimeOverrides?.whatsappConnectedOverride ?? whatsappConnected;
+      let activeWhatsAppMessages = whatsappMessages;
+      const mentionsWhatsApp =
+        /\bwhatsapp\b|\bwpp\b|\bzap\b|\bmensagem\b|\benviar para\b|\bmandar para\b/i.test(text);
+      if (mentionsWhatsApp || !isWhatsAppConnectedNow) {
+        try {
+          const waStatus = await fetchWhatsAppStatus();
+          isWhatsAppConnectedNow = waStatus.status === 'connected';
+          setWhatsappConnected(isWhatsAppConnectedNow);
+          if (isWhatsAppConnectedNow) {
+            if (Array.isArray(waStatus.recentMessages) && waStatus.recentMessages.length > 0) {
+              activeWhatsAppMessages = waStatus.recentMessages;
+              setWhatsappMessages(waStatus.recentMessages);
+            } else if (mentionsWhatsApp) {
+              const msgs = await fetchWhatsAppMessages();
+              activeWhatsAppMessages = msgs;
+              setWhatsappMessages(msgs);
+            }
+          }
         } catch {
-          // Non-fatal: keep existing cached Gmail messages
+          // Non-fatal
         }
       }
 
@@ -772,9 +874,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         preferredMode: targetMode,
         state,
         todayStr,
-        calendarEvents: currentCalendarEvents,
+        calendarEvents: activeCalendarEvents,
         googleConnected: isGoogleConnectedNow,
-        gmailConnected: isGoogleConnectedNow,
+        gmailConnected: isGmailConnectedNow,
         gmailMessages: activeGmailMessages,
       });
 
@@ -837,6 +939,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         aiResponseText: response.resposta || '',
         todayStr,
         googleConnected: isGoogleConnectedNow,
+        calendarEvents: activeCalendarEvents,
         conversationHistory: messages,
         stateMissions: state.missions,
         attributes: state.attributes,
@@ -853,14 +956,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
           (/google\s*calendar/i.test(text) && !isGoogleConnectedNow));
 
       const needsGmailConnect =
-        !isGoogleConnectedNow &&
+        !isGmailConnectedNow &&
         (Boolean(response.precisaConectarGmail) ||
-          (/\bgmail\b|e-?mail|caixa de entrada/i.test(text) && !isGoogleConnectedNow));
+          /\bgmail\b|e-?mail|caixa de entrada|correio/i.test(text));
 
       const needsWhatsAppConnect =
-        !whatsappConnected &&
+        !isWhatsAppConnectedNow &&
         (Boolean(response.precisaConectarWhatsApp) ||
-          (/\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(text) && !whatsappConnected));
+          /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(text));
+
+      // Keep local reference to activeWhatsAppMessages so linters stay clean
+      void activeWhatsAppMessages;
 
       const validAction: ChatActionPayload | undefined = appHandlesMissionCreateOnly
         ? undefined
@@ -1066,14 +1172,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
               openPermissionPopup(assistantMsg.id, validAction);
             }
           }
-        } else if (validGmailAction && isGoogleConnectedNow) {
+        } else if (validGmailAction && isGmailConnectedNow) {
           setPermissionError(null);
           setPendingPermission({
             kind: 'gmail',
             messageId: assistantMsg.id,
             gmailAction: validGmailAction,
           });
-        } else if (validWhatsAppAction && whatsappConnected) {
+        } else if (validWhatsAppAction && isWhatsAppConnectedNow) {
           setPermissionError(null);
           setPendingPermission({
             kind: 'whatsapp',
@@ -1459,11 +1565,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {/* Claude-style Inline Gmail Connect Card */}
                       {msg.precisaConectarGmail && (
                         <OrionGmailConnectCard
-                          connected={googleCalendarConnected}
+                          connected={googleCalendarConnected && !gmailAuthNeeded}
                           connecting={connectingCalendarInline}
                           isDarkMode={isDarkMode}
                           errorMessage={inlineCalendarError}
-                          onConnect={() => void handleInlineGoogleCalendarConnect()}
+                          onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
                         />
                       )}
 
@@ -1646,6 +1752,188 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             >
                               <ShieldCheck size={14} />
                               Abrir permissão do Google Calendar
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Structured Action Card: Gmail */}
+                      {msg.acaoGmail && msg.acaoGmail.tipo !== 'nenhuma' && (
+                        <div
+                          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
+                          style={{
+                            backgroundColor: 'var(--bg-card)',
+                            borderColor: 'var(--border-strong)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[13px] font-semibold flex items-center gap-1.5">
+                              <Mail size={14} style={{ color: 'var(--accent)' }} />
+                              {msg.acaoGmail.tipo === 'enviar_email'
+                                ? 'Enviar e-mail no Gmail'
+                                : msg.acaoGmail.tipo === 'arquivar_email'
+                                  ? 'Arquivar e-mail no Gmail'
+                                  : 'Marcar como lido no Gmail'}
+                            </p>
+                          </div>
+                          <div
+                            className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5"
+                            style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                          >
+                            <p className="font-semibold truncate">
+                              {msg.acaoGmail.tipo === 'enviar_email'
+                                ? `${msg.acaoGmail.assunto || 'E-mail'} → ${msg.acaoGmail.para || ''}`
+                                : msg.acaoGmail.motivo || 'Atualizar mensagem no Gmail'}
+                            </p>
+                            {msg.acaoGmail.corpo && (
+                              <p
+                                className="text-[11.5px] line-clamp-2"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {msg.acaoGmail.corpo}
+                              </p>
+                            )}
+                          </div>
+                          {msg.acaoGmail.aplicado ? (
+                            <div
+                              className="flex items-center gap-1.5 text-[12.5px] font-semibold"
+                              style={{ color: 'var(--accent)' }}
+                            >
+                              <ShieldCheck size={15} />
+                              Aplicado no Gmail
+                            </div>
+                          ) : msg.acaoGmail.recusado ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="flex items-center gap-1.5 text-[12px] font-semibold"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <XCircle size={14} />
+                                Permissão recusada
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPermissionError(null);
+                                  setPendingPermission({
+                                    kind: 'gmail',
+                                    messageId: msg.id,
+                                    gmailAction: msg.acaoGmail!,
+                                  });
+                                }}
+                                className="text-[12px] font-semibold underline"
+                                style={{ color: 'var(--accent)' }}
+                              >
+                                Revisar novamente
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPermissionError(null);
+                                setPendingPermission({
+                                  kind: 'gmail',
+                                  messageId: msg.id,
+                                  gmailAction: msg.acaoGmail!,
+                                });
+                              }}
+                              className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
+                              style={{
+                                backgroundColor: 'var(--accent)',
+                                color: 'var(--accent-fg)',
+                              }}
+                            >
+                              <ShieldCheck size={14} />
+                              Abrir permissão do Gmail
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Structured Action Card: WhatsApp */}
+                      {msg.acaoWhatsApp && msg.acaoWhatsApp.tipo === 'enviar_mensagem' && (
+                        <div
+                          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
+                          style={{
+                            backgroundColor: 'var(--bg-card)',
+                            borderColor: 'var(--border-strong)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[13px] font-semibold flex items-center gap-1.5">
+                              <MessageCircle size={14} style={{ color: '#25D366' }} />
+                              Enviar mensagem no WhatsApp
+                            </p>
+                          </div>
+                          <div
+                            className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5"
+                            style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                          >
+                            <p className="font-semibold truncate">
+                              {msg.acaoWhatsApp.nomeContato || msg.acaoWhatsApp.para || 'Contato'}
+                            </p>
+                            {msg.acaoWhatsApp.mensagem && (
+                              <p
+                                className="text-[11.5px] line-clamp-2"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {msg.acaoWhatsApp.mensagem}
+                              </p>
+                            )}
+                          </div>
+                          {msg.acaoWhatsApp.aplicado ? (
+                            <div
+                              className="flex items-center gap-1.5 text-[12.5px] font-semibold"
+                              style={{ color: 'var(--accent)' }}
+                            >
+                              <ShieldCheck size={15} />
+                              Enviado pelo WhatsApp
+                            </div>
+                          ) : msg.acaoWhatsApp.recusado ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="flex items-center gap-1.5 text-[12px] font-semibold"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <XCircle size={14} />
+                                Permissão recusada
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPermissionError(null);
+                                  setPendingPermission({
+                                    kind: 'whatsapp',
+                                    messageId: msg.id,
+                                    whatsappAction: msg.acaoWhatsApp!,
+                                  });
+                                }}
+                                className="text-[12px] font-semibold underline"
+                                style={{ color: 'var(--accent)' }}
+                              >
+                                Revisar novamente
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPermissionError(null);
+                                setPendingPermission({
+                                  kind: 'whatsapp',
+                                  messageId: msg.id,
+                                  whatsappAction: msg.acaoWhatsApp!,
+                                });
+                              }}
+                              className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
+                              style={{
+                                backgroundColor: 'var(--accent)',
+                                color: 'var(--accent-fg)',
+                              }}
+                            >
+                              <ShieldCheck size={14} />
+                              Abrir permissão do WhatsApp
                             </button>
                           )}
                         </div>
@@ -1948,11 +2236,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   {liveMentionsGmail && (
                     <OrionGmailConnectCard
-                      connected={googleCalendarConnected}
+                      connected={googleCalendarConnected && !gmailAuthNeeded}
                       connecting={connectingCalendarInline}
                       isDarkMode={isDarkMode}
                       errorMessage={inlineCalendarError}
-                      onConnect={() => void handleInlineGoogleCalendarConnect()}
+                      onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
                     />
                   )}
 
@@ -2078,6 +2366,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               <Sparkles size={13} />
               Google Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickMenu(false);
+                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.', 'geral');
+              }}
+              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
+              style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
+            >
+              <Mail size={13} />
+              Ler Gmail
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickMenu(false);
+                setWhatsappModalOpen(true);
+              }}
+              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
+              style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}
+            >
+              <MessageCircle size={13} />
+              {whatsappConnected ? 'WhatsApp ativo' : 'Conectar WhatsApp'}
             </button>
             <button
               type="button"
@@ -2237,8 +2549,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <WhatsAppConnectModal
         open={whatsappModalOpen}
         onClose={() => setWhatsappModalOpen(false)}
-        onConnected={() => setWhatsappConnected(true)}
-        onDisconnected={() => setWhatsappConnected(false)}
+        onConnected={(status) => {
+          setWhatsappConnected(true);
+          if (Array.isArray(status.recentMessages)) {
+            setWhatsappMessages(status.recentMessages);
+          } else {
+            void fetchWhatsAppMessages()
+              .then((msgs) => setWhatsappMessages(msgs))
+              .catch(() => {});
+          }
+        }}
+        onDisconnected={() => {
+          setWhatsappConnected(false);
+          setWhatsappMessages([]);
+        }}
       />
 
       {/* Claude-style "Resumo" Activity Timeline Sheet (Light & Dark UI) */}

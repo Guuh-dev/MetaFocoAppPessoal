@@ -110,7 +110,9 @@ import {
   type OnboardingCompletionPayload,
 } from './components/OnboardingFlow';
 import { CalendarSyncModal } from './components/CalendarSyncModal';
+import { WhatsAppConnectModal } from './components/WhatsAppConnectModal';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
+import { fetchWhatsAppStatus } from './services/whatsappService';
 
 const TAB_ORDER: Record<TabId, number> = {
   home: 0,
@@ -323,6 +325,21 @@ export default function App() {
   const [alwaysAllowCalendarWrites, setAlwaysAllowCalendarWrites] = useState(false);
   const [alwaysAllowAppEdits, setAlwaysAllowAppEdits] = useState(false);
   const loadedGoogleTokenRef = useRef<string | null>(null);
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [whatsappConnectedLabel, setWhatsappConnectedLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!profileModalOpen) return;
+    void fetchWhatsAppStatus()
+      .then((s) => {
+        if (s.status === 'connected') {
+          setWhatsappConnectedLabel(s.name || s.phoneNumber || 'Ativo');
+        } else {
+          setWhatsappConnectedLabel(null);
+        }
+      })
+      .catch(() => {});
+  }, [profileModalOpen]);
 
   const todayStr = formatDateISO(now);
 
@@ -451,7 +468,7 @@ export default function App() {
         setCalendarAuthError(null);
         if (token && loadedGoogleTokenRef.current !== token) {
           loadedGoogleTokenRef.current = token;
-          void listUpcomingGoogleEvents(token, 14)
+          void listUpcomingGoogleEvents(token, { daysBack: 7, daysAhead: 60 })
             .then((events) => setGoogleEvents(events))
             .catch(() => {
               // Keep connected user state; user can refresh manually in CalendarSyncModal
@@ -1015,7 +1032,11 @@ export default function App() {
         }
 
         for (const item of action.eventosGoogleParaExcluir || []) {
-          await deleteMissionFromGoogleCalendar(token, item.googleEventId);
+          await deleteMissionFromGoogleCalendar(
+            token,
+            item.googleEventId,
+            item.calendarId || 'primary',
+          );
           deletedEventIds.add(item.googleEventId);
           deletedCount += 1;
         }
@@ -1126,7 +1147,10 @@ export default function App() {
     showToast('Google Calendar conectado');
     setLoadingGoogleEvents(true);
     try {
-      const events = await listUpcomingGoogleEvents(accessToken, 14);
+      const events = await listUpcomingGoogleEvents(accessToken, {
+        daysBack: 7,
+        daysAhead: 60,
+      });
       setGoogleEvents(events);
       return events;
     } finally {
@@ -1228,18 +1252,21 @@ export default function App() {
     handleExportMissionsICS(mapSuggestedToMissions(suggested), 'plano-ia-meta');
   };
 
-  const handleRefreshGoogleEvents = async (tokenOverride?: string) => {
+  const handleRefreshGoogleEvents = async (
+    tokenOverride?: string,
+  ): Promise<GoogleCalendarEvent[]> => {
     const token = tokenOverride || getCalendarAccessToken();
     if (!token) {
       setGoogleUser(null);
       setCalendarAuthError('Conecte sua conta Google para carregar eventos.');
-      return;
+      return [];
     }
     setLoadingGoogleEvents(true);
     setCalendarAuthError(null);
     try {
-      const events = await listUpcomingGoogleEvents(token, 14);
+      const events = await listUpcomingGoogleEvents(token, { daysBack: 7, daysAhead: 60 });
       setGoogleEvents(events);
+      return events;
     } catch (err) {
       setCalendarAuthError(
         err instanceof Error ? err.message : 'Erro ao atualizar eventos do Google Calendar.',
@@ -1247,6 +1274,7 @@ export default function App() {
       if (!getCalendarAccessToken()) {
         setGoogleUser(null);
       }
+      return [];
     } finally {
       setLoadingGoogleEvents(false);
     }
@@ -1771,6 +1799,7 @@ export default function App() {
                   onExportSuggestedICS={handleExportSuggestedICS}
                   onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
                   onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
+                  onRefreshGoogleEvents={() => handleRefreshGoogleEvents()}
                   onEnableAlwaysAllowCalendar={() => {
                     setAlwaysAllowCalendarWrites(true);
                     showToast('Sempre permitir ativado para criar/editar no Calendar');
@@ -1985,7 +2014,9 @@ export default function App() {
         onClearPendingSync={() => setPendingSyncMissions(null)}
         onGoogleSignIn={handleGoogleSignIn}
         onGoogleSignOut={handleGoogleSignOut}
-        onRefreshEvents={() => handleRefreshGoogleEvents()}
+        onRefreshEvents={async () => {
+          await handleRefreshGoogleEvents();
+        }}
         onRequestSyncMissions={handleRequestSyncMissions}
         onConfirmSyncMissions={handleConfirmSyncMissions}
         onExportMissionsICS={handleExportMissionsICS}
@@ -2011,12 +2042,14 @@ export default function App() {
         systemPrefersLight={systemPrefersLight}
         googleConnected={Boolean(googleUser)}
         googleUserEmail={googleUser?.email}
+        whatsappConnectedLabel={whatsappConnectedLabel}
         onClose={() => setProfileModalOpen(false)}
         onOpenCalendarSync={() => {
           setCalendarAuthError(null);
           setPendingSyncMissions(null);
           setCalendarModalOpen(true);
         }}
+        onOpenWhatsApp={() => setWhatsappModalOpen(true)}
         onUpdateProfile={(patch) =>
           setState((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }))
         }
@@ -2031,6 +2064,15 @@ export default function App() {
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onResetApp={handleResetApp}
+      />
+
+      <WhatsAppConnectModal
+        open={whatsappModalOpen}
+        onClose={() => setWhatsappModalOpen(false)}
+        onConnected={(status) =>
+          setWhatsappConnectedLabel(status.name || status.phoneNumber || 'Ativo')
+        }
+        onDisconnected={() => setWhatsappConnectedLabel(null)}
       />
 
       <AttributeModal

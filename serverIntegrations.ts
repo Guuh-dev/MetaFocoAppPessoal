@@ -51,6 +51,11 @@ export interface WhatsAppMessageItem {
   timestamp: string;
 }
 
+export interface WhatsAppContactItem {
+  jid: string;
+  name: string;
+}
+
 export interface WhatsAppStatusSnapshot {
   status: 'disconnected' | 'connecting' | 'qr' | 'connected';
   qrDataUrl: string | null;
@@ -59,157 +64,8 @@ export interface WhatsAppStatusSnapshot {
   name: string | null;
   error: string | null;
   recentMessages: WhatsAppMessageItem[];
+  knownContacts?: WhatsAppContactItem[];
 }
-
-function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function shouldTriggerWebSearch(prompt: string, mode: string): boolean {
-  const lower = prompt
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-
-  if (
-    /\b(pesquis\w*|busc\w*\s+na\s+(web|internet)|procur\w*\s+na\s+(web|internet)|web\s*search|not[ií]cia\w*|atualizad[oa]s?|hoje\s+em\s+dia|cota[cç][aã]o|pre[cç]o\s+de|documenta[cç][aã]o\s+oficial|lan[cç]amento)\b/.test(
-      lower,
-    )
-  ) {
-    return true;
-  }
-
-  if (
-    mode === 'professor' &&
-    /\b(o\s+que\s+e|como\s+funciona|diferenca\s+entre|resuma|explique|estudar|aprender)\b/.test(
-      lower,
-    )
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-export async function runFreeWebSearch(query: string, limit = 10): Promise<WebSearchResult[]> {
-  const cleanQuery = query.trim().slice(0, 220);
-  if (!cleanQuery) return [];
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
-
-  try {
-    const htmlRes = await fetch(
-      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`,
-      {
-        signal: controller.signal,
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-        },
-      },
-    );
-
-    if (htmlRes.ok) {
-      const html = await htmlRes.text();
-      const results: WebSearchResult[] = [];
-      const linkRegex =
-        /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-      const snippetRegex =
-        /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-
-      const links: { url: string; title: string }[] = [];
-      let m: RegExpExecArray | null;
-      while ((m = linkRegex.exec(html)) !== null && links.length < limit) {
-        let rawUrl = m[1];
-        const uddgMatch = rawUrl.match(/uddg=([^&]+)/);
-        if (uddgMatch) {
-          try {
-            rawUrl = decodeURIComponent(uddgMatch[1]);
-          } catch {
-            // keep rawUrl
-          }
-        }
-        const title = decodeHtmlEntities(m[2]);
-        if (title && rawUrl.startsWith('http')) {
-          links.push({ url: rawUrl, title });
-        }
-      }
-
-      const snippets: string[] = [];
-      while ((m = snippetRegex.exec(html)) !== null && snippets.length < limit) {
-        snippets.push(decodeHtmlEntities(m[1] || m[2] || ''));
-      }
-
-      for (let i = 0; i < links.length; i += 1) {
-        results.push({
-          title: links[i].title,
-          url: links[i].url,
-          snippet: snippets[i] || '',
-        });
-      }
-
-      if (results.length > 0) {
-        return results;
-      }
-    }
-
-    // Fallback: DuckDuckGo Instant Answer JSON API (100% free)
-    const iaRes = await fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: controller.signal },
-    );
-    if (iaRes.ok) {
-      const ia = (await iaRes.json()) as {
-        Heading?: string;
-        AbstractText?: string;
-        AbstractURL?: string;
-        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-      };
-      const out: WebSearchResult[] = [];
-      if (ia.AbstractText && ia.AbstractURL) {
-        out.push({
-          title: ia.Heading || cleanQuery,
-          url: ia.AbstractURL,
-          snippet: ia.AbstractText,
-        });
-      }
-      if (Array.isArray(ia.RelatedTopics)) {
-        for (const topic of ia.RelatedTopics) {
-          if (out.length >= limit) break;
-          if (topic.Text && topic.FirstURL) {
-            out.push({
-              title: topic.Text.split(' - ')[0]?.slice(0, 90) || cleanQuery,
-              url: topic.FirstURL,
-              snippet: topic.Text,
-            });
-          }
-        }
-      }
-      return out;
-    }
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
-
-  return [];
-}
-
-// ============================================================================
-// WhatsApp Free Bridge via @whiskeysockets/baileys (Aparelhos Conectados)
-// ============================================================================
 
 let waSocket: WASocket | null = null;
 let waStatus: WhatsAppStatusSnapshot['status'] = 'disconnected';
@@ -219,18 +75,62 @@ let waPhoneNumber: string | null = null;
 let waName: string | null = null;
 let waError: string | null = null;
 let waConnectingPromise: Promise<WhatsAppStatusSnapshot> | null = null;
+let waReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let waReconnectAttempts = 0;
 const waMessages: WhatsAppMessageItem[] = [];
+const waContacts = new Map<string, string>(); // jid -> display name
+
+function clearReconnectTimer(): void {
+  if (waReconnectTimer) {
+    clearTimeout(waReconnectTimer);
+    waReconnectTimer = null;
+  }
+}
+
+function upsertWaContact(jid?: string | null, name?: string | null): void {
+  if (!jid || jid === 'status@broadcast' || !name) return;
+  const cleanName = name.trim();
+  if (!cleanName || cleanName === jid.split('@')[0]) return;
+  waContacts.set(jid, cleanName.slice(0, 80));
+  if (waContacts.size > 300) {
+    const firstKey = waContacts.keys().next().value;
+    if (firstKey) waContacts.delete(firstKey);
+  }
+}
+
+function extractWaMessageText(msg: {
+  message?: {
+    conversation?: string | null;
+    extendedTextMessage?: { text?: string | null } | null;
+    imageMessage?: { caption?: string | null } | null;
+    videoMessage?: { caption?: string | null } | null;
+    documentWithCaptionMessage?: { message?: { documentMessage?: { caption?: string | null } | null } | null } | null;
+  } | null;
+}): string {
+  return (
+    msg.message?.conversation ||
+    msg.message?.extendedTextMessage?.text ||
+    msg.message?.imageMessage?.caption ||
+    msg.message?.videoMessage?.caption ||
+    msg.message?.documentWithCaptionMessage?.message?.documentMessage?.caption ||
+    ''
+  );
+}
 
 function pushWaMessage(item: WhatsAppMessageItem): void {
   if (!item.text.trim()) return;
   if (waMessages.some((m) => m.id === item.id)) return;
-  waMessages.unshift(item);
-  if (waMessages.length > 50) {
-    waMessages.length = 50;
+  waMessages.push(item);
+  waMessages.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  if (waMessages.length > 60) {
+    waMessages.length = 60;
   }
 }
 
 export function getWhatsAppStatus(): WhatsAppStatusSnapshot {
+  const knownContacts: WhatsAppContactItem[] = Array.from(waContacts.entries())
+    .slice(-25)
+    .map(([jid, name]) => ({ jid, name }));
   return {
     status: waStatus,
     qrDataUrl: waQrDataUrl,
@@ -239,6 +139,7 @@ export function getWhatsAppStatus(): WhatsAppStatusSnapshot {
     name: waName,
     error: waError,
     recentMessages: [...waMessages],
+    knownContacts,
   };
 }
 
@@ -246,38 +147,35 @@ export function getWhatsAppMessages(): WhatsAppMessageItem[] {
   return [...waMessages];
 }
 
-export async function connectWhatsAppSocket(phoneNumber?: string): Promise<WhatsAppStatusSnapshot> {
+export async function connectWhatsAppSocket(
+  phoneNumber?: string,
+  options?: { isReconnect?: boolean },
+): Promise<WhatsAppStatusSnapshot> {
   if (waStatus === 'connected' && waSocket) {
     return getWhatsAppStatus();
   }
   const cleanDigits = phoneNumber ? phoneNumber.replace(/\D/g, '') : '';
+  const isReconnect = Boolean(options?.isReconnect);
 
-  if (waConnectingPromise && !cleanDigits) {
+  if (waConnectingPromise && !cleanDigits && !isReconnect) {
     return waConnectingPromise;
   }
+
+  clearReconnectTimer();
 
   waConnectingPromise = (async () => {
     try {
       waStatus = 'connecting';
       waError = null;
-      waPairingCode = null;
+      if (!isReconnect) {
+        waPairingCode = null;
+        waQrDataUrl = null;
+      }
+
       const authDir = getWhatsAppAuthDir();
       if (!fs.existsSync(authDir)) {
         fs.mkdirSync(authDir, { recursive: true });
       }
-
-      // If switching to pairing code with a phone number and not yet registered, reset stale unauthenticated creds
-      if (cleanDigits && waSocket) {
-        try {
-          waSocket.end(undefined);
-        } catch {
-          // ignore
-        }
-        waSocket = null;
-      }
-
-      const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version } = await fetchLatestBaileysVersion();
 
       if (waSocket) {
         try {
@@ -288,33 +186,98 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
         waSocket = null;
       }
 
+      // If starting a fresh pairing code/QR attempt while unregistered, reset partial Noise keys
+      if (!isReconnect) {
+        const credsPath = path.join(authDir, 'creds.json');
+        if (fs.existsSync(credsPath)) {
+          try {
+            const rawCreds = JSON.parse(fs.readFileSync(credsPath, 'utf8')) as {
+              registered?: boolean;
+            };
+            if (!rawCreds?.registered) {
+              clearWhatsAppAuthDir(authDir);
+            }
+          } catch {
+            clearWhatsAppAuthDir(authDir);
+          }
+        }
+      }
+
+      const { state, saveCreds } = await useMultiFileAuthState(authDir);
+      const { version } = await fetchLatestBaileysVersion();
+
       const sock = makeWASocket({
         version,
         auth: state,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: false,
         browser: ['META Orion', 'Chrome', '126.0.0'],
+        syncFullHistory: false,
+        markOnlineOnConnect: false,
       });
       waSocket = sock;
 
       sock.ev.on('creds.update', saveCreds);
 
+      sock.ev.on('contacts.upsert', (contacts) => {
+        for (const c of contacts) {
+          upsertWaContact(c.id, c.notify || c.name || c.verifiedName);
+        }
+      });
+
+      sock.ev.on('contacts.update', (updates) => {
+        for (const c of updates) {
+          upsertWaContact(c.id, c.notify || c.name || c.verifiedName);
+        }
+      });
+
+      sock.ev.on('chats.upsert', (chats) => {
+        for (const ch of chats) {
+          upsertWaContact(ch.id, ch.name);
+        }
+      });
+
+      sock.ev.on('messaging-history.set', ({ contacts, chats, messages }) => {
+        for (const c of contacts || []) {
+          upsertWaContact(c.id, c.notify || c.name || c.verifiedName);
+        }
+        for (const ch of chats || []) {
+          upsertWaContact(ch.id, ch.name);
+        }
+        for (const msg of (messages || []).slice(-40)) {
+          const jid = msg.key.remoteJid;
+          if (!jid || jid === 'status@broadcast') continue;
+          const text = extractWaMessageText(msg);
+          if (!text.trim()) continue;
+          const tsSec = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
+          const resolvedName =
+            msg.pushName || waContacts.get(jid) || jid.split('@')[0] || 'Contato';
+          if (!msg.key.fromMe && msg.pushName) upsertWaContact(jid, msg.pushName);
+          pushWaMessage({
+            id: msg.key.id || `${jid}-${tsSec}`,
+            chatJid: jid,
+            senderName: resolvedName,
+            fromMe: Boolean(msg.key.fromMe),
+            text: text.trim().slice(0, 500),
+            timestamp: new Date(tsSec * 1000).toISOString(),
+          });
+        }
+      });
+
       sock.ev.on('messages.upsert', ({ messages }) => {
         for (const msg of messages) {
           const jid = msg.key.remoteJid;
           if (!jid || jid === 'status@broadcast') continue;
-          const text =
-            msg.message?.conversation ||
-            msg.message?.extendedTextMessage?.text ||
-            msg.message?.imageMessage?.caption ||
-            msg.message?.videoMessage?.caption ||
-            '';
+          const text = extractWaMessageText(msg);
           if (!text.trim()) continue;
           const tsSec = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
+          const resolvedName =
+            msg.pushName || waContacts.get(jid) || jid.split('@')[0] || 'Contato';
+          if (!msg.key.fromMe && msg.pushName) upsertWaContact(jid, msg.pushName);
           pushWaMessage({
             id: msg.key.id || `${jid}-${tsSec}`,
             chatJid: jid,
-            senderName: msg.pushName || jid.split('@')[0] || 'Contato',
+            senderName: resolvedName,
             fromMe: Boolean(msg.key.fromMe),
             text: text.trim().slice(0, 500),
             timestamp: new Date(tsSec * 1000).toISOString(),
@@ -331,7 +294,7 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
             resolve();
           }
         };
-        const timer = setTimeout(finish, 9000);
+        const timer = setTimeout(finish, 12000);
 
         sock.ev.on('connection.update', async (update) => {
           const { connection, lastDisconnect, qr } = update;
@@ -368,6 +331,7 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
           }
 
           if (connection === 'open') {
+            waReconnectAttempts = 0;
             waStatus = 'connected';
             waQrDataUrl = null;
             waPairingCode = null;
@@ -380,8 +344,12 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
           } else if (connection === 'close') {
             const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })
               ?.output?.statusCode;
-            const loggedOut = statusCode === DisconnectReason.loggedOut;
+            const loggedOut =
+              statusCode === DisconnectReason.loggedOut ||
+              statusCode === DisconnectReason.forbidden;
+
             if (loggedOut) {
+              waReconnectAttempts = 0;
               waStatus = 'disconnected';
               waQrDataUrl = null;
               waPairingCode = null;
@@ -389,9 +357,40 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
               waName = null;
               waSocket = null;
               clearWhatsAppAuthDir(authDir);
-            } else if (waStatus !== 'qr') {
-              waStatus = 'disconnected';
-              waError = 'Conexão com WhatsApp encerrada. Tente reconectar.';
+            } else {
+              // Baileys ALWAYS triggers DisconnectReason.restartRequired (515) right after QR/pairing code scan!
+              const hasRegisteredCreds =
+                fs.existsSync(path.join(authDir, 'creds.json')) &&
+                (() => {
+                  try {
+                    return Boolean(
+                      JSON.parse(fs.readFileSync(path.join(authDir, 'creds.json'), 'utf8'))
+                        ?.registered,
+                    );
+                  } catch {
+                    return false;
+                  }
+                })();
+              const shouldAutoReconnect =
+                statusCode === DisconnectReason.restartRequired ||
+                hasRegisteredCreds ||
+                (waReconnectAttempts < 3 && statusCode !== DisconnectReason.connectionReplaced);
+
+              if (shouldAutoReconnect && waReconnectAttempts < 4) {
+                waReconnectAttempts += 1;
+                waStatus = 'connecting';
+                waQrDataUrl = null;
+                waPairingCode = null;
+                waError = null;
+                waSocket = null;
+                clearReconnectTimer();
+                waReconnectTimer = setTimeout(() => {
+                  void connectWhatsAppSocket(undefined, { isReconnect: true });
+                }, 800);
+              } else if (waStatus !== 'qr') {
+                waStatus = 'disconnected';
+                waError = 'Conexão com WhatsApp encerrada. Tente reconectar.';
+              }
             }
             clearTimeout(timer);
             finish();
@@ -413,6 +412,8 @@ export async function connectWhatsAppSocket(phoneNumber?: string): Promise<Whats
 }
 
 export async function disconnectWhatsAppSocket(): Promise<void> {
+  clearReconnectTimer();
+  waReconnectAttempts = 0;
   if (waSocket) {
     try {
       await waSocket.logout();
@@ -432,25 +433,63 @@ export async function disconnectWhatsAppSocket(): Promise<void> {
   waName = null;
   waError = null;
   waMessages.length = 0;
+  waContacts.clear();
   clearWhatsAppAuthDir();
+}
+
+export function resolveWhatsAppTargetJid(to: string): string | null {
+  const raw = to.trim();
+  if (!raw) return null;
+  if (raw.includes('@')) return raw;
+
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length >= 8) {
+    return `${digits}@s.whatsapp.net`;
+  }
+
+  // Fallback: match contact name from cached contacts or recent messages
+  const normTarget = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  for (const [jid, name] of waContacts.entries()) {
+    const normName = name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    if (normName === normTarget || normName.includes(normTarget) || normTarget.includes(normName)) {
+      return jid;
+    }
+  }
+
+  for (const msg of waMessages) {
+    const normSender = msg.senderName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    if (normSender && (normSender === normTarget || normSender.includes(normTarget))) {
+      return msg.chatJid;
+    }
+  }
+
+  return null;
 }
 
 export async function sendWhatsAppText(to: string, text: string): Promise<void> {
   if (!waSocket || waStatus !== 'connected') {
-    throw new Error('WhatsApp não está conectado. Escaneie o QR Code primeiro.');
+    throw new Error('WhatsApp não está conectado. Conecte em Aparelhos Conectados primeiro.');
   }
   const cleanText = text.trim();
   if (!cleanText) {
     throw new Error('A mensagem está vazia.');
   }
 
-  let targetJid = to.trim();
-  if (!targetJid.includes('@')) {
-    const digits = targetJid.replace(/\D/g, '');
-    if (!digits) {
-      throw new Error('Número de WhatsApp inválido.');
-    }
-    targetJid = `${digits}@s.whatsapp.net`;
+  const targetJid = resolveWhatsAppTargetJid(to);
+  if (!targetJid) {
+    throw new Error(
+      `Contato ou número "${to}" não encontrado. Informe o número com DDI+DDD (ex: 5511999999999).`,
+    );
   }
 
   await waSocket.sendMessage(targetJid, { text: cleanText });
@@ -467,6 +506,134 @@ export async function sendWhatsAppText(to: string, text: string): Promise<void> 
 export function tryRestoreWhatsAppOnBoot(): void {
   const credsPath = path.join(getWhatsAppAuthDir(), 'creds.json');
   if (fs.existsSync(credsPath)) {
-    void connectWhatsAppSocket();
+    void connectWhatsAppSocket(undefined, { isReconnect: true });
   }
 }
+
+export function shouldTriggerWebSearch(userText: string, mode?: string): boolean {
+  const clean = (userText || '').trim();
+  if (!clean) return false;
+  if (
+    /\b(google\s*calendar|calend[aá]rio|gmail|e-?mail|whatsapp|\bwpp\b|\bzap\b|miss[aã]o|miss[oõ]es|h[aá]bito)\b/i.test(
+      clean,
+    )
+  ) {
+    return false;
+  }
+  if (mode === 'professor') {
+    return clean.length >= 12;
+  }
+  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem [eé]|o que [eé]|como funciona|quando foi|vers[aã]o mais recente|2025|2026)\b/i.test(
+    clean,
+  );
+}
+
+function stripHtmlTags(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function runFreeWebSearch(
+  query: string,
+  maxResults = 5,
+): Promise<WebSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+  const limit = Math.max(1, Math.min(10, maxResults));
+  const results: WebSearchResult[] = [];
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    // 1. DuckDuckGo Instant Answer JSON API (free, no key required)
+    const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`;
+    const ddgRes = await fetch(ddgUrl, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    }).catch(() => null);
+
+    if (ddgRes?.ok) {
+      const ddg = (await ddgRes.json().catch(() => null)) as {
+        Heading?: string;
+        AbstractText?: string;
+        AbstractURL?: string;
+        RelatedTopics?: Array<{
+          Text?: string;
+          FirstURL?: string;
+          Topics?: Array<{ Text?: string; FirstURL?: string }>;
+        }>;
+      } | null;
+
+      if (ddg?.AbstractText && ddg?.AbstractURL) {
+        results.push({
+          title: ddg.Heading || cleanQuery,
+          url: ddg.AbstractURL,
+          snippet: ddg.AbstractText.slice(0, 260),
+        });
+      }
+
+      for (const topic of ddg?.RelatedTopics || []) {
+        if (results.length >= limit) break;
+        if (topic.FirstURL && topic.Text) {
+          results.push({
+            title: topic.Text.split(' - ')[0]?.slice(0, 90) || cleanQuery,
+            url: topic.FirstURL,
+            snippet: topic.Text.slice(0, 240),
+          });
+        } else if (Array.isArray(topic.Topics)) {
+          for (const sub of topic.Topics) {
+            if (results.length >= limit) break;
+            if (sub.FirstURL && sub.Text) {
+              results.push({
+                title: sub.Text.split(' - ')[0]?.slice(0, 90) || cleanQuery,
+                url: sub.FirstURL,
+                snippet: sub.Text.slice(0, 240),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: Portuguese Wikipedia OpenSearch / Query API when DDG has sparse PT-BR results
+    if (results.length < limit) {
+      const wikiUrl = `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`;
+      const wikiRes = await fetch(wikiUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'METAFocoApp/1.0 (https://metafocoapppessoal.onrender.com)' },
+      }).catch(() => null);
+
+      if (wikiRes?.ok) {
+        const wikiJson = (await wikiRes.json().catch(() => null)) as {
+          query?: { search?: Array<{ title?: string; snippet?: string; pageid?: number }> };
+        } | null;
+        for (const entry of wikiJson?.query?.search || []) {
+          if (results.length >= limit) break;
+          if (!entry.title) continue;
+          const url = `https://pt.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/\s+/g, '_'))}`;
+          if (results.some((r) => r.url === url)) continue;
+          results.push({
+            title: entry.title,
+            url,
+            snippet: stripHtmlTags(entry.snippet || '').slice(0, 240) || entry.title,
+          });
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: web search is best-effort enrichment
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  return results.slice(0, limit);
+}
+
