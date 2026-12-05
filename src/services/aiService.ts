@@ -19,6 +19,7 @@ import {
 import type { WeeklySummary } from '../utils/metaEngine';
 import { getRankSummary } from '../utils/rankHelpers';
 import { getProfessionById } from '../utils/professionsData';
+import { apiFetch } from './apiClient';
 
 function resolveUserProfessionLabel(state: AppState): string | undefined {
   const entry = getProfessionById(state.profile.profession);
@@ -33,9 +34,9 @@ export type PlannerMode = 'goal' | 'replan' | 'business' | 'deviation';
 
 async function postAIJson<T>(url: string, body: unknown, fallbackError: string): Promise<T> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 60_000);
+  const timer = globalThis.setTimeout(() => controller.abort(), 60_000);
   try {
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -47,12 +48,12 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
     }
     return data as T;
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError') {
       throw new Error('A IA demorou mais que o esperado. Toque em tentar novamente.');
     }
     throw err;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 

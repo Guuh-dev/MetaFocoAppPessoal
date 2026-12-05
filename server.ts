@@ -1,7 +1,10 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { Readable } from 'stream';
+import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -14,6 +17,7 @@ import {
   shouldTriggerWebSearch,
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
+import { META_APP_VERSION } from './src/constants/release.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,8 +54,8 @@ function loadSkillMarkdown(skillName: string): string {
   return 'Use colorId "1" a "11" no Google Calendar, prefixe títulos com emoji relevante e escreva descrições estruturadas com objetivo e checklist.';
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+function getGeminiClient(env: NodeJS.ProcessEnv = process.env): GoogleGenAI | null {
+  const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
   }
@@ -217,15 +221,910 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
-async function startServer() {
+// ============================================================================
+// F04: CORS & Timing-Safe API Key Authentication Helpers
+// ============================================================================
+
+export const DEFAULT_CORS_ORIGINS: readonly string[] = [
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+];
+
+const SAFE_HOST_HEADER_REGEX = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+
+function sanitizeHostHeader(rawHost: string | undefined, fallbackPort: number = PORT): string {
+  const firstSegment = String(rawHost || '').split(',')[0].trim();
+  if (firstSegment && SAFE_HOST_HEADER_REGEX.test(firstSegment)) {
+    return firstSegment;
+  }
+  return `localhost:${fallbackPort}`;
+}
+
+export function getConfiguredApiKey(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.META_API_KEY || env.API_SECRET_KEY || '').trim();
+}
+
+export function timingSafeKeyEquals(expected: string, provided: string): boolean {
+  if (!expected || !provided) return false;
+  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
+export function extractApiKeyFromRequest(req: Pick<express.Request, 'headers'>): string {
+  const authHeader = req.headers.authorization;
+  const authStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (typeof authStr === 'string') {
+    const bearerMatch = authStr.match(/^Bearer\s+(.+)$/i);
+    if (bearerMatch?.[1]) {
+      return bearerMatch[1].trim();
+    }
+  }
+
+  const metaKeyHeader = req.headers['x-meta-api-key'];
+  const metaKeyStr = Array.isArray(metaKeyHeader) ? metaKeyHeader[0] : metaKeyHeader;
+  if (typeof metaKeyStr === 'string' && metaKeyStr.trim()) {
+    return metaKeyStr.trim();
+  }
+
+  const legacyKeyHeader = req.headers['x-api-key'];
+  const legacyKeyStr = Array.isArray(legacyKeyHeader) ? legacyKeyHeader[0] : legacyKeyHeader;
+  if (typeof legacyKeyStr === 'string' && legacyKeyStr.trim()) {
+    return legacyKeyStr.trim();
+  }
+
+  return '';
+}
+
+function parseSingleOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'MY_APP_URL') return null;
+  if (trimmed === 'capacitor://localhost') return 'capacitor://localhost';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'capacitor:'
+    ) {
+      if (parsed.origin && parsed.origin !== 'null') {
+        return parsed.origin;
+      }
+      if (parsed.protocol === 'capacitor:' && parsed.host) {
+        return `capacitor://${parsed.host}`;
+      }
+    }
+  } catch {
+    // Ignore invalid URL entries
+  }
+  return null;
+}
+
+export function parseAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const origins = new Set<string>(DEFAULT_CORS_ORIGINS);
+  if (env.APP_URL) {
+    const appOrigin = parseSingleOrigin(env.APP_URL);
+    if (appOrigin) origins.add(appOrigin);
+  }
+  if (env.CORS_ALLOWED_ORIGINS) {
+    for (const part of env.CORS_ALLOWED_ORIGINS.split(',')) {
+      const origin = parseSingleOrigin(part);
+      if (origin) origins.add(origin);
+    }
+  }
+  return origins;
+}
+
+export function isOriginAllowed(
+  origin: string | undefined,
+  hostHeader: string | undefined,
+  allowedOrigins: Set<string>,
+): boolean {
+  if (!origin) return false;
+  if (allowedOrigins.has(origin)) return true;
+  if (hostHeader && SAFE_HOST_HEADER_REGEX.test(hostHeader.trim())) {
+    const cleanHost = hostHeader.trim();
+    if (origin === `http://${cleanHost}` || origin === `https://${cleanHost}`) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): express.RequestHandler {
+  const env = options?.env ?? process.env;
+  const allowedOrigins = parseAllowedOrigins(env);
+
+  return (req, res, next) => {
+    const originHeader = req.headers.origin;
+    const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+    const hostHeader = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
+
+    if (origin) {
+      res.vary('Origin');
+      if (isOriginAllowed(origin, hostHeader, allowedOrigins)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-META-API-Key, X-API-Key',
+        );
+        res.setHeader('Access-Control-Max-Age', '600');
+      }
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    next();
+  };
+}
+
+export function createApiAuthMiddleware(options?: {
+  apiKey?: string;
+  env?: NodeJS.ProcessEnv;
+}): express.RequestHandler {
+  return (req, res, next) => {
+    if (req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+
+    const normalizedPath = req.path.startsWith('/api/') ? req.path : `/api${req.path}`;
+    if (
+      req.method === 'GET' &&
+      (normalizedPath === '/api/health' || normalizedPath === '/api/auth/google/callback')
+    ) {
+      next();
+      return;
+    }
+
+    const expected = (
+      options?.apiKey !== undefined ? options.apiKey : getConfiguredApiKey(options?.env)
+    ).trim();
+    if (!expected) {
+      next();
+      return;
+    }
+
+    const provided = extractApiKeyFromRequest(req);
+    if (!timingSafeKeyEquals(expected, provided)) {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="META API"');
+      res.status(401).json({
+        error:
+          'Não autorizado. Configure sua chave pessoal da API (META_API_KEY) nas configurações do META.',
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+// ============================================================================
+// F06: OTA GitHub Release Proxy Helpers
+// ============================================================================
+
+export const OTA_ASSET_NAME_REGEX = /^meta-ota-[a-z0-9._-]+\.zip$/;
+const DEFAULT_OTA_REPO = 'Guuh-dev/MetaFocoAppPessoal';
+const SAFE_GITHUB_REPO_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export function isValidOtaChannel(channel: unknown): channel is 'production' | 'preview' {
+  return channel === 'production' || channel === 'preview';
+}
+
+export function isValidOtaAssetName(asset: unknown): asset is string {
+  return (
+    typeof asset === 'string' && OTA_ASSET_NAME_REGEX.test(asset) && !asset.includes('..')
+  );
+}
+
+export function resolveOtaRepo(env: NodeJS.ProcessEnv = process.env): string {
+  const custom = env.GITHUB_OTA_REPO?.trim();
+  if (custom && SAFE_GITHUB_REPO_REGEX.test(custom)) {
+    return custom;
+  }
+  return DEFAULT_OTA_REPO;
+}
+
+export function resolveOtaBaseUrl(
+  req: Pick<express.Request, 'protocol' | 'headers'>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const appUrl = env.APP_URL?.trim();
+  if (appUrl && appUrl !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(appUrl);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+      }
+    } catch {
+      // Fallback to sanitized request headers
+    }
+  }
+
+  const forwardedProtoRaw = req.headers['x-forwarded-proto'];
+  const forwardedProto = (
+    Array.isArray(forwardedProtoRaw) ? forwardedProtoRaw[0] : String(forwardedProtoRaw || '')
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto =
+    forwardedProto === 'https' || forwardedProto === 'http'
+      ? forwardedProto
+      : req.protocol === 'https'
+        ? 'https'
+        : 'http';
+
+  const forwardedHostRaw = req.headers['x-forwarded-host'];
+  const hostHeaderRaw = req.headers.host;
+  const rawHost = Array.isArray(forwardedHostRaw)
+    ? forwardedHostRaw[0]
+    : forwardedHostRaw || (Array.isArray(hostHeaderRaw) ? hostHeaderRaw[0] : hostHeaderRaw);
+  const safeHost = sanitizeHostHeader(rawHost, Number(env.PORT || PORT));
+
+  return `${proto}://${safeHost}`;
+}
+
+export function rewriteOtaManifestDownloadUrl(
+  manifest: Record<string, unknown>,
+  channel: 'production' | 'preview',
+  baseUrl: string,
+): Record<string, unknown> {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const buildProxyUrl = (assetName: string) =>
+    `${cleanBase}/api/ota/bundle?channel=${encodeURIComponent(channel)}&asset=${encodeURIComponent(assetName)}`;
+
+  const next: Record<string, unknown> = { ...manifest };
+  if (isValidOtaAssetName(manifest.assetName)) {
+    next.downloadUrl = buildProxyUrl(manifest.assetName);
+  }
+  if (Array.isArray(manifest.history)) {
+    next.history = manifest.history.map((entry) => {
+      if (entry && typeof entry === 'object') {
+        const rec = entry as Record<string, unknown>;
+        if (isValidOtaAssetName(rec.assetName)) {
+          return { ...rec, downloadUrl: buildProxyUrl(rec.assetName) };
+        }
+      }
+      return entry;
+    });
+  }
+  return next;
+}
+
+async function fetchGitHubReleaseAsset(params: {
+  repo: string;
+  tag: string;
+  assetName: string;
+  token: string;
+  fetchImpl: typeof fetch;
+}): Promise<{ ok: true; response: Response } | { ok: false; status: number; error: string }> {
+  const { repo, tag, assetName, token, fetchImpl } = params;
+  const userAgent = `META-Backend/${META_APP_VERSION}`;
+
+  try {
+    if (token) {
+      const releaseRes = await fetchImpl(
+        `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': userAgent,
+          },
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+
+      if (releaseRes.status === 404) {
+        return { ok: false, status: 404, error: `Release OTA "${tag}" não encontrada.` };
+      }
+      if (!releaseRes.ok) {
+        return {
+          ok: false,
+          status: 502,
+          error: `Falha ao consultar GitHub Releases (${releaseRes.status}).`,
+        };
+      }
+
+      const releaseData = (await releaseRes.json().catch(() => null)) as {
+        assets?: Array<{ name?: string; url?: string }>;
+      } | null;
+      const asset = Array.isArray(releaseData?.assets)
+        ? releaseData.assets.find((a) => a?.name === assetName && typeof a?.url === 'string')
+        : undefined;
+
+      if (!asset?.url) {
+        return { ok: false, status: 404, error: `Asset OTA "${assetName}" não encontrado.` };
+      }
+
+      const assetRes = await fetchImpl(asset.url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/octet-stream',
+          'User-Agent': userAgent,
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      if (assetRes.status === 404) {
+        return { ok: false, status: 404, error: `Asset OTA "${assetName}" não encontrado.` };
+      }
+      if (!assetRes.ok) {
+        return {
+          ok: false,
+          status: 502,
+          error: `Falha ao baixar asset OTA do GitHub (${assetRes.status}).`,
+        };
+      }
+
+      return { ok: true, response: assetRes };
+    }
+
+    const publicUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;
+    const publicRes = await fetchImpl(publicUrl, {
+      headers: {
+        'User-Agent': userAgent,
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (publicRes.status === 404) {
+      return { ok: false, status: 404, error: `Asset OTA "${assetName}" não encontrado.` };
+    }
+    if (!publicRes.ok) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Falha ao buscar OTA público no GitHub (${publicRes.status}).`,
+      };
+    }
+
+    return { ok: true, response: publicRes };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Erro de conexão ao consultar atualizações OTA no GitHub.',
+    };
+  }
+}
+
+// ============================================================================
+// F07: Mobile/Native PKCE Google OAuth Bridge
+// ============================================================================
+
+export const GOOGLE_NATIVE_CALLBACK_URI = 'app.metafoco.android://auth/callback';
+export const GOOGLE_OAUTH_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+] as const;
+
+const GOOGLE_OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const GOOGLE_OAUTH_HANDOFF_TTL_MS = 60 * 1000; // 60 seconds
+const GOOGLE_OAUTH_MAX_PENDING = 500;
+
+export interface GoogleOAuthUserClaims {
+  email?: string;
+  name?: string;
+  picture?: string;
+}
+
+export interface GoogleOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  appUrl: string;
+  configured: boolean;
+}
+
+export interface GoogleOAuthBridgeDeps {
+  env?: NodeJS.ProcessEnv;
+  getConfig?: () => GoogleOAuthConfig;
+  fetchFn?: typeof fetch;
+  nowFn?: () => number;
+}
+
+export function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function createPkcePair(): { codeVerifier: string; codeChallenge: string } {
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  return { codeVerifier, codeChallenge };
+}
+
+export function decodeJwtPayloadClaims(idToken?: string): GoogleOAuthUserClaims | undefined {
+  if (typeof idToken !== 'string') return undefined;
+  const parts = idToken.split('.');
+  if (parts.length !== 3 || !parts[1]) return undefined;
+  try {
+    const json = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    const claims: GoogleOAuthUserClaims = {};
+    if (typeof parsed.email === 'string' && parsed.email.trim()) {
+      claims.email = parsed.email.trim();
+    }
+    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+      claims.name = parsed.name.trim();
+    }
+    if (typeof parsed.picture === 'string' && parsed.picture.trim()) {
+      claims.picture = parsed.picture.trim();
+    }
+    return Object.keys(claims).length > 0 ? claims : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadDefaultGoogleOAuthClientId(): string {
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    const raw = fs.readFileSync(configPath, 'utf-8');
+    const parsed = JSON.parse(raw) as { oAuthClientId?: unknown };
+    return typeof parsed?.oAuthClientId === 'string' ? parsed.oAuthClientId.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function cleanPlaceholderEnv(raw: string | undefined, placeholder: string): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed || trimmed === placeholder) return '';
+  return trimmed;
+}
+
+export function getGoogleOAuthConfig(env: NodeJS.ProcessEnv = process.env): GoogleOAuthConfig {
+  const clientId =
+    cleanPlaceholderEnv(env.GOOGLE_OAUTH_CLIENT_ID, 'MY_GOOGLE_OAUTH_CLIENT_ID') ||
+    loadDefaultGoogleOAuthClientId();
+  const clientSecret = cleanPlaceholderEnv(
+    env.GOOGLE_OAUTH_CLIENT_SECRET,
+    'MY_GOOGLE_OAUTH_CLIENT_SECRET',
+  );
+  const appUrl = cleanPlaceholderEnv(env.APP_URL, 'MY_APP_URL');
+  return {
+    clientId,
+    clientSecret,
+    appUrl,
+    configured: Boolean(clientId && clientSecret),
+  };
+}
+
+export const resolveGoogleOAuthConfig = getGoogleOAuthConfig;
+
+export function resolveGoogleOAuthRedirectUri(
+  req: Pick<express.Request, 'protocol' | 'headers'>,
+  appUrlOverride?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const effectiveEnv: NodeJS.ProcessEnv =
+    appUrlOverride !== undefined ? { ...env, APP_URL: appUrlOverride } : env;
+  return `${resolveOtaBaseUrl(req, effectiveEnv)}/api/auth/google/callback`;
+}
+
+function renderOAuthCallbackPage(params: {
+  title: string;
+  message: string;
+  nonce: string;
+  deepLink?: string;
+  autoRedirect?: boolean;
+  buttonLabel?: string;
+}): string {
+  const safeTitle = escapeHtml(params.title);
+  const safeMessage = escapeHtml(params.message);
+  const safeButtonLabel = escapeHtml(params.buttonLabel || 'Voltar para o META');
+  const safeDeepLink = params.deepLink ? escapeHtml(params.deepLink) : '';
+  const metaRefresh =
+    params.autoRedirect && safeDeepLink
+      ? `<meta http-equiv="refresh" content="0;url=${safeDeepLink}" />`
+      : '';
+  const redirectScript =
+    params.autoRedirect && params.deepLink
+      ? `<script nonce="${escapeHtml(params.nonce)}">window.location.replace(${JSON.stringify(params.deepLink).replace(/</g, '\\u003c')});</script>`
+      : '';
+  const actionButton = safeDeepLink
+    ? `<a class="btn" href="${safeDeepLink}">${safeButtonLabel}</a>`
+    : '';
+
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  ${metaRefresh}
+  <title>${safeTitle} — META</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #111312; color: #F5F3EE; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 24px; box-sizing: border-box; }
+    .card { width: 100%; max-width: 400px; background: #1A1D1B; border: 1px solid #2A302C; border-radius: 24px; padding: 28px 24px; text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 10px; font-weight: 600; }
+    p { font-size: 14px; line-height: 1.5; color: #B4BDB7; margin: 0 0 22px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; border-radius: 999px; background: #5EEAD4; color: #0B1412; font-weight: 600; font-size: 15px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>${safeTitle}</h1>
+    <p>${safeMessage}</p>
+    ${actionButton}
+  </main>
+  ${redirectScript}
+</body>
+</html>`;
+}
+
+export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
+  const env = deps.env ?? process.env;
+  const getConfig = deps.getConfig ?? (() => getGoogleOAuthConfig(env));
+  const fetchFn = deps.fetchFn ?? fetch;
+  const nowFn = deps.nowFn ?? (() => Date.now());
+
+  const pendingStates = new Map<
+    string,
+    { codeVerifier: string; redirectUri: string; createdAt: number; expiresAt: number }
+  >();
+  const pendingHandoffs = new Map<
+    string,
+    {
+      accessToken: string;
+      idToken?: string;
+      expiresIn?: number;
+      user?: GoogleOAuthUserClaims;
+      createdAt: number;
+      expiresAt: number;
+    }
+  >();
+
+  const sweepExpired = <T extends { expiresAt: number }>(map: Map<string, T>, now: number) => {
+    for (const [k, v] of map.entries()) {
+      if (v.expiresAt <= now) {
+        map.delete(k);
+      }
+    }
+  };
+
+  const putBounded = <T extends { expiresAt: number }>(
+    map: Map<string, T>,
+    key: string,
+    value: T,
+    now: number,
+  ) => {
+    sweepExpired(map, now);
+    while (map.size >= GOOGLE_OAUTH_MAX_PENDING) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+    map.set(key, value);
+  };
+
+  const applyCallbackSecurityHeaders = (res: express.Response): string => {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
+    );
+    return nonce;
+  };
+
+  const handleStart: express.RequestHandler = (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getConfig();
+    if (!cfg.configured) {
+      res.status(503).json({
+        error:
+          'Login Google via servidor não configurado. Configure GOOGLE_OAUTH_CLIENT_SECRET e APP_URL no backend do META.',
+        code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const now = nowFn();
+    const state = crypto.randomBytes(32).toString('base64url');
+    const { codeVerifier, codeChallenge } = createPkcePair();
+    const redirectUri = resolveGoogleOAuthRedirectUri(req, cfg.appUrl, env);
+
+    putBounded(
+      pendingStates,
+      state,
+      {
+        codeVerifier,
+        redirectUri,
+        createdAt: now,
+        expiresAt: now + GOOGLE_OAUTH_STATE_TTL_MS,
+      },
+      now,
+    );
+
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', cfg.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', GOOGLE_OAUTH_SCOPES.join(' '));
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('access_type', 'offline');
+    authUrl.searchParams.set('prompt', 'consent');
+
+    res.status(200).json({ authUrl: authUrl.toString(), state });
+  };
+
+  const handleCallback: express.RequestHandler = async (req, res) => {
+    const nonce = applyCallbackSecurityHeaders(res);
+    const now = nowFn();
+
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const oauthError = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+    const oauthErrorDesc =
+      typeof req.query.error_description === 'string' ? req.query.error_description.trim() : '';
+
+    sweepExpired(pendingStates, now);
+
+    // Atomic single-use state consume BEFORE any await
+    const pending = state ? pendingStates.get(state) : undefined;
+    if (state) {
+      pendingStates.delete(state);
+    }
+
+    if (!pending || now >= pending.expiresAt) {
+      const detail = oauthError
+        ? `Erro retornado (${oauthError}). Sessão de login inválida ou expirada. Volte ao app META e tente novamente.`
+        : 'Sessão de autenticação inválida ou expirada. Volte ao app META e tente conectar novamente.';
+      res.status(400).send(
+        renderOAuthCallbackPage({
+          title: 'Sessão expirada',
+          message: detail,
+          nonce,
+        }),
+      );
+      return;
+    }
+
+    if (oauthError) {
+      const safeCode = /^[a-zA-Z0-9_-]{1,64}$/.test(oauthError) ? oauthError : 'oauth_error';
+      const returnLink = `${GOOGLE_NATIVE_CALLBACK_URI}?error=${encodeURIComponent(safeCode)}`;
+      const msg = oauthErrorDesc
+        ? `O Google recusou a autorização (${oauthError}: ${oauthErrorDesc}).`
+        : `O Google recusou ou cancelou a autorização (${oauthError}).`;
+      res.status(400).send(
+        renderOAuthCallbackPage({
+          title: 'Login não concluído',
+          message: msg,
+          nonce,
+          deepLink: returnLink,
+          autoRedirect: false,
+        }),
+      );
+      return;
+    }
+
+    if (!code) {
+      res.status(400).send(
+        renderOAuthCallbackPage({
+          title: 'Código ausente',
+          message: 'Código de autorização ausente na resposta do Google. Tente novamente pelo app META.',
+          nonce,
+        }),
+      );
+      return;
+    }
+
+    const cfg = getConfig();
+    if (!cfg.configured) {
+      res.status(503).send(
+        renderOAuthCallbackPage({
+          title: 'Serviço não configurado',
+          message: 'Login Google via servidor não configurado neste backend.',
+          nonce,
+        }),
+      );
+      return;
+    }
+
+    try {
+      const tokenBody = new URLSearchParams({
+        code,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: pending.redirectUri,
+        code_verifier: pending.codeVerifier,
+        grant_type: 'authorization_code',
+      });
+
+      const tokenRes = await fetchFn('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: tokenBody.toString(),
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      const tokenData = (await tokenRes.json().catch(() => null)) as {
+        access_token?: string;
+        id_token?: string;
+        expires_in?: number;
+        error?: string;
+        error_description?: string;
+      } | null;
+
+      if (!tokenRes.ok || typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
+        const failureCode = tokenData?.error || String(tokenRes.status);
+        console.error(`[META Google OAuth exchange failed]: ${failureCode}`);
+        const status = tokenRes.status === 400 ? 400 : 502;
+        res.status(status).send(
+          renderOAuthCallbackPage({
+            title: 'Falha ao concluir login',
+            message: `Não foi possível trocar o código de autorização com o Google (${failureCode}). Volte ao META e tente novamente.`,
+            nonce,
+          }),
+        );
+        return;
+      }
+
+      let user = decodeJwtPayloadClaims(tokenData.id_token);
+      if (!user?.email) {
+        try {
+          const infoRes = await fetchFn('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (infoRes.ok) {
+            const info = (await infoRes.json().catch(() => null)) as {
+              email?: string;
+              name?: string;
+              picture?: string;
+            } | null;
+            if (info) {
+              user = {
+                ...(user || {}),
+                ...(typeof info.email === 'string' && info.email.trim()
+                  ? { email: info.email.trim() }
+                  : {}),
+                ...(typeof info.name === 'string' && info.name.trim()
+                  ? { name: info.name.trim() }
+                  : {}),
+                ...(typeof info.picture === 'string' && info.picture.trim()
+                  ? { picture: info.picture.trim() }
+                  : {}),
+              };
+            }
+          }
+        } catch {
+          // Non-fatal; proceed with available claims
+        }
+      }
+
+      const handoff = crypto.randomBytes(32).toString('base64url');
+      const handoffNow = nowFn();
+      putBounded(
+        pendingHandoffs,
+        handoff,
+        {
+          accessToken: tokenData.access_token,
+          idToken: typeof tokenData.id_token === 'string' ? tokenData.id_token : undefined,
+          expiresIn: typeof tokenData.expires_in === 'number' ? tokenData.expires_in : undefined,
+          user: user && Object.keys(user).length > 0 ? user : undefined,
+          createdAt: handoffNow,
+          expiresAt: handoffNow + GOOGLE_OAUTH_HANDOFF_TTL_MS,
+        },
+        handoffNow,
+      );
+
+      const deepLink = `app.metafoco.android://auth/callback?handoff=${encodeURIComponent(handoff)}`;
+      res.status(200).send(
+        renderOAuthCallbackPage({
+          title: 'Conta conectada',
+          message: 'Retornando ao app META automaticamente. Se não abrir sozinho, toque no botão abaixo.',
+          nonce,
+          deepLink,
+          autoRedirect: true,
+          buttonLabel: 'Voltar para o META',
+        }),
+      );
+    } catch {
+      res.status(502).send(
+        renderOAuthCallbackPage({
+          title: 'Erro de conexão',
+          message: 'Não foi possível comunicar com o Google para finalizar o login. Volte ao app META e tente novamente.',
+          nonce,
+        }),
+      );
+    }
+  };
+
+  const handleExchange: express.RequestHandler = (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const handoff = typeof req.body?.handoff === 'string' ? req.body.handoff.trim() : '';
+    if (!handoff || !/^[A-Za-z0-9_-]{16,256}$/.test(handoff)) {
+      res.status(400).json({ error: 'Código de troca (handoff) ausente ou inválido.' });
+      return;
+    }
+
+    const now = nowFn();
+    sweepExpired(pendingHandoffs, now);
+
+    const entry = pendingHandoffs.get(handoff);
+    pendingHandoffs.delete(handoff);
+
+    if (!entry || now >= entry.expiresAt) {
+      res.status(401).json({
+        error: 'Código de autenticação inválido, expirado ou já utilizado. Tente novamente.',
+      });
+      return;
+    }
+
+    res.status(200).json({
+      accessToken: entry.accessToken,
+      ...(entry.idToken ? { idToken: entry.idToken } : {}),
+      ...(typeof entry.expiresIn === 'number' ? { expiresIn: entry.expiresIn } : {}),
+      ...(entry.user ? { user: entry.user } : {}),
+    });
+  };
+
+  return {
+    handleStart,
+    handleCallback,
+    handleExchange,
+  };
+}
+
+export interface CreateMetaAppOptions {
+  env?: NodeJS.ProcessEnv;
+  enableViteDev?: boolean;
+  restoreWhatsApp?: boolean;
+  fetchImpl?: typeof fetch;
+  nowFn?: () => number;
+}
+
+export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? fetch;
+
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  // Mount CORS BEFORE API key authentication so OPTIONS preflights succeed cleanly
+  app.use('/api', createCorsMiddleware({ env }));
+  app.use('/api', createApiAuthMiddleware({ env }));
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, aiConfigured: Boolean(getGeminiClient()) });
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(getGeminiClient(env)),
+      authRequired: Boolean(getConfiguredApiKey(env)),
+      googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
+      version: META_APP_VERSION,
+    });
   });
 
-  tryRestoreWhatsAppOnBoot();
+  if (options.restoreWhatsApp !== false) {
+    tryRestoreWhatsAppOnBoot();
+  }
 
   app.get('/api/tools/web-search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
@@ -272,8 +1171,128 @@ async function startServer() {
     }
   });
 
+  // F06: OTA GitHub Release Proxy Routes (mounted BEFORE /api/ai/plan)
+  app.get('/api/ota/manifest', async (req, res) => {
+    const rawChannel = req.query.channel === undefined ? 'production' : req.query.channel;
+    if (!isValidOtaChannel(rawChannel)) {
+      res.status(400).json({ error: 'Canal OTA inválido. Use "production" ou "preview".' });
+      return;
+    }
+
+    const repo = resolveOtaRepo(env);
+    const tag = `ota-${rawChannel}`;
+    const token = env.GITHUB_OTA_TOKEN?.trim() || '';
+
+    const fetched = await fetchGitHubReleaseAsset({
+      repo,
+      tag,
+      assetName: 'ota-manifest.json',
+      token,
+      fetchImpl,
+    });
+
+    if (!fetched.ok) {
+      res.status(fetched.status).json({ error: fetched.error });
+      return;
+    }
+
+    try {
+      const parsed = (await fetched.response.json()) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        res.status(502).json({ error: 'Manifesto OTA recebido com formato inválido.' });
+        return;
+      }
+      const rewritten = rewriteOtaManifestDownloadUrl(
+        parsed,
+        rawChannel,
+        resolveOtaBaseUrl(req, env),
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json(rewritten);
+    } catch {
+      res.status(502).json({ error: 'Não foi possível interpretar o manifesto OTA.' });
+    }
+  });
+
+  app.get('/api/ota/bundle', async (req, res) => {
+    const rawChannel = req.query.channel;
+    const rawAsset = req.query.asset;
+
+    if (!isValidOtaChannel(rawChannel)) {
+      res.status(400).json({ error: 'Canal OTA inválido. Use "production" ou "preview".' });
+      return;
+    }
+    if (!isValidOtaAssetName(rawAsset)) {
+      res.status(400).json({ error: 'Nome do pacote OTA inválido.' });
+      return;
+    }
+
+    const repo = resolveOtaRepo(env);
+    const tag = `ota-${rawChannel}`;
+    const token = env.GITHUB_OTA_TOKEN?.trim() || '';
+
+    const fetched = await fetchGitHubReleaseAsset({
+      repo,
+      tag,
+      assetName: rawAsset,
+      token,
+      fetchImpl,
+    });
+
+    if (!fetched.ok) {
+      res.status(fetched.status).json({ error: fetched.error });
+      return;
+    }
+
+    const upstream = fetched.response;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${rawAsset}"`);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) {
+      res.setHeader('Content-Length', contentLength);
+    }
+
+    if (upstream.body) {
+      const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(502).json({ error: 'Erro ao transmitir pacote OTA.' });
+        } else {
+          res.end();
+        }
+      });
+      res.on('close', () => {
+        if (!nodeStream.destroyed) {
+          nodeStream.destroy();
+        }
+      });
+      nodeStream.pipe(res);
+      return;
+    }
+
+    try {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.status(200).send(buf);
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Erro ao baixar pacote OTA.' });
+      }
+    }
+  });
+
+  // F07: Mobile/Native PKCE Google OAuth Bridge (mounted BEFORE /api/ai/plan)
+  const googleOAuthBridge = createGoogleOAuthBridge({
+    env,
+    fetchFn: fetchImpl,
+    nowFn: options.nowFn,
+  });
+  app.post('/api/auth/google/start', googleOAuthBridge.handleStart);
+  app.get('/api/auth/google/callback', googleOAuthBridge.handleCallback);
+  app.post('/api/auth/google/exchange', googleOAuthBridge.handleExchange);
+
   app.post('/api/ai/plan', async (req, res) => {
-    const ai = getGeminiClient();
+    const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
         error:
@@ -445,7 +1464,7 @@ Regras obrigatórias:
   });
 
   app.post('/api/ai/weekly-diagnostic', async (req, res) => {
-    const ai = getGeminiClient();
+    const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
         error:
@@ -496,7 +1515,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
   });
 
   app.post('/api/ai/chat', async (req, res) => {
-    const ai = getGeminiClient();
+    const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
         error:
@@ -1193,7 +2212,15 @@ Responda como Orion à última mensagem de ${userName}.`;
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  // JSON 404 catch-all for unknown /api/* routes (must come before Vite/SPA fallback)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Rota da API não encontrada.' });
+  });
+
+  const enableViteDev =
+    options.enableViteDev !== undefined ? options.enableViteDev : env.NODE_ENV !== 'production';
+
+  if (enableViteDev) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1227,12 +2254,57 @@ Responda como Orion à última mensagem de ${userName}.`;
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`META server listening on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export async function startServer() {
+  const app = await createMetaApp();
+  const port = Number(process.env.PORT || PORT);
+
+  if (process.env.NODE_ENV === 'production' && !getConfiguredApiKey()) {
+    console.warn(
+      '[META security warning] NODE_ENV=production sem META_API_KEY configurada. Defina META_API_KEY para proteger /api/*.',
+    );
+  }
+
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`META server listening on http://0.0.0.0:${port}`);
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[META server] Recebido ${signal}, encerrando com segurança...`);
+    const forceTimer = setTimeout(() => {
+      process.exit(0);
+    }, 5_000);
+    forceTimer.unref();
+    server.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
+  return server;
+}
+
+function isMainModule(): boolean {
+  const entryArg = process.argv[1];
+  if (!entryArg) return false;
+  try {
+    return fs.realpathSync(path.resolve(entryArg)) === fs.realpathSync(__filename);
+  } catch {
+    return path.resolve(entryArg) === path.resolve(__filename);
+  }
+}
+
+if (isMainModule()) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Crown, WifiOff } from 'lucide-react';
 import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
@@ -65,6 +66,7 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import type { PlannerMode } from './services/aiService';
 import {
   type GoogleCalendarUser,
+  connectWithExternalGoogleToken,
   createDirectGoogleCalendarEvent,
   deleteMissionFromGoogleCalendar,
   getCalendarAccessToken,
@@ -95,6 +97,9 @@ import { InsightsView } from './components/InsightsView';
 import { MissionModal } from './components/MissionModal';
 import { AIPlannerModal } from './components/AIPlannerModal';
 import { FocusModeModal } from './components/FocusModeModal';
+import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
+import { syncWidgetSnapshot } from './services/widgetSync';
+import { syncNativeNotifications } from './services/nativeNotifications';
 import {
   ProfileSettingsModal,
   type ProfessionPromptLaunchPayload,
@@ -134,6 +139,89 @@ function makeId(prefix: string): string {
     `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     prefix,
   );
+}
+
+type ExportDeliveryMethod = 'native-share' | 'web-share' | 'download' | 'cancelled';
+
+interface MetaNativeSharePlugin {
+  shareTextFile?: (options: {
+    filename: string;
+    mimeType: string;
+    content: string;
+    title?: string;
+  }) => Promise<unknown>;
+}
+
+function triggerBlobDownload(filename: string, mimeType: string, content: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function exportTextFile(params: {
+  filename: string;
+  mimeType: string;
+  content: string;
+  title: string;
+}): Promise<ExportDeliveryMethod> {
+  const { filename, mimeType, content, title } = params;
+
+  // Keep web/desktop/Playwright Blob <a download> 100% synchronous and identical
+  if (!Capacitor.isNativePlatform()) {
+    triggerBlobDownload(filename, mimeType, content);
+    return 'download';
+  }
+
+  // 1. Forward-compatible M2 Kotlin plugin hook (MetaNativePlugin.shareTextFile)
+  try {
+    const capGlobal = (
+      globalThis as unknown as {
+        Capacitor?: { Plugins?: { MetaNative?: MetaNativeSharePlugin } };
+      }
+    ).Capacitor;
+    const nativeShare = capGlobal?.Plugins?.MetaNative?.shareTextFile;
+    if (typeof nativeShare === 'function') {
+      await nativeShare({ filename, mimeType, content, title });
+      return 'native-share';
+    }
+  } catch (err) {
+    if (err instanceof Error && /cancel/i.test(err.message)) {
+      return 'cancelled';
+    }
+    // Fall through to Web Share API / Blob fallback
+  }
+
+  // 2. Web Share API fallback inside Android WebView
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      if (typeof File !== 'undefined') {
+        const file = new File([content], filename, { type: mimeType });
+        const canShareFiles =
+          typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+        if (canShareFiles) {
+          await navigator.share({ title, files: [file] });
+          return 'web-share';
+        }
+      }
+      await navigator.share({ title, text: content });
+      return 'web-share';
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return 'cancelled';
+      }
+      // Fall through to Blob download fallback
+    }
+  }
+
+  // 3. Final fallback
+  triggerBlobDownload(filename, mimeType, content);
+  return 'download';
 }
 
 function normalizeMemoryContent(content: string): string {
@@ -232,6 +320,7 @@ export default function App() {
   const [pendingSyncMissions, setPendingSyncMissions] = useState<Mission[] | null>(null);
   const [alwaysAllowCalendarWrites, setAlwaysAllowCalendarWrites] = useState(false);
   const [alwaysAllowAppEdits, setAlwaysAllowAppEdits] = useState(false);
+  const loadedGoogleTokenRef = useRef<string | null>(null);
 
   const todayStr = formatDateISO(now);
 
@@ -285,13 +374,90 @@ export default function App() {
     applyResolvedThemeToDocument(resolvedTheme);
   }, [resolvedTheme]);
 
+  // Native (Capacitor) status bar sync, splash hide, widget snapshot, deep links & back button
+  useEffect(() => {
+    void syncNativeTheme(resolvedTheme);
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    void hideNativeSplash();
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncWidgetSnapshot(state, { focusActive: focusModalOpen, focusLabel: focusInitialMission?.title });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [state, focusModalOpen, focusInitialMission]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncNativeNotifications(state);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [state.missions, state.profile.notificationsEnabled, state.profile.weeklyReviewReminderEnabled]);
+
+  const nativeBackRef = useRef<() => boolean>(() => false);
+  nativeBackRef.current = () => {
+    const closers: Array<[boolean, () => void]> = [
+      [focusModalOpen, () => setFocusModalOpen(false)],
+      [aiModalOpen, () => setAiModalOpen(false)],
+      [missionModalOpen, () => setMissionModalOpen(false)],
+      [profileModalOpen, () => setProfileModalOpen(false)],
+      [attrModalOpen, () => setAttrModalOpen(false)],
+      [rewardModalOpen, () => setRewardModalOpen(false)],
+      [habitModalOpen, () => setHabitModalOpen(false)],
+      [calendarModalOpen, () => setCalendarModalOpen(false)],
+    ];
+    const open = closers.find(([isOpen]) => isOpen);
+    if (open) {
+      open[1]();
+      return true;
+    }
+    if (activeTab !== 'home') {
+      setActiveTab('home');
+      return true;
+    }
+    return false;
+  };
+  const nativeStateRef = useRef(state);
+  nativeStateRef.current = state;
+
+  useEffect(() => {
+    return setupNativeBridge({
+      onBack: () => nativeBackRef.current(),
+      onDeepLink: (link) => {
+        if (link.kind === 'focus') {
+          setFocusInitialMission(
+            link.missionId ? nativeStateRef.current.missions.find((m) => m.id === link.missionId) : undefined,
+          );
+          setFocusModalOpen(true);
+        } else if (link.kind === 'insights') {
+          setActiveTab('insights');
+        } else {
+          setActiveTab('home');
+        }
+      },
+    });
+  }, []);
+
   // Listen for Google Calendar token state + Firebase Auth user (for Firestore cloud memory & chats)
   useEffect(() => {
     const unsubCal = initGoogleCalendarAuth(
-      (user) => {
+      (user, token) => {
         setGoogleUser(user);
+        setCalendarAuthError(null);
+        if (token && loadedGoogleTokenRef.current !== token) {
+          loadedGoogleTokenRef.current = token;
+          void listUpcomingGoogleEvents(token, 14)
+            .then((events) => setGoogleEvents(events))
+            .catch(() => {
+              // Keep connected user state; user can refresh manually in CalendarSyncModal
+            });
+        }
       },
       () => {
+        loadedGoogleTokenRef.current = null;
         setGoogleUser(null);
         setGoogleEvents([]);
         setAlwaysAllowCalendarWrites(false);
@@ -924,6 +1090,7 @@ export default function App() {
   const handleConnectGoogleCalendarFromChat = async (): Promise<GoogleCalendarEvent[]> => {
     setCalendarAuthError(null);
     const { user, accessToken } = await signInWithGoogleCalendar();
+    loadedGoogleTokenRef.current = accessToken;
     setGoogleUser(user);
     showToast('Google Calendar conectado');
     setLoadingGoogleEvents(true);
@@ -1010,16 +1177,20 @@ export default function App() {
       return;
     }
     const ics = generateCustomICS(list, state.attributes);
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filenameLabel}-${todayStr}.ics`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Arquivo .ics baixado — abra para salvar no calendário do celular');
+    const filename = `${filenameLabel}-${todayStr}.ics`;
+    void exportTextFile({
+      filename,
+      mimeType: 'text/calendar;charset=utf-8',
+      content: ics,
+      title: 'Agenda META (.ics)',
+    }).then((method) => {
+      if (method === 'cancelled') return;
+      showToast(
+        method === 'download'
+          ? 'Arquivo .ics baixado — abra para salvar no calendário do celular'
+          : 'Agenda .ics pronta para abrir no calendário',
+      );
+    });
   };
 
   const handleExportSuggestedICS = (suggested: SuggestedMission[]) => {
@@ -1054,6 +1225,7 @@ export default function App() {
     setCalendarAuthError(null);
     try {
       const { user, accessToken } = await signInWithGoogleCalendar();
+      loadedGoogleTokenRef.current = accessToken;
       setGoogleUser(user);
       showToast('Google Calendar conectado');
       await handleRefreshGoogleEvents(accessToken);
@@ -1064,8 +1236,25 @@ export default function App() {
     }
   };
 
+  const handleConnectExternalGoogleToken = async (rawToken: string) => {
+    setCalendarAuthError(null);
+    try {
+      const { user, accessToken } = await connectWithExternalGoogleToken(rawToken);
+      loadedGoogleTokenRef.current = accessToken;
+      setGoogleUser(user);
+      showToast('Google Calendar conectado');
+      await handleRefreshGoogleEvents(accessToken);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Não foi possível validar o token do Google.';
+      setCalendarAuthError(message);
+      throw err;
+    }
+  };
+
   const handleGoogleSignOut = async () => {
     await signOutGoogleCalendar();
+    loadedGoogleTokenRef.current = null;
     setGoogleUser(null);
     setGoogleEvents([]);
     setCalendarAuthError(null);
@@ -1130,16 +1319,19 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `meta-backup-${todayStr}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Backup JSON exportado');
+    const json = JSON.stringify(state, null, 2);
+    const filename = `meta-backup-${todayStr}.json`;
+    void exportTextFile({
+      filename,
+      mimeType: 'application/json',
+      content: json,
+      title: 'Backup META (.json)',
+    }).then((method) => {
+      if (method === 'cancelled') return;
+      showToast(
+        method === 'download' ? 'Backup JSON exportado' : 'Backup JSON pronto para compartilhar',
+      );
+    });
   };
 
   const handleImportBackup = (jsonText: string): boolean => {
@@ -1297,6 +1489,7 @@ export default function App() {
     setCalendarAuthError(null);
     try {
       const { user, accessToken } = await signInWithGoogleCalendar();
+      loadedGoogleTokenRef.current = accessToken;
       setGoogleUser(user);
       // Do NOT manually force setCloudUser for synthetic GIS fallback ('google-calendar-oauth');
       // subscribeFirebaseUser handles real Firebase auth & Firestore restore.
@@ -1415,7 +1608,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.36, ease: META_EASE }}
-              className="mx-5 mt-3 rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2"
+              className="mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2"
               style={{
                 backgroundColor: 'var(--pastel-amber-bg)',
                 color: 'var(--pastel-amber-fg)',
@@ -1447,7 +1640,13 @@ export default function App() {
           />
         ) : (
           <>
-            <main className="px-5 pt-4">
+            <main
+              className={
+                isOnline
+                  ? 'px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))]'
+                  : 'px-5 pt-3'
+              }
+            >
               <div key={activeTab} className={tabAnimClass}>
               {activeTab === 'home' && (
                 <HomeView
@@ -1639,7 +1838,7 @@ export default function App() {
               exit={{ opacity: 0, y: -14, scale: 0.96 }}
               transition={SPRING_SNAPPY}
               aria-live="polite"
-              className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
+              className="fixed top-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: levelUpBanner.rankColor,
@@ -1745,6 +1944,7 @@ export default function App() {
         onRequestSyncMissions={handleRequestSyncMissions}
         onConfirmSyncMissions={handleConfirmSyncMissions}
         onExportMissionsICS={handleExportMissionsICS}
+        onConnectExternalToken={handleConnectExternalGoogleToken}
       />
 
       <FocusModeModal

@@ -1,0 +1,59 @@
+name: META CI — Lint, Contracts & Build
+
+on:
+  push:
+    branches: [main, "feat/**", "release/**", "fix/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: META TypeScript, Rules, Unit Tests & Web Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Setup Bun 1.3.13
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.13"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify v1 baseline & release metadata
+        run: |
+          node scripts/verify-v1-baseline.mjs
+          node scripts/release-check.mjs
+          bash scripts/verify-native-widget.sh
+
+      - name: Typecheck & Firestore rules lint
+        run: |
+          npm run lint
+          npx eslint firestore.rules
+
+      - name: Run unit & security test suites
+        run: |
+          npx tsx --test src/utils/*.test.ts
+          npx tsx --test tests/security/*.test.ts
+          npx tsx --test tests/e2e/tier1_contracts.test.ts
+
+      - name: Build production web & server bundle
+        run: |
+          npm run build:prod
+          bash scripts/post-build-check.sh dist

@@ -3,10 +3,13 @@ import {
   Bell,
   Calendar,
   Check,
+  CloudDownload,
   Download,
   Monitor,
   Moon,
+  RefreshCw,
   RotateCcw,
+  Server,
   Share,
   Smartphone,
   Sparkles,
@@ -19,6 +22,21 @@ import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
 import { getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { META_APP_VERSION } from '../constants/release';
+import {
+  type OtaChannel,
+  getServerConnectionConfig,
+  normalizeBackendUrl,
+  saveServerConnectionConfig,
+  testServerConnection,
+} from '../services/apiClient';
+import {
+  type OtaManifest,
+  applyOtaUpdate,
+  fetchOtaManifest,
+  getOtaCurrentState,
+  rollbackOta,
+} from '../services/otaService';
 import { AnimatePresence, motion } from 'motion/react';
 import { BottomSheetModal, META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
@@ -115,7 +133,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const [activeTab, setActiveTab] = useState<'general' | 'professions' | 'windows'>(initialSection);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showExactAlarmHelp, setShowExactAlarmHelp] = useState(false);
   const [notifStatus, setNotifStatus] = useState<string>('');
+
+  // Server connection state (isolated in apiClient storage, never in AppState)
+  const [backendUrlInput, setBackendUrlInput] = useState<string>('');
+  const [apiKeyInput, setApiKeyInput] = useState<string>('');
+  const [serverTestBusy, setServerTestBusy] = useState(false);
+  const [serverTestStatus, setServerTestStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  // OTA management state
+  const [otaChannel, setOtaChannel] = useState<OtaChannel>('production');
+  const [otaBusy, setOtaBusy] = useState(false);
+  const [otaManifest, setOtaManifest] = useState<OtaManifest | null>(null);
+  const [otaActiveBundleId, setOtaActiveBundleId] = useState<string | null>(null);
+  const [otaStatus, setOtaStatus] = useState<{ ok: boolean; message: string } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
@@ -124,6 +160,22 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       setActiveTab(initialSection);
       setConfirmReset(false);
       setNotifStatus('');
+      setServerTestStatus(null);
+      setOtaStatus(null);
+      setOtaManifest(null);
+
+      const savedConn = getServerConnectionConfig();
+      setBackendUrlInput(savedConn.backendUrl || '');
+      setApiKeyInput(savedConn.apiKey || '');
+      setOtaChannel(savedConn.otaChannel === 'preview' ? 'preview' : 'production');
+
+      void getOtaCurrentState()
+        .then((info) => {
+          setOtaActiveBundleId(info.currentBundleId);
+        })
+        .catch(() => {
+          setOtaActiveBundleId(null);
+        });
     }
   }, [open, initialSection]);
 
@@ -167,6 +219,149 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
     onUpdateProfile({ notificationsEnabled: true });
     setNotifStatus('Lembretes ativos dentro do app nos horários agendados.');
+  };
+
+  const handleToggleSundayReviewReminder = () => {
+    const nextValue = !state.profile.weeklyReviewReminderEnabled;
+    onUpdateProfile({ weeklyReviewReminderEnabled: nextValue });
+    setNotifStatus(
+      nextValue
+        ? 'Lembrete semanal da Revisão de Domingo (18:00) ativado.'
+        : 'Lembrete da Revisão de Domingo desativado.',
+    );
+  };
+
+  const handleSaveAndTestBackend = async () => {
+    const trimmedUrl = backendUrlInput.trim();
+    if (trimmedUrl && !normalizeBackendUrl(trimmedUrl)) {
+      setServerTestStatus({
+        ok: false,
+        message: 'Erro: URL inválida. Informe um endereço HTTP ou HTTPS válido para o servidor.',
+      });
+      return;
+    }
+
+    const saved = saveServerConnectionConfig({
+      backendUrl: trimmedUrl,
+      apiKey: apiKeyInput.trim(),
+      otaChannel,
+    });
+    setBackendUrlInput(saved.backendUrl);
+    setServerTestBusy(true);
+    setServerTestStatus(null);
+
+    try {
+      const probe = await testServerConnection({
+        backendUrl: saved.backendUrl,
+        apiKey: saved.apiKey,
+      });
+      if (probe.ok) {
+        const aiTag = probe.aiConfigured ? 'Orion IA ativo' : 'Orion IA sem chave';
+        const verTag = probe.version ? `v${probe.version}` : 'online';
+        setServerTestStatus({
+          ok: true,
+          message: `Conexão validada em /api/health (${verTag} · ${aiTag}).`,
+        });
+      } else {
+        setServerTestStatus({
+          ok: false,
+          message: probe.error || 'Falha ao validar conexão com o servidor META.',
+        });
+      }
+    } catch (err) {
+      setServerTestStatus({
+        ok: false,
+        message:
+          err instanceof Error
+            ? `Erro ao testar servidor: ${err.message}`
+            : 'Falha inesperada ao testar conexão com o servidor.',
+      });
+    } finally {
+      setServerTestBusy(false);
+    }
+  };
+
+  const handleChangeOtaChannel = (nextChannel: OtaChannel) => {
+    setOtaChannel(nextChannel);
+    saveServerConnectionConfig({ otaChannel: nextChannel });
+    setOtaManifest(null);
+    setOtaStatus(null);
+  };
+
+  const handleCheckOtaUpdate = async () => {
+    setOtaBusy(true);
+    setOtaStatus(null);
+    try {
+      const manifest = await fetchOtaManifest(otaChannel);
+      setOtaManifest(manifest);
+      const isAlreadyInstalled =
+        otaActiveBundleId && manifest.bundleId === otaActiveBundleId;
+      setOtaStatus({
+        ok: true,
+        message: isAlreadyInstalled
+          ? `Bundle ${manifest.bundleId} já está ativo neste aparelho.`
+          : `Atualização OTA encontrada: ${manifest.bundleId} (v${manifest.appVersion}).`,
+      });
+    } catch (err) {
+      setOtaManifest(null);
+      setOtaStatus({
+        ok: false,
+        message:
+          err instanceof Error
+            ? `Falha ao verificar OTA: ${err.message}`
+            : 'Erro ao consultar manifesto OTA.',
+      });
+    } finally {
+      setOtaBusy(false);
+    }
+  };
+
+  const handleApplyOtaUpdate = async () => {
+    if (!otaManifest) return;
+    setOtaBusy(true);
+    setOtaStatus(null);
+    try {
+      await applyOtaUpdate(otaManifest);
+      setOtaActiveBundleId(otaManifest.bundleId);
+      setOtaStatus({
+        ok: true,
+        message: `Pacote OTA ${otaManifest.bundleId} aplicado com sucesso.`,
+      });
+    } catch (err) {
+      setOtaStatus({
+        ok: false,
+        message:
+          err instanceof Error
+            ? `Falha ao aplicar OTA: ${err.message}`
+            : 'Erro ao aplicar atualização OTA.',
+      });
+    } finally {
+      setOtaBusy(false);
+    }
+  };
+
+  const handleRollbackOta = async () => {
+    setOtaBusy(true);
+    setOtaStatus(null);
+    try {
+      await rollbackOta();
+      const info = await getOtaCurrentState();
+      setOtaActiveBundleId(info.currentBundleId);
+      setOtaStatus({
+        ok: true,
+        message: 'Rollback OTA concluído. Versão anterior restaurada.',
+      });
+    } catch (err) {
+      setOtaStatus({
+        ok: false,
+        message:
+          err instanceof Error
+            ? `Falha no rollback OTA: ${err.message}`
+            : 'Erro ao executar rollback OTA.',
+      });
+    } finally {
+      setOtaBusy(false);
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -397,7 +592,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Reminders */}
+            {/* Reminders & Notifications Card */}
             <div
               className="rounded-[18px] p-4 border space-y-3"
               style={{
@@ -418,9 +613,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <button
                   type="button"
                   role="switch"
+                  aria-label="Alternar lembretes diários"
                   aria-checked={state.profile.notificationsEnabled}
                   onClick={handleToggleNotifications}
-                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center"
+                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
                   style={{
                     backgroundColor: state.profile.notificationsEnabled
                       ? 'var(--accent)'
@@ -431,6 +627,60 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
                 </button>
               </div>
+
+              <div
+                className="pt-2.5 border-t flex items-center justify-between gap-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <p className="text-[13.5px] font-semibold">Revisão de Domingo</p>
+                  <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                    Lembrete semanal todo domingo às 18:00
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Alternar lembrete da Revisão de Domingo"
+                  aria-checked={Boolean(state.profile.weeklyReviewReminderEnabled)}
+                  onClick={handleToggleSundayReviewReminder}
+                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
+                  style={{
+                    backgroundColor: state.profile.weeklyReviewReminderEnabled
+                      ? 'var(--accent)'
+                      : 'var(--border-strong)',
+                    justifyContent: state.profile.weeklyReviewReminderEnabled
+                      ? 'flex-end'
+                      : 'flex-start',
+                  }}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                </button>
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowExactAlarmHelp((v) => !v)}
+                  className="text-[11.5px] font-semibold underline"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {showExactAlarmHelp
+                    ? 'Ocultar ajuda de alarmes exatos no Android'
+                    : 'Notificações ou alarmes exatos não tocam no Android?'}
+                </button>
+                {showExactAlarmHelp && (
+                  <p
+                    className="text-[11.5px] mt-1.5 leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    No Android 12+, abra <strong>Configurações &gt; Apps &gt; META</strong>, permita{' '}
+                    <strong>Notificações</strong> e ative <strong>Alarmes e lembretes (alarmes exatos)</strong>{' '}
+                    para que os avisos de missão e fim do Modo Foco disparem com a tela bloqueada.
+                  </p>
+                )}
+              </div>
+
               {notifStatus && (
                 <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                   {notifStatus}
@@ -473,6 +723,196 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   {googleConnected ? 'Gerenciar' : 'Conectar'}
                 </button>
               </div>
+            </div>
+
+            {/* Backend Server Connection Card */}
+            <div
+              className="rounded-[18px] p-4 border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <Server size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                <div>
+                  <p className="text-[14px] font-semibold">Servidor META (Backend & Orion IA)</p>
+                  <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                    URL HTTPS e chave pessoal para usar Orion IA, WhatsApp e OTA no Android.
+                  </p>
+                </div>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  URL do servidor (vazio = relativo na web)
+                </span>
+                <input
+                  type="url"
+                  value={backendUrlInput}
+                  onChange={(e) => setBackendUrlInput(e.target.value)}
+                  placeholder="https://seu-servidor-meta.up.railway.app"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Chave pessoal da API (META_API_KEY)
+                </span>
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder="Chave configurada no servidor"
+                  autoComplete="off"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={serverTestBusy}
+                onClick={() => {
+                  void handleSaveAndTestBackend();
+                }}
+                className="w-full min-h-[40px] rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-2"
+                style={{
+                  backgroundColor: 'var(--bg-hero)',
+                  color: 'var(--accent)',
+                  opacity: serverTestBusy ? 0.65 : 1,
+                }}
+              >
+                <RefreshCw size={14} className={serverTestBusy ? 'animate-spin' : ''} />
+                {serverTestBusy ? 'Testando /api/health...' : 'Salvar e testar conexão'}
+              </button>
+
+              {serverTestStatus && (
+                <p
+                  className="text-[12px]"
+                  style={{
+                    color: serverTestStatus.ok ? 'var(--accent)' : 'var(--pastel-rose-fg)',
+                  }}
+                >
+                  {serverTestStatus.message}
+                </p>
+              )}
+            </div>
+
+            {/* Native OTA Update & Version Card */}
+            <div
+              className="rounded-[18px] p-4 border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <CloudDownload size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                  <div>
+                    <p className="text-[14px] font-semibold">Atualizações OTA & Versão</p>
+                    <p className="text-[11.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      Nativo v{META_APP_VERSION} · Bundle:{' '}
+                      {otaActiveBundleId || 'integrado (baseline)'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {(['production', 'preview'] as const).map((ch) => {
+                  const active = otaChannel === ch;
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => handleChangeOtaChannel(ch)}
+                      aria-pressed={active}
+                      className="min-h-[36px] rounded-full text-[12px] font-semibold border transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                        color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      Canal: {ch === 'production' ? 'Produção (production)' : 'Preview (preview)'}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={otaBusy}
+                  onClick={() => {
+                    void handleCheckOtaUpdate();
+                  }}
+                  className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {otaBusy ? 'Consultando...' : 'Verificar atualização'}
+                </button>
+
+                {otaManifest && (
+                  <button
+                    type="button"
+                    disabled={otaBusy}
+                    onClick={() => {
+                      void handleApplyOtaUpdate();
+                    }}
+                    className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    Aplicar OTA
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={otaBusy}
+                  onClick={() => {
+                    void handleRollbackOta();
+                  }}
+                  className="min-h-[38px] px-3 rounded-full text-[12px] font-semibold border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Rollback
+                </button>
+              </div>
+
+              {otaStatus && (
+                <p
+                  className="text-[12px]"
+                  style={{
+                    color: otaStatus.ok ? 'var(--accent)' : 'var(--pastel-rose-fg)',
+                  }}
+                >
+                  {otaStatus.message}
+                </p>
+              )}
             </div>
 
             {/* PWA Install Section */}

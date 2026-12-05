@@ -1,0 +1,39 @@
+name: META Model Price & Deprecation Watch
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      strict_deprecations:
+        description: "Falhar se modelos secundários estiverem marcados como deprecados"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-model-price-watch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  model-watch:
+    name: META Gemini Model Catalog & Pricing Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Run check-model-prices watchdog
+        env:
+          STRICT_DEPRECATIONS: ${{ inputs.strict_deprecations }}
+        run: |
+          node scripts/check-model-prices.mjs

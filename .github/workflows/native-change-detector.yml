@@ -1,0 +1,61 @@
+name: META Native Change Detector
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Base git ref for comparison"
+        required: false
+        default: "HEAD~1"
+        type: string
+      head_ref:
+        description: "Head git ref for comparison"
+        required: false
+        default: "HEAD"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-native-detector-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    name: META Classify Native APK vs Web OTA Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      native_changed: ${{ steps.detect.outputs.native_changed }}
+      ota_changed: ${{ steps.detect.outputs.ota_changed }}
+      backend_changed: ${{ steps.detect.outputs.backend_changed }}
+      decision: ${{ steps.detect.outputs.decision }}
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Run META native change detector (merge-base)
+        id: detect
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+          INPUT_HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          BASE_REF="${PR_BASE_SHA:-${INPUT_BASE_REF:-${PUSH_BEFORE_SHA:-HEAD~1}}}"
+          HEAD_REF="${PR_HEAD_SHA:-${INPUT_HEAD_REF:-${PUSH_AFTER_SHA:-HEAD}}}"
+          node scripts/detect-native-changes.mjs "$BASE_REF" "$HEAD_REF" merge-base

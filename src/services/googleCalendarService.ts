@@ -1,9 +1,16 @@
 import {
   GoogleAuthProvider,
+  getRedirectResult,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
+  type AuthCredential,
   type User,
+  type UserCredential,
 } from 'firebase/auth';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import type {
   GoogleCalendarCreateItem,
   GoogleCalendarEvent,
@@ -16,7 +23,12 @@ import {
   normalizeGoogleCalendarItem,
 } from '../utils/calendarHelpers';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { apiFetch } from './apiClient';
 import { auth } from './firebaseClient';
+
+export const GOOGLE_NATIVE_CALLBACK_SCHEME = 'app.metafoco.android';
+export const GOOGLE_NATIVE_CALLBACK_HOST = 'auth';
+export const GOOGLE_NATIVE_CALLBACK_PATH = '/callback';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
@@ -143,18 +155,271 @@ function toPublicUser(user: User): GoogleCalendarUser {
   };
 }
 
+interface CodedAuthError extends Error {
+  code?: string;
+}
+
+function createCodedAuthError(code: string, message: string): CodedAuthError {
+  const err = new Error(message) as CodedAuthError;
+  err.code = code;
+  return err;
+}
+
+export function isNativeGoogleAuthPlatform(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function parseGoogleOAuthCallbackUrl(rawUrl: string): {
+  matched: boolean;
+  handoff?: string;
+  error?: string;
+} {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return { matched: false };
+  }
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const expectedProtocol = `${GOOGLE_NATIVE_CALLBACK_SCHEME}:`;
+    if (
+      parsed.protocol.toLowerCase() !== expectedProtocol ||
+      parsed.hostname.toLowerCase() !== GOOGLE_NATIVE_CALLBACK_HOST ||
+      (parsed.pathname !== GOOGLE_NATIVE_CALLBACK_PATH &&
+        parsed.pathname !== `${GOOGLE_NATIVE_CALLBACK_PATH}/`)
+    ) {
+      return { matched: false };
+    }
+
+    const rawHandoff = parsed.searchParams.get('handoff')?.trim() || '';
+    const handoff = /^[A-Za-z0-9_-]{16,256}$/.test(rawHandoff) ? rawHandoff : undefined;
+
+    const rawError = parsed.searchParams.get('error')?.trim() || '';
+    const error = /^[A-Za-z0-9_.-]{1,120}$/.test(rawError) ? rawError : undefined;
+
+    return { matched: true, handoff, error };
+  } catch {
+    return { matched: false };
+  }
+}
+
+export function formatGoogleAuthErrorMessage(
+  err: unknown,
+  options?: { isNative?: boolean },
+): string {
+  const isNative = options?.isNative ?? isNativeGoogleAuthPlatform();
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : '';
+
+  if (isNative) {
+    if (code === 'GOOGLE_OAUTH_NOT_CONFIGURED') {
+      return 'O login Google nativo ainda não está configurado no servidor. Configure GOOGLE_OAUTH_CLIENT_SECRET e APP_URL no backend do META, ou use o link direto do Google Calendar, exportação .ics ou token externo abaixo.';
+    }
+    if (code === 'OAUTH_CANCELLED' || code === 'auth/popup-closed-by-user') {
+      return 'Login Google cancelado no navegador. Tente novamente ou use o botão direto do Google Calendar ou a exportação .ics abaixo.';
+    }
+    if (code === 'OAUTH_TIMEOUT') {
+      return 'Tempo esgotado aguardando o retorno do Google. Após concluir no navegador, volte ao META ou tente novamente.';
+    }
+    if (
+      code === 'BACKEND_UNREACHABLE' ||
+      /failed to fetch|networkerror|load failed|network request failed/i.test(msg)
+    ) {
+      return 'Não foi possível alcançar o servidor do META para iniciar o login Google. Verifique a URL do backend em Configurações ou use a exportação .ics / link direto do Google Calendar abaixo.';
+    }
+    if (
+      code === 'auth/internal-error' ||
+      code === 'auth/popup-blocked' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      return 'No app Android, o login Google usa o navegador seguro (Chrome Custom Tabs) via servidor do META. Configure o backend ou use o link direto do Google Calendar, exportação .ics ou token externo abaixo.';
+    }
+    if (code === 'access_denied' || msg.includes('access_denied') || msg.includes('403')) {
+      return 'Acesso bloqueado (Erro 403): este app está em modo de teste no Google Cloud. Entre com a conta principal ou adicione seu e-mail em Usuários de teste no Google Cloud Console.';
+    }
+    if (
+      msg &&
+      !msg.includes('↗') &&
+      !/preview/i.test(msg) &&
+      !/painel lateral/i.test(msg)
+    ) {
+      return msg;
+    }
+    return 'Não foi possível conectar com o Google Calendar no Android agora. Tente novamente ou use a exportação .ics abaixo.';
+  }
+
+  if (code === 'auth/internal-error') {
+    return 'O login do Google foi bloqueado dentro do painel lateral (iframe). Toque no ícone ↗ no canto superior direito do Preview para abrir em nova aba e clique em Conectar.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Login cancelado ou bloqueado (Erro 403). Se aparecer "acesso bloqueado", escolha a conta Google dona do projeto ou use o botão direto do calendário abaixo.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'O navegador bloqueou a janela do Google. Permita pop-ups, abra o Preview em nova aba (↗) ou use a exportação direta abaixo.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Este domínio ainda não está autorizado no login Google. Use o botão "Calendário do celular (.ics)" ou "Abrir no Google Calendar" abaixo.';
+  }
+  if (code === 'access_denied' || msg.includes('access_denied') || msg.includes('403')) {
+    return 'Acesso bloqueado (Erro 403): este app está em modo de teste no Google Cloud. Entre com a conta principal ou adicione seu e-mail em Usuários de teste no Google Cloud Console.';
+  }
+  return msg || 'Não foi possível conectar com o Google Calendar agora.';
+}
+
+export async function openExternalUrl(
+  url: string,
+  deps?: {
+    isNative?: boolean;
+    browserOpen?: (options: { url: string }) => Promise<void>;
+    windowOpen?: (url: string, target?: string, features?: string) => unknown;
+  },
+): Promise<boolean> {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return false;
+  }
+
+  const isNative = deps?.isNative ?? isNativeGoogleAuthPlatform();
+  if (isNative) {
+    const opener = deps?.browserOpen ?? ((opts: { url: string }) => Browser.open(opts));
+    await opener({ url: parsed.toString() });
+    return true;
+  }
+
+  const opener =
+    deps?.windowOpen ??
+    (typeof window !== 'undefined' && typeof window.open === 'function'
+      ? window.open.bind(window)
+      : undefined);
+  opener?.(parsed.toString(), '_blank', 'noopener,noreferrer');
+  return true;
+}
+
+export async function connectWithExternalGoogleToken(
+  rawToken: string,
+  deps?: { fetchFn?: typeof fetch },
+): Promise<{ user: GoogleCalendarUser; accessToken: string }> {
+  const token = String(rawToken || '')
+    .trim()
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+
+  if (token.length < 20 || /\s/.test(token)) {
+    throw new Error('Cole um token OAuth do Google válido para conectar.');
+  }
+
+  const fetchFn = deps?.fetchFn ?? fetch;
+  let res: Response;
+  try {
+    res = await fetchFn('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new Error('Não foi possível validar o token do Google agora. Verifique sua conexão.');
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('Token do Google inválido ou expirado. Gere um novo token e tente novamente.');
+  }
+  if (!res.ok) {
+    throw new Error('Não foi possível validar o token do Google agora. Tente novamente.');
+  }
+
+  const info = (await res.json().catch(() => ({}))) as {
+    name?: string;
+    email?: string;
+    picture?: string;
+  };
+
+  cachedAccessToken = token;
+  const user: GoogleCalendarUser = {
+    uid: auth.currentUser?.uid || 'google-calendar-oauth',
+    displayName: info.name?.trim() || 'Google Calendar',
+    email: info.email?.trim() || null,
+    photoURL: info.picture?.trim() || null,
+  };
+
+  return { user, accessToken: token };
+}
+
+let inFlightRedirectRecovery: Promise<{ user: GoogleCalendarUser; accessToken: string } | null> | null =
+  null;
+
+export async function consumeGoogleRedirectResult(deps?: {
+  getRedirectResultFn?: () => Promise<UserCredential | null>;
+  extractAccessToken?: (result: UserCredential) => string | undefined;
+}): Promise<{ user: GoogleCalendarUser; accessToken: string } | null> {
+  const run = async (): Promise<{ user: GoogleCalendarUser; accessToken: string } | null> => {
+    try {
+      const result = deps?.getRedirectResultFn
+        ? await deps.getRedirectResultFn()
+        : await getRedirectResult(auth);
+      if (!result) return null;
+      const accessToken = deps?.extractAccessToken
+        ? deps.extractAccessToken(result)
+        : GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+      if (!accessToken) return null;
+      cachedAccessToken = accessToken;
+      return {
+        user: toPublicUser(result.user),
+        accessToken,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  if (deps) {
+    return run();
+  }
+
+  if (!inFlightRedirectRecovery) {
+    inFlightRedirectRecovery = run().finally(() => {
+      inFlightRedirectRecovery = null;
+    });
+  }
+  return inFlightRedirectRecovery;
+}
+
 export function initGoogleCalendarAuth(
   onAuthSuccess?: (user: GoogleCalendarUser, token: string) => void,
   onAuthDisconnected?: () => void,
 ): () => void {
-  return onAuthStateChanged(auth, (user) => {
+  let disposed = false;
+  let checkingRedirect = true;
+
+  const unsubscribe = onAuthStateChanged(auth, (user) => {
+    if (disposed) return;
     if (user && cachedAccessToken) {
       onAuthSuccess?.(toPublicUser(user), cachedAccessToken);
-    } else if (!isSigningIn) {
+    } else if (!isSigningIn && !checkingRedirect) {
       cachedAccessToken = null;
       onAuthDisconnected?.();
     }
   });
+
+  void consumeGoogleRedirectResult().then((recovered) => {
+    checkingRedirect = false;
+    if (disposed) return;
+    if (recovered) {
+      onAuthSuccess?.(recovered.user, recovered.accessToken);
+    } else if (!cachedAccessToken && !isSigningIn) {
+      onAuthDisconnected?.();
+    }
+  });
+
+  return () => {
+    disposed = true;
+    unsubscribe();
+  };
 }
 
 export function subscribeFirebaseUser(
@@ -165,12 +430,234 @@ export function subscribeFirebaseUser(
   });
 }
 
+export interface NativeGoogleSignInDeps {
+  apiFetchFn?: typeof apiFetch;
+  browserOpen?: (options: { url: string }) => Promise<void>;
+  browserClose?: () => Promise<void>;
+  addAppUrlListener?: (
+    cb: (event: { url: string }) => void,
+  ) => Promise<PluginListenerHandle>;
+  addBrowserFinishedListener?: (cb: () => void) => Promise<PluginListenerHandle>;
+  signInWithCredentialFn?: (
+    authInstance: typeof auth,
+    credential: AuthCredential,
+  ) => Promise<UserCredential>;
+  timeoutMs?: number;
+  browserFinishGraceMs?: number;
+}
+
+export async function signInWithGoogleCalendarNative(
+  deps: NativeGoogleSignInDeps = {},
+): Promise<{
+  user: GoogleCalendarUser;
+  accessToken: string;
+}> {
+  const fetchApi = deps.apiFetchFn ?? apiFetch;
+  const browserOpen = deps.browserOpen ?? ((opts: { url: string }) => Browser.open(opts));
+  const browserClose = deps.browserClose ?? (() => Browser.close());
+  const addAppUrlListener =
+    deps.addAppUrlListener ??
+    ((cb: (event: { url: string }) => void) => CapacitorApp.addListener('appUrlOpen', cb));
+  const addBrowserFinishedListener =
+    deps.addBrowserFinishedListener ??
+    ((cb: () => void) => Browser.addListener('browserFinished', cb));
+  const signInWithCred =
+    deps.signInWithCredentialFn ??
+    ((authInstance: typeof auth, cred: AuthCredential) => signInWithCredential(authInstance, cred));
+  const timeoutMs = deps.timeoutMs ?? 180_000;
+  const browserFinishGraceMs = deps.browserFinishGraceMs ?? 1_500;
+
+  let startRes: Response;
+  try {
+    startRes = await fetchApi('/api/auth/google/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    throw createCodedAuthError(
+      'BACKEND_UNREACHABLE',
+      'Não foi possível alcançar o servidor do META.',
+    );
+  }
+
+  const startData = (await startRes.json().catch(() => ({}))) as {
+    authUrl?: string;
+    state?: string;
+    code?: string;
+    error?: string;
+  };
+
+  if (startRes.status === 503 || startData.code === 'GOOGLE_OAUTH_NOT_CONFIGURED') {
+    throw createCodedAuthError(
+      'GOOGLE_OAUTH_NOT_CONFIGURED',
+      startData.error || 'Login Google nativo não configurado no servidor.',
+    );
+  }
+
+  if (!startRes.ok || typeof startData.authUrl !== 'string' || !startData.authUrl) {
+    throw new Error(
+      startData.error || `Falha ao iniciar login Google no servidor (${startRes.status}).`,
+    );
+  }
+
+  const handoff = await new Promise<string>((resolve, reject) => {
+    let settled = false;
+    let urlListener: PluginListenerHandle | null = null;
+    let finishListener: PluginListenerHandle | null = null;
+    let finishGraceTimer: ReturnType<typeof setTimeout> | null = null;
+    let overallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (finishGraceTimer !== null) {
+        globalThis.clearTimeout(finishGraceTimer);
+        finishGraceTimer = null;
+      }
+      if (overallTimer !== null) {
+        globalThis.clearTimeout(overallTimer);
+        overallTimer = null;
+      }
+      void urlListener?.remove().catch(() => {});
+      void finishListener?.remove().catch(() => {});
+      urlListener = null;
+      finishListener = null;
+      void browserClose().catch(() => {});
+    };
+
+    const settleResolve = (value: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    overallTimer = globalThis.setTimeout(() => {
+      settleReject(
+        createCodedAuthError('OAUTH_TIMEOUT', 'Tempo esgotado aguardando o retorno do Google.'),
+      );
+    }, timeoutMs);
+
+    void (async () => {
+      try {
+        urlListener = await addAppUrlListener((event) => {
+          const parsed = parseGoogleOAuthCallbackUrl(event?.url || '');
+          if (!parsed.matched) return;
+          if (parsed.error) {
+            settleReject(
+              createCodedAuthError(
+                parsed.error,
+                `O Google retornou o erro: ${parsed.error}.`,
+              ),
+            );
+            return;
+          }
+          if (!parsed.handoff) {
+            settleReject(
+              new Error('Retorno do login Google incompleto. Tente novamente.'),
+            );
+            return;
+          }
+          settleResolve(parsed.handoff);
+        });
+
+        finishListener = await addBrowserFinishedListener(() => {
+          if (settled || finishGraceTimer !== null) return;
+          finishGraceTimer = globalThis.setTimeout(() => {
+            settleReject(
+              createCodedAuthError('OAUTH_CANCELLED', 'Login Google cancelado no navegador.'),
+            );
+          }, browserFinishGraceMs);
+        });
+
+        await browserOpen({ url: startData.authUrl! });
+      } catch (err) {
+        settleReject(err);
+      }
+    })();
+  });
+
+  let exchangeRes: Response;
+  try {
+    exchangeRes = await fetchApi('/api/auth/google/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handoff }),
+    });
+  } catch {
+    throw createCodedAuthError(
+      'BACKEND_UNREACHABLE',
+      'Não foi possível concluir a troca de autenticação com o servidor do META.',
+    );
+  }
+
+  const exchangeData = (await exchangeRes.json().catch(() => ({}))) as {
+    accessToken?: string;
+    idToken?: string;
+    expiresIn?: number;
+    user?: { email?: string; name?: string; picture?: string };
+    error?: string;
+  };
+
+  if (!exchangeRes.ok || typeof exchangeData.accessToken !== 'string' || !exchangeData.accessToken) {
+    throw new Error(
+      exchangeData.error ||
+        `Não foi possível finalizar o login Google (${exchangeRes.status}).`,
+    );
+  }
+
+  cachedAccessToken = exchangeData.accessToken;
+
+  if (exchangeData.idToken) {
+    try {
+      const fbCred = GoogleAuthProvider.credential(
+        exchangeData.idToken,
+        exchangeData.accessToken,
+      );
+      const fbRes = await signInWithCred(auth, fbCred);
+      return {
+        user: toPublicUser(fbRes.user),
+        accessToken: cachedAccessToken,
+      };
+    } catch {
+      // Fall back to OAuth user profile claims when Firebase credential sign-in is unavailable
+    }
+  }
+
+  const fallbackUser: GoogleCalendarUser = {
+    uid: auth.currentUser?.uid || 'google-calendar-oauth',
+    displayName: exchangeData.user?.name || auth.currentUser?.displayName || 'Google Calendar',
+    email: exchangeData.user?.email || auth.currentUser?.email || null,
+    photoURL: exchangeData.user?.picture || auth.currentUser?.photoURL || null,
+  };
+
+  return {
+    user: fallbackUser,
+    accessToken: cachedAccessToken,
+  };
+}
+
 export async function signInWithGoogleCalendar(): Promise<{
   user: GoogleCalendarUser;
   accessToken: string;
 }> {
   try {
     isSigningIn = true;
+
+    if (isNativeGoogleAuthPlatform()) {
+      try {
+        return await signInWithGoogleCalendarNative();
+      } catch (err) {
+        throw new Error(formatGoogleAuthErrorMessage(err, { isNative: true }));
+      }
+    }
+
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -182,8 +669,13 @@ export async function signInWithGoogleCalendar(): Promise<{
       accessToken: cachedAccessToken,
     };
   } catch (err: unknown) {
+    if (isNativeGoogleAuthPlatform()) {
+      throw err instanceof Error
+        ? err
+        : new Error(formatGoogleAuthErrorMessage(err, { isNative: true }));
+    }
+
     const code = (err as { code?: string })?.code || '';
-    const msg = err instanceof Error ? err.message : '';
 
     // Fallback via Google Identity Services when Firebase popup fails inside embedded iframes
     if (
@@ -210,34 +702,7 @@ export async function signInWithGoogleCalendar(): Promise<{
       }
     }
 
-    if (code === 'auth/internal-error') {
-      throw new Error(
-        'O login do Google foi bloqueado dentro do painel lateral (iframe). Toque no ícone ↗ no canto superior direito do Preview para abrir em nova aba e clique em Conectar.',
-      );
-    }
-    if (code === 'auth/popup-closed-by-user') {
-      throw new Error(
-        'Login cancelado ou bloqueado (Erro 403). Se aparecer "acesso bloqueado", escolha a conta Google dona do projeto ou use o botão direto do calendário abaixo.',
-      );
-    }
-    if (code === 'auth/popup-blocked') {
-      throw new Error(
-        'O navegador bloqueou a janela do Google. Permita pop-ups, abra o Preview em nova aba (↗) ou use a exportação direta abaixo.',
-      );
-    }
-    if (code === 'auth/unauthorized-domain') {
-      throw new Error(
-        'Este domínio ainda não está autorizado no login Google. Use o botão "Calendário do celular (.ics)" ou "Abrir no Google Calendar" abaixo.',
-      );
-    }
-    if (msg.includes('access_denied') || msg.includes('403')) {
-      throw new Error(
-        'Acesso bloqueado (Erro 403): este app está em modo de teste no Google Cloud. Entre com a conta principal ou adicione seu e-mail em Usuários de teste no Google Cloud Console.',
-      );
-    }
-    throw err instanceof Error
-      ? err
-      : new Error('Não foi possível conectar com o Google Calendar agora.');
+    throw new Error(formatGoogleAuthErrorMessage(err, { isNative: false }));
   } finally {
     isSigningIn = false;
   }
@@ -245,7 +710,7 @@ export async function signInWithGoogleCalendar(): Promise<{
 
 export async function signOutGoogleCalendar(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  await auth.signOut().catch(() => {});
 }
 
 export function getCalendarAccessToken(): string | null {

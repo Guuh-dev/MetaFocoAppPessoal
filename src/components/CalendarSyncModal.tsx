@@ -18,6 +18,8 @@ import {
 import type { GoogleCalendarEvent, Mission } from '../types/meta';
 import {
   getCalendarAccessToken,
+  isNativeGoogleAuthPlatform,
+  openExternalUrl,
   type GoogleCalendarUser,
 } from '../services/googleCalendarService';
 import {
@@ -44,6 +46,7 @@ interface CalendarSyncModalProps {
   onRequestSyncMissions: (missions: Mission[]) => void;
   onConfirmSyncMissions: (missions: Mission[]) => Promise<void>;
   onExportMissionsICS: (missions: Mission[], filenameLabel?: string) => void;
+  onConnectExternalToken?: (token: string) => Promise<void>;
 }
 
 /**
@@ -116,10 +119,15 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   onRequestSyncMissions,
   onConfirmSyncMissions,
   onExportMissionsICS,
+  onConnectExternalToken,
 }) => {
+  const isNative = isNativeGoogleAuthPlatform();
   const [signingIn, setSigningIn] = useState(false);
   const [show403Help, setShow403Help] = useState(false);
   const [showColorLegend, setShowColorLegend] = useState(false);
+  const [showTokenFallback, setShowTokenFallback] = useState(false);
+  const [externalTokenInput, setExternalTokenInput] = useState('');
+  const [connectingToken, setConnectingToken] = useState(false);
 
   const handleSignInClick = async () => {
     setSigningIn(true);
@@ -127,6 +135,21 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
       await onGoogleSignIn();
     } finally {
       setSigningIn(false);
+    }
+  };
+
+  const handleConnectExternalTokenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onConnectExternalToken || !externalTokenInput.trim()) return;
+    setConnectingToken(true);
+    try {
+      await onConnectExternalToken(externalTokenInput);
+      setExternalTokenInput('');
+      setShowTokenFallback(false);
+    } catch {
+      // Error surfaced via authError banner
+    } finally {
+      setConnectingToken(false);
     }
   };
 
@@ -263,6 +286,12 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                     href={buildGoogleCalendarTemplateUrl(singlePending, 'META')}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isNative) {
+                        e.preventDefault();
+                        void openExternalUrl(buildGoogleCalendarTemplateUrl(singlePending, 'META'));
+                      }
+                    }}
                     className="w-full min-h-[44px] rounded-full border text-[13px] font-semibold flex items-center justify-center gap-2"
                     style={{
                       backgroundColor: 'var(--bg-card)',
@@ -354,7 +383,9 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                       ? hasActiveToken
                         ? `Conectado como ${googleUser.email || googleUser.displayName || 'Conta Google'}`
                         : `Conta ${googleUser.email || googleUser.displayName || 'Google'} precisa renovar a permissão da agenda nesta sessão.`
-                      : 'Veja seus compromissos reais na aba Semana e envie missões direto para sua agenda.'}
+                      : isNative
+                        ? 'No Android, abre o login seguro do Google no navegador (Chrome Custom Tabs) e retorna ao META automaticamente.'
+                        : 'Veja seus compromissos reais na aba Semana e envie missões direto para sua agenda.'}
                   </p>
                 </div>
                 {googleUser && (
@@ -371,6 +402,26 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
               {!googleUser || !hasActiveToken ? (
                 <div className="space-y-2.5">
                   <GoogleSignInButton onClick={() => void handleSignInClick()} loading={signingIn} />
+
+                  {isNative && weekPendingMissions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void openExternalUrl(
+                          buildGoogleCalendarTemplateUrl(weekPendingMissions[0], 'META'),
+                        );
+                      }}
+                      className="w-full min-h-[42px] rounded-full border text-[12.5px] font-semibold flex items-center justify-center gap-2"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <ExternalLink size={14} />
+                      Abrir próxima missão no Google Calendar
+                    </button>
+                  )}
 
                   {/* Error 403 troubleshooting disclosure */}
                   <div className="pt-1">
@@ -408,9 +459,74 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                         <p>
                           3. Se preferir usar qualquer conta agora mesmo sem login, use o botão <strong>Exportar agenda (.ics)</strong> abaixo.
                         </p>
+                        {isNative && (
+                          <p>
+                            4. No app Android, confirme se a URL do servidor do META está configurada em Configurações (com GOOGLE_OAUTH_CLIENT_SECRET no backend), ou abra direto no Google Calendar / exporte .ics abaixo.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
+
+                  {onConnectExternalToken && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTokenFallback((v) => !v)}
+                        aria-expanded={showTokenFallback}
+                        className="w-full min-h-[34px] flex items-center justify-between text-[12px] font-medium"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <span>Conectar com token externo (avançado)</span>
+                        {showTokenFallback ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+
+                      {showTokenFallback && (
+                        <form
+                          onSubmit={(e) => void handleConnectExternalTokenSubmit(e)}
+                          className="mt-2 rounded-[14px] p-3 space-y-2.5"
+                          style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                        >
+                          <input
+                            type="password"
+                            value={externalTokenInput}
+                            onChange={(e) => setExternalTokenInput(e.target.value)}
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="Cole o access token OAuth (ya29...)"
+                            aria-label="Access token OAuth do Google"
+                            className="w-full min-h-[40px] rounded-[12px] px-3 text-[12.5px] border outline-none"
+                            style={{
+                              backgroundColor: 'var(--bg-card)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          />
+                          <p className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                            Armazenado apenas na memória desta sessão (nunca salvo em disco).
+                          </p>
+                          <button
+                            type="submit"
+                            disabled={connectingToken || !externalTokenInput.trim()}
+                            className="w-full min-h-[38px] rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                            style={{
+                              backgroundColor: 'var(--accent)',
+                              color: 'var(--accent-fg)',
+                            }}
+                          >
+                            {connectingToken ? (
+                              <>
+                                <Loader2 size={14} className="animate-spin" />
+                                Validando token...
+                              </>
+                            ) : (
+                              'Validar e conectar'
+                            )}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2.5">

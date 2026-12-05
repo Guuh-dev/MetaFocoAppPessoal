@@ -151,6 +151,14 @@ PYTHONPATH=. python3 -m unittest tests/e2e/test_tier2_dom.py # 50 testes DOM rea
 
 ## Histórico de Versões (Changelog)
 
+### `v1.0.0` — App Android Nativo (Capacitor 8), Widget Kotlin, OTA Sem Play Store & Backend Standalone (`2026-12-04`)
+- **App Android Nativo (`app.metafoco.android` · Capacitor 8):** Empacotamento nativo Android (`compileSdk 35`, `targetSdk 35`, `minSdk 24`) com splash escuro `#111312`, `StatusBar` sincronizada aos 4 temas, botão Voltar nativo e deep links `metafoco://home`, `metafoco://focus`, `metafoco://insights` e `app.metafoco.android://auth/callback`.
+- **Widget Nativo Android em Kotlin (`MetaWidgetProvider` + `MetaNativePlugin`):** Widget 4x2 redimensionável para a tela inicial do Android exibindo progresso semanal, nível/rank, ofensiva, top 3 missões priorizadas (atrasadas primeiro), indicador de Modo Foco ativo e botão rápido **Iniciar Foco**.
+- **Notificações Nativas & Timer de Foco Wall-Clock:** Canais nativos `meta_missions_channel`, `meta_focus_channel` e `meta_weekly_channel` via `@capacitor/local-notifications`, lembrete de **Revisão de Domingo às 18:00**, e timer do Modo Foco baseado em `endAtMs` real imune à suspensão do WebView.
+- **Atualizações OTA Self-Hosted (`MetaOtaPlugin` + `otaService.ts`):** Sistema de atualização Over-The-Air gratuito via GitHub Releases (`ota-preview` e `ota-production`) com verificação `SHA-256`, trava anti-path-traversal (`ZipSlip`), validação de `minNativeVersion` e rollback automático anti-crash em loop.
+- **Backend Standalone, OAuth Nativo PKCE & Segurança Hardened:** Autenticação opcional por `META_API_KEY` (`X-Meta-Api-Key`), CORS dinâmico para origens Capacitor (`capacitor://localhost`, `https://localhost`), fluxo OAuth Google nativo com PKCE S256 + handoff single-use de 120s, exportação nativa `.ics`/`.json` via `FileProvider` e CI/CD completo com 9 workflows no GitHub Actions.
+- Guia completo de operação, build Android e OTA em [`docs/ANDROID_1.0.0.md`](docs/ANDROID_1.0.0.md).
+
 ### `v0.7.0` — Animações 60fps, Ilustrações Metamórficas & README Pro (`2026-12-03`)
 - Adicionado componente `WelcomeMorphIllustration` com **6 cenas vetoriais desenhadas ao vivo** representando as áreas de atuação (*Negócios, Código/Engenharia, Produto & Design, Dados & Finanças, Estudo & Pesquisa, Saúde & Operações*), tanto no Boas-Vindas quanto sincronizado em tempo real na etapa de Profissões.
 - Aprimoradas as transições entre etapas do onboarding, molas táteis dos modais (`stiffness: 320, damping: 30`), troca de abas a 60fps e respeito integral a `prefers-reduced-motion`.
