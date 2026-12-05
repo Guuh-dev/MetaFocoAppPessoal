@@ -237,6 +237,27 @@ export async function connectWhatsAppSocket(
         }
       });
 
+      const recordWaMessages = (incoming: Parameters<typeof extractWaMessageText>[0] extends never ? never : any[]) => {
+        for (const msg of incoming) {
+          const jid = msg.key?.remoteJid;
+          if (!jid || jid === 'status@broadcast') continue;
+          const text = extractWaMessageText(msg);
+          if (!text.trim()) continue;
+          const tsSec = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
+          const resolvedName =
+            msg.pushName || waContacts.get(jid) || jid.split('@')[0] || 'Contato';
+          if (!msg.key?.fromMe && msg.pushName) upsertWaContact(jid, msg.pushName);
+          pushWaMessage({
+            id: msg.key?.id || `${jid}-${tsSec}`,
+            chatJid: jid,
+            senderName: resolvedName,
+            fromMe: Boolean(msg.key?.fromMe),
+            text: text.trim().slice(0, 500),
+            timestamp: new Date(tsSec * 1000).toISOString(),
+          });
+        }
+      };
+
       sock.ev.on('messaging-history.set', ({ contacts, chats, messages }) => {
         for (const c of contacts || []) {
           upsertWaContact(c.id, c.notify || c.name || c.verifiedName);
@@ -244,45 +265,11 @@ export async function connectWhatsAppSocket(
         for (const ch of chats || []) {
           upsertWaContact(ch.id, ch.name);
         }
-        for (const msg of (messages || []).slice(-40)) {
-          const jid = msg.key.remoteJid;
-          if (!jid || jid === 'status@broadcast') continue;
-          const text = extractWaMessageText(msg);
-          if (!text.trim()) continue;
-          const tsSec = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
-          const resolvedName =
-            msg.pushName || waContacts.get(jid) || jid.split('@')[0] || 'Contato';
-          if (!msg.key.fromMe && msg.pushName) upsertWaContact(jid, msg.pushName);
-          pushWaMessage({
-            id: msg.key.id || `${jid}-${tsSec}`,
-            chatJid: jid,
-            senderName: resolvedName,
-            fromMe: Boolean(msg.key.fromMe),
-            text: text.trim().slice(0, 500),
-            timestamp: new Date(tsSec * 1000).toISOString(),
-          });
-        }
+        recordWaMessages((messages || []).slice(-40));
       });
 
       sock.ev.on('messages.upsert', ({ messages }) => {
-        for (const msg of messages) {
-          const jid = msg.key.remoteJid;
-          if (!jid || jid === 'status@broadcast') continue;
-          const text = extractWaMessageText(msg);
-          if (!text.trim()) continue;
-          const tsSec = Number(msg.messageTimestamp || Math.floor(Date.now() / 1000));
-          const resolvedName =
-            msg.pushName || waContacts.get(jid) || jid.split('@')[0] || 'Contato';
-          if (!msg.key.fromMe && msg.pushName) upsertWaContact(jid, msg.pushName);
-          pushWaMessage({
-            id: msg.key.id || `${jid}-${tsSec}`,
-            chatJid: jid,
-            senderName: resolvedName,
-            fromMe: Boolean(msg.key.fromMe),
-            text: text.trim().slice(0, 500),
-            timestamp: new Date(tsSec * 1000).toISOString(),
-          });
-        }
+        recordWaMessages(messages);
       });
 
       await new Promise<void>((resolve) => {
@@ -437,6 +424,13 @@ export async function disconnectWhatsAppSocket(): Promise<void> {
   clearWhatsAppAuthDir();
 }
 
+function normalizeWaKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 export function resolveWhatsAppTargetJid(to: string): string | null {
   const raw = to.trim();
   if (!raw) return null;
@@ -447,27 +441,16 @@ export function resolveWhatsAppTargetJid(to: string): string | null {
     return `${digits}@s.whatsapp.net`;
   }
 
-  // Fallback: match contact name from cached contacts or recent messages
-  const normTarget = raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-
+  const normTarget = normalizeWaKey(raw);
   for (const [jid, name] of waContacts.entries()) {
-    const normName = name
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+    const normName = normalizeWaKey(name);
     if (normName === normTarget || normName.includes(normTarget) || normTarget.includes(normName)) {
       return jid;
     }
   }
 
   for (const msg of waMessages) {
-    const normSender = msg.senderName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+    const normSender = normalizeWaKey(msg.senderName);
     if (normSender && (normSender === normTarget || normSender.includes(normTarget))) {
       return msg.chatJid;
     }
@@ -523,7 +506,7 @@ export function shouldTriggerWebSearch(userText: string, mode?: string): boolean
   if (mode === 'professor') {
     return clean.length >= 12;
   }
-  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem [eé]|o que [eé]|como funciona|quando foi|vers[aã]o mais recente|2025|2026)\b/i.test(
+  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem [eé]|o que [eé]|como funciona|quando foi|vers[aã]o mais recente|expliqu\w*|ensin\w*|estud\w*|resumo sobre|diferen[cç]a entre|tutorial|2025|2026)\b/i.test(
     clean,
   );
 }

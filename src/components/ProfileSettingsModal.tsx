@@ -24,7 +24,7 @@ import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
 import { getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { META_APP_VERSION } from '../constants/release';
+import { META_APP_VERSION, META_WEB_VERSION } from '../constants/release';
 import {
   type OtaChannel,
   coerceBackendUrlInput,
@@ -878,7 +878,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <div>
                     <p className="text-[14px] font-semibold">Atualizações OTA & Versão</p>
                     <p className="text-[11.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                      Nativo v{META_APP_VERSION} · Bundle:{' '}
+                      Nativo v{META_APP_VERSION} · Web v{META_WEB_VERSION} · Bundle:{' '}
                       {otaActiveBundleId || 'integrado (baseline)'}
                     </p>
                   </div>

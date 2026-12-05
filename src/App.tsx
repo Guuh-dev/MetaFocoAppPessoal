@@ -1880,7 +1880,6 @@ export default function App() {
                   onSaveMemories={handleSaveOrionMemories}
                   onDeleteMemory={handleDeleteOrionMemory}
                   onApplyChatMissions={handleApplyAIMissions}
-                  onDeleteChatMissions={handleDeleteChatMissions}
                   onApplyFreeWindows={handleApplyChatFreeWindows}
                   onApplyOrionAppMutations={handleApplyOrionAppMutations}
                   onExportSuggestedICS={handleExportSuggestedICS}

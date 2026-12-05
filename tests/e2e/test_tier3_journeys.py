@@ -339,7 +339,7 @@ class Tier3JourneysTests(unittest.TestCase):
             page.get_by_role("navigation", name="Navegação principal").get_by_role(
                 "button", name="Chat"
             ).click()
-            expect(page.get_by_text("Montar minha rotina perfeita (Grill-Me)")).to_be_visible()
+            expect(page.get_by_text("Montar minha rotina perfeita")).to_be_visible()
 
             # Click the Grill-Me marketing suggestion if present, or any marketing suggestion
             grill_marketing = page.get_by_role(

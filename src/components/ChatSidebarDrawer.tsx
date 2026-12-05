@@ -2,13 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
-  BookOpen,
   Brain,
   CalendarCheck,
   CalendarPlus,
   Cloud,
   CloudOff,
-  Compass,
   Moon,
   Plus,
   Search,
@@ -255,32 +253,6 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                   >
                     {memories.length}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNewChat('grill_me');
-                    onClose();
-                  }}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-[14.5px] font-medium text-left transition-colors active:opacity-75"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <Compass size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
-                  Grill-Me de Rotina
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNewChat('professor');
-                    onClose();
-                  }}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-[14.5px] font-medium text-left transition-colors active:opacity-75"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <BookOpen size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
-                  Mini Professor
                 </button>
 
                 <button

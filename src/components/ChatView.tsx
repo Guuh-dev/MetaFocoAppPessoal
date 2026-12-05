@@ -5,24 +5,17 @@ import {
   ArrowUp,
   BookOpen,
   Brain,
-  Calendar,
   CalendarPlus,
-  Check,
-  Clock,
   Compass,
-  Download,
   Loader2,
   Mail,
   MessageCircle,
   Plus,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   SquarePen,
-  Trash2,
-  XCircle,
 } from 'lucide-react';
-import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+import { META_EASE } from './MotionPrimitives';
 import type {
   AppMutationOperation,
   AppState,
@@ -40,9 +33,7 @@ import type {
   OrionTraceStep,
   SuggestedMission,
   WhatsAppActionPayload,
-  WhatsAppMessageSummary,
 } from '../types/meta';
-import { DAY_NAMES_SHORT } from '../utils/metaEngine';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
 import {
   buildCalendarPermissionDescriptor,
@@ -68,11 +59,11 @@ import {
   sendGmailMessage,
 } from '../services/gmailService';
 import {
-  fetchWhatsAppMessages,
   fetchWhatsAppStatus,
   sendWhatsAppMessage,
 } from '../services/whatsappService';
 import { ChatSidebarDrawer } from './ChatSidebarDrawer';
+import { ChatActionCards } from './ChatActionCards';
 import { OrionPermissionModal } from './OrionPermissionModal';
 import { WhatsAppConnectModal } from './WhatsAppConnectModal';
 import {
@@ -116,7 +107,6 @@ interface ChatViewProps {
     missions: SuggestedMission[],
     options?: { syncToGoogleCalendar?: boolean },
   ) => void;
-  onDeleteChatMissions: (missionIds: string[]) => void;
   onApplyFreeWindows: (windows: FreeWindow[]) => void;
   onApplyOrionAppMutations: (operations: AppMutationOperation[]) => AppMutationResult;
   onExportSuggestedICS: (missions: SuggestedMission[]) => void;
@@ -134,25 +124,22 @@ interface ChatViewProps {
 const STARTER_PROMPTS: {
   title: string;
   prompt: string;
-  mode: ChatMode;
   icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
   colorBg: string;
   colorFg: string;
 }[] = [
   {
-    title: 'Montar minha rotina perfeita (Grill-Me)',
+    title: 'Montar minha rotina perfeita',
     prompt:
-      'Quero começar uma entrevista Grill-Me para montar minha rotina perfeita. Pode começar com as primeiras perguntas sobre meus horários e responsabilidades.',
-    mode: 'grill_me',
+      'Quero organizar e montar minha rotina perfeita passo a passo. Pode começar com as primeiras perguntas sobre meus horários e responsabilidades.',
     icon: Compass,
     colorBg: 'var(--pastel-sage-bg)',
     colorFg: 'var(--pastel-sage-fg)',
   },
   {
-    title: 'Estudar um assunto (Mini Professor)',
+    title: 'Estudar ou revisar um assunto',
     prompt:
-      'Quero que você seja meu mini professor hoje. Me pergunte qual assunto quero aprender e me ensine de forma prática.',
-    mode: 'professor',
+      'Quero aprender ou revisar um assunto com você de forma prática. Me pergunte qual tema quero explorar.',
     icon: BookOpen,
     colorBg: 'var(--pastel-amber-bg)',
     colorFg: 'var(--pastel-amber-fg)',
@@ -160,8 +147,7 @@ const STARTER_PROMPTS: {
   {
     title: 'Gerenciar meu Google Calendar',
     prompt:
-      'Olhe minha agenda atual do Google Calendar e me ajude a criar, reorganizar ou excluir horários com minha permissão.',
-    mode: 'agenda',
+      'Olhe minha agenda atual do Google Calendar e me ajude a consultar, criar, reorganizar ou excluir horários com minha permissão.',
     icon: CalendarPlus,
     colorBg: 'var(--pastel-lavender-bg)',
     colorFg: 'var(--pastel-lavender-fg)',
@@ -170,19 +156,11 @@ const STARTER_PROMPTS: {
     title: 'Ler meu app e reorganizar minha rotina',
     prompt:
       'Leia como está meu app META hoje (missões, atrasadas, hábitos e horários livres) e me diga o que devemos reorganizar.',
-    mode: 'geral',
     icon: SlidersHorizontal,
     colorBg: 'var(--pastel-slate-bg)',
     colorFg: 'var(--pastel-slate-fg)',
   },
 ];
-
-const MODE_LABELS: Record<ChatMode, string> = {
-  geral: 'Orion · Mentor',
-  grill_me: 'Orion · Grill-Me',
-  professor: 'Orion · Professor',
-  agenda: 'Orion · Agenda',
-};
 
 /**
  * Lightweight safe text renderer for **bold** and *italic* segments (no raw HTML injection).
@@ -293,7 +271,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onSaveMemories,
   onDeleteMemory,
   onApplyChatMissions,
-  onDeleteChatMissions,
   onApplyFreeWindows,
   onApplyOrionAppMutations,
   onExportSuggestedICS,
@@ -310,11 +287,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const messages = activeThread.messages || [];
   const [input, setInput] = useState('');
-  const [activeMode, setActiveMode] = useState<ChatMode>(activeThread.mode || 'geral');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showQuickMenu, setShowQuickMenu] = useState(false);
-  const [showModePicker, setShowModePicker] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
 
@@ -333,7 +308,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
   const [gmailAuthNeeded, setGmailAuthNeeded] = useState(false);
   const [whatsappConnected, setWhatsappConnected] = useState(false);
-  const [whatsappMessages, setWhatsappMessages] = useState<WhatsAppMessageSummary[]>([]);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
 
   // Claude Desktop-style permission popup state (Calendar, META App, Gmail, WhatsApp)
@@ -361,9 +335,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
     void fetchWhatsAppStatus()
       .then((s) => {
         setWhatsappConnected(s.status === 'connected');
-        if (Array.isArray(s.recentMessages)) {
-          setWhatsappMessages(s.recentMessages);
-        }
       })
       .catch(() => {});
   }, []);
@@ -376,7 +347,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [googleCalendarConnected]);
 
   useEffect(() => {
-    setActiveMode(activeThread.mode || 'geral');
     setError(null);
   }, [activeThread.id]);
 
@@ -388,12 +358,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (consumedPromptKeyRef.current === key) return;
     consumedPromptKeyRef.current = key;
 
-    const targetMode = pending.mode || 'geral';
-    setActiveMode(targetMode);
     onConsumePendingOrionPrompt?.();
 
     if (pending.autoSend) {
-      void sendMessage(pending.text, targetMode);
+      void sendMessage(pending.text);
     } else {
       setInput(pending.text);
       window.setTimeout(() => inputRef.current?.focus(), 80);
@@ -414,7 +382,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
   const grillProgress =
-    activeMode === 'grill_me' && typeof latestAssistant?.grillMeProgresso === 'number'
+    typeof latestAssistant?.grillMeProgresso === 'number' && latestAssistant.grillMeProgresso > 0
       ? Math.min(100, Math.max(0, latestAssistant.grillMeProgresso))
       : null;
 
@@ -510,7 +478,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           };
           onUpdateActiveThreadMessages(
             (prev) => [...prev, committedMsg].slice(-60),
-            resolvedMode || activeMode,
+            resolvedMode || 'geral',
             [committedMsg],
           );
 
@@ -667,7 +635,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           };
           onUpdateActiveThreadMessages(
             (prev) => [...prev, declinedMsg].slice(-60),
-            resolvedMode || activeMode,
+            resolvedMode || 'geral',
             [declinedMsg],
           );
         } else {
@@ -740,7 +708,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         } else {
           void sendMessage(
             'Acabei de conectar o Google Calendar. Pode olhar minha agenda agora e continuar!',
-            'agenda',
+            'geral',
             { googleConnectedOverride: true, calendarEventsOverride: freshEvents },
           );
         }
@@ -760,7 +728,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const sendMessage = async (
     textOverride?: string,
-    modeOverride?: ChatMode,
+    _modeOverride?: ChatMode,
     runtimeOverrides?: {
       googleConnectedOverride?: boolean;
       calendarEventsOverride?: GoogleCalendarEvent[];
@@ -771,18 +739,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const text = (textOverride ?? input).trim();
     if (!text || loading) return;
 
-    const targetMode = modeOverride ?? activeMode;
+    const targetMode: ChatMode = 'geral';
     const isGoogleConnectedNow =
       runtimeOverrides?.googleConnectedOverride ?? googleCalendarConnected;
     const currentCalendarEvents = runtimeOverrides?.calendarEventsOverride ?? googleEvents;
 
-    if (modeOverride) setActiveMode(modeOverride);
     setInput('');
     setIsComposerExpanded(false);
     setError(null);
     setInlineCalendarError(null);
     setShowQuickMenu(false);
-    setShowModePicker(false);
 
     const userMsg: ChatMessage = {
       id: `chat-u-${Date.now().toString(36)}`,
@@ -801,7 +767,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     try {
       const mentionsCalendarOrAgenda =
-        targetMode === 'agenda' ||
         detectCalendarIntentInPrompt(text) ||
         /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete|30\s*dias|m[eê]s|tudo|todos|exclua|apague|limpe|reconhe\w*)\b/i.test(
           text,
@@ -859,7 +824,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       let isWhatsAppConnectedNow =
         runtimeOverrides?.whatsappConnectedOverride ?? whatsappConnected;
-      let activeWhatsAppMessages = whatsappMessages;
       const mentionsWhatsApp =
         /\bwhatsapp\b|\bwpp\b|\bzap\b|\bmensagem\b|\benviar para\b|\bmandar para\b/i.test(text);
       if (mentionsWhatsApp || !isWhatsAppConnectedNow) {
@@ -867,16 +831,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const waStatus = await fetchWhatsAppStatus();
           isWhatsAppConnectedNow = waStatus.status === 'connected';
           setWhatsappConnected(isWhatsAppConnectedNow);
-          if (isWhatsAppConnectedNow) {
-            if (Array.isArray(waStatus.recentMessages) && waStatus.recentMessages.length > 0) {
-              activeWhatsAppMessages = waStatus.recentMessages;
-              setWhatsappMessages(waStatus.recentMessages);
-            } else if (mentionsWhatsApp) {
-              const msgs = await fetchWhatsAppMessages();
-              activeWhatsAppMessages = msgs;
-              setWhatsappMessages(msgs);
-            }
-          }
         } catch {
           // Non-fatal
         }
@@ -894,13 +848,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         gmailMessages: activeGmailMessages,
       });
 
-      const resolvedMode: ChatMode =
-        response.modoAtual === 'grill_me' ||
-        response.modoAtual === 'professor' ||
-        response.modoAtual === 'agenda'
-          ? response.modoAtual
-          : 'geral';
-      setActiveMode(resolvedMode);
+      const resolvedMode: ChatMode = 'geral';
 
       // 1. Evaluate proposed META app operations (with alias normalization, legacy action & markdown fallback!)
       const proposedAppOps = resolveAppOperationsWithFallback(
@@ -978,9 +926,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         !isWhatsAppConnectedNow &&
         (Boolean(response.precisaConectarWhatsApp) ||
           /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(text));
-
-      // Keep local reference to activeWhatsAppMessages so linters stay clean
-      void activeWhatsAppMessages;
 
       const validAction: ChatActionPayload | undefined = appHandlesMissionCreateOnly
         ? undefined
@@ -1237,12 +1182,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const handleNewChatClick = (mode: ChatMode = 'geral') => {
     onCreateNewChat(mode);
-    setActiveMode(mode);
     setInput('');
     setIsComposerExpanded(false);
     setError(null);
     setShowQuickMenu(false);
-    setShowModePicker(false);
   };
 
   const userName = state.profile.name?.trim() || 'Gustavo';
@@ -1313,67 +1256,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               )}
             </button>
 
-            <div className="relative min-w-0">
-              <button
-                type="button"
-                onClick={() => setShowModePicker((v) => !v)}
-                aria-label="Escolher modo do Orion"
-                aria-expanded={showModePicker}
-                className="min-h-[40px] px-3.5 rounded-full border flex items-center gap-2 text-[13px] font-semibold transition-colors whitespace-nowrap"
-                style={{
-                  backgroundColor: activeMode === 'grill_me' ? 'var(--bg-hero)' : 'var(--bg-card)',
-                  borderColor: activeMode === 'grill_me' ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: activeMode === 'grill_me' ? 'var(--accent)' : 'var(--text-primary)',
-                }}
-              >
-                <OrionMark size={13} active={loading || activeMode === 'grill_me'} />
-                <span>{MODE_LABELS[activeMode]}</span>
-              </button>
-
-              {showModePicker && (
-                <div
-                  className="absolute left-0 mt-2 w-64 rounded-[20px] p-1.5 border shadow-lg z-40 space-y-0.5"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-strong)',
-                  }}
-                >
-                  {(
-                    [
-                      { id: 'grill_me', label: 'Grill-Me de Rotina', desc: 'Entrevista guiada passo a passo' },
-                      { id: 'professor', label: 'Mini Professor', desc: 'Aulas e revisão de assuntos' },
-                      { id: 'agenda', label: 'Gestor de Google Calendar', desc: 'Criar, editar ou excluir eventos' },
-                      { id: 'geral', label: 'Mentor Geral', desc: 'Dicas de foco e disciplina' },
-                    ] as { id: ChatMode; label: string; desc: string }[]
-                  ).map((item) => {
-                    const selected = activeMode === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveMode(item.id);
-                          setShowModePicker(false);
-                        }}
-                        className="w-full rounded-[14px] px-3 py-2 text-left transition-colors"
-                        style={{
-                          backgroundColor: selected ? 'var(--bg-hero)' : 'transparent',
-                        }}
-                      >
-                        <p
-                          className="text-[13px] font-semibold"
-                          style={{ color: selected ? 'var(--accent)' : 'var(--text-primary)' }}
-                        >
-                          {item.label}
-                        </p>
-                        <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                          {item.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+            <div
+              className="min-h-[40px] px-3.5 rounded-full border flex items-center gap-2 text-[13.5px] font-semibold whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <OrionMark size={13} active={loading} />
+              <span>Orion</span>
             </div>
           </div>
 
@@ -1395,7 +1287,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       </header>
 
-      {/* Subtle Grill-Me Progress Bar */}
+      {/* Subtle Routine Progress Bar when conducting a step-by-step plan */}
       {grillProgress !== null && messages.length > 0 && (
         <div
           className="mb-3 rounded-[16px] px-3.5 py-2.5 border flex items-center gap-3"
@@ -1405,7 +1297,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           }}
         >
           <span className="text-[11.5px] font-semibold whitespace-nowrap" style={{ color: 'var(--accent)' }}>
-            Entrevista Grill-Me
+            Mapeamento de rotina
           </span>
           <div
             className="flex-1 h-1.5 rounded-full overflow-hidden"
@@ -1431,10 +1323,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 className="inline-flex items-center gap-1.5 text-[12px] font-semibold"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <OrionMark size={13} active={loading || activeMode === 'grill_me'} />
-                <span>
-                  Orion · Memória ativa ({memories.length})
-                </span>
+                <OrionMark size={13} active={loading} />
+                <span>Orion · Memória ativa ({memories.length})</span>
               </div>
               <h1
                 className="font-serif-editorial text-[29px] font-semibold leading-[1.18] text-balance"
@@ -1469,7 +1359,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           ease: META_EASE,
                         }}
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
-                        onClick={() => void sendMessage(item.prompt, item.mode)}
+                        onClick={() => void sendMessage(item.prompt)}
                         className="w-full min-h-[46px] px-3 py-2.5 rounded-[16px] border flex items-center gap-3 text-left transition-colors active:opacity-75"
                         style={{
                           backgroundColor: 'var(--bg-card)',
@@ -1507,7 +1397,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       ease: META_EASE,
                     }}
                     whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
-                    onClick={() => void sendMessage(item.prompt, item.mode)}
+                    onClick={() => void sendMessage(item.prompt)}
                     className="w-full min-h-[48px] px-2 py-2.5 rounded-[16px] flex items-center gap-3 text-left transition-colors active:opacity-75"
                     style={{ color: 'var(--text-primary)' }}
                   >
@@ -1529,11 +1419,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
             {messages.map((msg, msgIdx) => {
               const isUser = msg.role === 'user';
               const isLastAssistant = !isUser && msgIdx === messages.length - 1;
-              const acao = msg.acao;
-              const calDescriptor =
-                acao?.tipo === 'gerenciar_google_calendar'
-                  ? buildCalendarPermissionDescriptor(acao)
-                  : null;
               const appDescriptor =
                 Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0
                   ? buildAppPermissionDescriptor(msg.operacoesAppPropostas, state, todayStr)
@@ -1685,498 +1570,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Structured Action Card: Direct Google Calendar Create / Edit / Delete */}
-                      {acao?.tipo === 'gerenciar_google_calendar' && calDescriptor && (
-                        <div
-                          className="ml-9 rounded-[20px] p-3.5 border space-y-3"
-                          style={{
-                            backgroundColor: 'var(--bg-card)',
-                            borderColor: calDescriptor.isDestructive
-                              ? 'var(--pastel-rose-fg)'
-                              : 'var(--border-strong)',
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[13px] font-semibold flex items-center gap-1.5">
-                              <Calendar size={14} style={{ color: 'var(--accent)' }} />
-                              {acao.tituloCard || 'Alteração no Google Calendar'}
-                            </p>
-                            <span
-                              className="text-[11px] font-semibold tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {calDescriptor.operationCount}{' '}
-                              {calDescriptor.operationCount === 1 ? 'ação' : 'ações'}
-                            </span>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            {calDescriptor.details.map((d, idx) => (
-                              <div
-                                key={`${d.title}-${idx}`}
-                                className="rounded-[12px] px-3 py-2 text-[12.5px] flex items-center justify-between gap-2"
-                                style={{
-                                  backgroundColor: d.isDelete
-                                    ? 'var(--pastel-rose-bg)'
-                                    : 'var(--bg-card-soft)',
-                                }}
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-semibold truncate">{d.title}</p>
-                                  <p
-                                    className="text-[11px] truncate"
-                                    style={{ color: 'var(--text-secondary)' }}
-                                  >
-                                    {d.subtitle}
-                                  </p>
-                                </div>
-                                <span
-                                  className="text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0"
-                                  style={{
-                                    backgroundColor: d.isDelete
-                                      ? 'var(--pastel-rose-bg)'
-                                      : 'var(--bg-hero)',
-                                    color: d.isDelete ? 'var(--pastel-rose-fg)' : 'var(--accent)',
-                                  }}
-                                >
-                                  {d.actionLabel}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-
-                          {acao.aplicado ? (
-                            <div
-                              className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                              style={{ color: 'var(--accent)' }}
-                            >
-                              <ShieldCheck size={15} />
-                              Aplicado no Google Calendar
-                            </div>
-                          ) : acao.recusado ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="flex items-center gap-1.5 text-[12px] font-semibold"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                <XCircle size={14} />
-                                Permissão recusada
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => openPermissionPopup(msg.id, acao)}
-                                className="text-[12px] font-semibold underline"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                Revisar novamente
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openPermissionPopup(msg.id, acao)}
-                              className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                              style={{
-                                backgroundColor: calDescriptor.isDestructive
-                                  ? 'var(--pastel-rose-bg)'
-                                  : 'var(--accent)',
-                                color: calDescriptor.isDestructive
-                                  ? 'var(--pastel-rose-fg)'
-                                  : 'var(--accent-fg)',
-                              }}
-                            >
-                              <ShieldCheck size={14} />
-                              Abrir permissão do Google Calendar
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Structured Action Card: Gmail */}
-                      {msg.acaoGmail && msg.acaoGmail.tipo !== 'nenhuma' && (
-                        <div
-                          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
-                          style={{
-                            backgroundColor: 'var(--bg-card)',
-                            borderColor: 'var(--border-strong)',
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[13px] font-semibold flex items-center gap-1.5">
-                              <Mail size={14} style={{ color: 'var(--accent)' }} />
-                              {msg.acaoGmail.tipo === 'enviar_email'
-                                ? 'Enviar e-mail no Gmail'
-                                : msg.acaoGmail.tipo === 'arquivar_email'
-                                  ? 'Arquivar e-mail no Gmail'
-                                  : 'Marcar como lido no Gmail'}
-                            </p>
-                          </div>
-                          <div
-                            className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5"
-                            style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                          >
-                            <p className="font-semibold truncate">
-                              {msg.acaoGmail.tipo === 'enviar_email'
-                                ? `${msg.acaoGmail.assunto || 'E-mail'} → ${msg.acaoGmail.para || ''}`
-                                : msg.acaoGmail.motivo || 'Atualizar mensagem no Gmail'}
-                            </p>
-                            {msg.acaoGmail.corpo && (
-                              <p
-                                className="text-[11.5px] line-clamp-2"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                {msg.acaoGmail.corpo}
-                              </p>
-                            )}
-                          </div>
-                          {msg.acaoGmail.aplicado ? (
-                            <div
-                              className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                              style={{ color: 'var(--accent)' }}
-                            >
-                              <ShieldCheck size={15} />
-                              Aplicado no Gmail
-                            </div>
-                          ) : msg.acaoGmail.recusado ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="flex items-center gap-1.5 text-[12px] font-semibold"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                <XCircle size={14} />
-                                Permissão recusada
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPermissionError(null);
-                                  setPendingPermission({
-                                    kind: 'gmail',
-                                    messageId: msg.id,
-                                    gmailAction: msg.acaoGmail!,
-                                  });
-                                }}
-                                className="text-[12px] font-semibold underline"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                Revisar novamente
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPermissionError(null);
-                                setPendingPermission({
-                                  kind: 'gmail',
-                                  messageId: msg.id,
-                                  gmailAction: msg.acaoGmail!,
-                                });
-                              }}
-                              className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                              style={{
-                                backgroundColor: 'var(--accent)',
-                                color: 'var(--accent-fg)',
-                              }}
-                            >
-                              <ShieldCheck size={14} />
-                              Abrir permissão do Gmail
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Structured Action Card: WhatsApp */}
-                      {msg.acaoWhatsApp && msg.acaoWhatsApp.tipo === 'enviar_mensagem' && (
-                        <div
-                          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
-                          style={{
-                            backgroundColor: 'var(--bg-card)',
-                            borderColor: 'var(--border-strong)',
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[13px] font-semibold flex items-center gap-1.5">
-                              <MessageCircle size={14} style={{ color: '#25D366' }} />
-                              Enviar mensagem no WhatsApp
-                            </p>
-                          </div>
-                          <div
-                            className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5"
-                            style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                          >
-                            <p className="font-semibold truncate">
-                              {msg.acaoWhatsApp.nomeContato || msg.acaoWhatsApp.para || 'Contato'}
-                            </p>
-                            {msg.acaoWhatsApp.mensagem && (
-                              <p
-                                className="text-[11.5px] line-clamp-2"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                {msg.acaoWhatsApp.mensagem}
-                              </p>
-                            )}
-                          </div>
-                          {msg.acaoWhatsApp.aplicado ? (
-                            <div
-                              className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                              style={{ color: 'var(--accent)' }}
-                            >
-                              <ShieldCheck size={15} />
-                              Enviado pelo WhatsApp
-                            </div>
-                          ) : msg.acaoWhatsApp.recusado ? (
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className="flex items-center gap-1.5 text-[12px] font-semibold"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                <XCircle size={14} />
-                                Permissão recusada
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPermissionError(null);
-                                  setPendingPermission({
-                                    kind: 'whatsapp',
-                                    messageId: msg.id,
-                                    whatsappAction: msg.acaoWhatsApp!,
-                                  });
-                                }}
-                                className="text-[12px] font-semibold underline"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                Revisar novamente
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPermissionError(null);
-                                setPendingPermission({
-                                  kind: 'whatsapp',
-                                  messageId: msg.id,
-                                  whatsappAction: msg.acaoWhatsApp!,
-                                });
-                              }}
-                              className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                              style={{
-                                backgroundColor: 'var(--accent)',
-                                color: 'var(--accent-fg)',
-                              }}
-                            >
-                              <ShieldCheck size={14} />
-                              Abrir permissão do WhatsApp
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Structured Action Card: Add Missions */}
-                      {acao?.tipo === 'adicionar_missoes' &&
-                        Array.isArray(acao.missoesParaAdicionar) &&
-                        acao.missoesParaAdicionar.length > 0 && (
-                          <div
-                            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
-                            style={{
-                              backgroundColor: 'var(--bg-card)',
-                              borderColor: 'var(--border-strong)',
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                                {acao.tituloCard || 'Blocos prontos para sua agenda'}
-                              </p>
-                              <span
-                                className="text-[11.5px] font-semibold tabular-nums"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                {acao.missoesParaAdicionar.length}{' '}
-                                {acao.missoesParaAdicionar.length === 1 ? 'item' : 'itens'}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1.5">
-                              {acao.missoesParaAdicionar.map((item, idx) => (
-                                <div
-                                  key={`${item.titulo}-${idx}`}
-                                  className="rounded-[14px] px-3 py-2 text-[12.5px]"
-                                  style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                                >
-                                  <p className="font-semibold leading-snug">{item.titulo}</p>
-                                  <p
-                                    className="text-[11.5px] tabular-nums mt-0.5"
-                                    style={{ color: 'var(--text-secondary)' }}
-                                  >
-                                    {item.atributo} · {item.data} às {item.horario} · {item.duracaoMin} min
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-
-                            {acao.aplicado ? (
-                              <div
-                                className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                <Check size={15} strokeWidth={2.5} />
-                                Aplicado na sua rotina
-                              </div>
-                            ) : (
-                              <div className="flex flex-wrap gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (acao.adicionarAoCalendario) {
-                                      openPermissionPopup(msg.id, acao);
-                                    } else {
-                                      onApplyChatMissions(acao.missoesParaAdicionar!, {
-                                        syncToGoogleCalendar: false,
-                                      });
-                                      markActionState(msg.id, { aplicado: true });
-                                    }
-                                  }}
-                                  className="flex-1 min-h-[40px] px-3.5 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                                  style={{
-                                    backgroundColor: 'var(--accent)',
-                                    color: 'var(--accent-fg)',
-                                  }}
-                                >
-                                  <CalendarPlus size={14} />
-                                  {acao.adicionarAoCalendario
-                                    ? 'Aplicar + Google Calendar'
-                                    : 'Aplicar na rotina'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onExportSuggestedICS(acao.missoesParaAdicionar!)}
-                                  aria-label="Baixar arquivo para calendário do celular"
-                                  className="min-h-[40px] px-3 rounded-full border text-[12px] font-semibold flex items-center gap-1.5"
-                                  style={{
-                                    backgroundColor: 'var(--bg-card-soft)',
-                                    borderColor: 'var(--border-subtle)',
-                                    color: 'var(--text-secondary)',
-                                  }}
-                                >
-                                  <Download size={13} />
-                                  .ics
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                      {/* Structured Action Card: Delete Missions (uses Claude-style permission modal!) */}
-                      {acao?.tipo === 'excluir_missoes' &&
-                        Array.isArray(acao.missoesParaExcluir) &&
-                        acao.missoesParaExcluir.length > 0 && (
-                          <div
-                            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
-                            style={{
-                              backgroundColor: 'var(--bg-card)',
-                              borderColor: 'var(--pastel-rose-fg)',
-                            }}
-                          >
-                            <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {acao.tituloCard || 'Confirmar exclusão de horários'}
-                            </p>
-                            <div className="space-y-1.5">
-                              {acao.missoesParaExcluir.map((item) => (
-                                <div
-                                  key={item.missionId}
-                                  className="rounded-[12px] px-3 py-2 text-[12.5px]"
-                                  style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
-                                >
-                                  <p className="font-semibold">{item.titulo}</p>
-                                  {item.motivo && <p className="text-[11.5px] opacity-90">{item.motivo}</p>}
-                                </div>
-                              ))}
-                            </div>
-
-                            {acao.aplicado ? (
-                              <div
-                                className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                                style={{ color: 'var(--text-secondary)' }}
-                              >
-                                <Check size={15} strokeWidth={2.5} />
-                                Horários removidos
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => openPermissionPopup(msg.id, acao)}
-                                className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                                style={{
-                                  backgroundColor: 'var(--pastel-rose-fg)',
-                                  color: '#FFFFFF',
-                                }}
-                              >
-                                <Trash2 size={14} />
-                                Permitir exclusão ({acao.missoesParaExcluir.length})
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                      {/* Structured Action Card: Recommend Free Windows */}
-                      {acao?.tipo === 'recomendar_horarios' &&
-                        Array.isArray(acao.janelasSugeridas) &&
-                        acao.janelasSugeridas.length > 0 && (
-                          <div
-                            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
-                            style={{
-                              backgroundColor: 'var(--bg-card)',
-                              borderColor: 'var(--border-strong)',
-                            }}
-                          >
-                            <p className="text-[13px] font-semibold">
-                              {acao.tituloCard || 'Janelas livres recomendadas'}
-                            </p>
-                            <div className="grid grid-cols-2 gap-1.5 text-[12px] tabular-nums">
-                              {acao.janelasSugeridas.map((w) => (
-                                <div
-                                  key={w.dayOfWeek}
-                                  className="rounded-[12px] px-2.5 py-1.5 flex items-center justify-between"
-                                  style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                                >
-                                  <span className="font-semibold">
-                                    {DAY_NAMES_SHORT[w.dayOfWeek] || 'Dia'}
-                                  </span>
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    {w.enabled ? `${w.start}–${w.end}` : 'Folga'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                            {acao.aplicado ? (
-                              <div
-                                className="flex items-center gap-1.5 text-[12.5px] font-semibold"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                <Check size={15} strokeWidth={2.5} />
-                                Janelas atualizadas
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onApplyFreeWindows(acao.janelasSugeridas!);
-                                  markActionState(msg.id, { aplicado: true });
-                                }}
-                                className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                                style={{
-                                  backgroundColor: 'var(--accent)',
-                                  color: 'var(--accent-fg)',
-                                }}
-                              >
-                                <Clock size={14} />
-                                Aplicar novos horários livres
-                              </button>
-                            )}
-                          </div>
-                        )}
+                      <ChatActionCards
+                        messageId={msg.id}
+                        acao={msg.acao}
+                        acaoGmail={msg.acaoGmail}
+                        acaoWhatsApp={msg.acaoWhatsApp}
+                        onOpenCalendarPermission={openPermissionPopup}
+                        onOpenGmailPermission={(msgId, gmailAction) => {
+                          setPermissionError(null);
+                          setPendingPermission({ kind: 'gmail', messageId: msgId, gmailAction });
+                        }}
+                        onOpenWhatsAppPermission={(msgId, whatsappAction) => {
+                          setPermissionError(null);
+                          setPendingPermission({
+                            kind: 'whatsapp',
+                            messageId: msgId,
+                            whatsappAction,
+                          });
+                        }}
+                        onApplyMissions={onApplyChatMissions}
+                        onApplyFreeWindows={onApplyFreeWindows}
+                        onExportSuggestedICS={onExportSuggestedICS}
+                        onMarkActionApplied={(msgId) => markActionState(msgId, { aplicado: true })}
+                      />
 
                       {/* Quick reply suggestions (only on latest assistant message) */}
                       {isLastAssistant &&
@@ -2365,49 +1781,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                void sendMessage(
-                  'Quero começar um Grill-Me rápido sobre minha rotina atual.',
-                  'grill_me',
-                )
+                void sendMessage('Me ajude a organizar minha rotina passo a passo com base no meu app atual.')
               }
               className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
               style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
             >
               <Compass size={13} />
-              Iniciar Grill-Me
+              Organizar rotina
             </button>
             <button
               type="button"
-              onClick={() => {
-                setActiveMode('professor');
-                setShowQuickMenu(false);
-                inputRef.current?.focus();
-              }}
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}
-            >
-              <BookOpen size={13} />
-              Modo Professor
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveMode('agenda');
-                setShowQuickMenu(false);
-                inputRef.current?.focus();
-              }}
+              onClick={() =>
+                void sendMessage('Leia minha agenda atual do Google Calendar e resuma meus compromissos.')
+              }
               className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
               style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }}
             >
-              <Sparkles size={13} />
+              <CalendarPlus size={13} />
               Google Calendar
             </button>
             <button
               type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.', 'geral');
-              }}
+              onClick={() =>
+                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.')
+              }
               className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
               style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
             >
@@ -2480,15 +1877,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 void sendMessage();
               }
             }}
-            placeholder={
-              activeMode === 'grill_me'
-                ? 'Responder ao Grill-Me do Orion...'
-                : activeMode === 'professor'
-                  ? 'Qual assunto quer estudar hoje?'
-                  : activeMode === 'agenda'
-                    ? 'Criar, mudar ou excluir evento no Calendar...'
-                    : 'Perguntar ao Orion...'
-            }
+            placeholder="Perguntar ao Orion..."
             aria-label="Mensagem para o Orion"
             className={`w-full min-w-0 bg-transparent text-[15px] leading-[1.45] outline-none resize-none ${
               isComposerExpanded
@@ -2584,19 +1973,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <WhatsAppConnectModal
         open={whatsappModalOpen}
         onClose={() => setWhatsappModalOpen(false)}
-        onConnected={(status) => {
+        onConnected={() => {
           setWhatsappConnected(true);
-          if (Array.isArray(status.recentMessages)) {
-            setWhatsappMessages(status.recentMessages);
-          } else {
-            void fetchWhatsAppMessages()
-              .then((msgs) => setWhatsappMessages(msgs))
-              .catch(() => {});
-          }
         }}
         onDisconnected={() => {
           setWhatsappConnected(false);
-          setWhatsappMessages([]);
         }}
       />
 

@@ -619,7 +619,7 @@ test('T1-46: ChatView.tsx surfaces profession mini-suggestions from getProfessio
 test('T1-47: ChatView.tsx gracefully handles undefined profession without breaking STARTER_PROMPTS', () => {
   const chatSrc = readRepoFile('src/components/ChatView.tsx');
   assert.match(chatSrc, /Bom ter você de volta/);
-  assert.match(chatSrc, /Montar minha rotina perfeita \(Grill-Me\)/);
+  assert.match(chatSrc, /Montar minha rotina perfeita/);
 });
 
 test('T1-48: ChatView.tsx consumes pendingOrionPrompt once and clears it via callback', () => {

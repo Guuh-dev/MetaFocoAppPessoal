@@ -17,6 +17,11 @@ import {
   isMissionOverdue,
   toggleMissionCompletionInState,
 } from './metaEngine';
+import {
+  normalizeTextKey as normalizeKey,
+  parseDayMonthToISO,
+  parseMarkdownBulletEntries,
+} from './textHelpers';
 
 const DIFFICULTY_DEFAULTS = {
   P: { xp: 25, coins: 15 },
@@ -39,14 +44,6 @@ const VALID_ICONS: IconKey[] = [
   'wallet',
   'music',
 ];
-
-function normalizeKey(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase();
-}
 
 function makeEntityId(prefix: string, idx: number): string {
   return `${prefix}-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1077,8 +1074,8 @@ export function buildLiveThinkingSteps(
           ? 'Lendo objetivos, missões e hábitos atuais do META para preparar o pedido de permissão.'
           : mentionsCalendar
             ? 'Verificando ferramentas da agenda e disponibilidade do Google Calendar.'
-            : mode === 'grill_me'
-              ? 'Mapeando seus horários livres, memória e rotina atual para o Grill-Me.'
+            : mode === 'grill_me' || /rotina perfeita|entrevista/.test(lower)
+              ? 'Mapeando seus horários livres, memória e rotina atual.'
               : 'Lendo contexto da sua rotina, metas e memórias salvas.',
       status: 'done',
     },
@@ -1134,23 +1131,6 @@ const VALID_APP_MUTATION_TYPES = new Set<string>([
   'limpar_revisoes',
   'limpar_tudo_rotina',
 ]);
-
-function parseDayMonthToISO(dayStr: string, monthStr: string, todayStr: string): string {
-  const day = Number(dayStr);
-  const month = Number(monthStr);
-  if (!Number.isFinite(day) || !Number.isFinite(month) || day < 1 || day > 31 || month < 1 || month > 12) {
-    return todayStr;
-  }
-  const [baseYearStr, baseMonthStr] = todayStr.split('-');
-  let year = Number(baseYearStr) || new Date().getFullYear();
-  const baseMonth = Number(baseMonthStr) || 1;
-  // Handle year rollover in December -> January
-  if (baseMonth >= 11 && month <= 2) {
-    year += 1;
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${year}-${pad(month)}-${pad(day)}`;
-}
 
 function inferAttributeNameFromText(text: string, attributes: Attribute[]): string {
   const norm = normalizeKey(text);
@@ -1216,79 +1196,16 @@ export function extractSuggestedMissionsFromMarkdown(
   attributes: Attribute[],
   todayStr: string,
 ): SuggestedMission[] {
-  if (!markdownText || !markdownText.trim()) return [];
-  const lines = markdownText.split(/\r?\n/);
   const extracted: SuggestedMission[] = [];
 
-  const stripDecor = (s: string) =>
-    s
-      .replace(/[*_`]/g, '')
-      .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D\s]+/gu, '')
-      .trim();
-  const isMetaLabel = (s: string) =>
-    /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|dica|lembrete|calendario|agenda)\s*:/i.test(
-      normalizeKey(stripDecor(s)),
-    );
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
-
-    const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
-    // Skip detail sub-bullets (Horario:, Data:, Cor:, Atributo...) even when prefixed by emojis or bold
-    if (isMetaLabel(stripped)) {
-      continue;
-    }
-
-    // Collect up to 5 indented/follow-up sub-bullets for this item
-    let combined = stripped;
-    for (let j = i + 1; j < lines.length && j <= i + 5; j++) {
-      const nextTrim = lines[j].trim();
-      if (!nextTrim) break;
-      const nextStripped = nextTrim.replace(/^[-*•]+\s+/, '').trim();
-      if (
-        isMetaLabel(nextStripped) ||
-        /^\s{2,}[-*•]/.test(lines[j]) ||
-        /^\*[^*]+\*$/.test(nextTrim)
-      ) {
-        combined += ' ' + nextTrim;
-      } else {
-        break;
-      }
-    }
-
-    const timeMatch = combined.match(/(?:às|as|@|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i);
-    const dateMatch =
-      combined.match(/\b(\d{4}-\d{2}-\d{2})\b/) ||
-      combined.match(/\b(\d{1,2})\/(\d{1,2})\b/);
-    const durMatch = combined.match(/(\d{1,3})\s*(?:min|minutos?)\b/i);
+  for (const entry of parseMarkdownBulletEntries(markdownText, 5)) {
+    const { combined, title, normTitle, timeMatch, dateMatch, durMatch } = entry;
     const xpMatch = combined.match(/\+?(\d{1,3})\s*XP\b/i);
     const coinsMatch = combined.match(/\+?(\d{1,3})\s*moedas?\b/i);
     const attrInlineMatch = combined.match(/Atributo:\s*([^|\n·]+)/i);
 
-    // Require at least a time OR duration+XP cue so regular conversational bullets are never mistaken for missions
-    if (!timeMatch && !(durMatch && (xpMatch || dateMatch))) {
-      continue;
-    }
-
-    // Extract title cleanly from bold text or segment before first '(' or '|' or '—'
-    let title = '';
-    const boldMatch = stripped.match(/\*\*([^*]{3,120})\*\*/);
-    if (boldMatch?.[1]) {
-      title = boldMatch[1].trim();
-    } else {
-      title = stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
-    }
-    // Strip markdown bold & leading emojis/symbols cleanly
-    title = stripDecor(title);
-    const normTitle = normalizeKey(title);
-    if (
-      title.length < 3 ||
-      /^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle) ||
-      /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|lembrete):?$/i.test(normTitle)
-    ) {
-      continue;
-    }
+    if (!timeMatch && !(durMatch && (xpMatch || dateMatch))) continue;
+    if (/^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle)) continue;
 
     const data = dateMatch
       ? dateMatch[0].includes('-')
@@ -1301,18 +1218,15 @@ export function extractSuggestedMissionsFromMarkdown(
     const duracaoMin = durMatch ? Math.max(15, Math.min(90, Number(durMatch[1]))) : 30;
     const difficulty = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
     const cfg = DIFFICULTY_DEFAULTS[difficulty];
-    const xp = xpMatch ? Math.max(10, Math.min(120, Number(xpMatch[1]))) : cfg.xp;
-    const moedas = coinsMatch ? Math.max(5, Math.min(80, Number(coinsMatch[1]))) : cfg.coins;
-    const atributo = attrInlineMatch?.[1]?.trim() || inferAttributeNameFromText(`${title} ${combined}`, attributes);
 
     extracted.push({
       titulo: title.slice(0, 140),
-      atributo,
+      atributo: attrInlineMatch?.[1]?.trim() || inferAttributeNameFromText(`${title} ${combined}`, attributes),
       data,
       horario,
       duracaoMin,
-      xp,
-      moedas,
+      xp: xpMatch ? Math.max(10, Math.min(120, Number(xpMatch[1]))) : cfg.xp,
+      moedas: coinsMatch ? Math.max(5, Math.min(80, Number(coinsMatch[1]))) : cfg.coins,
     });
   }
 

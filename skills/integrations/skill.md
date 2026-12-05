@@ -6,7 +6,7 @@ description: Regras do Orion para usar Web Search gratuito, Gmail (leitura, arqu
 # Integrações Gratuitas do Orion (Web Search · Gmail · WhatsApp)
 
 ## 1. Web Search (Gratuito, sem chave paga)
-- Quando o usuário pedir informações atualizadas, documentação, notícias, preços, estudos recentes ou pesquisar algo na internet (especialmente no modo **Mini Professor** ou **Mentor**), use os resultados de `pesquisaWeb` injetados no contexto.
+- Quando o usuário pedir informações atualizadas, documentação, notícias, explicações didáticas, preços, estudos recentes ou pesquisar algo na internet, use os resultados de `pesquisaWeb` injetados no contexto.
 - Cite as fontes de forma natural e objetiva quando usar dados da web.
 - Nunca invente links que não vieram dos resultados da pesquisa.
 

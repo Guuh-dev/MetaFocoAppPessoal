@@ -73,7 +73,7 @@ export const PROFESSIONS_CATALOG: readonly ProfessionEntry[] = [
         label: 'Explicar um padrão de código',
         iconKey: 'Lightbulb',
         prompt:
-          'Atue como mini professor e me explique um padrão de arquitetura ou código com exemplos práticos e um exercício rápido de 20 min.',
+          'Me explique um padrão de arquitetura ou código com exemplos práticos e um exercício rápido de 20 min.',
         suggestedGoal: 'Dominar um novo padrão de arquitetura ou stack estudando 30 min nas janelas livres',
         mode: 'professor',
       },
@@ -449,7 +449,7 @@ export const PROFESSIONS_CATALOG: readonly ProfessionEntry[] = [
         label: 'Aprender um tema com revisão ativa',
         iconKey: 'BookOpen',
         prompt:
-          'Seja meu mini professor: me ensine um tópico difícil em blocos simples e faça perguntas para testar se eu entendi.',
+          'Me ensine um tópico difícil em blocos simples e faça perguntas para testar se eu entendi.',
         suggestedGoal: 'Dominar os tópicos mais difíceis do semestre estudando com revisão ativa',
         mode: 'professor',
       },
@@ -484,7 +484,7 @@ export const PROFESSIONS_CATALOG: readonly ProfessionEntry[] = [
         label: 'Validar oferta e próximos passos',
         iconKey: 'Target',
         prompt:
-          'Me entreviste no modo Grill-Me para destravar gargalos do meu negócio e definir as 3 missões que mais geram resultado esta semana.',
+          'Me entreviste passo a passo para destravar gargalos do meu negócio e definir as 3 missões que mais geram resultado esta semana.',
         suggestedGoal: 'Validar oferta com clientes reais e destravar o principal gargalo em 30 dias',
         mode: 'grill_me',
       },
@@ -726,10 +726,10 @@ export const PROFESSIONS_CATALOG: readonly ProfessionEntry[] = [
     suggestions: [
       {
         id: 'other-perfect-routine',
-        label: 'Montar minha rotina perfeita (Grill-Me)',
+        label: 'Montar minha rotina perfeita',
         iconKey: 'Compass',
         prompt:
-          'Quero fazer uma entrevista rápida Grill-Me para você entender meu trabalho, horários e objetivos e montar minha semana ideal.',
+          'Quero fazer uma conversa guiada para você entender meu trabalho, horários e objetivos e montar minha semana ideal.',
         suggestedGoal: 'Estruturar uma rotina semanal realista que eu consiga sustentar por 30 dias',
         mode: 'grill_me',
       },

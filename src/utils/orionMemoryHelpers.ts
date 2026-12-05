@@ -23,6 +23,13 @@ import {
   resolveMissionColorId,
 } from './calendarHelpers';
 import { extractSuggestedMissionsFromMarkdown } from './orionAppActions';
+import {
+  METADATA_ONLY_TITLE_RE,
+  normalizeTextKey,
+  parseDayMonthToISO,
+  parseMarkdownBulletEntries,
+  stripMarkdownAndLeadingEmojis,
+} from './textHelpers';
 
 export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
   rotina: 'Rotina',
@@ -247,30 +254,6 @@ export function buildCalendarPermissionDescriptor(
   };
 }
 
-function normalizeTextKey(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase();
-}
-
-function parseCalendarDayMonthToISO(dayStr: string, monthStr: string, todayStr: string): string {
-  const day = Number(dayStr);
-  const month = Number(monthStr);
-  if (!Number.isFinite(day) || !Number.isFinite(month) || day < 1 || day > 31 || month < 1 || month > 12) {
-    return todayStr;
-  }
-  const [baseYearStr, baseMonthStr] = todayStr.split('-');
-  let year = Number(baseYearStr) || new Date().getFullYear();
-  const baseMonth = Number(baseMonthStr) || 1;
-  if (baseMonth >= 11 && month <= 2) {
-    year += 1;
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${year}-${pad(month)}-${pad(day)}`;
-}
-
 export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId {
   const norm = normalizeTextKey(text);
   for (const info of Object.values(GOOGLE_CALENDAR_COLORS)) {
@@ -282,21 +265,6 @@ export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId 
   return resolveColorIdForCategory(text);
 }
 
-const METADATA_LABEL_PREFIX_RE =
-  /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|dica|lembrete|calendario|agenda|status|prioridade)\s*:/i;
-
-function stripMarkdownAndLeadingEmojis(value: string): string {
-  return value
-    .replace(/[*_`]/g, '')
-    .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D\s]+/gu, '')
-    .trim();
-}
-
-function isMetadataSubBulletLabel(rawStripped: string): boolean {
-  const cleaned = normalizeTextKey(stripMarkdownAndLeadingEmojis(rawStripped));
-  return METADATA_LABEL_PREFIX_RE.test(cleaned);
-}
-
 /**
  * Extracts Google Calendar create payloads from Orion's markdown bullets when the LLM
  * wrote "- 🎯 **Deep Work** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*" in prose
@@ -306,82 +274,30 @@ export function extractCalendarEventsFromMarkdown(
   markdownText: string,
   todayStr: string,
 ): GoogleCalendarCreateItem[] {
-  if (!markdownText || !markdownText.trim()) return [];
-  const lines = markdownText.split(/\r?\n/);
   const items: GoogleCalendarCreateItem[] = [];
 
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
-    const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
-    if (isMetadataSubBulletLabel(stripped)) {
-      continue;
-    }
-
-    let combined = stripped;
-    for (let j = i + 1; j < lines.length && j <= i + 4; j++) {
-      const nextTrim = lines[j].trim();
-      if (!nextTrim) break;
-      const nextStripped = nextTrim.replace(/^[-*•]+\s+/, '').trim();
-      if (
-        isMetadataSubBulletLabel(nextStripped) ||
-        /^\s{2,}[-*•]/.test(lines[j]) ||
-        /^\*[^*]+\*$/.test(nextTrim)
-      ) {
-        combined += ' ' + nextTrim;
-      } else {
-        break;
-      }
-    }
-
-    const timeMatch = combined.match(/(?:às|as|@|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i);
+  for (const entry of parseMarkdownBulletEntries(markdownText, 4)) {
+    const { combined, title, normTitle, timeMatch, dateMatch, durMatch } = entry;
     if (!timeMatch) continue;
 
-    const dateMatch =
-      combined.match(/\b(\d{4}-\d{2}-\d{2})\b/) ||
-      combined.match(/\b(\d{1,2})\/(\d{1,2})\b/);
-    const durMatch = combined.match(/(\d{1,3})\s*(?:min|minutos?)\b/i);
     const colorMatch = combined.match(/Cor:\s*([^\n·)]+)/i);
-
-    let title = '';
-    const boldMatch = stripped.match(/\*\*([^*]{3,120})\*\*/);
-    if (boldMatch?.[1]) {
-      title = boldMatch[1].trim();
-    } else {
-      title = stripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
-    }
-    title = stripMarkdownAndLeadingEmojis(title);
-    const normTitle = normalizeTextKey(title);
-    if (
-      title.length < 3 ||
-      METADATA_LABEL_PREFIX_RE.test(normTitle) ||
-      /^(horario|data|cor|local|objetivo|atributo|recompensa|lembrete):?$/i.test(normTitle)
-    ) {
-      continue;
-    }
-
     const data = dateMatch
       ? dateMatch[0].includes('-')
         ? dateMatch[1]
-        : parseCalendarDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
+        : parseDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
       : todayStr;
-    const horario = `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`;
     const defaultDuration = /pausa|descanso|desconex|along/.test(normTitle)
       ? 20
       : /deep work|codigo|engenharia|arquitetura|projeto/.test(normTitle)
         ? 60
         : 45;
-    const duracaoMin = durMatch
-      ? Math.max(15, Math.min(240, Number(durMatch[1])))
-      : defaultDuration;
-    const colorId = inferGoogleColorIdFromText(colorMatch?.[1] || `${title} ${combined}`);
 
     items.push({
       titulo: title.slice(0, 140),
       data,
-      horario,
-      duracaoMin,
-      colorId,
+      horario: `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`,
+      duracaoMin: durMatch ? Math.max(15, Math.min(240, Number(durMatch[1]))) : defaultDuration,
+      colorId: inferGoogleColorIdFromText(colorMatch?.[1] || `${title} ${combined}`),
       descricao: 'Sincronizado pelo Orion (META — Rotina & Disciplina)',
       lembreteMinutos: 15,
     });
@@ -402,10 +318,7 @@ function normalizeCreateCalendarItems(
     const rawTitle = String(rec.titulo ?? rec.title ?? rec.summary ?? '').trim();
     const titulo = stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle;
     const normTitle = normalizeTextKey(titulo);
-    if (
-      !titulo ||
-      /^(horario|data|cor|local|objetivo|atributo|recompensa|lembrete):?$/i.test(normTitle)
-    ) {
+    if (!titulo || METADATA_ONLY_TITLE_RE.test(normTitle)) {
       return;
     }
     const rawData = String(rec.data ?? rec.date ?? '').trim();

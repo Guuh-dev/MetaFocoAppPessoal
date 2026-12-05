@@ -1921,7 +1921,7 @@ CONTROLE DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` �
 - Exemplos práticos de \`operacoesApp\`:
   * Imprevisto no meio do dia / reorganizar rotina: use \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 20 }] }\` combinado com \`{ tipo: "excluir_missoes", ids: ["..."], titulos: ["..."], motivo: "Remover excesso de hoje" }\` se necessário!
   * Criar ou aprovar missões no app META (ex: "Aprovar missões no META", "Crie 4 missões"): emita \`operacoesApp: [{ tipo: "adicionar_missoes", motivo: "Adicionar missões propostas no app META", missoes: [{ titulo: "...", atributo: "...", data: "YYYY-MM-DD", horario: "14:00", duracaoMin: 60, xp: 70, moedas: 40 }] }]\`!
-  * "Exclua todos os objetivos atuais e me faça perguntas pra reorganizar": emita \`operacoesApp: [{ tipo: "limpar_missoes", escopo: "todas", motivo: "Limpar objetivos atuais para reorganizar rotina" }]\`, coloque \`modoAtual: "grill_me"\`, \`grillMeProgresso: 15\`, avise que pediu permissão no pop-up para remover os objetivos atuais e já faça as 2 primeiras perguntas diretas do Grill-Me!
+  * "Exclua todos os objetivos atuais e me faça perguntas pra reorganizar": emita \`operacoesApp: [{ tipo: "limpar_missoes", escopo: "todas", motivo: "Limpar objetivos atuais para reorganizar rotina" }]\`, \`grillMeProgresso: 15\`, avise que pediu permissão no pop-up para remover os objetivos atuais e já faça as 2 primeiras perguntas diretas sobre horários e prioridades!
   * "Limpe meu histórico de foco e distrações": \`[{ tipo: "limpar_foco", incluirDistracoes: true }]\`.
   * "Apague os hábitos antigos e adicione beber água e leitura": \`[{ tipo: "limpar_habitos" }, { tipo: "adicionar_habitos", habitos: [...] }]\`.
   * "Marque a missão X como concluída": \`[{ tipo: "concluir_missoes", ids: ["..."], concluida: true }]\`.
@@ -1951,10 +1951,11 @@ ${googleCalendarSkill}
 SKILL INTEGRAÇÕES GRATUITAS (WEB SEARCH, GMAIL E WHATSAPP):
 ${integrationsSkill}
 
-ESCOPO PERMITIDO:
+COMPORTAMENTO UNIFICADO (CHAT ÚNICO SEM MODOS):
+Você funciona como um **chat único e completo** (estilo Claude): ${userName} não precisa escolher nenhum modo. Identifique automaticamente pelo contexto da mensagem o que fazer:
 1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões com permissão).
-2. **Entrevista "Grill-Me" de Rotina Perfeita** (\`modoAtual = "grill_me"\`, \`grillMeProgresso\` 15..100).
-3. **Dicas de Rotina, Foco e Disciplina**, **Mini Professor nos Assuntos de Estudo** e **Pesquisa Web gratuita**.
+2. **Montagem Guiada de Rotina** (quando ${userName} pedir para montar ou refazer a rotina do zero, faça perguntas progressivas e objetivas e preencha \`grillMeProgresso\` de 15 a 100 conforme avança).
+3. **Ensino Didático, Dicas Práticas & Pesquisa Web** (explique matérias, conceitos ou dúvidas de trabalho/estudo com exemplos claros e use \`pesquisaWeb\` gratuita quando houver resultados abaixo).
 4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
 Se o pedido for totalmente fora desses pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
 
@@ -1968,7 +1969,7 @@ REGRAS DE FORMATO:
 
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje: ${todayDate} | Hora local: ${currentTime || 'agora'}
-- Modo selecionado: ${preferredMode}
+- Chat unificado Orion (comandos aceitos: app META, rotina, estudos, Google Calendar, Gmail, WhatsApp e pesquisa web)
 ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atuação / Profissão: ${userProfession.trim()}\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `- Meta principal de 30 dias: "${userPrimaryGoal.trim()}"\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `- Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}\n` : ''}- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
 - WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
@@ -2022,11 +2023,11 @@ Responda como Orion à última mensagem de ${userName}.`;
               },
               modoAtual: {
                 type: Type.STRING,
-                description: 'Um de: geral, grill_me, professor, agenda.',
+                description: 'Use "geral" (chat único unificado).',
               },
               grillMeProgresso: {
                 type: Type.INTEGER,
-                description: 'Progresso de 0 a 100 quando estiver conduzindo a entrevista Grill-Me.',
+                description: 'Progresso de 0 a 100 quando estiver conduzindo mapeamento passo a passo da rotina.',
               },
               precisaConectarGoogleCalendar: {
                 type: Type.BOOLEAN,

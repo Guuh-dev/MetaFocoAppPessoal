@@ -744,7 +744,7 @@ class Tier2DomIntegrationTests(unittest.TestCase):
             page.get_by_role("navigation", name="Navegação principal").get_by_role(
                 "button", name="Chat"
             ).click()
-            expect(page.get_by_text("Montar minha rotina perfeita (Grill-Me)")).to_be_visible()
+            expect(page.get_by_text("Montar minha rotina perfeita")).to_be_visible()
             expect(page.get_by_text("Revisar meu PR diff")).to_be_visible()
             expect(page.get_by_text("Explicar um padrão de código")).to_be_visible()
             expect(page.get_by_text("Depurar um stack trace")).to_be_visible()
@@ -760,7 +760,7 @@ class Tier2DomIntegrationTests(unittest.TestCase):
             page.get_by_role("navigation", name="Navegação principal").get_by_role(
                 "button", name="Chat"
             ).click()
-            expect(page.get_by_text("Montar minha rotina perfeita (Grill-Me)")).to_be_visible()
+            expect(page.get_by_text("Montar minha rotina perfeita")).to_be_visible()
             expect(page.get_by_text("Revisar meu PR diff")).to_be_hidden()
         finally:
             ctx.close()
@@ -779,7 +779,7 @@ class Tier2DomIntegrationTests(unittest.TestCase):
             page.get_by_role("button", name=re.compile(r"Explicar um padrão de código")).click()
             page.wait_for_timeout(400)
             self.assertEqual(len(captured["chat"]), 1)
-            self.assertEqual(captured["chat"][0]["preferredMode"], "professor")
+            self.assertEqual(captured["chat"][0]["preferredMode"], "geral")
             self.assertEqual(captured["chat"][0]["userProfession"], "Engenheiro(a) de software")
         finally:
             ctx.close()
