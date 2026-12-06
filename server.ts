@@ -18,6 +18,7 @@ import {
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
+import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2179,6 +2180,7 @@ CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoe
   * **EXCLUSÃO/DEDUPLICAÇÃO PURA NÃO CRIA NADA**: Se ${userName} pediu apenas para **excluir, remover duplicados ou limpar o dia**, emita APENAS \`deduplicar_missoes\`, \`excluir_missoes\` ou \`limpar_missoes\` (usando \`missionId\` real quando disponível) e **NÃO** emita \`adicionar_missoes\`.
   * **SUBSTITUIR GRADE DO DIA**: Se ${userName} pediu para **substituir** a grade do dia, emita primeiro \`limpar_missoes\` com \`escopo: "hoje"\` (ou \`escopo: "data", data: "YYYY-MM-DD"\`) e depois \`adicionar_missoes\` com os novos blocos no mesmo array \`operacoesApp\`.
 - **PROIBIÇÃO ABSOLUTA (CONTRATO DE VERDADE)**: JAMAIS diga que aplicou, criou, atualizou, adicionou símbolos/notificações ou abriu pop-up se \`operacoesApp\` (e \`acao\`) estiverem vazios! O aplicativo NUNCA extrai tarefas de prosa descritiva sem anáfora explícita — toda criação ou edição no META precisa estar explicitamente preenchida no JSON \`operacoesApp\`. Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
+- Nunca coloque uma linha solta como \`🎉 Adicionar ao App META\` na resposta: ela não é um botão clicável. Quando estiver apenas sugerindo missões sem payload de criação, pergunte naturalmente se ${userName} quer adicioná-las à grade.
 - Além disso, para ações **destrutivas** do META ou ações do **Google Calendar/Gmail/WhatsApp**, **NUNCA diga no passado "Já excluí / já agendei / já enviei"** — diga claramente o que preparou e peça para confirmar no **pop-up de permissão**.
 - Se ${userName} pedir ao mesmo tempo para alterar no **app META** E no **Google Calendar** (ex.: excluir/deduplicar ou criar/substituir em ambos):
   1. Preencha \`operacoesApp\` (ex.: \`deduplicar_missoes\`, \`limpar_missoes\`, \`adicionar_missoes\`, \`adicionar_habitos\`).
@@ -2750,6 +2752,9 @@ Responda como Orion à última mensagem de ${userName}.`;
       });
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
+      if (typeof parsedRecord.resposta === 'string') {
+        parsedRecord.resposta = removePhantomAppActionLines(parsedRecord.resposta);
+      }
       if (Array.isArray(parsedRecord.sugestoesRapidas)) {
         const fakeConfirmChipRe =
           /^(?:confirm\w*|aprov\w*|permit\w*|autoriz\w*|aceit\w*\s+altera\w*|aplicar\s+no\s+pop-?up|sim,\s*(?:confirm\w*|aplic\w*|atualiz\w*|exclu\w*|cri\w*))\b/i;

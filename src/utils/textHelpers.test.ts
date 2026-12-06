@@ -5,6 +5,7 @@ import {
   normalizeScheduleTitleKey,
   parseInlineMarkdownTokens,
   parseMarkdownMessageBlocks,
+  removePhantomAppActionLines,
 } from './textHelpers';
 
 test('parseInlineMarkdownTokens tokenizes inline code, bold, italic, and plain text without raw syntax leaks', () => {
@@ -41,6 +42,23 @@ test('parseMarkdownMessageBlocks renders headings (# to ####), bullets, ordered 
     { type: 'hr' },
     { type: 'paragraph', content: 'Texto final.' },
   ]);
+});
+
+test('removePhantomAppActionLines removes pseudo-buttons without removing natural add-to-app questions', () => {
+  const cleaned = removePhantomAppActionLines(
+    [
+      'Aqui estão duas sugestões.',
+      '🎉 Adicionar ao App META',
+      '- **Adicionar ao App META!**',
+      'Quer que eu adicione essas missões à sua grade?',
+    ].join('\n'),
+  );
+
+  assert.equal(
+    cleaned,
+    'Aqui estão duas sugestões.\nQuer que eu adicione essas missões à sua grade?',
+  );
+  assert.equal(removePhantomAppActionLines('🎉 Adicionar ao App META'), '');
 });
 
 test('normalizeScheduleTitleKey and buildScheduleDedupKey normalize [META], accents, emojis, and HH:MM consistently', () => {
