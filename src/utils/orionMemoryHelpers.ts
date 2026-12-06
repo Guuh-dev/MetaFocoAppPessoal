@@ -990,6 +990,51 @@ export function resolveCalendarActionWithFallback(params: {
     }
   }
 
+  // 1b. If user asked to recreate/sync Google Calendar using the app's current schedule (`stateMissions`), build creates deterministically
+  const asksToMirrorAppSchedule =
+    /\b(grade(?:\s+atual)?\s+do\s+app|miss\w*\s+do\s+app|rotina\s+do\s+app|igual\s+ao\s+app|espelh\w*|sincroniz\w*)\b/.test(
+      normUser,
+    );
+  if (asksToMirrorAppSchedule && stateMissions.length > 0) {
+    const todayMissions = stateMissions.filter((m) => m.date === todayStr && !m.completed);
+    const sourceMissions =
+      todayMissions.length > 0
+        ? todayMissions
+        : stateMissions.filter((m) => m.date === todayStr);
+    if (sourceMissions.length > 0) {
+      const attrMap = new Map(attributes.map((a) => [a.id, a.name]));
+      const mappedCreates: GoogleCalendarCreateItem[] = sourceMissions.map((m) => {
+        const attrName = attrMap.get(m.attributeId) || 'META';
+        return {
+          titulo: m.title,
+          data: m.date || todayStr,
+          horario: m.time || '19:00',
+          duracaoMin: m.durationMin || 45,
+          colorId: inferGoogleColorIdFromText(`${attrName} ${m.title}`),
+          descricao: `Atributo: ${attrName} · +${m.xp} XP · +${m.coins} moedas`,
+          lembreteMinutos: 15,
+        };
+      });
+      const reconciled = reconcileCalendarCreatesWithExisting({
+        creates: mappedCreates,
+        existingEdits: [],
+        existingDeletes: [],
+        calendarEvents,
+      });
+      if (reconciled.creates.length > 0 || reconciled.edits.length > 0) {
+        return {
+          tipo: 'gerenciar_google_calendar',
+          tituloCard: 'Recriar grade do app no Google Calendar',
+          adicionarAoCalendario: true,
+          eventosGoogleParaCriar: reconciled.creates,
+          ...(reconciled.edits.length > 0 ? { eventosGoogleParaEditar: reconciled.edits } : {}),
+          aplicado: false,
+          recusado: false,
+        };
+      }
+    }
+  }
+
   // 2. Recover ONLY from explicit structured payloads in recent assistant turns (ZERO prose scraping)
   if (isContinuationPrompt) {
     for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 4); i--) {

@@ -2203,13 +2203,22 @@ export function resolveAppOperationsWithFallback(
           normalizeKey(m.content || ''),
         ),
     );
+  const usesAppOnlyAsCalendarSource =
+    /\b(google\s*calendar|calendario|agenda)\b/.test(normPrompt) &&
+    /\b(com\s+(?:a\s+)?(?:minha\s+)?grade(?:\s+atual)?\s+do\s+app|igual\s+ao\s+app|baseado\s+no\s+app|a\s+partir\s+do\s+app|espelh\w*\s+(?:o\s+)?app|sincroniz\w*\s+(?:a\s+grade\s+do\s+)?app)\b/.test(
+      normPrompt,
+    ) &&
+    !/\b(no\s+app|no\s+meta|do\s+meta\s+tambem|app\s+tambem|exclua\s+(?:as\s+)?miss\w*|limpe\s+(?:as\s+)?miss\w*)\b/.test(
+      normPrompt,
+    );
   const isPureCalendarRequest =
-    !mentionsAppDomain &&
-    (/\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) ||
-      (recentHistoryMentionsCal &&
-        /\b(tudo que tiver la|tudo la|exclua|apague|limpe|pode excluir|pode apagar)\b/.test(
-          normPrompt,
-        )));
+    usesAppOnlyAsCalendarSource ||
+    (!mentionsAppDomain &&
+      (/\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) ||
+        (recentHistoryMentionsCal &&
+          /\b(tudo que tiver la|tudo la|exclua|apague|limpe|pode excluir|pode apagar)\b/.test(
+            normPrompt,
+          ))));
 
   if (normalized.length > 0) {
     const hasAnyDeleteOrClear = normalized.some(
@@ -2296,7 +2305,7 @@ export function resolveAppOperationsWithFallback(
   }
 
   // Fallback 2: Deterministic delete / deduplicate / clear-day inference (ALWAYS terminates)
-  if (hasDeleteVerb || wantsDuplicates) {
+  if ((hasDeleteVerb || wantsDuplicates) && !isPureCalendarRequest) {
     const mentionsMissions = /\b(miss\w*|objetiv\w*|taref\w*|bloc\w*|grade)\b/.test(normPrompt);
     const mentionsHabits = /\b(habit\w*)\b/.test(normPrompt);
     const mentionsFocus = /\b(foco|distrac\w*)\b/.test(normPrompt);

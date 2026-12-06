@@ -722,6 +722,56 @@ test('exclude-and-recreate ("Exclua o do google calendar também, e recrie") pro
   assert.equal(resolved.eventosGoogleParaCriar?.length, 2);
 });
 
+test('"Exclua os eventos de hoje no Google Calendar e recrie com a minha grade atual do app" builds Calendar creates from stateMissions', () => {
+  const today = '2026-12-06';
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Exclua os eventos de hoje no Google Calendar e recrie com a minha grade atual do app',
+    aiResponseText: 'Preparei a recriação dos 3 blocos de hoje no pop-up.',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: [],
+    attributes: [
+      { id: 'attr-proj', name: 'Projetos', color: 'lavender', icon: 'code', xp: 0 },
+    ],
+    stateMissions: [
+      {
+        id: 'm1',
+        title: 'Sprint GitHub & Melhorias',
+        attributeId: 'attr-proj',
+        date: today,
+        time: '14:00',
+        durationMin: 60,
+        difficulty: 'G',
+        xp: 70,
+        coins: 40,
+        completed: false,
+        priority: true,
+      },
+      {
+        id: 'm2',
+        title: 'Revisão de Arquitetura',
+        attributeId: 'attr-proj',
+        date: today,
+        time: '15:15',
+        durationMin: 45,
+        difficulty: 'G',
+        xp: 70,
+        coins: 40,
+        completed: false,
+        priority: false,
+      },
+    ],
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.eventosGoogleParaCriar?.length, 2);
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].titulo, 'Sprint GitHub & Melhorias');
+  assert.equal(resolved.eventosGoogleParaCriar?.[0].horario, '14:00');
+  assert.equal(resolved.eventosGoogleParaCriar?.[1].horario, '15:15');
+});
+
 
 
 

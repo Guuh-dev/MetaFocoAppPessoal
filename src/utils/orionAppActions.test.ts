@@ -577,4 +577,16 @@ test('follow-up Google Calendar delete ("Eu quero que exclua. Tudo que tiver lá
   assert.equal(ops.length, 0);
 });
 
+test('"Exclua os eventos de hoje no Google Calendar e recrie com a minha grade atual do app" NEVER deletes App META missions', () => {
+  const state = createSeedState();
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Exclua os eventos de hoje no Google Calendar e recrie com a minha grade atual do app',
+    'Os eventos de hoje já não existiam no Google Calendar. Preparei a recriação dos seus 3 blocos no pop-up de permissão.',
+    state,
+    '2026-12-06',
+  );
+  assert.equal(ops.length, 0);
+});
+
 
