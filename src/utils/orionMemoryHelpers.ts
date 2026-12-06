@@ -34,6 +34,10 @@ import {
   normalizeTextKey,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
+import {
+  isUniversalCalendarDeleteIntent,
+  resolveOrionDateScope,
+} from './orionIntentHelpers';
 
 export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
   rotina: 'Rotina',
@@ -325,7 +329,16 @@ export function sanitizeQuickReplies(raw: unknown): string[] | undefined {
 export function buildConversationTurnSummary(
   msg: Pick<
     ChatMessage,
-    'role' | 'content' | 'operacoesAppPropostas' | 'operacoesAppStatus' | 'resumoExecucaoApp' | 'acao'
+    | 'role'
+    | 'content'
+    | 'operacoesAppPropostas'
+    | 'operacoesAppStatus'
+    | 'resumoExecucaoApp'
+    | 'acao'
+    | 'lastSuggestedItems'
+    | 'lastCreatedItems'
+    | 'lastTargetDate'
+    | 'lastTargetPlatform'
   >,
 ): string {
   const base = String(msg.content || '').trim();
@@ -377,6 +390,22 @@ export function buildConversationTurnSummary(
           .join(', ')}`,
       );
     }
+  }
+
+  if (
+    msg.lastSuggestedItems?.length ||
+    msg.lastCreatedItems?.length ||
+    msg.lastTargetDate ||
+    msg.lastTargetPlatform
+  ) {
+    summaryParts.push(
+      `Contexto estruturado: ${JSON.stringify({
+        lastSuggestedItems: msg.lastSuggestedItems?.slice(0, 6) || [],
+        lastCreatedItems: msg.lastCreatedItems?.slice(0, 6) || [],
+        lastTargetDate: msg.lastTargetDate,
+        lastTargetPlatform: msg.lastTargetPlatform,
+      })}`,
+    );
   }
 
   if (summaryParts.length === 0) return base;
@@ -539,6 +568,8 @@ function normalizeCreateCalendarItems(
 }
 
 function resolveCalendarDateMention(text: string, todayStr: string): string | undefined {
+  const scope = resolveOrionDateScope(text, todayStr);
+  if (scope?.kind === 'date') return scope.startDate;
   const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
   if (isoMatch) return isoMatch[1];
   const normalized = normalizeTextKey(text);
@@ -854,22 +885,30 @@ function buildDeleteFallbackItems(
 ): GoogleCalendarDeleteItem[] {
   const editable = calendarEvents.filter((e) => isCalendarEventEditable(e));
   const normPrompt = normalizeTextKey(userPrompt);
+  const targetScope = resolveOrionDateScope(userPrompt, todayStr);
+  const isBulkCalendarDelete = isUniversalCalendarDeleteIntent(userPrompt);
+  const matchesScope = (date: string) =>
+    !targetScope ||
+    targetScope.kind === 'all' ||
+    (date >= (targetScope.startDate || date) && date <= (targetScope.endDate || date));
   const wantsTodayScope =
-    /\b(hoje|do dia|de hoje|deste dia|dia atual|dia de hoje|restante do dia)\b/.test(
-      normPrompt,
-    );
+    targetScope?.kind === 'date' &&
+    targetScope.startDate === todayStr;
   const wantsDuplicates =
     /duplicad|repetid|clonad|dobrad|deduplic|errad|lixo|(?:apenas|so)\s+(?:1|uma)\s+copia/.test(
       normPrompt,
     );
   const wantsTodayClear =
+    isBulkCalendarDelete &&
     wantsTodayScope &&
     !wantsDuplicates &&
     /\b(limp\w*|zer\w*|tod[ao]s?|tudo|grade|dia)\b/.test(normPrompt);
   const deleteAll =
+    isBulkCalendarDelete &&
     !wantsDuplicates &&
-    !wantsTodayScope &&
-    /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt);
+    (targetScope?.kind === 'all' ||
+      (!targetScope &&
+        /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt)));
 
   let selected: GoogleCalendarEvent[] = [];
   let defaultReason = 'Exclusão solicitada pelo usuário';
@@ -882,8 +921,17 @@ function buildDeleteFallbackItems(
     });
     defaultReason = 'Remover evento duplicado mantendo 1 cópia';
   } else if (wantsTodayClear) {
-    selected = editable.filter((ev) => ev.date === todayStr);
-    defaultReason = `Limpeza de eventos do dia (${todayStr}) solicitada pelo usuário`;
+    selected = editable.filter((ev) => matchesScope(ev.date));
+    defaultReason = `Limpeza de eventos do dia (${targetScope?.startDate || todayStr}) solicitada pelo usuário`;
+  } else if (
+    isBulkCalendarDelete &&
+    targetScope &&
+    targetScope.kind !== 'all'
+  ) {
+    selected = editable.filter((ev) => matchesScope(ev.date));
+    defaultReason = targetScope.kind === 'range'
+      ? `Limpeza de eventos de ${targetScope.startDate} a ${targetScope.endDate} solicitada pelo usuário`
+      : `Limpeza de eventos do dia (${targetScope.startDate}) solicitada pelo usuário`;
   } else if (deleteAll) {
     selected = editable;
     defaultReason = 'Limpeza completa solicitada pelo usuário';
@@ -958,14 +1006,14 @@ function buildDeleteFallbackItems(
 
     if (tokens.length > 0) {
       selected = editable.filter((ev) => {
-        if (wantsTodayScope && ev.date !== todayStr) return false;
+        if (targetScope && targetScope.kind !== 'all' && !matchesScope(ev.date)) return false;
         const hay = normalizeTextKey(`${ev.summary} ${ev.date} ${ev.startTime || ''}`);
         return tokens.some((tok) => hay.includes(tok));
       });
     }
   }
 
-  return selected.slice(0, 60).map((ev) => ({
+  return selected.map((ev) => ({
     googleEventId: ev.id,
     calendarId: ev.calendarId,
     accountEmail: ev.accountEmail,
@@ -1007,12 +1055,12 @@ export function resolveCalendarActionWithFallback(params: {
   const normUser = normalizeTextKey(userPrompt);
   const isContinuationPrompt =
     (/\b(acabei de conectar|ja conectei)\b/.test(normUser) && /\bcontinuar\b/.test(normUser)) ||
-    /\b(tambem|agora o google|no google calendar tambem|mesma coisa na agenda|pode continuar|faz isso|consegue reajustar)\b/.test(
+    /\b(tambem|agora o google|no google calendar tambem|mesma coisa na agenda|pode continuar|faz isso|consegue reajustar|jog\w*\s+(?:pro|para o)\s+(?:google\s*)?calendar)\b/.test(
       normUser,
     );
   const lastUserPrompts = conversationHistory
     .filter((m) => m.role === 'user')
-    .slice(-4)
+    .slice(-6)
     .map((m) => m.content);
   const continuationWritePrompt = isContinuationPrompt
     ? [...lastUserPrompts].reverse().find((p) => detectCalendarWriteIntent(p))
@@ -1024,25 +1072,45 @@ export function resolveCalendarActionWithFallback(params: {
   const isReadOnly = detectCalendarReadOnlyIntent(userPrompt);
   const isDeduplicateIntent = detectCalendarDeduplicateIntent(userPrompt);
   const isReplaceIntent = detectCalendarReplaceIntent(userPrompt);
-  const isDeleteIntent = detectCalendarDeleteIntent(userPrompt) || Boolean(continuationDeletePrompt);
+  const isUniversalBulkDelete =
+    isUniversalCalendarDeleteIntent(userPrompt) && !isReplaceIntent;
+  const isDeleteIntent =
+    detectCalendarDeleteIntent(userPrompt) ||
+    isUniversalCalendarDeleteIntent(userPrompt) ||
+    Boolean(continuationDeletePrompt);
   const isWriteIntent = detectCalendarWriteIntent(userPrompt) || Boolean(continuationWritePrompt);
   const wantsCal =
     Boolean(rawAction?.adicionarAoCalendario) ||
     detectCalendarIntentInPrompt(userPrompt) ||
+    /\bcalendar\b/.test(normUser) ||
     isWriteIntent;
   const linkedEventIds = new Set(
     stateMissions.map((m) => m.googleEventId).filter((id): id is string => Boolean(id)),
   );
+  const hasRecentMissionContext = conversationHistory
+    .slice(-12)
+    .some(
+      (message) =>
+        Boolean(message.lastCreatedItems?.length) ||
+        Boolean(message.lastSuggestedItems?.length) ||
+        message.operacoesAppPropostas?.some(
+          (operation) => operation.tipo === 'adicionar_missoes' && Boolean(operation.missoes?.length),
+        ),
+    );
   const explicitMissionMirrorIntent =
     /\b(jog\w*|espelh\w*|sincroniz\w*|coloc\w*|adicion\w*)\b/.test(normUser) &&
-    /\b(miss\w*|blocos?)\b/.test(normUser) &&
-    /\bgoogle\s*calendar\b/.test(normUser);
+    /\b(?:google\s*)?calendar\b/.test(normUser) &&
+    (/\b(miss\w*|blocos?)\b/.test(normUser) || hasRecentMissionContext);
   const requestedTargetDate =
     resolveCalendarDateMention(userPrompt, todayStr) ||
     [...conversationHistory]
       .reverse()
       .filter((msg) => msg.role === 'assistant')
-      .map((msg) => resolveCalendarDateMention(msg.content, todayStr))
+      .map(
+        (msg) =>
+          msg.lastTargetDate ||
+          resolveCalendarDateMention(msg.content, todayStr),
+      )
       .find((date): date is string => Boolean(date));
 
   // Promote explicit Google Calendar arrays even if the model left `rawAction.tipo === 'nenhuma'`
@@ -1056,7 +1124,11 @@ export function resolveCalendarActionWithFallback(params: {
           rawAction.eventosGoogleParaExcluir.length > 0)),
   );
 
-  if (rawAction && (rawAction.tipo !== 'nenhuma' || rawHasDirectCalendarOps)) {
+  if (
+    rawAction &&
+    !isUniversalBulkDelete &&
+    (rawAction.tipo !== 'nenhuma' || rawHasDirectCalendarOps)
+  ) {
     if (rawAction.tipo === 'gerenciar_google_calendar' || rawHasDirectCalendarOps) {
       const normalizedCreate = normalizeCreateCalendarItems(
         rawAction.eventosGoogleParaCriar,
@@ -1170,7 +1242,7 @@ export function resolveCalendarActionWithFallback(params: {
     let priorProposedMissions: SuggestedMission[] = [];
     for (
       let i = conversationHistory.length - 1;
-      i >= Math.max(0, conversationHistory.length - 6);
+      i >= Math.max(0, conversationHistory.length - 12);
       i--
     ) {
       const msg = conversationHistory[i];
@@ -1366,7 +1438,7 @@ export function resolveCalendarActionWithFallback(params: {
 
   // 2. Recover ONLY from explicit structured payloads in recent assistant turns (ZERO prose scraping)
   if (isContinuationPrompt) {
-    for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 4); i--) {
+    for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 12); i--) {
       const msg = conversationHistory[i];
       if (msg.role !== 'assistant') continue;
 

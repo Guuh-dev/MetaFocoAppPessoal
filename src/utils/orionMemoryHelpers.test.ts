@@ -101,6 +101,67 @@ test('buildCalendarPermissionDescriptor flags deletions as destructive and disab
   assert.equal(createDesc.canAlwaysAllow, true);
 });
 
+test('universal tomorrow deletion queues only real editable Calendar events', () => {
+  const tomorrowEvents: GoogleCalendarEvent[] = [
+    {
+      id: 'evt-tomorrow',
+      calendarId: 'primary',
+      summary: 'Consulta',
+      date: '2026-12-07',
+      startTime: '10:00',
+      canEdit: true,
+    },
+    {
+      id: 'evt-other-day',
+      calendarId: 'primary',
+      summary: 'Outra data',
+      date: '2026-12-08',
+      canEdit: true,
+    },
+    {
+      id: 'evt-readonly',
+      calendarId: 'primary',
+      summary: 'Aniversário',
+      date: '2026-12-07',
+      canEdit: false,
+    },
+  ];
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaExcluir: [
+        { googleEventId: 'evt-other-day', titulo: 'Outra data', data: '2026-12-08' },
+      ],
+    },
+    userPrompt: 'Preciso que exclua tudo de amanhã.',
+    aiResponseText: 'Preparei a exclusão.',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    calendarEvents: tomorrowEvents,
+  });
+  assert.ok(resolved);
+  assert.deepEqual(
+    resolved.eventosGoogleParaExcluir?.map((event) => event.googleEventId),
+    ['evt-tomorrow'],
+  );
+  const descriptor = buildCalendarPermissionDescriptor(resolved);
+  assert.ok(descriptor);
+  assert.deepEqual(descriptor.details.map((item) => item.title), ['Consulta']);
+
+  assert.equal(
+    resolveCalendarActionWithFallback({
+      rawAction: { tipo: 'nenhuma' },
+      userPrompt: 'Preciso que exclua tudo de amanhã.',
+      aiResponseText: 'Preparei a exclusão.',
+      todayStr: '2026-12-06',
+      googleConnected: true,
+      calendarEvents: [],
+    }),
+    undefined,
+  );
+});
+
 test('resolveCalendarActionWithFallback NEVER scrapes prose bullets (including schedule headers) into Calendar events', () => {
   const descriptiveProse = [
     'Organizei a sugestão para o restante do seu dia:',
@@ -838,6 +899,30 @@ test('buildConversationTurnSummary and extractImplicitUserMemories preserve turn
   });
   assert.match(datedProposal, /2026-12-07 14:00/);
 
+  const structuredContext = buildConversationTurnSummary({
+    role: 'assistant',
+    content: 'Criei duas missões.',
+    lastSuggestedItems: [
+      {
+        titulo: 'Sprint',
+        atributo: 'Projetos',
+        data: '2026-12-07',
+        horario: '14:00',
+        duracaoMin: 45,
+        xp: 45,
+        moedas: 25,
+      },
+    ],
+    lastCreatedItems: [
+      { missionId: 'm1', title: 'Sprint', date: '2026-12-07', time: '14:00' },
+    ],
+    lastTargetDate: '2026-12-07',
+    lastTargetPlatform: 'meta',
+  });
+  assert.match(structuredContext, /lastCreatedItems/);
+  assert.match(structuredContext, /"lastTargetDate":"2026-12-07"/);
+  assert.match(structuredContext, /"lastTargetPlatform":"meta"/);
+
   const extracted = extractImplicitUserMemories(
     'Eu sempre treino calistenia às 18:30. Meu foco principal é lançar meu SaaS este mês.',
   );
@@ -900,6 +985,27 @@ test('explicitly mirroring two missions for tomorrow builds a Calendar permissio
     ['2026-12-07', '2026-12-07'],
   );
   assert.equal(buildCalendarPermissionDescriptor(resolved)?.details.length, 2);
+
+  const anaphoricMirror = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'joga pro calendar',
+    aiResponseText: '',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    conversationHistory: [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Dois blocos para amanhã (2026-12-07).',
+        createdAt: '2026-12-06T12:00:00Z',
+        operacoesAppPropostas: [{ tipo: 'adicionar_missoes', missoes: tomorrowMissions }],
+        operacoesAppStatus: 'aplicado',
+        lastTargetDate: '2026-12-07',
+        lastTargetPlatform: 'meta',
+      },
+    ],
+  });
+  assert.equal(anaphoricMirror?.eventosGoogleParaCriar?.length, 2);
 });
 
 test('explicit mission mirroring converts a legacy add-missions payload into a Calendar permission action', () => {

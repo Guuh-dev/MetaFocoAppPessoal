@@ -188,6 +188,10 @@ export async function requestOrionChat(params: {
     | 'operacoesAppStatus'
     | 'resumoExecucaoApp'
     | 'acao'
+    | 'lastSuggestedItems'
+    | 'lastCreatedItems'
+    | 'lastTargetDate'
+    | 'lastTargetPlatform'
   >[];
   preferredMode: ChatMode;
   state: AppState;
@@ -226,9 +230,15 @@ export async function requestOrionChat(params: {
   const latestReview = params.state.sundayReviews[0];
 
   const payload = {
-    messages: params.messages.slice(-16).map((m) => ({
+    messages: params.messages.slice(-12).map((m) => ({
       role: m.role,
       content: buildConversationTurnSummary(m),
+      context: {
+        lastSuggestedItems: m.lastSuggestedItems?.slice(0, 6),
+        lastCreatedItems: m.lastCreatedItems?.slice(0, 6),
+        lastTargetDate: m.lastTargetDate,
+        lastTargetPlatform: m.lastTargetPlatform,
+      },
     })),
     preferredMode: params.preferredMode,
     userName: params.state.profile.name || 'Gustavo',

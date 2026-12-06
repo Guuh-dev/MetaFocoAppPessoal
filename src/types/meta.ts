@@ -533,6 +533,10 @@ export interface ChatMessage {
   resumoExecucaoApp?: string[];
   operacoesAppPropostas?: AppMutationOperation[];
   operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado';
+  lastSuggestedItems?: SuggestedMission[];
+  lastCreatedItems?: { missionId: string; title: string; date: string; time?: string }[];
+  lastTargetDate?: string;
+  lastTargetPlatform?: 'meta' | 'google_calendar' | 'gmail' | 'whatsapp';
 }
 
 export interface AIChatResponse {

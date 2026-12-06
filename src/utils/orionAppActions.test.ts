@@ -209,6 +209,174 @@ test('resolveAppOperationsWithFallback infers limpar_missoes + limpar_habitos wh
   assert.equal(desc.operationCount, 2);
 });
 
+test('universal date-scoped deletions resolve exact META mission IDs and titles', () => {
+  const today = '2026-12-06';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  const tomorrowMissions = state.missions.filter((mission) => mission.date === '2026-12-07');
+  assert.ok(tomorrowMissions.length > 0);
+
+  const tomorrowOps = resolveAppOperationsWithFallback(
+    undefined,
+    'Preciso que exclua tudo de amanhã.',
+    'Preparei a exclusão. Confirme no pop-up abaixo.',
+    state,
+    today,
+  );
+  assert.equal(tomorrowOps.length, 1);
+  assert.equal(tomorrowOps[0].tipo, 'excluir_missoes');
+  assert.deepEqual(tomorrowOps[0].ids, tomorrowMissions.map((mission) => mission.id));
+  assert.deepEqual(tomorrowOps[0].titulos, tomorrowMissions.map((mission) => mission.title));
+
+  const descriptor = buildAppPermissionDescriptor(tomorrowOps, state, today);
+  assert.ok(descriptor);
+  assert.equal(descriptor.details.length, tomorrowMissions.length);
+  assert.deepEqual(
+    descriptor.details.map((item) => item.title),
+    tomorrowMissions.map((mission) => mission.title),
+  );
+
+  const todayOps = resolveAppOperationsWithFallback(
+    undefined,
+    'limpa minha agenda de hoje',
+    '',
+    state,
+    today,
+  );
+  assert.deepEqual(
+    todayOps[0]?.ids,
+    state.missions.filter((mission) => mission.date === today).map((mission) => mission.id),
+  );
+
+  const mondayOps = resolveAppOperationsWithFallback(
+    undefined,
+    'apaga todas as missões de segunda',
+    '',
+    state,
+    today,
+  );
+  assert.deepEqual(
+    mondayOps[0]?.ids,
+    state.missions.filter((mission) => mission.date === '2026-12-07').map((mission) => mission.id),
+  );
+
+  const weekOps = resolveAppOperationsWithFallback(
+    undefined,
+    'apaga todas as missões e eventos da semana',
+    '',
+    state,
+    today,
+  );
+  assert.deepEqual(
+    weekOps[0]?.ids,
+    state.missions
+      .filter((mission) => mission.date >= '2026-11-30' && mission.date <= '2026-12-06')
+      .map((mission) => mission.id),
+  );
+});
+
+test('multi-turn time edits resolve the two recently created mission IDs', () => {
+  const today = '2026-12-06';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  const targets = state.missions.slice(0, 2);
+  const operations = resolveAppOperationsWithFallback(
+    undefined,
+    'muda os dois pras 16h',
+    '',
+    state,
+    today,
+    {
+      conversationHistory: [
+        {
+          id: 'assistant-context',
+          role: 'assistant',
+          content: 'Criei duas missões.',
+          createdAt: `${today}T12:00:00.000Z`,
+          lastCreatedItems: targets.map((mission) => ({
+            missionId: mission.id,
+            title: mission.title,
+            date: mission.date,
+            time: mission.time,
+          })),
+          lastTargetPlatform: 'meta',
+        },
+      ],
+    },
+  );
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].tipo, 'editar_missoes');
+  assert.deepEqual(
+    operations[0].edicoesMissoes?.map((edit) => edit.missionId),
+    targets.map((mission) => mission.id),
+  );
+  assert.ok(operations[0].edicoesMissoes?.every((edit) => edit.novoHorario === '16:00'));
+});
+
+test('empty date-scoped bulk deletion produces no action and an honest no-items reply', () => {
+  const today = '2026-12-06';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  state.missions = [];
+  const operations = resolveAppOperationsWithFallback(
+    undefined,
+    'Preciso que exclua tudo de amanhã.',
+    'Preparei a exclusão de todas as missões e eventos. Confirme nos pop-ups abaixo.',
+    state,
+    today,
+  );
+  assert.deepEqual(operations, []);
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Preparei a exclusão de todas as missões e eventos. Confirme nos pop-ups abaixo.',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    noActionResponse: 'Não há missões nem eventos agendados para 2026-12-07.',
+  });
+  assert.equal(reply, 'Não há missões nem eventos agendados para 2026-12-07.');
+});
+
+test('deterministic completion fallback resolves mission and habit IDs from the live snapshot', () => {
+  const today = '2026-12-06';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  const missions = state.missions.filter((mission) => mission.date === today && !mission.completed);
+  const missionOps = resolveAppOperationsWithFallback(
+    undefined,
+    'conclui todas as missões de hoje',
+    '',
+    state,
+    today,
+  );
+  assert.equal(missionOps[0]?.tipo, 'concluir_missoes');
+  assert.deepEqual(missionOps[0]?.ids, missions.map((mission) => mission.id));
+
+  const habitOps = resolveAppOperationsWithFallback(
+    undefined,
+    'marca todos os hábitos como feitos',
+    '',
+    state,
+    today,
+  );
+  assert.equal(habitOps[0]?.tipo, 'concluir_habitos');
+  assert.deepEqual(habitOps[0]?.ids, state.habits.map((habit) => habit.id));
+});
+
+test('deterministic create fallback preserves a clean title, target date, time, and duration', () => {
+  const today = '2026-12-06';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  const operations = resolveAppOperationsWithFallback(
+    undefined,
+    'cria uma missão Estudar React amanhã às 14h por 30 min',
+    '',
+    state,
+    today,
+  );
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].tipo, 'adicionar_missoes');
+  assert.equal(operations[0].missoes?.[0].titulo, 'Estudar React');
+  assert.equal(operations[0].missoes?.[0].data, '2026-12-07');
+  assert.equal(operations[0].missoes?.[0].horario, '14:00');
+  assert.equal(operations[0].missoes?.[0].duracaoMin, 30);
+});
+
 test('resolveAppOperationsWithFallback normalizes LLM alias tipo and matches specific mission deletion', () => {
   const state = createSeedState();
   const aliased = resolveAppOperationsWithFallback(
@@ -886,10 +1054,8 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   const cleanAutoApplied = enforceOrionResponseTruthContract({
     rawResponseText:
       'Adicionei os símbolos ✦ e ☾ nas suas missões de hoje.\n🎉 Adicionar ao App META\nConfirme as atualizações no pop-up de permissão que abriu na sua tela!',
-    hasAppliedAppOps: true,
-    appliedSummaryLines: ['Editou 2 missões'],
-    hasPendingAppPopup: false,
-    hasPendingCalendarPopup: false,
+    appliedActions: ['Editou 2 missões'],
+    queuedModals: [],
     hasConnectCard: false,
   });
   assert.doesNotMatch(cleanAutoApplied, /pop-?up de permiss/i);
@@ -900,9 +1066,8 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   const blockedLie = enforceOrionResponseTruthContract({
     rawResponseText:
       'Suas missões de hoje foram atualizadas com sucesso! Confirme as atualizações no pop-up de permissão.',
-    hasAppliedAppOps: false,
-    hasPendingAppPopup: false,
-    hasPendingCalendarPopup: false,
+    appliedActions: [],
+    queuedModals: [],
     hasConnectCard: false,
   });
   assert.doesNotMatch(blockedLie, /foram atualizadas com sucesso/i);
@@ -912,9 +1077,8 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   const blockedCalendarClaim = enforceOrionResponseTruthContract({
     rawResponseText:
       'Preparei o espelhamento das duas missões de amanhã para o seu Google Calendar.',
-    hasAppliedAppOps: false,
-    hasPendingAppPopup: false,
-    hasPendingCalendarPopup: false,
+    appliedActions: [],
+    queuedModals: [],
     hasConnectCard: true,
   });
   assert.doesNotMatch(blockedCalendarClaim, /Preparei o espelhamento/i);
@@ -922,12 +1086,29 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   const calendarClaimWithOnlyGmailQueued = enforceOrionResponseTruthContract({
     rawResponseText:
       'Preparei o espelhamento das missões para o Google Calendar. O envio no Gmail está pronto.',
-    hasAppliedAppOps: false,
-    hasPendingAppPopup: false,
-    hasPendingCalendarPopup: false,
+    appliedActions: [],
+    queuedModals: [],
     hasConnectCard: false,
   });
   assert.doesNotMatch(calendarClaimWithOnlyGmailQueued, /Preparei o espelhamento/i);
+
+  const noPopupTruth = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Preparei a exclusão de todos os eventos. Confirme a remoção no pop-up abaixo.',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    noActionResponse: 'Não há missões nem eventos agendados para 2026-12-07.',
+  });
+  assert.equal(noPopupTruth, 'Não há missões nem eventos agendados para 2026-12-07.');
+
+  const actualQueuedPopup = enforceOrionResponseTruthContract({
+    rawResponseText: 'Preparei a exclusão. Confirme no pop-up abaixo.',
+    appliedActions: [],
+    queuedModals: [{ kind: 'app' }],
+    hasConnectCard: false,
+  });
+  assert.match(actualQueuedPopup, /Confirme no pop-up/);
 });
 
 
