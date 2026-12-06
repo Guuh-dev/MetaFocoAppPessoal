@@ -32,8 +32,11 @@ if (!fs.existsSync(dist) || !fs.existsSync(path.join(dist, 'index.html'))) {
   fail(`${dist}/index.html ausente (rode npm run build)`);
 }
 
-const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-const version = pkg.version;
+const releaseSource = fs.readFileSync('src/constants/release.ts', 'utf8');
+const version = releaseSource.match(/export const META_WEB_VERSION\s*=\s*['"]([^'"]+)['"]\s*;/)?.[1];
+if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
+  fail('META_WEB_VERSION ausente ou inválida em src/constants/release.ts');
+}
 let commit = process.env.GITHUB_SHA || '';
 if (!commit) {
   try {
