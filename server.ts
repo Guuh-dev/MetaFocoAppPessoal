@@ -2087,6 +2087,7 @@ CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoe
   2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", ... }\` com \`eventosGoogleParaExcluir\` e/ou \`eventosGoogleParaCriar\` / \`eventosGoogleParaEditar\` (o app abrirá os pop-ups em sequência automaticamente!).
   3. Se \`googleConnected\` for **NÃO**, preencha \`operacoesApp\` normalmente (o pop-up do META abrirá agora!) E defina \`precisaConectarGoogleCalendar: true\` para mostrar o cartão de conexão do Google Calendar.
 - Exemplos práticos de \`operacoesApp\`:
+  * Adicionar símbolos e notificações nas missões atuais: \`[{ tipo: "editar_missoes", motivo: "Ativar notificações e símbolos nas missões atuais", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", notificationEnabled: true, notificationSymbol: "✦", lembrete: true }] }]\`
   * Remover duplicados do dia mantendo 1 cópia: \`[{ tipo: "deduplicar_missoes", data: "${todayDate}", motivo: "Remover missões duplicadas de hoje mantendo apenas 1 cópia de cada bloco" }]\`
   * Limpar missões de hoje e substituir: \`[{ tipo: "limpar_missoes", escopo: "hoje", motivo: "Limpar grade antiga de hoje antes de substituir" }, { tipo: "adicionar_missoes", motivo: "Aplicar nova grade de hoje", missoes: [...] }]\`
   * Imprevisto / reorganizar rotina: \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 30 }] }\`

@@ -1346,10 +1346,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
 
+      const hasAnyActionOrAuthCard = Boolean(
+        appPermDescriptor ||
+          calendarDescriptor ||
+          needsGoogleConnect ||
+          needsGmailConnect ||
+          needsWhatsAppConnect ||
+          validGmailAction ||
+          validWhatsAppAction,
+      );
+      const rawReplyText = response.resposta || 'Pronto! Como posso ajudar na sua rotina agora?';
+      const cleanReplyText = !hasAnyActionOrAuthCard
+        ? rawReplyText
+            .replace(
+              /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme as atualiza[cç][oõ]es no pop-?up)[^\n]*/gi,
+              '',
+            )
+            .trim() || rawReplyText
+        : rawReplyText;
+
       const assistantMsg: ChatMessage = {
         id: `chat-a-${Date.now().toString(36)}`,
         role: 'assistant',
-        content: response.resposta || 'Pronto! Como posso ajudar na sua rotina agora?',
+        content: cleanReplyText,
         createdAt: new Date().toISOString(),
         mode: resolvedMode,
         grillMeProgresso: response.grillMeProgresso,

@@ -1517,6 +1517,18 @@ export function buildAppPermissionDescriptor(
             ed.novaData ? `Data: ${ed.novaData}` : null,
             ed.novoHorario ? `Horário: ${ed.novoHorario}` : null,
             ed.novaDuracaoMin ? `${ed.novaDuracaoMin} min` : null,
+            ed.notificationSymbol ? `Símbolo: ${ed.notificationSymbol}` : null,
+            typeof ed.notificationEnabled === 'boolean'
+              ? ed.notificationEnabled
+                ? 'Notificação ativa'
+                : 'Notificação desativada'
+              : null,
+            typeof ed.notificationLeadMinutes === 'number'
+              ? ed.notificationLeadMinutes === 0
+                ? 'Na hora'
+                : `${ed.notificationLeadMinutes} min antes`
+              : null,
+            ed.notificationNote ? `Nota: ${ed.notificationNote}` : null,
           ]
             .filter(Boolean)
             .join(' · ');
@@ -2203,6 +2215,23 @@ function normalizeRawAppOperation(
     return [{ tipo: 'limpar_missoes', escopo: 'todas', motivo: raw.motivo }];
   }
   if ((t.includes('edit') || t.includes('reagend') || t.includes('atualiz') || t.includes('mover')) && (t.includes('miss') || t.includes('taref'))) {
+    if (!Array.isArray(raw.edicoesMissoes) && Array.isArray(raw.missoes) && raw.missoes.length > 0) {
+      const converted = raw.missoes.map((m) => ({
+        tituloAtual: m.titulo,
+        novoHorario: m.horario,
+        novaData: m.data,
+        novaDuracaoMin: m.duracaoMin,
+        atributo: m.atributo,
+        prioridade: m.prioridade,
+        notas: m.notas,
+        lembrete: m.lembrete,
+        notificationEnabled: m.notificationEnabled,
+        notificationSymbol: m.notificationSymbol,
+        notificationLeadMinutes: m.notificationLeadMinutes,
+        notificationNote: m.notificationNote,
+      }));
+      return [{ ...raw, tipo: 'editar_missoes', edicoesMissoes: converted }];
+    }
     return [{ ...raw, tipo: 'editar_missoes' }];
   }
   if ((t.includes('limp') || t.includes('zerar') || t.includes('tod')) && t.includes('habit')) {
@@ -2659,6 +2688,61 @@ export function resolveAppOperationsWithFallback(
     }
   }
 
+  // Fallback 4: Deterministic notification & symbol assignment for current missions
+  if (!isPureCalendarRequest && !isPureDeleteOrDedupe) {
+    const asksNotifOrSymbols =
+      /\b(simbol\w*|icone\w*|notificac\w*|lembret\w*)\b/.test(normPrompt) &&
+      /\b(miss\w*|atuais|hoje|rotina|bloc\w*)\b/.test(normPrompt) &&
+      /\b(coloc\w*|adicion\w*|ativ\w*|configur\w*|bot\w*|defin\w*|atualiz\w*|aplic\w*)\b/.test(
+        normPrompt,
+      );
+
+    if (asksNotifOrSymbols && state.missions.length > 0) {
+      const todayPending = state.missions.filter((m) => m.date === todayStr && !m.completed);
+      const targets =
+        todayPending.length > 0
+          ? todayPending
+          : state.missions.filter((m) => !m.completed).slice(0, 12);
+      if (targets.length > 0) {
+        return [
+          {
+            tipo: 'editar_missoes',
+            motivo: 'Ativar notificações e símbolos visuais nas missões atuais',
+            edicoesMissoes: targets.map((m) => ({
+              missionId: m.id,
+              tituloAtual: m.title,
+              notificationEnabled: true,
+              lembrete: true,
+              notificationSymbol:
+                m.notificationSymbol || inferNotificationSymbolForMission(m.title),
+            })),
+          },
+        ];
+      }
+    }
+  }
+
   return [];
+}
+
+export function inferNotificationSymbolForMission(title: string): string {
+  const norm = normalizeKey(title);
+  if (/\b(dormir|sono|descans|deitar|relax\w*)\b/.test(norm)) return '☾';
+  if (/\b(github|foco|deep\s*work|arquitetura)\b/.test(norm)) return '✦';
+  if (/\b(codigo|code|program\w*|dev|api|app|bug|deploy|refactor\w*)\b/.test(norm)) return '</>';
+  if (/\b(calistenia|treino|academia|exerci\w*|corrida|caminh\w*|along\w*|saude|yoga)\b/.test(norm)) {
+    return '🏋️';
+  }
+  if (/\b(estud\w*|leit\w*|ler|livro|ingles|curso|aula|revis\w*|prova|faculd\w*)\b/.test(norm)) {
+    return '📚';
+  }
+  if (/\b(prospec\w*|negocio|client\w*|venda\w*|lead\w*|freelance|reuniao|meta)\b/.test(norm)) {
+    return '🎯';
+  }
+  if (/\b(sprint|energia|rapido|turbo)\b/.test(norm)) return '⚡';
+  if (/\b(habito|disciplina|agua|hidrat\w*)\b/.test(norm)) return '🔥';
+  if (/\b(jogo|game|roblox|lazer|irma|irmao|filme|serie)\b/.test(norm)) return '🎮';
+  if (/\b(pausa|cafe|almoco|lanche|jantar)\b/.test(norm)) return '☕';
+  return '🔔';
 }
 

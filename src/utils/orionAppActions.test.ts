@@ -589,4 +589,62 @@ test('"Exclua os eventos de hoje no Google Calendar e recrie com a minha grade a
   assert.equal(ops.length, 0);
 });
 
+test('"Coloca simbolos e notificações nas missões atuais" generates editar_missoes with symbols and applies to today missions', () => {
+  const initial = createSeedState();
+  const today = '2026-12-06';
+  const attrId = initial.attributes[0].id;
+  const state = {
+    ...initial,
+    missions: [
+      {
+        id: 'm-git',
+        title: 'Sprint GitHub & PR',
+        attributeId: attrId,
+        date: today,
+        time: '14:00',
+        durationMin: 60,
+        difficulty: 'G' as const,
+        xp: 70,
+        coins: 40,
+        completed: false,
+      },
+      {
+        id: 'm-sleep',
+        title: 'Hora de dormir',
+        attributeId: attrId,
+        date: today,
+        time: '22:30',
+        durationMin: 30,
+        difficulty: 'P' as const,
+        xp: 25,
+        coins: 15,
+        completed: false,
+      },
+    ],
+  };
+
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Coloca simbolos e notificações nas missões atuais',
+    'Ativei notificações e símbolos nas suas missões atuais.',
+    state,
+    today,
+  );
+
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'editar_missoes');
+  assert.equal(ops[0].edicoesMissoes?.length, 2);
+
+  const desc = buildAppPermissionDescriptor(ops, state, today);
+  assert.ok(desc);
+  assert.equal(desc.operationCount, 2);
+  assert.match(desc.details[0].subtitle || '', /Símbolo: ✦/);
+
+  const applied = executeAppMutationsInState(state, ops, today);
+  assert.equal(applied.changedCount, 2);
+  assert.equal(applied.nextState.missions[0].notificationEnabled, true);
+  assert.equal(applied.nextState.missions[0].notificationSymbol, '✦');
+  assert.equal(applied.nextState.missions[1].notificationSymbol, '☾');
+});
+
 
