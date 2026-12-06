@@ -29,6 +29,80 @@ const PER_ATTEMPT_TIMEOUT_MS = 16_000;
 
 const modelCooldownUntil = new Map<string, number>();
 
+function normalizeServerText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function resolveServerDateMention(text: string, todayDate: string): string | undefined {
+  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) return isoMatch[1];
+
+  const normalized = normalizeServerText(text);
+  const addDays = (days: number) => {
+    const [year, month, day] = todayDate.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day + days));
+    return date.toISOString().slice(0, 10);
+  };
+  if (/\bdepois de amanha\b/.test(normalized)) return addDays(2);
+  if (/\bamanha\b/.test(normalized)) return addDays(1);
+  if (/\bhoje\b/.test(normalized)) return todayDate;
+  if (/\bontem\b/.test(normalized)) return addDays(-1);
+
+  const dayMonthMatch = text.match(/\b([0-3]?\d)\/([01]?\d)(?:\/(\d{2,4}))?\b/);
+  if (dayMonthMatch) {
+    const [, dayText, monthText, yearText] = dayMonthMatch;
+    let year = yearText ? Number(yearText) : Number(todayDate.slice(0, 4));
+    if (year < 100) year += 2000;
+    const month = Number(monthText);
+    const day = Number(dayText);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      month >= 1 &&
+      month <= 12 &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+
+  const weekdayNames = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+  const weekdayMatch = normalized.match(
+    /\b(proxima\s+)?(domingo|segunda(?:\s+feira)?|terca(?:\s+feira)?|quarta(?:\s+feira)?|quinta(?:\s+feira)?|sexta(?:\s+feira)?|sabado)\b/,
+  );
+  if (weekdayMatch) {
+    const weekday = weekdayNames.findIndex((name) => weekdayMatch[2].startsWith(name));
+    const [year, month, day] = todayDate.split('-').map(Number);
+    const todayWeekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    const offset = (weekday - todayWeekday + 7) % 7 || 7;
+    return addDays(offset);
+  }
+  return undefined;
+}
+
+function cleanServerMissionTitle(rawTitle: unknown): string {
+  return String(rawTitle || '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '')
+    .replace(/^\s*[\p{Extended_Pictographic}\p{Emoji_Presentation}\s]+/u, '')
+    .replace(
+      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*\)\s*$/i,
+      '',
+    )
+    .replace(
+      /\s*[|·—–]\s*(?:\d{1,3}\s*min(?:utos?)?|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?).*$/i,
+      '',
+    )
+    .replace(/\*{1,2}|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+}
+
 const GOOGLE_COLOR_NAMES: Record<string, string> = {
   '1': 'Lavanda',
   '2': 'Sálvia',
@@ -2155,7 +2229,7 @@ REGRAS DE FORMATO:
 - Em \`resposta\`, use quebras de linha curtas, subtítulos com \`### \` quando útil, listas com \`- \` e \`**negrito**\`.
 - Em \`sugestoesRapidas\`, inclua 2 ou 3 próximos passos genuínos (máx 45 caracteres) escritos **ESTRITAMENTE em 1ª pessoa sob a perspectiva do USUÁRIO** (ex.: \`"Ver minha semana"\`, \`"Iniciar foco agora"\`, \`"Espelhar no Google Calendar"\`, \`"Adicionar hábito diário"\`). **PROIBIDO** gerar chips de confirmação/aprovação falsa como *"Confirmar alterações"*, *"Confirmar símbolos e notificações"*, *"Confirmar limpeza"*, *"Aprovar"* ou *"Permitir"* — confirmações acontecem exclusivamente nos cards ou pop-ups de permissão. Também **PROIBIDO** gerar falas do assistente como *"Bom jogo!"*, *"Divirta-se!"*, *"Boa sorte!"*, *"Parabéns!"*.
 - XP/moedas: 15-20min -> 25 XP / 15 moedas; 25-40min -> 45 XP / 25 moedas; 45-60min -> 70 XP / 40 moedas.
-- Datas sempre YYYY-MM-DD (a partir de ${todayDate}) e horários HH:MM. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
+- Datas sempre YYYY-MM-DD e horários HH:MM. Em confirmação anafórica de uma proposta anterior, preserve a data alvo da proposta (data ISO, DD/MM, amanhã, depois de amanhã ou dia da semana) em todas as missões; nunca substitua essa data por hoje. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
 
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje: ${todayDate} | Hora local: ${currentTime || 'agora'}
@@ -2689,6 +2763,63 @@ Responda como Orion à última mensagem de ${userName}.`;
             missoesParaAdicionar?: unknown[];
           }
         | undefined;
+
+      const lastUserIndex = messages.findLastIndex(
+        (message: { role?: unknown }) => message?.role === 'user',
+      );
+      const priorAssistantIndex = messages
+        .slice(0, Math.max(0, lastUserIndex))
+        .findLastIndex((message: { role?: unknown }) => message?.role === 'assistant');
+      const priorAssistant = priorAssistantIndex >= 0 ? messages[priorAssistantIndex] : null;
+      const priorUserPrompt =
+        priorAssistantIndex > 0
+          ? [...messages.slice(0, priorAssistantIndex)]
+              .reverse()
+              .find((message: { role?: unknown }) => message?.role === 'user')?.content
+          : '';
+      const isAnaphoricCreate =
+        /\b(cria|crie|adiciona|adicione|aplica|aplique|faz|faca|salva|salve|monta|monte)\b.*\b(isso|esses|essas|aquilo|pra mim)\b/.test(
+          normalizeServerText(lastUserText),
+        ) ||
+        /\b(faz isso|faca isso|pode criar|pode aplicar|cria isso|crie isso)\b/.test(
+          normalizeServerText(lastUserText),
+        );
+      const referencedDate = isAnaphoricCreate
+        ? resolveServerDateMention(
+            `${String(priorAssistant?.content || '')}\n${String(priorUserPrompt || '')}`,
+            todayDate,
+          )
+        : undefined;
+      const sanitizeMissionItems = (items: unknown): unknown[] =>
+        Array.isArray(items)
+          ? items.map((item) => {
+              if (!item || typeof item !== 'object') return item;
+              const record = item as Record<string, unknown>;
+              const cleanTitle = cleanServerMissionTitle(
+                record.titulo ?? record.title ?? record.nome,
+              );
+              return {
+                ...record,
+                ...(cleanTitle ? { titulo: cleanTitle } : {}),
+                ...(referencedDate ? { data: referencedDate } : {}),
+              };
+            })
+          : [];
+
+      if (Array.isArray(parsedRecord.operacoesApp)) {
+        parsedRecord.operacoesApp = parsedRecord.operacoesApp.map((operation) => {
+          if (!operation || typeof operation !== 'object') return operation;
+          const record = operation as Record<string, unknown>;
+          if (normalizeServerText(String(record.tipo || '')).replace(/\s+/g, '_') !== 'adicionar_missoes') {
+            return operation;
+          }
+          return { ...record, missoes: sanitizeMissionItems(record.missoes) };
+        });
+      }
+      if (parsedAction?.tipo === 'adicionar_missoes') {
+        parsedAction.missoesParaAdicionar = sanitizeMissionItems(parsedAction.missoesParaAdicionar);
+      }
+
       if (
         parsedAction?.tipo === 'adicionar_missoes' &&
         Array.isArray(parsedAction.missoesParaAdicionar) &&
