@@ -16,6 +16,7 @@ import type {
   SundayReview,
 } from '../types/meta';
 import {
+  addDaysISO,
   FOCUS_BONUS_REWARD,
   getWeekStartISO,
   isMissionOverdue,
@@ -52,6 +53,86 @@ const VALID_ICONS: IconKey[] = [
   'wallet',
   'music',
 ];
+
+function resolveDateMention(text: string, todayStr: string): string | undefined {
+  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) {
+    const [year, month, day] = isoMatch[1].split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return isoMatch[1];
+    }
+  }
+
+  const normalized = normalizeKey(text);
+  if (/\bdepois de amanha\b/.test(normalized)) return addDaysISO(todayStr, 2);
+  if (/\bamanha\b/.test(normalized)) return addDaysISO(todayStr, 1);
+  if (/\bhoje\b/.test(normalized)) return todayStr;
+  if (/\bontem\b/.test(normalized)) return addDaysISO(todayStr, -1);
+
+  const dayMonthMatch = text.match(/\b([0-3]?\d)\/([01]?\d)(?:\/(\d{2,4}))?\b/);
+  if (dayMonthMatch) {
+    const [, dayText, monthText, yearText] = dayMonthMatch;
+    const [todayYear, todayMonth] = todayStr.split('-').map(Number);
+    let year = yearText ? Number(yearText) : todayYear;
+    if (year < 100) year += 2000;
+    const month = Number(monthText);
+    const day = Number(dayText);
+    let date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day ||
+      month < 1 ||
+      month > 12
+    ) {
+      return undefined;
+    }
+    if (!yearText && month < todayMonth && todayMonth - month > 6) {
+      year += 1;
+      date = new Date(Date.UTC(year, month - 1, day));
+    }
+    return date.toISOString().slice(0, 10);
+  }
+
+  const weekdayNames = [
+    'domingo',
+    'segunda',
+    'terca',
+    'quarta',
+    'quinta',
+    'sexta',
+    'sabado',
+  ];
+  const weekdayMatch = normalized.match(
+    /\b(proxima\s+)?(domingo|segunda(?:\s+feira)?|terca(?:\s+feira)?|quarta(?:\s+feira)?|quinta(?:\s+feira)?|sexta(?:\s+feira)?|sabado)\b/,
+  );
+  if (weekdayMatch) {
+    const weekday = weekdayNames.findIndex((name) => weekdayMatch[2].startsWith(name));
+    const todayWeekday = new Date(`${todayStr}T12:00:00Z`).getUTCDay();
+    const offset = (weekday - todayWeekday + 7) % 7 || 7;
+    return addDaysISO(todayStr, offset);
+  }
+  return undefined;
+}
+
+function cleanMissionTitle(rawTitle: string): string {
+  return (stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle)
+    .replace(
+      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*\)\s*$/i,
+      '',
+    )
+    .replace(
+      /\s*[|·—–]\s*(?:\d{1,3}\s*min(?:utos?)?|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?).*$/i,
+      '',
+    )
+    .replace(/\s+/g, ' ')
+    .replace(/^[,.\s:;-]+|[,.\s:;-]+$/g, '')
+    .trim();
+}
 
 function makeEntityId(prefix: string, idx: number): string {
   return `${prefix}-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
@@ -2088,7 +2169,7 @@ function normalizeSuggestedMissionList(
     if (!raw || typeof raw !== 'object') return;
     const rec = raw as Record<string, unknown>;
     const rawTitulo = String(rec.titulo ?? rec.title ?? rec.nome ?? '').trim();
-    const titulo = stripMarkdownAndLeadingEmojis(rawTitulo) || rawTitulo;
+    const titulo = cleanMissionTitle(rawTitulo);
     if (!titulo || METADATA_ONLY_TITLE_RE.test(normalizeKey(titulo))) return;
     const duracaoRaw = Number(rec.duracaoMin ?? rec.durationMin ?? rec.duracao ?? 30);
     const duracaoMin = Number.isFinite(duracaoRaw) ? Math.max(15, Math.min(240, Math.round(duracaoRaw))) : 30;
@@ -2453,8 +2534,10 @@ function extractExplicitTimedBlocksFromPriorTurn(
   assistantText: string,
   attributes: Attribute[],
   todayStr: string,
+  targetDateOverride?: string,
 ): SuggestedMission[] {
   if (!assistantText || typeof assistantText !== 'string') return [];
+  const targetDate = targetDateOverride || resolveDateMention(assistantText, todayStr) || todayStr;
   const lines = assistantText.split(/\r?\n/);
   const extracted: SuggestedMission[] = [];
   const seenKeys = new Set<string>();
@@ -2497,13 +2580,8 @@ function extractExplicitTimedBlocksFromPriorTurn(
       ? Math.max(15, Math.min(240, Number(durMatch[1])))
       : 45;
 
-    const cleanedTitle = stripMarkdownAndLeadingEmojis(rawTitlePart)
-      .replace(/\(\s*\d{1,3}\s*min(?:utos?)?\s*\)/gi, '')
+    const cleanedTitle = cleanMissionTitle(rawTitlePart)
       .replace(/\(\s*(?:[01]?\d|2[0-3]):[0-5]\d[^)]*\)/gi, '')
-      .replace(/[|·—–-]\s*\+?\d+\s*xp.*$/i, '')
-      .replace(/[|·—–-]\s*(?:s[ií]mbolo|lembrete|notifica[cç][aã]o|cor\b).*$/i, '')
-      .replace(/\s+/g, ' ')
-      .replace(/^[,.\s:;-]+|[,.\s:;-]+$/g, '')
       .trim();
 
     if (
@@ -2520,7 +2598,7 @@ function extractExplicitTimedBlocksFromPriorTurn(
     }
 
     const dedupKey = buildScheduleDedupKey({
-      date: todayStr,
+      date: targetDate,
       title: cleanedTitle,
       startTime: hhmm,
     });
@@ -2532,7 +2610,7 @@ function extractExplicitTimedBlocksFromPriorTurn(
     extracted.push({
       titulo: cleanedTitle,
       atributo: inferAttributeNameFromText(cleanedTitle, attributes),
-      data: todayStr,
+      data: targetDate,
       horario: hhmm,
       duracaoMin,
       xp: cfg.xp,
@@ -2542,6 +2620,84 @@ function extractExplicitTimedBlocksFromPriorTurn(
   }
 
   return extracted.slice(0, 10);
+}
+
+function resolveAnaphoricMissionOperations(
+  history: ChatMessage[],
+  attributes: Attribute[],
+  todayStr: string,
+): AppMutationOperation[] {
+  for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
+    const msg = history[i];
+    if (msg.role !== 'assistant') continue;
+
+    const precedingUserPrompt = history
+      .slice(0, i)
+      .reverse()
+      .find((entry) => entry.role === 'user')?.content;
+    const targetDate =
+      resolveDateMention(msg.content, todayStr) ||
+      (precedingUserPrompt ? resolveDateMention(precedingUserPrompt, todayStr) : undefined);
+
+    let operations: AppMutationOperation[] = [];
+    if (
+      msg.operacoesAppStatus !== 'aplicado' &&
+      Array.isArray(msg.operacoesAppPropostas)
+    ) {
+      operations = msg.operacoesAppPropostas.flatMap((op) =>
+        normalizeRawAppOperation(op, attributes, todayStr),
+      );
+    }
+    if (
+      operations.length === 0 &&
+      msg.acao?.tipo === 'adicionar_missoes' &&
+      Array.isArray(msg.acao.missoesParaAdicionar) &&
+      msg.acao.missoesParaAdicionar.length > 0 &&
+      !msg.acao.aplicado
+    ) {
+      operations = normalizeRawAppOperation(
+        {
+          tipo: 'adicionar_missoes',
+          motivo: msg.acao.tituloCard,
+          missoes: msg.acao.missoesParaAdicionar,
+        },
+        attributes,
+        todayStr,
+      );
+    }
+
+    const missionOperations = operations.filter(
+      (op) =>
+        op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes) && op.missoes.length > 0,
+    );
+    if (missionOperations.length > 0) {
+      if (targetDate) {
+        missionOperations.forEach((op) => {
+          if (op.tipo === 'adicionar_missoes') {
+            op.missoes = op.missoes?.map((mission) => ({ ...mission, data: targetDate }));
+          }
+        });
+      }
+      return missionOperations;
+    }
+
+    const extractedBlocks = extractExplicitTimedBlocksFromPriorTurn(
+      msg.content,
+      attributes,
+      todayStr,
+      targetDate,
+    );
+    if (extractedBlocks.length > 0) {
+      return [
+        {
+          tipo: 'adicionar_missoes',
+          motivo: 'Criar blocos do plano anterior solicitado na conversa',
+          missoes: extractedBlocks,
+        },
+      ];
+    }
+  }
+  return [];
 }
 
 /**
@@ -2567,6 +2723,21 @@ export function resolveAppOperationsWithFallback(
   }
 
   const normPrompt = normalizeKey(userPrompt);
+  const isAnaphoricCreation =
+    /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
+      normPrompt,
+    ) ||
+    /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim)\b/.test(
+      normPrompt,
+    );
+  if (isAnaphoricCreation && extraContext?.conversationHistory) {
+    const recovered = resolveAnaphoricMissionOperations(
+      extraContext.conversationHistory,
+      state.attributes,
+      todayStr,
+    );
+    if (recovered.length > 0) return recovered;
+  }
 
   const wantsDuplicates =
     /\b(duplicad\w*|repetid\w*|clonad\w*|dobrad\w*|deduplic\w*|copia\w*\s+repetid\w*|(?:apenas|so)\s+(?:1|uma)\s+copia)\b/.test(
@@ -3115,6 +3286,16 @@ export function enforceOrionResponseTruthContract(params: {
     return hasAppliedAppOps
       ? 'Pronto! Apliquei as alterações diretamente no seu App META (confira os detalhes no card acima).'
       : 'Pronto! Como posso ajudar na sua rotina agora?';
+  }
+
+  const rawNormText = normalizeKey(raw);
+  const hasFalseCalendarPreparationClaim =
+    /\b(preparei|preparemos|montei|organizei)\s+(?:o\s+)?espelhamento\b|\bespelhamento\s+(?:foi\s+)?preparad[oa]\b/.test(
+      rawNormText,
+    ) &&
+    /\b(google calendar|calendario|agenda)\b/.test(rawNormText);
+  if (hasFalseCalendarPreparationClaim && !hasPendingCalendarPopup) {
+    return 'Ainda não consegui preparar uma ação válida para o Google Calendar. Diga quais missões e datas deseja espelhar para eu montar a solicitação de permissão.';
   }
 
   // Case 1: Non-destructive App META operations were applied immediately (no popup needed for App META)

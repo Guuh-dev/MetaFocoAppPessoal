@@ -793,6 +793,52 @@ test('implicit anaphora ("Crie pra mim isso por favor.") resolves prior schedule
   assert.equal(fromSymbolsFollowUp[0].edicoesMissoes?.[0].notificationSymbol, '📚');
 });
 
+test('anaphoric creation preserves tomorrow date and strips mission metadata from titles', () => {
+  const state = createSeedState();
+  const today = '2026-12-06';
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Cria isso pra mim por favor',
+    'Pronto.',
+    state,
+    today,
+    {
+      conversationHistory: [
+        {
+          id: 'u1',
+          role: 'user',
+          content: 'Sugira dois blocos para amanhã (2026-12-07).',
+          createdAt: '2026-12-06T12:00:00Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: [
+            'Preparei dois blocos para amanhã (2026-12-07):',
+            '- 14:00 · 🎯 Python Avançado: Type Hints & Decorators (60min | Atributo: Estudo | +45 XP | +25 moedas)',
+            '- 15:15 · ⚡ Mini-Sprint: Automação com Scripts & CLI (60min | Atributo: Projetos | +45 XP | +25 moedas)',
+          ].join('\n'),
+          createdAt: '2026-12-06T12:00:05Z',
+        },
+      ],
+    },
+  );
+
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'adicionar_missoes');
+  assert.deepEqual(
+    ops[0].missoes?.map((mission) => mission.data),
+    ['2026-12-07', '2026-12-07'],
+  );
+  assert.deepEqual(
+    ops[0].missoes?.map((mission) => mission.titulo),
+    [
+      'Python Avançado: Type Hints & Decorators',
+      'Mini-Sprint: Automação com Scripts & CLI',
+    ],
+  );
+});
+
 test('enforceOrionResponseTruthContract strips fake popup prompts and blocks empty-payload success lies', () => {
   // 1. When App META edits already auto-applied, never instruct user to confirm in a non-existent popup
   const cleanAutoApplied = enforceOrionResponseTruthContract({
@@ -819,6 +865,16 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   assert.doesNotMatch(blockedLie, /foram atualizadas com sucesso/i);
   assert.doesNotMatch(blockedLie, /pop-?up de permiss/i);
   assert.match(blockedLie, /Ainda não consegui identificar/);
+
+  const blockedCalendarClaim = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Preparei o espelhamento das duas missões de amanhã para o seu Google Calendar.',
+    hasAppliedAppOps: false,
+    hasPendingAppPopup: false,
+    hasPendingCalendarPopup: false,
+    hasConnectCard: true,
+  });
+  assert.doesNotMatch(blockedCalendarClaim, /Preparei o espelhamento/i);
 });
 
 
