@@ -1162,7 +1162,8 @@ describe('Tier 1 — Area 6: Self-Hosted Kotlin OTA Engine & Packaging/Rollback 
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
       assert.equal(manifest.schemaVersion, 1);
       assert.equal(manifest.channel, 'preview');
-      assert.equal(manifest.appVersion, '1.0.0');
+      assert.equal(manifest.appVersion, '1.5.1');
+      assert.ok(String(manifest.bundleId).startsWith('v1.5.1-'));
       assert.match(String(manifest.minNativeVersion ?? ''), /^\d+\.\d+\.\d+/);
       assert.ok(typeof manifest.bundleId === 'string' && manifest.bundleId.length > 0);
       assert.match(String(manifest.assetName ?? ''), /^meta-ota-[a-z0-9._-]+\.zip$/);
