@@ -1831,6 +1831,10 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                 priority?: boolean;
                 notes?: string;
                 attribute: string;
+                notificationEnabled?: boolean;
+                notificationSymbol?: string | null;
+                notificationLeadMinutes?: number | null;
+                notificationNote?: string | null;
               }) => {
                 const statusTag = m.completed
                   ? '(Concluída)'
@@ -1840,8 +1844,12 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
                       ? '(Hoje · Pendente)'
                       : '(Futura · Pendente)';
                 const prioTag = m.priority ? ' [PRIORITÁRIA]' : '';
+                const notifTag =
+                  m.notificationEnabled === false
+                    ? ' | notif=OFF'
+                    : ` | notif=ON(símbolo:${m.notificationSymbol || 'nenhum'}, ${m.notificationLeadMinutes ?? 'padrão'}m${m.notificationNote ? `, nota:"${m.notificationNote}"` : ''})`;
                 const notesTag = m.notes ? ` | notas: "${m.notes}"` : '';
-                return `- [missionId=${m.id}] ${statusTag}${prioTag} "${m.title}" | ${m.date} às ${m.time || 'livre'} | ${m.durationMin}min | ${m.attribute}${notesTag}`;
+                return `- [missionId=${m.id}] ${statusTag}${prioTag} "${m.title}" | ${m.date} às ${m.time || 'livre'} | ${m.durationMin}min | ${m.attribute}${notifTag}${notesTag}`;
               },
             )
             .join('\n')
@@ -2075,19 +2083,24 @@ CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoe
   7. **Revisão de Domingo**: \`salvar_revisao\` (salvar/atualizar revisão semanal), \`limpar_revisoes\`.
   8. **Metas do Perfil / Lembretes**: \`atualizar_perfil\` (metaPrincipal, profissaoTema, lembreteDomingo, horarioLembrete, notificacoesAtivas).
   9. **Reset de Rotina**: \`limpar_tudo_rotina\`.
-- **IMPORTANTE SOBRE PERMISSÃO & IDEMPOTÊNCIA (NUNCA DUPLICAR!)**:
-  * Sempre que você preencher \`operacoesApp\`, o app META abre automaticamente um **pop-up de permissão estilo Claude** para ${userName} revisar cada item e clicar em **"Permitir uma vez"** ou **"Recusar"** antes de aplicar.
-  * **PROIBIDO DUPLICAR**: Antes de emitir \`adicionar_missoes\`, confira as missões já existentes abaixo! Se já existir missão com mesma data + título + horário, use \`editar_missoes\` (para atualizar) ou \`excluir_missoes\` / \`deduplicar_missoes\` — JAMAIS crie cópia duplicada.
+- **IMPORTANTE SOBRE EXECUÇÃO IMEDIATA vs POP-UP DE PERMISSÃO & IDEMPOTÊNCIA (NUNCA DUPLICAR!)**:
+  * **MATRIZ EXATA DE EXECUÇÃO**:
+    1. **Ações NÃO destrutivas no app META** (\`adicionar_missoes\`, \`editar_missoes\`, \`concluir_missoes\`, \`adicionar_habitos\`, \`editar_habitos\`, \`concluir_habitos\`, \`adicionar_atributos\`, \`editar_atributos\`, \`adicionar_recompensas\`, \`editar_recompensas\`, \`resgatar_recompensas\`, \`registrar_foco\`, \`atualizar_janelas\`, \`salvar_revisao\`, \`atualizar_perfil\`) são **aplicadas IMEDIATAMENTE** assim que você preenche \`operacoesApp\`, exibindo um **Action Card detalhado (\`Aplicado\`)** direto no chat. Para essas ações, **NUNCA** diga *"confirme no pop-up de permissão"* nem peça *"Permitir uma vez"* — informe de forma clara o que foi preparado/aplicado e convide o usuário a conferir os detalhes no card abaixo.
+    2. **Ações DESTRUTIVAS no app META** (\`excluir_missoes\`, \`limpar_missoes\`, \`deduplicar_missoes\`, \`excluir_habitos\`, \`limpar_habitos\`, \`excluir_atributos\`, \`excluir_recompensas\`, \`limpar_recompensas\`, \`limpar_foco\`, \`limpar_revisoes\`, \`limpar_tudo_rotina\`) e **TODAS as ações de escrita no Google Calendar, Gmail ou WhatsApp** abrem automaticamente um **pop-up de permissão estilo Claude** (\`"Permitir uma vez"\` ou \`"Recusar"\`). Para essas ações, diga *"Preparei... confirme no pop-up de permissão"* (nunca diga no passado que já excluiu/enviou).
+  * **MEMÓRIA DE CURTO PRAZO & RESOLUÇÃO DE ANÁFORAS (\`[CONTEXTO DE AÇÕES DO TURNO]\`)**:
+    * O histórico inclui marcações \`[CONTEXTO DE AÇÕES DO TURNO: ...]\` com o que já foi proposto, aplicado ou pendente nos últimos turnos.
+    * Quando ${userName} disser *"Crie pra mim isso por favor"*, *"Faz isso"*, *"Aplica isso"*, *"Pode criar"*, *"Muda o segundo"*, resolva a referência **imediatamente** usando o turno anterior da conversa e preencha \`operacoesApp\` / \`acao\` com os objetos concretos — **JAMAIS** diga *"você não especificou o que deseja criar"* quando houver missões, blocos ou alterações sugeridas no turno anterior!
+  * **PROIBIDO DUPLICAR**: Antes de emitir \`adicionar_missoes\`, confira as missões já existentes abaixo! Se já existir missão com mesma data + título + horário (ou se o usuário pediu para adicionar símbolos/notificações nas missões atuais), use \`editar_missoes\` com \`missionId\` e \`tituloAtual\` reais — JAMAIS crie cópia duplicada.
   * **EXCLUSÃO/DEDUPLICAÇÃO PURA NÃO CRIA NADA**: Se ${userName} pediu apenas para **excluir, remover duplicados ou limpar o dia**, emita APENAS \`deduplicar_missoes\`, \`excluir_missoes\` ou \`limpar_missoes\` (usando \`missionId\` real quando disponível) e **NÃO** emita \`adicionar_missoes\`.
   * **SUBSTITUIR GRADE DO DIA**: Se ${userName} pediu para **substituir** a grade do dia, emita primeiro \`limpar_missoes\` com \`escopo: "hoje"\` (ou \`escopo: "data", data: "YYYY-MM-DD"\`) e depois \`adicionar_missoes\` com os novos blocos no mesmo array \`operacoesApp\`.
-- **PROIBIÇÃO ABSOLUTA**: JAMAIS diga *"toque em Permitir uma vez no pop-up"* ou *"preparei/criei no app META"* sem preencher \`operacoesApp\` com os objetos reais! O aplicativo NUNCA extrai tarefas de frases ou listas em Markdown da \`resposta\` — qualquer ação no META precisa estar explicitamente no JSON \`operacoesApp\`. Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
-- Além disso, **NUNCA diga no passado "Já excluí / já criei / já alterei"** quando emitir \`operacoesApp\`. Diga claramente o que preparou e convide ${userName} a confirmar no **pop-up de permissão**.
+- **PROIBIÇÃO ABSOLUTA (CONTRATO DE VERDADE)**: JAMAIS diga que aplicou, criou, atualizou, adicionou símbolos/notificações ou abriu pop-up se \`operacoesApp\` (e \`acao\`) estiverem vazios! O aplicativo NUNCA extrai tarefas de prosa descritiva sem anáfora explícita — toda criação ou edição no META precisa estar explicitamente preenchida no JSON \`operacoesApp\`. Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
+- Além disso, para ações **destrutivas** do META ou ações do **Google Calendar/Gmail/WhatsApp**, **NUNCA diga no passado "Já excluí / já agendei / já enviei"** — diga claramente o que preparou e peça para confirmar no **pop-up de permissão**.
 - Se ${userName} pedir ao mesmo tempo para alterar no **app META** E no **Google Calendar** (ex.: excluir/deduplicar ou criar/substituir em ambos):
   1. Preencha \`operacoesApp\` (ex.: \`deduplicar_missoes\`, \`limpar_missoes\`, \`adicionar_missoes\`, \`adicionar_habitos\`).
-  2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", ... }\` com \`eventosGoogleParaExcluir\` e/ou \`eventosGoogleParaCriar\` / \`eventosGoogleParaEditar\` (o app abrirá os pop-ups em sequência automaticamente!).
-  3. Se \`googleConnected\` for **NÃO**, preencha \`operacoesApp\` normalmente (o pop-up do META abrirá agora!) E defina \`precisaConectarGoogleCalendar: true\` para mostrar o cartão de conexão do Google Calendar.
+  2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", ... }\` com \`eventosGoogleParaExcluir\` e/ou \`eventosGoogleParaCriar\` / \`eventosGoogleParaEditar\` (o app abrirá os pop-ups necessários em sequência automaticamente!).
+  3. Se \`googleConnected\` for **NÃO**, preencha \`operacoesApp\` normalmente (aplicando ou abrindo o pop-up do META agora!) E defina \`precisaConectarGoogleCalendar: true\` para mostrar o cartão de conexão do Google Calendar.
 - Exemplos práticos de \`operacoesApp\`:
-  * Adicionar símbolos e notificações nas missões atuais: \`[{ tipo: "editar_missoes", motivo: "Ativar notificações e símbolos nas missões atuais", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", notificationEnabled: true, notificationSymbol: "✦", lembrete: true }] }]\`
+  * Adicionar símbolos e notificações nas missões atuais: \`[{ tipo: "editar_missoes", motivo: "Ativar notificações e símbolos nas missões atuais", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", notificationEnabled: true, notificationSymbol: "✦", lembrete: true, notificationLeadMinutes: 10 }] }]\`
   * Remover duplicados do dia mantendo 1 cópia: \`[{ tipo: "deduplicar_missoes", data: "${todayDate}", motivo: "Remover missões duplicadas de hoje mantendo apenas 1 cópia de cada bloco" }]\`
   * Limpar missões de hoje e substituir: \`[{ tipo: "limpar_missoes", escopo: "hoje", motivo: "Limpar grade antiga de hoje antes de substituir" }, { tipo: "adicionar_missoes", motivo: "Aplicar nova grade de hoje", missoes: [...] }]\`
   * Imprevisto / reorganizar rotina: \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 30 }] }\`
@@ -2121,7 +2134,7 @@ ${integrationsSkill}
 
 COMPORTAMENTO UNIFICADO (CHAT ÚNICO SEM MODOS):
 Você funciona como um **chat único e completo** (estilo Claude): ${userName} não precisa escolher nenhum modo. Identifique automaticamente pelo contexto da mensagem o que fazer:
-1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões com permissão).
+1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões).
 2. **Montagem Guiada de Rotina** (quando ${userName} pedir para montar ou refazer a rotina do zero, faça perguntas progressivas e objetivas e preencha \`grillMeProgresso\` de 15 a 100 conforme avança).
 3. **Ensino Didático, Dicas Práticas & Pesquisa Web** (explique matérias, conceitos ou dúvidas de trabalho/estudo com exemplos claros e use \`pesquisaWeb\` gratuita quando houver resultados abaixo).
 4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
@@ -2140,7 +2153,7 @@ REGRAS DE FORMATO:
 - Responda sempre em JSON seguindo o schema.
 - Preencha SEMPRE \`pensamentoCurto\` com 1 frase curta em português explicando o que você leu/verificou no app ou decidiu propor (aparece no painel "Resumo" estilo Claude).
 - Em \`resposta\`, use quebras de linha curtas, subtítulos com \`### \` quando útil, listas com \`- \` e \`**negrito**\`.
-- Em \`sugestoesRapidas\`, inclua 2 ou 3 frases curtas (máx 45 caracteres) escritas **ESTRITAMENTE em 1ª pessoa sob a perspectiva do USUÁRIO** (botões que ${userName} vai tocar para responder/pedir algo ao Orion, ex.: \`"Ver minha agenda de hoje"\`, \`"Ajustar blocos de amanhã"\`, \`"Confirmar alterações"\`). **JAMAIS** escreva falas do assistente para o usuário (nunca gere coisas como *"Bom jogo com sua irmã!"*, *"Divirta-se!"*, *"Boa sorte!"*, *"Parabéns!"*).
+- Em \`sugestoesRapidas\`, inclua 2 ou 3 próximos passos genuínos (máx 45 caracteres) escritos **ESTRITAMENTE em 1ª pessoa sob a perspectiva do USUÁRIO** (ex.: \`"Ver minha semana"\`, \`"Iniciar foco agora"\`, \`"Espelhar no Google Calendar"\`, \`"Adicionar hábito diário"\`). **PROIBIDO** gerar chips de confirmação/aprovação falsa como *"Confirmar alterações"*, *"Confirmar símbolos e notificações"*, *"Confirmar limpeza"*, *"Aprovar"* ou *"Permitir"* — confirmações acontecem exclusivamente nos cards ou pop-ups de permissão. Também **PROIBIDO** gerar falas do assistente como *"Bom jogo!"*, *"Divirta-se!"*, *"Boa sorte!"*, *"Parabéns!"*.
 - XP/moedas: 15-20min -> 25 XP / 15 moedas; 25-40min -> 45 XP / 25 moedas; 45-60min -> 70 XP / 40 moedas.
 - Datas sempre YYYY-MM-DD (a partir de ${todayDate}) e horários HH:MM. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
 
@@ -2259,7 +2272,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
                 description:
-                  '2 a 3 comandos, perguntas ou confirmações curtas (máx 45 chars) ESTRITAMENTE na 1ª pessoa do USUÁRIO para ele clicar e enviar ao Orion (ex: "Ver minha agenda de hoje", "Ajustar blocos de amanhã"). PROIBIDO cumprimentos/desejos do assistente como "Bom jogo!" ou "Divirta-se!".',
+                  '2 a 3 próximos passos curtos (máx 45 chars) ESTRITAMENTE na 1ª pessoa do USUÁRIO (ex: "Ver minha semana", "Iniciar foco agora", "Espelhar no Google Calendar"). PROIBIDO gerar chips de confirmação/aprovação como "Confirmar alterações" ou cumprimentos do assistente como "Bom jogo!".',
               },
               memoriasParaSalvar: {
                 type: Type.ARRAY,
@@ -2652,6 +2665,22 @@ Responda como Orion à última mensagem de ${userName}.`;
       });
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
+      if (Array.isArray(parsedRecord.sugestoesRapidas)) {
+        const fakeConfirmChipRe =
+          /^(?:confirm\w*|aprov\w*|permit\w*|autoriz\w*|aceit\w*\s+altera\w*|aplicar\s+no\s+pop-?up|sim,\s*(?:confirm\w*|aplic\w*|atualiz\w*|exclu\w*|cri\w*))\b/i;
+        parsedRecord.sugestoesRapidas = parsedRecord.sugestoesRapidas
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.replace(/\s+/g, ' ').trim())
+          .filter((item) => {
+            const normItem = item
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '');
+            return item.length >= 2 && item.length <= 60 && !fakeConfirmChipRe.test(normItem);
+          })
+          .slice(0, 3);
+      }
+
       const parsedAction = parsedRecord.acao as
         | {
             tipo?: string;

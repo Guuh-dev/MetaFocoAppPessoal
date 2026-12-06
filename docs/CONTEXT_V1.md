@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.0.13` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.5.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -11,18 +11,18 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 ## 2. Histórico recente (marcos)
 
 - **v1.0.0:** App Android nativo `app.metafoco.android` (Capacitor + Kotlin, widget, notificações nativas, OTA e APK) e suíte de 9 workflows GitHub Actions integrados na `main`.
-- **v1.0.1 – v1.0.7 (até commit `a8561fc`):** Sessão OAuth nativa do Google com bridge no servidor, leitura de múltiplos calendários ±30 dias, pop-up de permissão para alterações no App META e no Google Calendar, e OTAs de produção até `v1.0.7`.
-- **v1.0.8 (`2026-12-06`, atual):** Correção crítica do Orion contra duplicação e raspagem de texto:
-  - Removidos raspadores de bullets em Markdown (`parseMarkdownBulletEntries`, `extractSuggestedMissionsFromMarkdown`, `extractSuggestedHabitsFromMarkdown`, `extractCalendarEventsFromMarkdown`). Fallbacks atuam apenas em payloads estruturados e intenções determinísticas.
-  - Adicionados deduplicação determinística (`deduplicar_missoes` no App META + `findDuplicateCalendarEvents` no Calendar) e escopo diário (`hoje`/`data` em `limpar_missoes`), além de comparação estrita por `ids` em `excluir_missoes` quando fornecidos.
-  - Idempotência pela chave canônica `(data, tituloNormalizado, horarioInicio)` via `buildScheduleDedupKey` (`upsertMissionsIdempotent` no META e reconciliação para `Editar`/ordem delete-first no Google Calendar).
-  - Card e pop-up do Google Calendar sempre exibem explicitamente `Excluir`/`Editar`/`Criar` (`OrionPermissionModal`, `ChatActionCards`), e janela de contexto do Orion ampliada para `60` missões (`aiService.ts` / `server.ts`).
+- **v1.0.1 – v1.0.13:** Sessão OAuth nativa do Google com bridge no servidor, leitura de múltiplos calendários ±30 dias, sincronização Google Calendar, scroll de teclado Android, notificações nativas e símbolos/lembretes por missão.
+- **v1.5.0 (`2026-12-06`, atual — Orion Core v2):**
+  - **Contrato de Verdade & Bloqueio de Chips Falsos:** `enforceOrionResponseTruthContract` + validação estrita em `normalizeRawAppOperation` (`editar_missoes` / `excluir_*` / `concluir_*`) e bloqueio de chips falsos (`"Confirmar..."`, `"Aprovar..."`, `"Permitir..."`) em `sanitizeQuickReplies` e no pós-processamento de `/api/ai/chat`.
+  - **Matriz Execução Imediata vs. Pop-up:** Operações **não destrutivas** do App META executam imediatamente com `OrionInlineActionCard` rico (mostrando símbolos `✦`/`☾`/etc., horários e antecedência); ações **destrutivas** do META e ações de escrita no **Google Calendar / Gmail / WhatsApp** abrem `OrionPermissionModal`.
+  - **Memória Real (Curto + Longo Prazo):** `buildConversationTurnSummary` injeta `[CONTEXTO DE AÇÕES DO TURNO]` no histórico para resolver anáforas (`"Crie pra mim isso por favor"`, `"Faz isso"`), `extractImplicitUserMemories` captura preferências/rotinas duráveis automaticamente e `ProfileSettingsModal` exibe o gerenciador discreto **Memória do Orion**.
+  - **Snapshot de Notificações & UI:** `aiService.ts` / `server.ts` serializam `notificationEnabled`, `notificationSymbol`, `notificationLeadMinutes`, `notificationNote` por missão, e `ChatView` ganha fade superior sem `backdrop-blur` nos botões flutuantes.
 
 ## 3. Estado do repositório
 
 - Branch ativa: **`main`** (v1.0.0+ já mergeada; `feat/native-android-v1` alinhada em `a8561fc`, não é mais necessário trabalhar em branch separada para correções web/backend, salvo mudanças grandes/nativas).
 - **Regra Inquebrável (Git + OTA):** sempre rodar `git fetch --all` e `git pull` antes de começar; sempre validar lint, testes e build, atualizar este documento e dar `git commit` + `git push` ao finalizar. **Sempre que houver alteração em arquivos web/frontend (`src/`), além do `git commit` e `git push`, publicar automaticamente a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) antes de finalizar.**
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.0.8'` em `src/constants/release.ts`.
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.5.0'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |

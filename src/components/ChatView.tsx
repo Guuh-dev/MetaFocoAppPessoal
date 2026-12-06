@@ -37,6 +37,7 @@ import type {
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
 import {
   buildCalendarPermissionDescriptor,
+  extractImplicitUserMemories,
   resolveCalendarActionWithFallback,
   sanitizeQuickReplies,
 } from '../utils/orionMemoryHelpers';
@@ -49,6 +50,7 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  enforceOrionResponseTruthContract,
   resolveAppOperationsWithFallback,
 } from '../utils/orionAppActions';
 import { getProfessionById } from '../utils/professionsData';
@@ -1079,7 +1081,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
 
       const response = await requestOrionChat({
-        messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+        messages: nextHistory,
         preferredMode: targetMode,
         state,
         todayStr,
@@ -1092,7 +1094,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       const resolvedMode: ChatMode = 'geral';
 
-      // 1. Evaluate proposed META app operations (with alias normalization, legacy action & markdown fallback!)
+      // 1. Evaluate proposed META app operations (with alias normalization, anaphora memory & symbol fallbacks)
       const proposedAppOps = resolveAppOperationsWithFallback(
         response.operacoesApp,
         text,
@@ -1109,7 +1111,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ? buildAppPermissionDescriptor(proposedAppOps, state, todayStr)
           : null;
       const shouldAutoApplyAppOps = Boolean(
-        appPermDescriptor && alwaysAllowAppEdits && appPermDescriptor.canAlwaysAllow,
+        appPermDescriptor && (!appPermDescriptor.isDestructive || alwaysAllowAppEdits),
       );
 
       let appMutationResult: AppMutationResult = {
@@ -1122,16 +1124,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
         appMutationResult = onApplyOrionAppMutations(proposedAppOps);
       }
 
-      // 2. Persist any newly learned durable facts into Orion's long-term memory
-      let savedMemoryTexts: string[] | undefined;
-      if (Array.isArray(response.memoriasParaSalvar) && response.memoriasParaSalvar.length > 0) {
-        const added = onSaveMemories(
-          response.memoriasParaSalvar.map((m) => ({
+      // 2. Persist newly learned durable facts (LLM + deterministic user routine facts) into Orion memory
+      const implicitMemories = extractImplicitUserMemories(text).map((m) => ({
+        content: m.content,
+        category: m.category,
+        source: 'usuario' as const,
+      }));
+      const llmMemories = Array.isArray(response.memoriasParaSalvar)
+        ? response.memoriasParaSalvar.map((m) => ({
             content: m.content,
             category: m.category,
             source: 'orion' as const,
-          })),
-        );
+          }))
+        : [];
+      const combinedMemories = [...llmMemories, ...implicitMemories];
+      let savedMemoryTexts: string[] | undefined;
+      if (combinedMemories.length > 0) {
+        const added = onSaveMemories(combinedMemories);
         if (added.length > 0) {
           savedMemoryTexts = added.map((a) => a.content);
         }
@@ -1346,24 +1355,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
 
-      const hasAnyActionOrAuthCard = Boolean(
-        appPermDescriptor ||
-          calendarDescriptor ||
-          needsGoogleConnect ||
-          needsGmailConnect ||
-          needsWhatsAppConnect ||
-          validGmailAction ||
-          validWhatsAppAction,
+      const hasPendingAppPopup = Boolean(appPermDescriptor && !shouldAutoApplyAppOps);
+      const hasAppliedAppOps = Boolean(
+        shouldAutoApplyAppOps && appMutationResult.changedCount > 0,
       );
+      const hasPendingCalendarPopup = Boolean(calendarDescriptor && validAction && isGoogleConnectedNow);
+      const hasAnyConnectCard = Boolean(needsGoogleConnect || needsGmailConnect || needsWhatsAppConnect);
+
       const rawReplyText = response.resposta || 'Pronto! Como posso ajudar na sua rotina agora?';
-      const cleanReplyText = !hasAnyActionOrAuthCard
-        ? rawReplyText
-            .replace(
-              /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme as atualiza[cç][oõ]es no pop-?up)[^\n]*/gi,
-              '',
-            )
-            .trim() || rawReplyText
-        : rawReplyText;
+      const cleanReplyText = enforceOrionResponseTruthContract({
+        rawResponseText: rawReplyText,
+        hasAppliedAppOps,
+        appliedSummaryLines: appMutationResult.summaryLines,
+        hasPendingAppPopup,
+        hasPendingCalendarPopup: Boolean(hasPendingCalendarPopup || validGmailAction || validWhatsAppAction),
+        hasConnectCard: hasAnyConnectCard,
+      });
 
       const assistantMsg: ChatMessage = {
         id: `chat-a-${Date.now().toString(36)}`,
@@ -1511,10 +1518,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Minimalist Floating Top Controls: Menu (=) on left | New Chat on right */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
         <div
-          className={`w-full pointer-events-none flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-1 ${
+          className={`relative w-full pointer-events-none flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
             isNativeApp ? '' : 'md:max-w-[430px] md:mt-4'
           }`}
         >
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[76px] pointer-events-none -z-10"
+            style={{
+              background:
+                'linear-gradient(to bottom, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 84%, transparent) 54%, transparent 100%)',
+            }}
+          />
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -1790,7 +1805,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         />
                       )}
 
-                      {/* Claude-style Inline Mini-Popup Card for META App actions (delete/edit) */}
+                      {/* Claude-style Inline Card for META App actions (applied immediately or awaiting permission) */}
                       {Array.isArray(msg.operacoesAppPropostas) &&
                         msg.operacoesAppPropostas.length > 0 &&
                         (appDescriptor || msg.operacoesAppStatus === 'aplicado') && (
@@ -1798,7 +1813,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             title={
                               appDescriptor?.isDestructive
                                 ? 'App META · Excluir itens'
-                                : 'App META · Alterar rotina'
+                                : msg.operacoesAppStatus === 'aplicado'
+                                  ? 'App META · Rotina atualizada'
+                                  : 'App META · Alterar rotina'
                             }
                             subtitle={
                               msg.operacoesAppStatus === 'aplicado'
@@ -1816,6 +1833,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             }
                             isDestructive={Boolean(appDescriptor?.isDestructive)}
                             isDarkMode={isDarkMode}
+                            details={appDescriptor?.details}
                             onAction={() =>
                               openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
                             }

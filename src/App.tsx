@@ -987,6 +987,20 @@ export default function App() {
     showToast('Memória removida');
   };
 
+  const handleClearOrionMemories = () => {
+    const currentIds = (state.orionMemories || []).map((m) => m.id);
+    setState((prev) => ({
+      ...prev,
+      orionMemories: [],
+    }));
+    if (cloudUser?.uid && currentIds.length > 0) {
+      void Promise.allSettled(
+        currentIds.map((id) => deleteOrionMemoryFromCloud(cloudUser.uid, id)),
+      );
+    }
+    showToast('Memórias do Orion limpas');
+  };
+
   const handleDeleteChatMissions = (missionIds: string[]) => {
     if (!missionIds.length) return;
     const idSet = new Set(missionIds);
@@ -2348,6 +2362,7 @@ export default function App() {
         open={profileModalOpen}
         initialSection={profileSection}
         state={state}
+        orionMemories={state.orionMemories}
         systemPrefersLight={systemPrefersLight}
         googleConnected={Boolean(googleUser)}
         googleUserEmail={googleUser?.email}
@@ -2366,6 +2381,8 @@ export default function App() {
           setState((prev) => ({ ...prev, freeWindows: windows }))
         }
         onLaunchProfessionPrompt={handleLaunchProfessionPrompt}
+        onDeleteOrionMemory={handleDeleteOrionMemory}
+        onClearOrionMemories={handleClearOrionMemories}
         onReplayOnboarding={() => {
           setOnboardingPreviewTheme(null);
           setReplayOnboardingOpen(true);

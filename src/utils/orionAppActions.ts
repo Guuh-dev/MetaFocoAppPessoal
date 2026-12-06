@@ -9,6 +9,7 @@ import type {
   Habit,
   IconKey,
   Mission,
+  MissionEditItem,
   OrionTraceStep,
   Reward,
   SuggestedMission,
@@ -492,18 +493,37 @@ export function executeAppMutationsInState(
         if (edits.length === 0) break;
         const editedSummaries: string[] = [];
 
+        const findMissionEdit = (m: Mission): MissionEditItem | undefined => {
+          const byId = edits.find((e) => e.missionId && e.missionId === m.id);
+          if (byId) return byId;
+          const normTitle = normalizeKey(m.title);
+          const bySubstring = edits.find((e) => {
+            const targetNorm = normalizeKey(e.tituloAtual || '');
+            return (
+              targetNorm.length > 0 &&
+              (normTitle === targetNorm || normTitle.includes(targetNorm) || targetNorm.includes(normTitle))
+            );
+          });
+          if (bySubstring) return bySubstring;
+
+          const missionTokens = new Set(
+            normTitle.split(/[^a-z0-9]+/).filter((w) => w.length >= 3),
+          );
+          if (missionTokens.size === 0) return undefined;
+          return edits.find((e) => {
+            const targetTokens = normalizeKey(e.tituloAtual || '')
+              .split(/[^a-z0-9]+/)
+              .filter((w) => w.length >= 3);
+            if (targetTokens.length === 0) return false;
+            const shared = targetTokens.filter((w) => missionTokens.has(w)).length;
+            return shared / Math.max(1, targetTokens.length) >= 0.6;
+          });
+        };
+
         state = {
           ...state,
           missions: state.missions.map((m) => {
-            const normTitle = normalizeKey(m.title);
-            const match = edits.find((e) => {
-              if (e.missionId && e.missionId === m.id) return true;
-              const targetNorm = normalizeKey(e.tituloAtual || '');
-              return (
-                targetNorm.length > 0 &&
-                (normTitle === targetNorm || normTitle.includes(targetNorm) || targetNorm.includes(normTitle))
-              );
-            });
+            const match = findMissionEdit(m);
             if (!match) return m;
 
             const nextDuration =
@@ -548,16 +568,30 @@ export function executeAppMutationsInState(
                 ? match.notificationNote.trim().slice(0, 80) || undefined
                 : m.notificationNote;
 
+            const effectiveLead = nextNotifLead ?? state.profile.missionReminderLeadMinutes ?? 10;
             const changeDesc = [
               match.novaData && match.novaData !== m.date ? `${m.date} → ${nextDate}` : null,
               match.novoHorario && match.novoHorario !== m.time ? `${m.time || 'livre'} → ${nextTime}` : null,
               match.novaDuracaoMin && nextDuration !== m.durationMin ? `${nextDuration} min` : null,
               match.novoTitulo && nextTitle !== m.title ? `Renomeada para "${nextTitle}"` : null,
+              typeof match.notificationSymbol === 'string' && match.notificationSymbol.trim()
+                ? `Símbolo ${nextNotifSymbol}`
+                : null,
+              typeof match.notificationEnabled === 'boolean' || typeof match.lembrete === 'boolean'
+                ? nextNotifEnabled
+                  ? `🔔 ${effectiveLead === 0 ? 'na hora' : `${effectiveLead}m antes`}`
+                  : 'Notificação OFF'
+                : null,
+              typeof match.notificationLeadMinutes === 'number' &&
+              match.notificationEnabled === undefined &&
+              match.lembrete === undefined
+                ? `🔔 ${effectiveLead === 0 ? 'na hora' : `${effectiveLead}m antes`}`
+                : null,
             ]
               .filter(Boolean)
               .join(' · ');
 
-            editedSummaries.push(`${m.title}${changeDesc ? ` (${changeDesc})` : ''}`);
+            editedSummaries.push(`${nextTitle}${changeDesc ? ` (${changeDesc})` : ''}`);
 
             return {
               ...m,
@@ -589,7 +623,7 @@ export function executeAppMutationsInState(
             id: stepId,
             kind: 'tool',
             title,
-            detail: op.motivo || 'Horários e detalhes da rotina ajustados.',
+            detail: op.motivo || 'Horários, notificações e detalhes da rotina ajustados.',
             items: editedSummaries,
             status: 'done',
           });
@@ -1374,6 +1408,8 @@ export interface AppPermissionDetail {
   title: string;
   subtitle: string;
   isDelete: boolean;
+  symbol?: string;
+  badge?: string;
 }
 
 export interface AppPermissionDescriptor {
@@ -1512,6 +1548,20 @@ export function buildAppPermissionDescriptor(
 
       case 'editar_missoes': {
         (op.edicoesMissoes || []).forEach((ed) => {
+          const matched = state.missions.find((m) => {
+            if (ed.missionId && ed.missionId === m.id) return true;
+            const targetNorm = normalizeKey(ed.tituloAtual || '');
+            const mNorm = normalizeKey(m.title);
+            return (
+              targetNorm.length > 0 &&
+              (mNorm === targetNorm || mNorm.includes(targetNorm) || targetNorm.includes(mNorm))
+            );
+          });
+          const resolvedSymbol = ed.notificationSymbol || matched?.notificationSymbol || undefined;
+          const resolvedTime = ed.novoHorario || matched?.time || undefined;
+          const resolvedLead =
+            ed.notificationLeadMinutes ?? matched?.notificationLeadMinutes ?? state.profile.missionReminderLeadMinutes;
+
           const changes = [
             ed.novoTitulo ? `Título: ${ed.novoTitulo}` : null,
             ed.novaData ? `Data: ${ed.novaData}` : null,
@@ -1520,23 +1570,28 @@ export function buildAppPermissionDescriptor(
             ed.notificationSymbol ? `Símbolo: ${ed.notificationSymbol}` : null,
             typeof ed.notificationEnabled === 'boolean'
               ? ed.notificationEnabled
-                ? 'Notificação ativa'
+                ? typeof resolvedLead === 'number'
+                  ? `Notificação (${resolvedLead === 0 ? 'na hora' : `${resolvedLead} min antes`})`
+                  : 'Notificação ativa'
                 : 'Notificação desativada'
-              : null,
-            typeof ed.notificationLeadMinutes === 'number'
-              ? ed.notificationLeadMinutes === 0
-                ? 'Na hora'
-                : `${ed.notificationLeadMinutes} min antes`
-              : null,
+              : typeof ed.notificationLeadMinutes === 'number'
+                ? ed.notificationLeadMinutes === 0
+                  ? 'Na hora'
+                  : `${ed.notificationLeadMinutes} min antes`
+                : null,
             ed.notificationNote ? `Nota: ${ed.notificationNote}` : null,
           ]
             .filter(Boolean)
             .join(' · ');
+          const displayTitle = ed.novoTitulo || ed.tituloAtual || matched?.title || 'Missão';
+          if (!displayTitle) return;
           details.push({
             actionLabel: 'Editar',
-            title: ed.tituloAtual,
+            title: displayTitle,
             subtitle: changes || ed.motivo || op.motivo || 'Reorganizar missão na rotina',
             isDelete: false,
+            ...(resolvedSymbol ? { symbol: resolvedSymbol } : {}),
+            ...(resolvedTime ? { badge: resolvedTime } : {}),
           });
         });
         break;
@@ -1560,11 +1615,20 @@ export function buildAppPermissionDescriptor(
           if (key && seenBatch.has(key)) return;
           if (key) seenBatch.add(key);
           const alreadyExists = Boolean(key && existingKeys.has(key));
+          const resolvedSymbol = m.notificationSymbol || undefined;
+          const notifLabel =
+            m.notificationEnabled === false
+              ? null
+              : typeof m.notificationLeadMinutes === 'number'
+                ? `🔔 ${m.notificationLeadMinutes === 0 ? 'na hora' : `${m.notificationLeadMinutes}m antes`}`
+                : null;
           details.push({
             actionLabel: alreadyExists ? 'Editar' : 'Criar',
             title: m.titulo,
-            subtitle: `${m.atributo} · ${dateVal} às ${timeVal} · ${m.duracaoMin} min${alreadyExists ? ' · Já existe (atualizar)' : ''}`,
+            subtitle: `${m.atributo} · ${dateVal} às ${timeVal} · ${m.duracaoMin} min${notifLabel ? ` · ${notifLabel}` : ''}${alreadyExists ? ' · Já existe (atualizar)' : ''}`,
             isDelete: false,
+            ...(resolvedSymbol ? { symbol: resolvedSymbol } : {}),
+            ...(timeVal ? { badge: timeVal } : {}),
           });
         });
         break;
@@ -2064,6 +2128,82 @@ function normalizeSuggestedMissionList(
   return items;
 }
 
+function normalizeMissionEditList(rawList: unknown): MissionEditItem[] {
+  if (!Array.isArray(rawList)) return [];
+  const items: MissionEditItem[] = [];
+  rawList.forEach((raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    const rec = raw as Record<string, unknown>;
+    const missionId =
+      typeof rec.missionId === 'string' && rec.missionId.trim()
+        ? rec.missionId.trim()
+        : typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim()
+          : undefined;
+    const rawTituloAtual = String(
+      rec.tituloAtual ?? rec.titulo ?? rec.title ?? rec.nome ?? '',
+    ).trim();
+    const tituloAtual = stripMarkdownAndLeadingEmojis(rawTituloAtual) || rawTituloAtual;
+    if (!missionId && !tituloAtual) return;
+
+    const rawNovoTitulo =
+      typeof rec.novoTitulo === 'string' && rec.novoTitulo.trim()
+        ? stripMarkdownAndLeadingEmojis(rec.novoTitulo.trim()) || rec.novoTitulo.trim()
+        : undefined;
+    const novaData =
+      typeof (rec.novaData ?? rec.data) === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(rec.novaData ?? rec.data).trim())
+        ? String(rec.novaData ?? rec.data).trim()
+        : undefined;
+    const novoHorario =
+      typeof (rec.novoHorario ?? rec.horario ?? rec.startTime) === 'string' &&
+      /^\d{2}:\d{2}$/.test(String(rec.novoHorario ?? rec.horario ?? rec.startTime).trim())
+        ? String(rec.novoHorario ?? rec.horario ?? rec.startTime).trim()
+        : undefined;
+    const durRaw = Number(rec.novaDuracaoMin ?? rec.duracaoMin ?? rec.durationMinutes);
+    const novaDuracaoMin =
+      Number.isFinite(durRaw) && durRaw >= 10
+        ? Math.max(15, Math.min(240, Math.round(durRaw)))
+        : undefined;
+    const notifSymRaw =
+      typeof rec.notificationSymbol === 'string' && rec.notificationSymbol.trim()
+        ? rec.notificationSymbol.trim().slice(0, 8)
+        : undefined;
+    const notifLeadRaw = Number(rec.notificationLeadMinutes);
+    const notificationLeadMinutes =
+      Number.isFinite(notifLeadRaw) && [0, 5, 10, 15, 30].includes(notifLeadRaw)
+        ? (notifLeadRaw as 0 | 5 | 10 | 15 | 30)
+        : undefined;
+    const notifNoteRaw =
+      typeof rec.notificationNote === 'string' && rec.notificationNote.trim()
+        ? rec.notificationNote.trim().slice(0, 80)
+        : undefined;
+
+    items.push({
+      ...(missionId ? { missionId } : {}),
+      tituloAtual: tituloAtual || 'Missão',
+      ...(rawNovoTitulo ? { novoTitulo: rawNovoTitulo.slice(0, 140) } : {}),
+      ...(novaData ? { novaData } : {}),
+      ...(novoHorario ? { novoHorario } : {}),
+      ...(novaDuracaoMin !== undefined ? { novaDuracaoMin } : {}),
+      ...(typeof rec.prioridade === 'boolean' ? { prioridade: rec.prioridade } : {}),
+      ...(typeof rec.atributo === 'string' && rec.atributo.trim()
+        ? { atributo: rec.atributo.trim() }
+        : {}),
+      ...(typeof rec.notas === 'string' ? { notas: rec.notas.trim().slice(0, 400) } : {}),
+      ...(typeof rec.lembrete === 'boolean' ? { lembrete: rec.lembrete } : {}),
+      ...(typeof rec.notificationEnabled === 'boolean'
+        ? { notificationEnabled: rec.notificationEnabled }
+        : {}),
+      ...(notifSymRaw ? { notificationSymbol: notifSymRaw } : {}),
+      ...(notificationLeadMinutes !== undefined ? { notificationLeadMinutes } : {}),
+      ...(notifNoteRaw ? { notificationNote: notifNoteRaw } : {}),
+      ...(typeof rec.motivo === 'string' && rec.motivo.trim() ? { motivo: rec.motivo.trim() } : {}),
+    });
+  });
+  return items;
+}
+
 function normalizeRawAppOperation(
   raw: AppMutationOperation,
   attributes: Attribute[] = [],
@@ -2078,12 +2218,46 @@ function normalizeRawAppOperation(
       if (normalizedMissions.length === 0) return [];
       return [{ ...raw, tipo: 'adicionar_missoes', missoes: normalizedMissions }];
     }
+    if (t === 'editar_missoes') {
+      const normalizedEdits = normalizeMissionEditList(
+        Array.isArray(raw.edicoesMissoes) && raw.edicoesMissoes.length > 0
+          ? raw.edicoesMissoes
+          : raw.missoes,
+      );
+      if (normalizedEdits.length === 0) return [];
+      return [{ ...raw, tipo: 'editar_missoes', edicoesMissoes: normalizedEdits }];
+    }
+    if (t === 'excluir_missoes' || t === 'concluir_missoes') {
+      const ids = Array.isArray(raw.ids) ? raw.ids.filter((id) => typeof id === 'string' && id.trim()) : [];
+      const titulos = Array.isArray(raw.titulos)
+        ? raw.titulos.filter((ti) => typeof ti === 'string' && ti.trim())
+        : [];
+      if (ids.length === 0 && titulos.length === 0) return [];
+      return [{ ...raw, tipo: t as AppMutationOperation['tipo'], ids, titulos }];
+    }
     if (t === 'adicionar_habitos') {
       const habits = Array.isArray(raw.habitos)
         ? raw.habitos.filter((h) => h && typeof h.titulo === 'string' && h.titulo.trim().length > 0)
         : [];
       if (habits.length === 0) return [];
       return [{ ...raw, tipo: 'adicionar_habitos', habitos: habits }];
+    }
+    if (t === 'editar_habitos') {
+      const edits = Array.isArray(raw.edicoesHabitos)
+        ? raw.edicoesHabitos.filter(
+            (eh) => eh && ((eh.habitId && eh.habitId.trim()) || (eh.tituloAtual && eh.tituloAtual.trim())),
+          )
+        : [];
+      if (edits.length === 0) return [];
+      return [{ ...raw, tipo: 'editar_habitos', edicoesHabitos: edits }];
+    }
+    if (t === 'excluir_habitos' || t === 'concluir_habitos') {
+      const ids = Array.isArray(raw.ids) ? raw.ids.filter((id) => typeof id === 'string' && id.trim()) : [];
+      const titulos = Array.isArray(raw.titulos)
+        ? raw.titulos.filter((ti) => typeof ti === 'string' && ti.trim())
+        : [];
+      if (ids.length === 0 && titulos.length === 0) return [];
+      return [{ ...raw, tipo: t as AppMutationOperation['tipo'], ids, titulos }];
     }
     if (t === 'limpar_missoes') {
       const escopo =
@@ -2197,13 +2371,22 @@ function normalizeRawAppOperation(
     return [{ ...raw, tipo: 'adicionar_habitos' }];
   }
   if ((t.includes('conclu') || t.includes('complet')) && (t.includes('miss') || t.includes('taref'))) {
-    return [{ ...raw, tipo: 'concluir_missoes' }];
+    if ((raw.ids && raw.ids.length > 0) || (raw.titulos && raw.titulos.length > 0)) {
+      return [{ ...raw, tipo: 'concluir_missoes' }];
+    }
+    return [];
   }
   if ((t.includes('conclu') || t.includes('complet') || t.includes('marc')) && t.includes('habit')) {
-    return [{ ...raw, tipo: 'concluir_habitos' }];
+    if ((raw.ids && raw.ids.length > 0) || (raw.titulos && raw.titulos.length > 0)) {
+      return [{ ...raw, tipo: 'concluir_habitos' }];
+    }
+    return [];
   }
   if ((t.includes('edit') || t.includes('atualiz') || t.includes('renome')) && t.includes('habit')) {
-    return [{ ...raw, tipo: 'editar_habitos' }];
+    if (Array.isArray(raw.edicoesHabitos) && raw.edicoesHabitos.length > 0) {
+      return [{ ...raw, tipo: 'editar_habitos' }];
+    }
+    return [];
   }
   if ((t.includes('limp') || t.includes('zerar') || t.includes('tod')) && (t.includes('miss') || t.includes('objetiv') || t.includes('taref'))) {
     return [{ ...raw, tipo: 'limpar_missoes', escopo: raw.escopo || 'todas' }];
@@ -2214,25 +2397,16 @@ function normalizeRawAppOperation(
     }
     return [{ tipo: 'limpar_missoes', escopo: 'todas', motivo: raw.motivo }];
   }
-  if ((t.includes('edit') || t.includes('reagend') || t.includes('atualiz') || t.includes('mover')) && (t.includes('miss') || t.includes('taref'))) {
-    if (!Array.isArray(raw.edicoesMissoes) && Array.isArray(raw.missoes) && raw.missoes.length > 0) {
-      const converted = raw.missoes.map((m) => ({
-        tituloAtual: m.titulo,
-        novoHorario: m.horario,
-        novaData: m.data,
-        novaDuracaoMin: m.duracaoMin,
-        atributo: m.atributo,
-        prioridade: m.prioridade,
-        notas: m.notas,
-        lembrete: m.lembrete,
-        notificationEnabled: m.notificationEnabled,
-        notificationSymbol: m.notificationSymbol,
-        notificationLeadMinutes: m.notificationLeadMinutes,
-        notificationNote: m.notificationNote,
-      }));
-      return [{ ...raw, tipo: 'editar_missoes', edicoesMissoes: converted }];
+  if ((t.includes('edit') || t.includes('reagend') || t.includes('atualiz') || t.includes('mover') || t.includes('simbol') || t.includes('notific')) && (t.includes('miss') || t.includes('taref'))) {
+    const normalizedEdits = normalizeMissionEditList(
+      Array.isArray(raw.edicoesMissoes) && raw.edicoesMissoes.length > 0
+        ? raw.edicoesMissoes
+        : raw.missoes,
+    );
+    if (normalizedEdits.length > 0) {
+      return [{ ...raw, tipo: 'editar_missoes', edicoesMissoes: normalizedEdits }];
     }
-    return [{ ...raw, tipo: 'editar_missoes' }];
+    return [];
   }
   if ((t.includes('limp') || t.includes('zerar') || t.includes('tod')) && t.includes('habit')) {
     return [{ ...raw, tipo: 'limpar_habitos' }];
@@ -2271,13 +2445,113 @@ function normalizeRawAppOperation(
 }
 
 /**
+ * Extracts explicitly timed schedule blocks (`HH:MM` + title) from a prior assistant message
+ * ONLY when the user issues an explicit anaphoric creation command ("Crie pra mim isso por favor").
+ * Strictly rejects descriptive headers ending with `:`, metadata lines, or non-timed prose.
+ */
+function extractExplicitTimedBlocksFromPriorTurn(
+  assistantText: string,
+  attributes: Attribute[],
+  todayStr: string,
+): SuggestedMission[] {
+  if (!assistantText || typeof assistantText !== 'string') return [];
+  const lines = assistantText.split(/\r?\n/);
+  const extracted: SuggestedMission[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.endsWith(':')) continue;
+    const bulletStripped = line.replace(/^(?:[-*•]|\d+[.)])\s*/, '').trim();
+    if (!bulletStripped || bulletStripped.endsWith(':')) continue;
+
+    // Pattern A: "14:00 - Título (45 min)" or "**14:00 – 15:00** · **Título**"
+    const timeFirstMatch = bulletStripped.match(
+      /^(?:\*{1,2}|`|\[)?([01]?\d|2[0-3]):([0-5]\d)(?:\s*(?:[-–—aàs]+)\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\*{1,2}|`|\])?\s*(?:[-–—:·|]\s*|\s+)(.+)$/i,
+    );
+    // Pattern B: "**Título** — 14:00 (45 min)" or "**Título** (14:00 - 60 min)"
+    const titleFirstMatch = !timeFirstMatch
+      ? bulletStripped.match(
+          /^(.+?)\s*(?:[-–—·|([]+\s*(?:às\s+|as\s+)?|\s+às\s+|\s+as\s+)(?:\*{1,2})?([01]?\d|2[0-3]):([0-5]\d)(?:\*{1,2})?(.*)$/i,
+        )
+      : null;
+
+    let hhmm = '';
+    let rawTitlePart = '';
+    let tailPart = '';
+
+    if (timeFirstMatch) {
+      hhmm = `${timeFirstMatch[1].padStart(2, '0')}:${timeFirstMatch[2]}`;
+      rawTitlePart = timeFirstMatch[3];
+      tailPart = timeFirstMatch[3];
+    } else if (titleFirstMatch) {
+      hhmm = `${titleFirstMatch[2].padStart(2, '0')}:${titleFirstMatch[3]}`;
+      rawTitlePart = titleFirstMatch[1];
+      tailPart = `${titleFirstMatch[1]} ${titleFirstMatch[4] || ''}`;
+    } else {
+      continue;
+    }
+
+    const durMatch = tailPart.match(/\b(\d{2,3})\s*(?:min(?:utos?)?|m)\b/i);
+    const duracaoMin = durMatch
+      ? Math.max(15, Math.min(240, Number(durMatch[1])))
+      : 45;
+
+    const cleanedTitle = stripMarkdownAndLeadingEmojis(rawTitlePart)
+      .replace(/\(\s*\d{1,3}\s*min(?:utos?)?\s*\)/gi, '')
+      .replace(/\(\s*(?:[01]?\d|2[0-3]):[0-5]\d[^)]*\)/gi, '')
+      .replace(/[|·—–-]\s*\+?\d+\s*xp.*$/i, '')
+      .replace(/[|·—–-]\s*(?:s[ií]mbolo|lembrete|notifica[cç][aã]o|cor\b).*$/i, '')
+      .replace(/\s+/g, ' ')
+      .replace(/^[,.\s:;-]+|[,.\s:;-]+$/g, '')
+      .trim();
+
+    if (
+      !cleanedTitle ||
+      cleanedTitle.length < 3 ||
+      cleanedTitle.length > 110 ||
+      cleanedTitle.endsWith(':') ||
+      METADATA_ONLY_TITLE_RE.test(normalizeKey(cleanedTitle)) ||
+      /^(?:horario|data|duracao|atributo|cor|simbolo|lembrete|notificacao|manter\s+apenas)\b/i.test(
+        normalizeKey(cleanedTitle),
+      )
+    ) {
+      continue;
+    }
+
+    const dedupKey = buildScheduleDedupKey({
+      date: todayStr,
+      title: cleanedTitle,
+      startTime: hhmm,
+    });
+    if (!dedupKey || seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const diff = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
+    const cfg = DIFFICULTY_DEFAULTS[diff];
+    extracted.push({
+      titulo: cleanedTitle,
+      atributo: inferAttributeNameFromText(cleanedTitle, attributes),
+      data: todayStr,
+      horario: hhmm,
+      duracaoMin,
+      xp: cfg.xp,
+      moedas: cfg.coins,
+      prioridade: false,
+    });
+  }
+
+  return extracted.slice(0, 10);
+}
+
+/**
  * Normalizes LLM-produced `operacoesApp` AND applies deterministic fallbacks ONLY for
- * explicit structured payloads or delete/dedupe/replace intents — NEVER scraping markdown prose bullets.
+ * explicit structured payloads, anaphoric follow-ups, or delete/dedupe/replace/symbol intents.
  */
 export function resolveAppOperationsWithFallback(
   rawOps: AppMutationOperation[] | undefined,
   userPrompt: string,
-  aiResponseText: string,
+  _aiResponseText: string,
   state: AppState,
   todayStr: string = new Date().toISOString().slice(0, 10),
   extraContext?: {
@@ -2293,7 +2567,6 @@ export function resolveAppOperationsWithFallback(
   }
 
   const normPrompt = normalizeKey(userPrompt);
-  const normAi = normalizeKey(aiResponseText);
 
   const wantsDuplicates =
     /\b(duplicad\w*|repetid\w*|clonad\w*|dobrad\w*|deduplic\w*|copia\w*\s+repetid\w*|(?:apenas|so)\s+(?:1|uma)\s+copia)\b/.test(
@@ -2313,6 +2586,9 @@ export function resolveAppOperationsWithFallback(
     /\b(cri[ae]\w*|adicion\w*|inclu\w*|mont\w*|agend\w*|ger\w*)\b/.test(normPrompt);
   const isPureDeleteOrDedupe =
     (wantsDuplicates || hasDeleteVerb) && !hasReplaceVerb && !hasCreateVerb;
+
+  const mentionsNotifOrSymbolsInPrompt =
+    /\b(simbol\w*|icone\w*|notificac\w*|lembret\w*|alerta\w*)\b/.test(normPrompt);
 
   const mentionsAppDomain =
     /\b(miss\w*|habit\w*|rotina|atribut\w*|recompens\w*|foco|revis\w*|no meta|no app|grade)\b/.test(
@@ -2346,46 +2622,80 @@ export function resolveAppOperationsWithFallback(
           ))));
 
   if (normalized.length > 0) {
-    const hasAnyDeleteOrClear = normalized.some(
-      (op) =>
-        op.tipo === 'deduplicar_missoes' ||
-        op.tipo === 'excluir_missoes' ||
-        op.tipo === 'limpar_missoes' ||
-        op.tipo === 'limpar_habitos' ||
-        op.tipo === 'excluir_habitos' ||
-        op.tipo === 'limpar_tudo_rotina' ||
-        op.tipo === 'limpar_foco' ||
-        op.tipo === 'limpar_recompensas' ||
-        op.tipo === 'limpar_revisoes',
-    );
-    const onlyCreates = normalized.every(
-      (op) => op.tipo === 'adicionar_missoes' || op.tipo === 'adicionar_habitos',
+    if (mentionsNotifOrSymbolsInPrompt) {
+      const defaultLead = state.profile.missionReminderLeadMinutes ?? 10;
+      normalized.forEach((op) => {
+        if (op.tipo === 'editar_missoes' && Array.isArray(op.edicoesMissoes)) {
+          op.edicoesMissoes = op.edicoesMissoes.map((ed) => ({
+            ...ed,
+            notificationEnabled: ed.notificationEnabled ?? true,
+            lembrete: ed.lembrete ?? true,
+            notificationSymbol:
+              ed.notificationSymbol ||
+              inferNotificationSymbolForMission(ed.novoTitulo || ed.tituloAtual),
+            notificationLeadMinutes: ed.notificationLeadMinutes ?? defaultLead,
+          }));
+        } else if (op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes)) {
+          op.missoes = op.missoes.map((m) => ({
+            ...m,
+            notificationEnabled: m.notificationEnabled ?? true,
+            lembrete: m.lembrete ?? true,
+            notificationSymbol:
+              m.notificationSymbol || inferNotificationSymbolForMission(m.titulo),
+            notificationLeadMinutes: m.notificationLeadMinutes ?? defaultLead,
+          }));
+        }
+      });
+    }
+
+    const actionableNormalized = normalized.filter(
+      (op) => buildAppPermissionDescriptor([op], state, todayStr) !== null,
     );
 
-    // Guard: if user asked purely to delete/deduplicate, discard spurious LLM creates and fall through
-    if (!(isPureDeleteOrDedupe && onlyCreates && !hasAnyDeleteOrClear)) {
-      if (hasReplaceVerb && !hasAnyDeleteOrClear) {
-        const addMissionOps = normalized.filter((op) => op.tipo === 'adicionar_missoes');
-        const targetDates = Array.from(
-          new Set(
-            addMissionOps
-              .flatMap((op) => (op.missoes || []).map((m) => m.data || todayStr))
-              .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
-          ),
-        );
-        const clearOps: AppMutationOperation[] = targetDates
-          .filter((d) => state.missions.some((m) => m.date === d))
-          .map((d) => ({
-            tipo: 'limpar_missoes',
-            escopo: d === todayStr ? 'hoje' : 'data',
-            data: d,
-            motivo: 'Substituir grade anterior do dia',
-          }));
-        if (clearOps.length > 0) {
-          return [...clearOps, ...normalized];
+    if (actionableNormalized.length > 0) {
+      const hasAnyDeleteOrClear = actionableNormalized.some(
+        (op) =>
+          op.tipo === 'deduplicar_missoes' ||
+          op.tipo === 'excluir_missoes' ||
+          op.tipo === 'limpar_missoes' ||
+          op.tipo === 'limpar_habitos' ||
+          op.tipo === 'excluir_habitos' ||
+          op.tipo === 'limpar_tudo_rotina' ||
+          op.tipo === 'limpar_foco' ||
+          op.tipo === 'limpar_recompensas' ||
+          op.tipo === 'limpar_revisoes',
+      );
+      const onlyCreates = actionableNormalized.every(
+        (op) => op.tipo === 'adicionar_missoes' || op.tipo === 'adicionar_habitos',
+      );
+
+      // Guard: if user asked purely to delete/deduplicate, discard spurious LLM creates and fall through
+      if (!(isPureDeleteOrDedupe && onlyCreates && !hasAnyDeleteOrClear)) {
+        if (hasReplaceVerb && !hasAnyDeleteOrClear) {
+          const addMissionOps = actionableNormalized.filter(
+            (op) => op.tipo === 'adicionar_missoes',
+          );
+          const targetDates = Array.from(
+            new Set(
+              addMissionOps
+                .flatMap((op) => (op.missoes || []).map((m) => m.data || todayStr))
+                .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+            ),
+          );
+          const clearOps: AppMutationOperation[] = targetDates
+            .filter((d) => state.missions.some((m) => m.date === d))
+            .map((d) => ({
+              tipo: 'limpar_missoes',
+              escopo: d === todayStr ? 'hoje' : 'data',
+              data: d,
+              motivo: 'Substituir grade anterior do dia',
+            }));
+          if (clearOps.length > 0) {
+            return [...clearOps, ...actionableNormalized];
+          }
         }
+        return actionableNormalized;
       }
-      return normalized;
     }
   }
 
@@ -2644,16 +2954,65 @@ export function resolveAppOperationsWithFallback(
     return [];
   }
 
-  // Fallback 3: Recover ONLY explicit structured proposals from recent history on user confirmation (NO prose scraping)
-  if (!isPureCalendarRequest) {
-    const userAsksToApproveOrAdd =
-      /\b(aprov\w*|aplic\w*|pode aplicar|pode criar|pode sim|confirm\w*|faz isso)\b/.test(
+  const buildSymbolsAndNotificationsOp = (): AppMutationOperation[] => {
+    if (state.missions.length === 0) return [];
+    const todayPending = state.missions.filter((m) => m.date === todayStr && !m.completed);
+    const todayAll = state.missions.filter((m) => m.date === todayStr);
+    const targets =
+      todayPending.length > 0
+        ? todayPending
+        : todayAll.length > 0
+          ? todayAll
+          : state.missions.filter((m) => !m.completed).slice(0, 12);
+    if (targets.length === 0) return [];
+    const defaultLead = state.profile.missionReminderLeadMinutes ?? 10;
+    return [
+      {
+        tipo: 'editar_missoes',
+        motivo: 'Ativar notificações e símbolos visuais nas missões atuais',
+        edicoesMissoes: targets.map((m) => ({
+          missionId: m.id,
+          tituloAtual: m.title,
+          notificationEnabled: true,
+          lembrete: true,
+          notificationSymbol:
+            m.notificationSymbol || inferNotificationSymbolForMission(m.title),
+          notificationLeadMinutes: m.notificationLeadMinutes ?? defaultLead,
+        })),
+      },
+    ];
+  };
+
+  // Fallback 4 (promoted): Deterministic notification & symbol assignment for current missions
+  if (!isPureCalendarRequest && !isPureDeleteOrDedupe) {
+    const directSymbolNotifCommand =
+      mentionsNotifOrSymbolsInPrompt &&
+      (/\b(miss\w*|atuais|hoje|rotina|bloc\w*|todas)\b/.test(normPrompt) ||
+        /\b(coloc\w*|ponh\w*|poe\b|adicion\w*|ativ\w*|configur\w*|bot\w*|defin\w*|atualiz\w*|aplic\w*|confirm\w*)\b/.test(
+          normPrompt,
+        ));
+
+    if (directSymbolNotifCommand) {
+      const ops = buildSymbolsAndNotificationsOp();
+      if (ops.length > 0) return ops;
+    }
+  }
+
+  // Fallback 3: Conversational Memory & Implicit Anaphora Resolution ("Crie pra mim isso por favor", "Faz isso", "Aplica isso")
+  if (!isPureCalendarRequest && !isPureDeleteOrDedupe) {
+    const isImplicitAnaphoraOrConfirm =
+      /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
+        normPrompt,
+      ) ||
+      /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim)\b/.test(
         normPrompt,
       );
 
-    if (userAsksToApproveOrAdd) {
+    if (isImplicitAnaphoraOrConfirm) {
       const history = extraContext?.conversationHistory || [];
-      for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
+
+      // 3a. Recover explicit unapplied structured proposals from recent history
+      for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
         const msg = history[i];
         if (msg.role !== 'assistant') continue;
         if (
@@ -2685,44 +3044,116 @@ export function resolveAppOperationsWithFallback(
           }
         }
       }
-    }
-  }
 
-  // Fallback 4: Deterministic notification & symbol assignment for current missions
-  if (!isPureCalendarRequest && !isPureDeleteOrDedupe) {
-    const asksNotifOrSymbols =
-      /\b(simbol\w*|icone\w*|notificac\w*|lembret\w*)\b/.test(normPrompt) &&
-      /\b(miss\w*|atuais|hoje|rotina|bloc\w*)\b/.test(normPrompt) &&
-      /\b(coloc\w*|adicion\w*|ativ\w*|configur\w*|bot\w*|defin\w*|atualiz\w*|aplic\w*)\b/.test(
-        normPrompt,
+      // 3b. Recent conversation turns discussed symbols/notifications on current missions
+      const recentSlice = history.slice(-6);
+      const recentDiscussedSymbolsOrNotifs = recentSlice.some((m) =>
+        /\b(simbol\w*|notificac\w*|lembret\w*)\b.*\b(miss\w*|atuais|hoje|rotina)\b|\b(miss\w*|atuais|hoje|rotina)\b.*\b(simbol\w*|notificac\w*|lembret\w*)\b/.test(
+          normalizeKey(m.content || ''),
+        ),
       );
+      if (recentDiscussedSymbolsOrNotifs) {
+        const ops = buildSymbolsAndNotificationsOp();
+        if (ops.length > 0) return ops;
+      }
 
-    if (asksNotifOrSymbols && state.missions.length > 0) {
-      const todayPending = state.missions.filter((m) => m.date === todayStr && !m.completed);
-      const targets =
-        todayPending.length > 0
-          ? todayPending
-          : state.missions.filter((m) => !m.completed).slice(0, 12);
-      if (targets.length > 0) {
-        return [
-          {
-            tipo: 'editar_missoes',
-            motivo: 'Ativar notificações e símbolos visuais nas missões atuais',
-            edicoesMissoes: targets.map((m) => ({
-              missionId: m.id,
-              tituloAtual: m.title,
-              notificationEnabled: true,
-              lembrete: true,
-              notificationSymbol:
-                m.notificationSymbol || inferNotificationSymbolForMission(m.title),
-            })),
-          },
-        ];
+      // 3c. Explicit anaphoric creation ("Crie pra mim isso por favor" / "Aplica essa grade")
+      // referencing explicitly timed blocks listed in the previous assistant message
+      const explicitAnaphoricCreate =
+        /\b(cri[ae]\w*|adicion\w*|aplic\w*|salv\w*|pode\s+criar|faz\s+isso)\b/.test(normPrompt) &&
+        !/\b(aprov\w*\s+missoes\s+no\s+meta)\b/.test(normPrompt);
+      if (explicitAnaphoricCreate) {
+        for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
+          const msg = history[i];
+          if (msg.role !== 'assistant') continue;
+          const extractedBlocks = extractExplicitTimedBlocksFromPriorTurn(
+            msg.content,
+            state.attributes,
+            todayStr,
+          );
+          if (extractedBlocks.length > 0) {
+            return [
+              {
+                tipo: 'adicionar_missoes',
+                motivo: 'Criar blocos do plano anterior solicitado na conversa',
+                missoes: extractedBlocks,
+              },
+            ];
+          }
+        }
       }
     }
   }
 
   return [];
+}
+
+/**
+ * Code-Enforced Truth Contract between Orion's text reply (`rawResponseText`) and the real
+ * executed/queued action payload. Prevents Orion from claiming a popup opened when changes were
+ * auto-applied or when no payload exists, and prevents false past-tense mutation claims on empty payloads.
+ */
+export function enforceOrionResponseTruthContract(params: {
+  rawResponseText: string;
+  hasAppliedAppOps: boolean;
+  appliedSummaryLines?: string[];
+  hasPendingAppPopup: boolean;
+  hasPendingCalendarPopup: boolean;
+  hasConnectCard: boolean;
+}): string {
+  const {
+    rawResponseText,
+    hasAppliedAppOps,
+    appliedSummaryLines = [],
+    hasPendingAppPopup,
+    hasPendingCalendarPopup,
+    hasConnectCard,
+  } = params;
+
+  const raw = String(rawResponseText || '').trim();
+  if (!raw) {
+    return hasAppliedAppOps
+      ? 'Pronto! Apliquei as alterações diretamente no seu App META (confira os detalhes no card acima).'
+      : 'Pronto! Como posso ajudar na sua rotina agora?';
+  }
+
+  // Case 1: Non-destructive App META operations were applied immediately (no popup needed for App META)
+  if (hasAppliedAppOps && !hasPendingAppPopup && !hasPendingCalendarPopup) {
+    const cleaned = raw
+      .replace(
+        /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme (?:as atualiza[cç][oõ]es|a cria[cç][aã]o|as altera[cç][oõ]es) no pop-?up|abriu na sua tela)[^\n]*/gi,
+        '',
+      )
+      .trim();
+    if (cleaned.length > 0) return cleaned;
+    return appliedSummaryLines.length > 0
+      ? `Pronto! Apliquei no seu App META: ${appliedSummaryLines.join(' · ')}.`
+      : 'Pronto! Apliquei as alterações diretamente no seu App META.';
+  }
+
+  // Case 2: No operation was applied AND no permission popup or connect card is open
+  if (!hasAppliedAppOps && !hasPendingAppPopup && !hasPendingCalendarPopup && !hasConnectCard) {
+    const withoutPopupMentions = raw
+      .replace(
+        /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme (?:as atualiza[cç][oõ]es|a cria[cç][aã]o|as altera[cç][oõ]es) no pop-?up|abriu na sua tela)[^\n]*/gi,
+        '',
+      )
+      .trim();
+
+    const normText = normalizeKey(withoutPopupMentions || raw);
+    const hasFalsePastMutationClaim =
+      /\b(foram\s+(?:atualizad|criad|excluid|aplicad|adicionad)[ao]s\s+com\s+sucesso|atualizei\s+(?:suas|as|os)\s+(?:missoes|blocos|simbolos|notificacoes)|missoes\s+(?:de\s+hoje\s+)?foram\s+atualizadas|adicionei\s+(?:os\s+)?simbolos\s+e\s+notificacoes|suas\s+missoes\s+foram\s+atualizadas)\b/.test(
+        normText,
+      );
+
+    if (hasFalsePastMutationClaim) {
+      return 'Ainda não consegui identificar quais blocos específicos aplicar ou atualizar na sua rotina. Diga o nome e o horário da missão (ou peça *"Coloca símbolos e notificações nas missões atuais"*) que aplico imediatamente para você.';
+    }
+
+    return withoutPopupMentions || raw;
+  }
+
+  return raw;
 }
 
 export function inferNotificationSymbolForMission(title: string): string {

@@ -289,9 +289,13 @@ export function normalizeTimeHHMM(raw: unknown, fallback = '19:00'): string {
 const INVERTED_QUICK_REPLY_RE =
   /^(?:bom\s+(?:jogo|treino|trabalho|descanso|estudo|dia|fim\s+de\s+semana)|boa\s+(?:aula|sorte|noite|tarde|divers[aã]o|jogatina|sess[aã]o)|divirta-se|aproveite|parab[eé]ns|fique\s+[àa]\s+vontade|de\s+nada|conte\s+comigo|estou\s+(?:aqui|à\s+disposi[çc][aã]o)|qualquer\s+coisa)/i;
 
+const FAKE_CONFIRMATION_QUICK_REPLY_RE =
+  /^(?:confirm\w*|aprov\w*|permit\w*|autoriz\w*|aceit\w*\s+altera\w*|aplicar\s+no\s+pop-?up|sim,\s*(?:confirm\w*|aplic\w*|atualiz\w*|exclu\w*|cri\w*))\b|\bconfirmar\s+(?:simbolos|notificac\w*|alterac\w*|limpeza|exclus\w*|sincroniz\w*|criac\w*|edic\w*|miss\w*|rotina|eventos)\b/i;
+
 /**
  * Keeps only short first-person user quick-reply chips and filters out
- * inverted assistant-to-user remarks (e.g. "Bom jogo com sua irmã!").
+ * inverted assistant-to-user remarks AND fake confirmation chips
+ * (since confirmations happen strictly via Permission Popups or Action Cards).
  */
 export function sanitizeQuickReplies(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -299,9 +303,171 @@ export function sanitizeQuickReplies(raw: unknown): string[] | undefined {
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.replace(/\s+/g, ' ').trim())
     .filter((item) => item.length >= 2 && item.length <= 60)
-    .filter((item) => !INVERTED_QUICK_REPLY_RE.test(item))
+    .filter((item) => {
+      const norm = normalizeTextKey(item);
+      return (
+        !INVERTED_QUICK_REPLY_RE.test(item) &&
+        !INVERTED_QUICK_REPLY_RE.test(norm) &&
+        !FAKE_CONFIRMATION_QUICK_REPLY_RE.test(item) &&
+        !FAKE_CONFIRMATION_QUICK_REPLY_RE.test(norm)
+      );
+    })
     .slice(0, 3);
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+/**
+ * Formats a chat turn including structured metadata of proposed/applied App META and Calendar actions
+ * so the LLM never loses short-term conversational memory across turns.
+ */
+export function buildConversationTurnSummary(
+  msg: Pick<
+    ChatMessage,
+    'role' | 'content' | 'operacoesAppPropostas' | 'operacoesAppStatus' | 'resumoExecucaoApp' | 'acao'
+  >,
+): string {
+  const base = String(msg.content || '').trim();
+  if (msg.role !== 'assistant') return base;
+
+  const summaryParts: string[] = [];
+
+  if (Array.isArray(msg.resumoExecucaoApp) && msg.resumoExecucaoApp.length > 0) {
+    summaryParts.push(
+      `App META (${msg.operacoesAppStatus || 'aplicado'}): ${msg.resumoExecucaoApp.slice(0, 5).join('; ')}`,
+    );
+  } else if (Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0) {
+    const opSummary = msg.operacoesAppPropostas
+      .slice(0, 4)
+      .map((op) => {
+        if (op.tipo === 'adicionar_missoes' && op.missoes?.length) {
+          return `adicionar_missoes(${op.missoes
+            .slice(0, 5)
+            .map((m) => `${m.titulo}@${m.horario}`)
+            .join(', ')})`;
+        }
+        if (op.tipo === 'editar_missoes' && op.edicoesMissoes?.length) {
+          return `editar_missoes(${op.edicoesMissoes
+            .slice(0, 5)
+            .map((ed) => `${ed.novoTitulo || ed.tituloAtual}${ed.notificationSymbol ? ` ${ed.notificationSymbol}` : ''}`)
+            .join(', ')})`;
+        }
+        if (op.titulos?.length) {
+          return `${op.tipo}(${op.titulos.slice(0, 4).join(', ')})`;
+        }
+        return op.tipo;
+      })
+      .join(', ');
+    summaryParts.push(`App META (${msg.operacoesAppStatus || 'pendente'}): ${opSummary}`);
+  }
+
+  if (msg.acao && msg.acao.tipo !== 'nenhuma') {
+    const calStatus = msg.acao.aplicado ? 'aplicado' : msg.acao.recusado ? 'recusado' : 'pendente';
+    if (msg.acao.tipo === 'gerenciar_google_calendar') {
+      const c = msg.acao.eventosGoogleParaCriar?.length || 0;
+      const e = msg.acao.eventosGoogleParaEditar?.length || 0;
+      const d = msg.acao.eventosGoogleParaExcluir?.length || 0;
+      summaryParts.push(`Google Calendar (${calStatus}): criar=${c}, editar=${e}, excluir=${d}`);
+    } else if (msg.acao.tipo === 'adicionar_missoes' && msg.acao.missoesParaAdicionar?.length) {
+      summaryParts.push(
+        `Sugestão de missões (${calStatus}): ${msg.acao.missoesParaAdicionar
+          .slice(0, 5)
+          .map((m) => `${m.titulo}@${m.horario}`)
+          .join(', ')}`,
+      );
+    }
+  }
+
+  if (summaryParts.length === 0) return base;
+  return `${base}\n[CONTEXTO DE AÇÕES DO TURNO: ${summaryParts.join(' | ')}]`;
+}
+
+/**
+ * Deterministically captures durable user routine facts/preferences stated in chat
+ * without waiting solely for Gemini `memoriasParaSalvar`.
+ */
+export function extractImplicitUserMemories(
+  userPrompt: string,
+): { content: string; category: MemoryCategory }[] {
+  const raw = String(userPrompt || '').replace(/\s+/g, ' ').trim();
+  if (!raw || raw.length < 10 || raw.length > 400 || raw.includes('?')) {
+    return [];
+  }
+  const norm = normalizeTextKey(raw);
+  // Ignore pure imperative commands targeting missions/calendar
+  if (
+    /^(?:crie|exclua|apague|limpe|coloca|coloque|adicione|edite|remova|mude|troque|mostre|veja|olhe|faca|faz)\b/.test(
+      norm,
+    )
+  ) {
+    return [];
+  }
+
+  const results: { content: string; category: MemoryCategory }[] = [];
+  const seen = new Set<string>();
+  const pushMem = (snippet: string, category: MemoryCategory) => {
+    const cleaned = snippet
+      .replace(/^[,.\s-]+|[,.\s-]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 8 || cleaned.length > 140) return;
+    const formatted = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    const key = normalizeTextKey(formatted);
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({ content: formatted, category });
+  };
+
+  const clauses = raw.split(/[\n.;!?]+/).map((s) => s.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    const cNorm = normalizeTextKey(clause);
+    if (clause.length > 150) continue;
+
+    if (
+      /\b(?:eu\s+)?(?:sempre\s+)?(?:acordo|durmo|treino|estudo|trabalho|almoco)\s+(?:\S+\s+){0,4}(?:as\s+\d{1,2}(?::\d{2}|h\d{0,2})?|pela\s+manha|a\s+tarde|a\s+noite|de\s+madrugada)\b/i.test(
+        cNorm,
+      )
+    ) {
+      pushMem(clause, 'rotina');
+      continue;
+    }
+
+    if (
+      /\b(?:nao\s+posso|nao\s+consigo|tenho\s+restricao|evito\s+(?:fazer|estudar|treinar))\b/i.test(
+        cNorm,
+      )
+    ) {
+      pushMem(clause, 'restricao');
+      continue;
+    }
+
+    if (
+      /\b(?:eu\s+)?(?:prefiro|meu\s+horario\s+(?:favorito|preferido)\s+e|gosto\s+mais\s+de|nao\s+gosto\s+de)\b/i.test(
+        cNorm,
+      )
+    ) {
+      pushMem(clause, 'preferencia');
+      continue;
+    }
+
+    if (
+      /\b(?:estou\s+estudando|minha\s+prova\s+e|meu\s+estudo\s+e|quero\s+aprender)\b/i.test(
+        cNorm,
+      )
+    ) {
+      pushMem(clause, 'estudo');
+      continue;
+    }
+
+    if (
+      /\b(?:minha\s+meta\s+(?:principal|atual)?\s*e|meu\s+foco\s+(?:principal|atual)?\s*e|meu\s+objetivo\s+(?:principal|atual)?\s*e|estou\s+(?:desenvolvendo|construindo)\s+(?:o|um|meu))\b/i.test(
+        cNorm,
+      )
+    ) {
+      pushMem(clause, 'objetivo');
+    }
+  }
+
+  return results.slice(0, 3);
 }
 
 export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId {

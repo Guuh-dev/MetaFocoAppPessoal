@@ -285,7 +285,7 @@ export const OrionWhatsAppConnectCard: React.FC<{
 
 /**
  * Claude-style compact inline mini-popup card placed directly below OrionTraceBar
- * for META app actions (delete, edit, reorganize) — matches Screenshot 2 ("Conectar" card).
+ * for META app actions (applied edits/creations or destructive permission requests).
  */
 export const OrionInlineActionCard: React.FC<{
   title: string;
@@ -294,6 +294,14 @@ export const OrionInlineActionCard: React.FC<{
   isDestructive?: boolean;
   isDarkMode: boolean;
   actionLabel?: string;
+  details?: {
+    label?: string;
+    title: string;
+    subtitle: string;
+    isDelete: boolean;
+    symbol?: string;
+    badge?: string;
+  }[];
   onAction: () => void;
 }> = ({
   title,
@@ -302,14 +310,17 @@ export const OrionInlineActionCard: React.FC<{
   isDestructive = false,
   isDarkMode,
   actionLabel,
+  details,
   onAction,
 }) => {
   const badgeStatus =
     status === 'applied' ? 'connected' : status === 'pending' ? 'warning' : 'none';
+  const visibleDetails = Array.isArray(details) ? details.slice(0, 5) : [];
+  const hiddenDetailsCount = Array.isArray(details) ? Math.max(0, details.length - 5) : 0;
 
   return (
     <div
-      className="rounded-[20px] px-3.5 py-3 border transition-colors duration-300 animate-fade-up"
+      className="rounded-[20px] px-3.5 py-3 border transition-colors duration-300 animate-fade-up space-y-2.5"
       style={{
         backgroundColor: 'var(--bg-card)',
         borderColor: 'var(--border-strong)',
@@ -389,13 +400,13 @@ export const OrionInlineActionCard: React.FC<{
 
         {status === 'applied' ? (
           <span
-            className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+            className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0"
             style={{
               backgroundColor: 'var(--bg-hero)',
               color: 'var(--accent)',
             }}
           >
-            <Check size={14} strokeWidth={2.6} />
+            <Check size={13.5} strokeWidth={2.6} />
             Aplicado
           </span>
         ) : (
@@ -408,10 +419,72 @@ export const OrionInlineActionCard: React.FC<{
               color: isDarkMode ? '#141413' : '#FAF8F5',
             }}
           >
-            {actionLabel || (status === 'declined' ? 'Revisar' : 'Permitir')}
+            {actionLabel || (status === 'declined' ? 'Revisar' : 'Aguardando confirmação')}
           </button>
         )}
       </div>
+
+      {visibleDetails.length > 0 && (
+        <div
+          className="pt-2 border-t space-y-1.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {visibleDetails.map((item, idx) => (
+            <div
+              key={`${item.title}-${idx}`}
+              className="flex items-start gap-2.5 px-2.5 py-2 rounded-[12px]"
+              style={{ backgroundColor: 'var(--bg-card-soft)' }}
+            >
+              {item.symbol && (
+                <span
+                  className="inline-flex items-center justify-center min-w-[26px] h-[26px] px-1.5 rounded-[8px] border text-[12px] font-bold shrink-0 mt-0.5"
+                  style={{
+                    backgroundColor: 'var(--bg-hero)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  {item.symbol}
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className="text-[13px] font-semibold leading-snug truncate"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {item.title}
+                  </p>
+                  {item.badge && (
+                    <span
+                      className="text-[11px] font-semibold tabular-nums shrink-0 px-1.5 py-0.5 rounded-md"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </div>
+                {item.subtitle && (
+                  <p
+                    className="text-[11.5px] leading-snug mt-0.5 truncate"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {item.subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+          ))}
+          {hiddenDetailsCount > 0 && (
+            <p className="text-[11.5px] px-1" style={{ color: 'var(--text-muted)' }}>
+              +{hiddenDetailsCount} {hiddenDetailsCount === 1 ? 'item' : 'itens'}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 };

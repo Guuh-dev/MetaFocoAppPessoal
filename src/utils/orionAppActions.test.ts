@@ -5,6 +5,7 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  enforceOrionResponseTruthContract,
   executeAppMutationsInState,
   findDuplicateMissions,
   resolveAppOperationsWithFallback,
@@ -646,5 +647,179 @@ test('"Coloca simbolos e notificações nas missões atuais" generates editar_mi
   assert.equal(applied.nextState.missions[0].notificationSymbol, '✦');
   assert.equal(applied.nextState.missions[1].notificationSymbol, '☾');
 });
+
+test('incomplete LLM editar_missoes without edicoesMissoes falls back to symbol & notification assignment on current missions', () => {
+  const initial = createSeedState();
+  const today = '2026-12-06';
+  const attrId = initial.attributes[0].id;
+  const state = {
+    ...initial,
+    missions: [
+      {
+        id: 'm-code',
+        title: 'Refatorar API Node',
+        attributeId: attrId,
+        date: today,
+        time: '15:00',
+        durationMin: 60,
+        difficulty: 'G' as const,
+        xp: 70,
+        coins: 40,
+        completed: false,
+      },
+      {
+        id: 'm-train',
+        title: 'Treino de Calistenia',
+        attributeId: attrId,
+        date: today,
+        time: '18:30',
+        durationMin: 45,
+        difficulty: 'M' as const,
+        xp: 45,
+        coins: 25,
+        completed: false,
+      },
+    ],
+  };
+
+  // Simulate Gemini returning an incomplete `editar_missoes` without `edicoesMissoes`
+  const ops = resolveAppOperationsWithFallback(
+    [{ tipo: 'editar_missoes', motivo: 'Adicionar símbolos e notificações' }],
+    'Coloca simbolos e notificações nas missões atuais',
+    'Atualizei suas missões no pop-up.',
+    state,
+    today,
+  );
+
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'editar_missoes');
+  assert.equal(ops[0].edicoesMissoes?.length, 2);
+
+  const desc = buildAppPermissionDescriptor(ops, state, today);
+  assert.ok(desc);
+  assert.equal(desc.isDestructive, false);
+  assert.equal(desc.details[0].symbol, '</>');
+  assert.equal(desc.details[1].symbol, '🏋️');
+
+  const applied = executeAppMutationsInState(state, ops, today);
+  assert.equal(applied.changedCount, 2);
+  assert.equal(applied.nextState.missions[0].notificationEnabled, true);
+  assert.equal(applied.nextState.missions[0].notificationSymbol, '</>');
+  assert.equal(applied.nextState.missions[1].notificationSymbol, '🏋️');
+});
+
+test('implicit anaphora ("Crie pra mim isso por favor.") resolves prior schedule or symbol context without amnesia', () => {
+  const initial = createSeedState();
+  const today = '2026-12-06';
+  const attrId = initial.attributes[0].id;
+  const state = {
+    ...initial,
+    missions: [
+      {
+        id: 'm-study',
+        title: 'Estudar Engenharia Limpa',
+        attributeId: attrId,
+        date: today,
+        time: '19:00',
+        durationMin: 45,
+        difficulty: 'M' as const,
+        xp: 45,
+        coins: 25,
+        completed: false,
+      },
+    ],
+  };
+
+  // Case A: Prior assistant message proposed timed blocks -> "Crie pra mim isso por favor." creates them
+  const fromBlocks = resolveAppOperationsWithFallback(
+    undefined,
+    'Crie pra mim isso por favor.',
+    'Criei as missões.',
+    state,
+    today,
+    {
+      conversationHistory: [
+        {
+          id: 'u1',
+          role: 'user',
+          content: 'Me sugira 2 blocos para amanhã de manhã',
+          createdAt: '2026-12-06T12:00:00Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: [
+            'Aqui está uma sugestão de grade:',
+            '- **08:00** — Sprint GitHub & PR (60 min)',
+            '- **09:30** — Leitura Técnica (45 min)',
+          ].join('\n'),
+          createdAt: '2026-12-06T12:00:05Z',
+        },
+      ],
+    },
+  );
+  assert.equal(fromBlocks.length, 1);
+  assert.equal(fromBlocks[0].tipo, 'adicionar_missoes');
+  assert.equal(fromBlocks[0].missoes?.length, 2);
+  assert.equal(fromBlocks[0].missoes?.[0].horario, '08:00');
+  assert.equal(fromBlocks[0].missoes?.[1].horario, '09:30');
+
+  // Case B: Prior turns discussed symbols/notifications -> follow-up "Faz isso pra mim" applies editar_missoes
+  const fromSymbolsFollowUp = resolveAppOperationsWithFallback(
+    undefined,
+    'Faz isso pra mim',
+    '',
+    state,
+    today,
+    {
+      conversationHistory: [
+        {
+          id: 'u2',
+          role: 'user',
+          content: 'Coloca simbolos e notificações nas missões atuais',
+          createdAt: '2026-12-06T12:05:00Z',
+        },
+        {
+          id: 'a2',
+          role: 'assistant',
+          content: 'Posso adicionar símbolos visuais e notificações nas suas missões de hoje.',
+          createdAt: '2026-12-06T12:05:05Z',
+        },
+      ],
+    },
+  );
+  assert.equal(fromSymbolsFollowUp.length, 1);
+  assert.equal(fromSymbolsFollowUp[0].tipo, 'editar_missoes');
+  assert.equal(fromSymbolsFollowUp[0].edicoesMissoes?.[0].notificationSymbol, '📚');
+});
+
+test('enforceOrionResponseTruthContract strips fake popup prompts and blocks empty-payload success lies', () => {
+  // 1. When App META edits already auto-applied, never instruct user to confirm in a non-existent popup
+  const cleanAutoApplied = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Adicionei os símbolos ✦ e ☾ nas suas missões de hoje.\nConfirme as atualizações no pop-up de permissão que abriu na sua tela!',
+    hasAppliedAppOps: true,
+    appliedSummaryLines: ['Editou 2 missões'],
+    hasPendingAppPopup: false,
+    hasPendingCalendarPopup: false,
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(cleanAutoApplied, /pop-?up de permiss/i);
+  assert.match(cleanAutoApplied, /Adicionei os símbolos/);
+
+  // 2. When NO operation was applied and NO popup opened, block false past-tense mutation claim
+  const blockedLie = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Suas missões de hoje foram atualizadas com sucesso! Confirme as atualizações no pop-up de permissão.',
+    hasAppliedAppOps: false,
+    hasPendingAppPopup: false,
+    hasPendingCalendarPopup: false,
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(blockedLie, /foram atualizadas com sucesso/i);
+  assert.doesNotMatch(blockedLie, /pop-?up de permiss/i);
+  assert.match(blockedLie, /Ainda não consegui identificar/);
+});
+
 
 

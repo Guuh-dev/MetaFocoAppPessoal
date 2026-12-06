@@ -20,6 +20,7 @@ import {
 import type { WeeklySummary } from '../utils/metaEngine';
 import { getRankSummary } from '../utils/rankHelpers';
 import { getProfessionById } from '../utils/professionsData';
+import { buildConversationTurnSummary } from '../utils/orionMemoryHelpers';
 import { apiFetch, isCapacitorNativeRuntime, resolveApiUrl } from './apiClient';
 
 function resolveUserProfessionLabel(state: AppState): string | undefined {
@@ -179,7 +180,15 @@ export async function requestWeeklyDiagnostic(params: {
 }
 
 export async function requestOrionChat(params: {
-  messages: Pick<ChatMessage, 'role' | 'content'>[];
+  messages: Pick<
+    ChatMessage,
+    | 'role'
+    | 'content'
+    | 'operacoesAppPropostas'
+    | 'operacoesAppStatus'
+    | 'resumoExecucaoApp'
+    | 'acao'
+  >[];
   preferredMode: ChatMode;
   state: AppState;
   todayStr?: string;
@@ -217,7 +226,10 @@ export async function requestOrionChat(params: {
   const latestReview = params.state.sundayReviews[0];
 
   const payload = {
-    messages: params.messages.slice(-16),
+    messages: params.messages.slice(-16).map((m) => ({
+      role: m.role,
+      content: buildConversationTurnSummary(m),
+    })),
     preferredMode: params.preferredMode,
     userName: params.state.profile.name || 'Gustavo',
     userProfession: resolveUserProfessionLabel(params.state),
@@ -272,6 +284,11 @@ export async function requestOrionChat(params: {
       notes: m.notes ? m.notes.slice(0, 120) : undefined,
       attribute: attrMap.get(m.attributeId) || 'Geral',
       googleEventId: m.googleEventId,
+      notificationEnabled:
+        m.notificationEnabled !== undefined ? m.notificationEnabled : m.reminder !== false,
+      notificationSymbol: m.notificationSymbol || null,
+      notificationLeadMinutes: m.notificationLeadMinutes ?? null,
+      notificationNote: m.notificationNote || null,
     })),
     habits: params.state.habits.slice(0, 25).map((h) => ({
       id: h.id,

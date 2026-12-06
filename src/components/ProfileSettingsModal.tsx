@@ -1,8 +1,11 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  Brain,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   Download,
   Mail,
@@ -16,11 +19,20 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppState, ChatMode, FreeWindow, ProfessionId, ThemeId } from '../types/meta';
+import type {
+  AppState,
+  ChatMode,
+  FreeWindow,
+  OrionMemory,
+  ProfessionId,
+  ThemeId,
+} from '../types/meta';
 import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
+import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
 import { getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -57,6 +69,7 @@ interface ProfileSettingsModalProps {
   open: boolean;
   initialSection?: 'general' | 'professions' | 'windows';
   state: AppState;
+  orionMemories?: OrionMemory[];
   systemPrefersLight?: boolean;
   googleConnected: boolean;
   googleUserEmail?: string | null;
@@ -67,6 +80,8 @@ interface ProfileSettingsModalProps {
   onUpdateProfile: (patch: Partial<AppState['profile']>) => void;
   onUpdateFreeWindows: (windows: FreeWindow[]) => void;
   onLaunchProfessionPrompt: (payload: ProfessionPromptLaunchPayload) => void;
+  onDeleteOrionMemory?: (memoryId: string) => void;
+  onClearOrionMemories?: () => void;
   onReplayOnboarding: () => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => boolean | void;
@@ -123,6 +138,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   open,
   initialSection = 'general',
   state,
+  orionMemories,
   systemPrefersLight,
   googleConnected,
   googleUserEmail,
@@ -133,6 +149,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onUpdateProfile,
   onUpdateFreeWindows,
   onLaunchProfessionPrompt,
+  onDeleteOrionMemory,
+  onClearOrionMemories,
   onReplayOnboarding,
   onExportBackup,
   onImportBackup,
@@ -140,9 +158,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'general' | 'professions' | 'windows'>(initialSection);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [memoriesExpanded, setMemoriesExpanded] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showExactAlarmHelp, setShowExactAlarmHelp] = useState(false);
   const [notifStatus, setNotifStatus] = useState<string>('');
+  const savedMemories = orionMemories ?? state.orionMemories ?? [];
 
   // Server connection state (isolated in apiClient storage, never in AppState)
   const [backendUrlInput, setBackendUrlInput] = useState<string>('');
@@ -1150,6 +1170,107 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 )}
               </div>
             )}
+
+            {/* Discreet Orion Memory Management Card */}
+            <div
+              className="rounded-[18px] p-4 border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Brain size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold">Memória do Orion</p>
+                    <p className="text-[12px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {savedMemories.length === 0
+                        ? 'Nenhuma preferência salva ainda'
+                        : `${savedMemories.length} ${savedMemories.length === 1 ? 'preferência aprendida' : 'preferências aprendidas'}`}
+                    </p>
+                  </div>
+                </div>
+                {savedMemories.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMemoriesExpanded((v) => !v)}
+                    aria-expanded={memoriesExpanded}
+                    className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-hero)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {memoriesExpanded ? 'Ocultar' : 'Ver'}
+                    {memoriesExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                )}
+              </div>
+
+              {memoriesExpanded && savedMemories.length > 0 && (
+                <div
+                  className="pt-2.5 border-t space-y-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="max-h-[210px] overflow-y-auto space-y-1.5 pr-0.5">
+                    {savedMemories.map((mem) => (
+                      <div
+                        key={mem.id}
+                        className="rounded-[12px] px-3 py-2 flex items-start justify-between gap-2 border"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <span
+                            className="inline-block text-[10px] font-bold uppercase tracking-[0.05em]"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {MEMORY_CATEGORY_LABELS[mem.category] || mem.category}
+                          </span>
+                          <p
+                            className="text-[12.5px] leading-snug break-words"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {mem.content}
+                          </p>
+                        </div>
+                        {onDeleteOrionMemory && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteOrionMemory(mem.id)}
+                            aria-label={`Remover memória: ${mem.content}`}
+                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-80"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {onClearOrionMemories && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearOrionMemories();
+                        setMemoriesExpanded(false);
+                      }}
+                      className="w-full min-h-[36px] rounded-full text-[12px] font-semibold flex items-center justify-center gap-1.5"
+                      style={{
+                        backgroundColor: 'var(--pastel-rose-bg)',
+                        color: 'var(--pastel-rose-fg)',
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Limpar memórias do Orion
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Backup JSON */}
             <div className="space-y-2">

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCalendarPermissionDescriptor,
+  buildConversationTurnSummary,
   deriveChatTitle,
+  extractImplicitUserMemories,
   findDuplicateCalendarEvents,
   mergeUniqueMemories,
   resolveCalendarActionWithFallback,
@@ -771,6 +773,61 @@ test('"Exclua os eventos de hoje no Google Calendar e recrie com a minha grade a
   assert.equal(resolved.eventosGoogleParaCriar?.[0].horario, '14:00');
   assert.equal(resolved.eventosGoogleParaCriar?.[1].horario, '15:15');
 });
+
+test('sanitizeQuickReplies blocks fake confirmation chips while preserving real next steps', () => {
+  const sanitized = sanitizeQuickReplies([
+    'Confirmar símbolos e notificações',
+    'Confirmar alterações',
+    'Confirmar limpeza do dia',
+    'Aprovar alterações',
+    'Permitir uma vez',
+    'Iniciar foco agora',
+    'Ver minha semana',
+    'Bom jogo com sua irmã!',
+  ]);
+  assert.deepEqual(sanitized, ['Iniciar foco agora', 'Ver minha semana']);
+});
+
+test('buildConversationTurnSummary and extractImplicitUserMemories preserve turn context and routine facts', () => {
+  const msg: ChatMessage = {
+    id: 'a-1',
+    role: 'assistant',
+    content: 'Apliquei os símbolos nas suas missões atuais.',
+    createdAt: '2026-12-06T15:00:00Z',
+    operacoesAppStatus: 'aplicado',
+    resumoExecucaoApp: ['Editou 2 missões'],
+    operacoesAppPropostas: [
+      {
+        tipo: 'editar_missoes',
+        edicoesMissoes: [
+          {
+            missionId: 'm1',
+            tituloAtual: 'GitHub Sprint',
+            notificationSymbol: '✦',
+            notificationEnabled: true,
+          },
+        ],
+      },
+    ],
+  };
+
+  const formatted = buildConversationTurnSummary(msg);
+  assert.match(formatted, /CONTEXTO DE AÇÕES DO TURNO/);
+  assert.match(formatted, /App META \(aplicado\): Editou 2 missões/);
+
+  const extracted = extractImplicitUserMemories(
+    'Eu sempre treino calistenia às 18:30. Meu foco principal é lançar meu SaaS este mês.',
+  );
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].category, 'rotina');
+  assert.equal(extracted[1].category, 'objetivo');
+
+  const ignoredCommand = extractImplicitUserMemories(
+    'Coloca simbolos e notificações nas missões atuais',
+  );
+  assert.equal(ignoredCommand.length, 0);
+});
+
 
 
 
