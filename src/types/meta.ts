@@ -172,6 +172,8 @@ export interface UserProfile {
   theme: ThemeId;
   notificationsEnabled: boolean;
   dailyReminderTime: string; // HH:MM
+  missionReminderLeadMinutes?: 0 | 5 | 10 | 15;
+  focusEndAlertEnabled?: boolean;
   profession?: ProfessionId;
   professionCustomTopic?: string;
   primaryGoal?: string;

@@ -510,6 +510,13 @@ export function validateBackupState(raw: unknown): AppState | null {
       ...(typeof obj.profile.primaryGoal === 'string'
         ? { primaryGoal: obj.profile.primaryGoal }
         : {}),
+      ...(typeof obj.profile.missionReminderLeadMinutes === 'number' &&
+      [0, 5, 10, 15].includes(obj.profile.missionReminderLeadMinutes)
+        ? { missionReminderLeadMinutes: obj.profile.missionReminderLeadMinutes as 0 | 5 | 10 | 15 }
+        : {}),
+      ...(typeof obj.profile.focusEndAlertEnabled === 'boolean'
+        ? { focusEndAlertEnabled: obj.profile.focusEndAlertEnabled }
+        : {}),
       weeklyReviewReminderEnabled:
         typeof obj.profile.weeklyReviewReminderEnabled === 'boolean'
           ? obj.profile.weeklyReviewReminderEnabled

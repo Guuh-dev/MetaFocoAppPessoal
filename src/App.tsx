@@ -428,9 +428,14 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void syncNativeNotifications(state);
-    }, 1200);
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [state.missions, state.profile.notificationsEnabled, state.profile.weeklyReviewReminderEnabled]);
+  }, [
+    state.missions,
+    state.profile.notificationsEnabled,
+    state.profile.missionReminderLeadMinutes,
+    state.profile.weeklyReviewReminderEnabled,
+  ]);
 
   const nativeBackRef = useRef<() => boolean>(() => false);
   nativeBackRef.current = () => {
@@ -587,20 +592,26 @@ export default function App() {
       const current = new Date();
       setNow(current);
       if (!state.profile.notificationsEnabled) return;
-      const curDate = formatDateISO(current);
-      const curHHMM = `${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
+      const leadMin = state.profile.missionReminderLeadMinutes ?? 0;
+      const targetTime = new Date(current.getTime() + leadMin * 60_000);
+      const targetDate = formatDateISO(targetTime);
+      const targetHHMM = `${String(targetTime.getHours()).padStart(2, '0')}:${String(targetTime.getMinutes()).padStart(2, '0')}`;
       state.missions.forEach((m) => {
         if (
           !m.completed &&
           m.reminder &&
-          m.date === curDate &&
-          m.time === curHHMM &&
+          m.date === targetDate &&
+          m.time === targetHHMM &&
           !notifiedIdsRef.current.has(m.id)
         ) {
           notifiedIdsRef.current.add(m.id);
-          showToast(`Lembrete agora: ${m.title}`);
+          const cleanTitle =
+            leadMin > 0 ? `${m.title} começa em ${leadMin} min` : `Lembrete agora: ${m.title}`;
+          showToast(cleanTitle);
           if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            new Notification('META · Hora da missão', { body: m.title });
+            new Notification(leadMin > 0 ? cleanTitle : 'META · Hora da missão', {
+              body: leadMin > 0 ? `Bloco às ${m.time}` : m.title,
+            });
           }
         }
       });
@@ -2325,6 +2336,7 @@ export default function App() {
         initialMission={focusInitialMission}
         availableMissions={pendingMissionsForFocus}
         blockedDistractions={state.blockedDistractions}
+        focusEndAlertEnabled={state.profile.focusEndAlertEnabled !== false}
         onUpdateBlockedDistractions={(list) =>
           setState((prev) => ({ ...prev, blockedDistractions: list }))
         }

@@ -41,6 +41,7 @@ import {
   rollbackOta,
 } from '../services/otaService';
 import { AnimatePresence, motion } from 'motion/react';
+import { initNativeNotifications, sendTestNotification } from '../services/nativeNotifications';
 import { BottomSheetModal, META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
 
@@ -212,20 +213,31 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       setNotifStatus('Lembretes desativados.');
       return;
     }
+    await initNativeNotifications().catch(() => undefined);
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try {
         const perm = await Notification.requestPermission();
         if (perm === 'granted') {
-          onUpdateProfile({ notificationsEnabled: true });
-          setNotifStatus('Notificações do navegador e alertas no app ativados.');
+          onUpdateProfile({
+            notificationsEnabled: true,
+            ...(state.profile.missionReminderLeadMinutes === undefined
+              ? { missionReminderLeadMinutes: 10 }
+              : {}),
+          });
+          setNotifStatus('Notificações ativadas com lembrete automático.');
           return;
         }
       } catch {
-        // Fallback to in-app reminders
+        // Fallback to in-app / native reminders
       }
     }
-    onUpdateProfile({ notificationsEnabled: true });
-    setNotifStatus('Lembretes ativos dentro do app nos horários agendados.');
+    onUpdateProfile({
+      notificationsEnabled: true,
+      ...(state.profile.missionReminderLeadMinutes === undefined
+        ? { missionReminderLeadMinutes: 10 }
+        : {}),
+    });
+    setNotifStatus('Notificações locais ativadas para sua rotina do dia.');
   };
 
   const handleToggleSundayReviewReminder = () => {
@@ -236,6 +248,29 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         ? 'Lembrete semanal da Revisão de Domingo (18:00) ativado.'
         : 'Lembrete da Revisão de Domingo desativado.',
     );
+  };
+
+  const handleToggleFocusEndAlert = () => {
+    const nextValue = state.profile.focusEndAlertEnabled === false;
+    onUpdateProfile({ focusEndAlertEnabled: nextValue });
+    setNotifStatus(
+      nextValue
+        ? 'Alerta de fim do Modo Foco ativado.'
+        : 'Alerta de fim do Modo Foco desativado.',
+    );
+  };
+
+  const handleTestNotification = async () => {
+    const result = await sendTestNotification();
+    if (result.sent) {
+      setNotifStatus(
+        result.channel === 'native'
+          ? 'Notificação de teste disparada no aparelho.'
+          : 'Notificação de teste enviada no navegador.',
+      );
+    } else {
+      setNotifStatus('Permita notificações nas configurações do aparelho ou navegador para testar.');
+    }
   };
 
   const handleSaveAndTestBackend = async () => {
@@ -611,7 +646,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <div>
                     <p className="text-[14px] font-semibold">Lembretes diários</p>
                     <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                      Avisa no horário das missões agendadas
+                      Avisa antes ou no horário das missões do dia
                     </p>
                   </div>
                 </div>
@@ -627,6 +662,79 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       ? 'var(--accent)'
                       : 'var(--border-strong)',
                     justifyContent: state.profile.notificationsEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                </button>
+              </div>
+
+              {state.profile.notificationsEnabled && (
+                <div
+                  className="pt-2.5 border-t space-y-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[12.5px] font-semibold">Antecedência</p>
+                    <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      {(state.profile.missionReminderLeadMinutes ?? 0) === 0
+                        ? 'No horário exato'
+                        : `${state.profile.missionReminderLeadMinutes} min antes`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([0, 5, 10, 15] as const).map((mins) => {
+                      const active = (state.profile.missionReminderLeadMinutes ?? 0) === mins;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => {
+                            onUpdateProfile({ missionReminderLeadMinutes: mins });
+                            setNotifStatus(
+                              mins === 0
+                                ? 'Lembrete ajustado para o horário exato do bloco.'
+                                : `Lembrete ajustado para ${mins} min antes do bloco.`,
+                            );
+                          }}
+                          className="min-h-[34px] rounded-[11px] text-[12px] font-semibold border transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {mins === 0 ? 'Na hora' : `${mins} min`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div
+                className="pt-2.5 border-t flex items-center justify-between gap-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <p className="text-[13.5px] font-semibold">Fim do Modo Foco</p>
+                  <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                    Alerta quando o timer de foco concluir
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Alternar alerta de fim do Modo Foco"
+                  aria-checked={state.profile.focusEndAlertEnabled !== false}
+                  onClick={handleToggleFocusEndAlert}
+                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
+                  style={{
+                    backgroundColor:
+                      state.profile.focusEndAlertEnabled !== false
+                        ? 'var(--accent)'
+                        : 'var(--border-strong)',
+                    justifyContent:
+                      state.profile.focusEndAlertEnabled !== false ? 'flex-end' : 'flex-start',
                   }}
                 >
                   <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
@@ -663,28 +771,43 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </button>
               </div>
 
-              <div className="pt-1">
+              <div
+                className="pt-2.5 border-t flex items-center justify-between gap-2 flex-wrap"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleTestNotification()}
+                  className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold border inline-flex items-center gap-1.5 transition-transform active:scale-95"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Bell size={13} style={{ color: 'var(--accent)' }} />
+                  Testar notificação
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowExactAlarmHelp((v) => !v)}
                   className="text-[11.5px] font-semibold underline"
                   style={{ color: 'var(--accent)' }}
                 >
-                  {showExactAlarmHelp
-                    ? 'Ocultar ajuda de alarmes exatos no Android'
-                    : 'Notificações ou alarmes exatos não tocam no Android?'}
+                  {showExactAlarmHelp ? 'Ocultar ajuda Android' : 'Não toca no Android?'}
                 </button>
-                {showExactAlarmHelp && (
-                  <p
-                    className="text-[11.5px] mt-1.5 leading-relaxed"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    No Android 12+, abra <strong>Configurações &gt; Apps &gt; META</strong>, permita{' '}
-                    <strong>Notificações</strong> e ative <strong>Alarmes e lembretes (alarmes exatos)</strong>{' '}
-                    para que os avisos de missão e fim do Modo Foco disparem com a tela bloqueada.
-                  </p>
-                )}
               </div>
+
+              {showExactAlarmHelp && (
+                <p
+                  className="text-[11.5px] leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  No Android 12+, abra <strong>Configurações &gt; Apps &gt; META</strong>, permita{' '}
+                  <strong>Notificações</strong> e ative <strong>Alarmes e lembretes (alarmes exatos)</strong>{' '}
+                  para que os avisos de missão e fim do Modo Foco disparem com a tela bloqueada.
+                </p>
+              )}
 
               {notifStatus && (
                 <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>

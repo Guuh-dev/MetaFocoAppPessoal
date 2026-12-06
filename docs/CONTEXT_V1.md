@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.0.10` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.0.11` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto

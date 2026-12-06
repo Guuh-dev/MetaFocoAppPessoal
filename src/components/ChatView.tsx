@@ -477,10 +477,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
-    const timer = window.setTimeout(() => {
+    const scrollToBottom = () => {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }, 120);
-    return () => window.clearTimeout(timer);
+    };
+    const t1 = window.setTimeout(scrollToBottom, 80);
+    const t2 = window.setTimeout(scrollToBottom, 240);
+    const t3 = window.setTimeout(scrollToBottom, 400);
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    vv?.addEventListener('resize', scrollToBottom);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      vv?.removeEventListener('resize', scrollToBottom);
+    };
   }, [isKeyboardOpen, messages.length]);
 
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
@@ -2038,7 +2048,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             )}
 
-            <div ref={scrollEndRef} />
+            <div
+              ref={scrollEndRef}
+              className={isKeyboardOpen ? 'h-20' : 'h-2'}
+              aria-hidden="true"
+            />
           </div>
         )}
       </div>
@@ -2141,9 +2155,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onFocus={() => {
-              window.setTimeout(() => {
+              const scrollBottom = () => {
                 scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-              }, 140);
+              };
+              window.setTimeout(scrollBottom, 100);
+              window.setTimeout(scrollBottom, 260);
+              window.setTimeout(scrollBottom, 420);
             }}
             onKeyDown={(e) => {
               const isFinePointer =

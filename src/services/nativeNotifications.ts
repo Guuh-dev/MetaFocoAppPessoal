@@ -30,7 +30,7 @@ export function getMissionNotificationId(missionId: string): number {
   return missionNotificationId(missionId);
 }
 
-function parseMissionDateTime(mission: Mission, now: Date): Date | null {
+function parseMissionDateTime(mission: Mission, now: Date, leadMinutes = 0): Date | null {
   if (!mission || typeof mission.time !== 'string' || !/^\d{2}:\d{2}$/.test(mission.time)) {
     return null;
   }
@@ -54,8 +54,10 @@ function parseMissionDateTime(mission: Mission, now: Date): Date | null {
   ) {
     return null;
   }
-  if (date.getTime() <= now.getTime()) return null;
-  return date;
+  const safeLead = [0, 5, 10, 15].includes(leadMinutes) ? leadMinutes : 0;
+  const triggerAt = new Date(date.getTime() - safeLead * 60_000);
+  if (triggerAt.getTime() <= now.getTime()) return null;
+  return triggerAt;
 }
 
 export async function initNativeNotifications(): Promise<void> {
@@ -93,15 +95,23 @@ export function buildNotificationSchedule(
   if (!state?.profile?.notificationsEnabled) return [];
   const notifications: Array<Record<string, unknown>> = [];
   const missions = Array.isArray(state.missions) ? state.missions : [];
+  const leadMinutes =
+    typeof state.profile.missionReminderLeadMinutes === 'number' &&
+    [0, 5, 10, 15].includes(state.profile.missionReminderLeadMinutes)
+      ? state.profile.missionReminderLeadMinutes
+      : 0;
 
   for (const mission of missions) {
     if (!mission || mission.completed || mission.reminder === false) continue;
-    const at = parseMissionDateTime(mission, now);
+    const at = parseMissionDateTime(mission, now, leadMinutes);
     if (!at) continue;
+    const cleanTitle =
+      leadMinutes > 0 ? `${mission.title} começa em ${leadMinutes} min` : 'Hora da missão';
+    const cleanBody = leadMinutes > 0 ? `Bloco às ${mission.time}` : mission.title;
     notifications.push({
       id: getMissionNotificationId(String(mission.id || '')),
-      title: 'Hora da missão',
-      body: mission.title,
+      title: cleanTitle,
+      body: cleanBody,
       channelId: NOTIFICATION_CHANNELS.missions,
       schedule: { at, allowWhileIdle: true },
       extra: { deepLink: `metafoco://focus?missionId=${encodeURIComponent(mission.id)}` },
@@ -235,4 +245,48 @@ export async function scheduleFocusEndNotification(
 export async function cancelFocusEndNotification(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   await LocalNotifications.cancel({ notifications: [{ id: 200_001 }] }).catch(() => undefined);
+}
+
+export async function sendTestNotification(): Promise<{
+  sent: boolean;
+  channel: 'native' | 'web' | 'none';
+}> {
+  const title = 'META · Notificações ativas';
+  const body = 'Seus lembretes do dia estão funcionando.';
+
+  if (Capacitor.isNativePlatform()) {
+    await initNativeNotifications();
+    const perm = await LocalNotifications.checkPermissions().catch(() => ({ display: 'prompt' }));
+    if (perm.display !== 'granted') {
+      const req = await LocalNotifications.requestPermissions().catch(() => ({ display: 'denied' }));
+      if (req.display !== 'granted') {
+        return { sent: false, channel: 'none' };
+      }
+    }
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 299_999,
+          title,
+          body,
+          channelId: NOTIFICATION_CHANNELS.missions,
+          schedule: { at: new Date(Date.now() + 1000), allowWhileIdle: true },
+          extra: { deepLink: 'metafoco://home' },
+        },
+      ],
+    });
+    return { sent: true, channel: 'native' };
+  }
+
+  if (typeof Notification !== 'undefined') {
+    if (Notification.permission === 'default') {
+      await Notification.requestPermission().catch(() => 'denied');
+    }
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body });
+      return { sent: true, channel: 'web' };
+    }
+  }
+
+  return { sent: false, channel: 'none' };
 }

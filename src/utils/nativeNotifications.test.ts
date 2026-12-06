@@ -220,4 +220,54 @@ describe('nativeNotifications unit tests', () => {
       await cancelFocusEndNotification();
     });
   });
+
+  it('schedules clean lead-time reminders (e.g. 10 min before) and skips if lead time already passed', () => {
+    const now = new Date(2026, 11, 6, 13, 55, 0);
+    const state = makeTestState({
+      profile: {
+        name: 'Gustavo',
+        theme: 'obsidian',
+        notificationsEnabled: true,
+        dailyReminderTime: '08:30',
+        missionReminderLeadMinutes: 10,
+        weeklyReviewReminderEnabled: false,
+      },
+      missions: [
+        {
+          id: 'm-soon',
+          title: 'Sprint GitHub',
+          attributeId: 'a1',
+          date: '2026-12-06',
+          time: '14:00',
+          durationMin: 60,
+          difficulty: 'G',
+          xp: 70,
+          coins: 40,
+          completed: false,
+          reminder: true,
+        },
+        {
+          id: 'm-later',
+          title: 'Revisão Noturna',
+          attributeId: 'a1',
+          date: '2026-12-06',
+          time: '15:00',
+          durationMin: 45,
+          difficulty: 'M',
+          xp: 45,
+          coins: 25,
+          completed: false,
+          reminder: true,
+        },
+      ],
+    });
+
+    const schedule = buildNotificationSchedule(state, now);
+    assert.equal(schedule.length, 1);
+    assert.equal(schedule[0].title, 'Revisão Noturna começa em 10 min');
+    assert.equal(schedule[0].body, 'Bloco às 15:00');
+    const at = (schedule[0].schedule as { at: Date }).at;
+    assert.equal(at.getHours(), 14);
+    assert.equal(at.getMinutes(), 50);
+  });
 });

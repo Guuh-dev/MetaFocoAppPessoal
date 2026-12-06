@@ -24,6 +24,7 @@ interface FocusModeModalProps {
   initialMission?: Mission;
   availableMissions: Mission[];
   blockedDistractions: string[];
+  focusEndAlertEnabled?: boolean;
   onUpdateBlockedDistractions: (list: string[]) => void;
   onCompleteSession: (payload: {
     missionId?: string;
@@ -65,6 +66,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
   initialMission,
   availableMissions,
   blockedDistractions,
+  focusEndAlertEnabled = true,
   onUpdateBlockedDistractions,
   onCompleteSession,
   onClose,
@@ -170,11 +172,13 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
     setConfirmExit(false);
     setDistractionsBlocked(0);
     setPhase('active');
-    void scheduleFocusEndNotification({
-      endAtMs: targetEndAtMs,
-      missionTitle: missionLabel,
-      missionId: selectedMission?.id,
-    });
+    if (focusEndAlertEnabled) {
+      void scheduleFocusEndNotification({
+        endAtMs: targetEndAtMs,
+        missionTitle: missionLabel,
+        missionId: selectedMission?.id,
+      });
+    }
   };
 
   const togglePause = () => {
@@ -194,11 +198,13 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
       setEndAtMs(resumedEndAtMs);
       endAtMsRef.current = resumedEndAtMs;
       setPaused(false);
-      void scheduleFocusEndNotification({
-        endAtMs: resumedEndAtMs,
-        missionTitle: missionLabel,
-        missionId: selectedMission?.id,
-      });
+      if (focusEndAlertEnabled) {
+        void scheduleFocusEndNotification({
+          endAtMs: resumedEndAtMs,
+          missionTitle: missionLabel,
+          missionId: selectedMission?.id,
+        });
+      }
     }
   };
 
