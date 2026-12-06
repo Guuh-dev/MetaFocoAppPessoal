@@ -807,7 +807,7 @@ test('anaphoric creation preserves tomorrow date and strips mission metadata fro
         {
           id: 'u1',
           role: 'user',
-          content: 'Sugira dois blocos para amanhã (2026-12-07).',
+          content: 'Hoje é 2026-12-06; sugira dois blocos para amanhã (2026-12-07).',
           createdAt: '2026-12-06T12:00:00Z',
         },
         {
@@ -837,6 +837,48 @@ test('anaphoric creation preserves tomorrow date and strips mission metadata fro
       'Mini-Sprint: Automação com Scripts & CLI',
     ],
   );
+});
+
+test('anaphoric creation recovers date from structured proposal and removes an unclosed metadata suffix', () => {
+  const state = createSeedState();
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Cria isso pra mim por favor',
+    'Pronto.',
+    state,
+    '2026-12-06',
+    {
+      conversationHistory: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: 'Separei dois blocos para você.',
+          createdAt: '2026-12-06T12:00:00Z',
+          operacoesAppPropostas: [
+            {
+              tipo: 'adicionar_missoes',
+              missoes: [
+                {
+                  titulo: 'Python Avançado: Type Hints & Decorators (60min | Atributo: Estudo | +45 XP | +25 moedas',
+                  atributo: 'Estudo',
+                  data: '2026-12-07',
+                  horario: '14:00',
+                  duracaoMin: 60,
+                  xp: 45,
+                  moedas: 25,
+                  prioridade: false,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  );
+
+  assert.equal(ops[0].tipo, 'adicionar_missoes');
+  assert.equal(ops[0].missoes?.[0].data, '2026-12-07');
+  assert.equal(ops[0].missoes?.[0].titulo, 'Python Avançado: Type Hints & Decorators');
 });
 
 test('enforceOrionResponseTruthContract strips fake popup prompts and blocks empty-payload success lies', () => {
@@ -875,6 +917,16 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
     hasConnectCard: true,
   });
   assert.doesNotMatch(blockedCalendarClaim, /Preparei o espelhamento/i);
+
+  const calendarClaimWithOnlyGmailQueued = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Preparei o espelhamento das missões para o Google Calendar. O envio no Gmail está pronto.',
+    hasAppliedAppOps: false,
+    hasPendingAppPopup: false,
+    hasPendingCalendarPopup: false,
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(calendarClaimWithOnlyGmailQueued, /Preparei o espelhamento/i);
 });
 
 

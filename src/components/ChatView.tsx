@@ -401,10 +401,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const consumedPromptKeyRef = useRef<string | null>(null);
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     if (!isPinnedToBottomRef.current) return;
-    window.requestAnimationFrame(() => {
-      if (isPinnedToBottomRef.current) {
-        scrollEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+    const scrollAtLayoutEnd = () => {
+      if (!isPinnedToBottomRef.current) return;
+      const end = scrollEndRef.current;
+      if (!end) return;
+
+      let scrollRoot: HTMLElement | null = end.parentElement;
+      while (scrollRoot && scrollRoot !== document.body) {
+        const { overflowY } = window.getComputedStyle(scrollRoot);
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+          scrollRoot.scrollHeight > scrollRoot.clientHeight
+        ) {
+          scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior });
+          return;
+        }
+        scrollRoot = scrollRoot.parentElement;
       }
+
+      end.scrollIntoView({ behavior, block: 'end' });
+    };
+
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(scrollAtLayoutEnd);
     });
   }, []);
 
@@ -512,11 +531,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       if (!scrollRoot) {
         const doc = document.scrollingElement || document.documentElement;
         isPinnedToBottomRef.current =
-          doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 72;
+          doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 2;
         return;
       }
       isPinnedToBottomRef.current =
-        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 72;
+        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 2;
     };
 
     const root = scrollRoot;
@@ -1423,7 +1442,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         hasAppliedAppOps,
         appliedSummaryLines: appMutationResult.summaryLines,
         hasPendingAppPopup,
-        hasPendingCalendarPopup: Boolean(hasPendingCalendarPopup || validGmailAction || validWhatsAppAction),
+        hasPendingCalendarPopup,
         hasConnectCard: hasAnyConnectCard,
       });
 
@@ -2228,12 +2247,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onFocus={() => {
-              const scrollBottom = () => {
-                scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-              };
-              window.setTimeout(scrollBottom, 100);
-              window.setTimeout(scrollBottom, 260);
-              window.setTimeout(scrollBottom, 420);
+              window.setTimeout(() => scrollToBottom('smooth'), 100);
+              window.setTimeout(() => scrollToBottom('smooth'), 260);
+              window.setTimeout(() => scrollToBottom('smooth'), 420);
             }}
             onKeyDown={(e) => {
               const isFinePointer =

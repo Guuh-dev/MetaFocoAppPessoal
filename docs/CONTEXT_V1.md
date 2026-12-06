@@ -18,9 +18,9 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - **Memória Real (Curto + Longo Prazo):** `buildConversationTurnSummary` injeta `[CONTEXTO DE AÇÕES DO TURNO]` no histórico para resolver anáforas (`"Crie pra mim isso por favor"`, `"Faz isso"`), `extractImplicitUserMemories` captura preferências/rotinas duráveis automaticamente e `ProfileSettingsModal` exibe o gerenciador discreto **Memória do Orion**.
   - **Snapshot de Notificações & UI:** `aiService.ts` / `server.ts` serializam `notificationEnabled`, `notificationSymbol`, `notificationLeadMinutes`, `notificationNote` por missão, e `ChatView` ganha fade superior sem `backdrop-blur` nos botões flutuantes.
 - **v1.5.1 (`2026-12-06` — Correções do Orion):**
-  - **Datas e títulos anafóricos:** confirmações como "Cria isso pra mim" preservam a data alvo da proposta anterior (ISO, DD/MM, amanhã/depois de amanhã ou dia da semana); sufixos de duração, atributo, XP e moedas são removidos do título.
-  - **Espelhamento Calendar:** intenção explícita para enviar missões citadas/recém-criadas gera ação Calendar em lote, abre `OrionPermissionModal` e o Contrato de Verdade bloqueia alegações de espelhamento sem ação enfileirada.
-  - **Scroll e memória:** a conversa acompanha o fundo após renderizações enquanto o usuário permanece no fim; frases imperativas como "Anota aí que..." são removidas das memórias salvas.
+  - **Datas e títulos anafóricos:** o resumo enviado ao servidor inclui data e horário das missões estruturadas; confirmações como "Cria isso pra mim" preservam a data explícita da solicitação/proposta, e sufixos de duração, atributo, XP e moedas (mesmo incompletos) são removidos do título.
+  - **Espelhamento Calendar:** intenção explícita para enviar missões citadas/recém-criadas transforma também payloads legados `adicionar_missoes` em ação Calendar em lote, abre `OrionPermissionModal` e o Contrato de Verdade só reconhece uma permissão Calendar realmente enfileirada.
+  - **Scroll e memória:** a conversa alcança o limite real do container após renderizações enquanto o usuário permanece no fundo, sem roubar a rolagem manual; frases imperativas como "Anota aí que..." são removidas das memórias salvas.
 
 ## 3. Estado do repositório
 
