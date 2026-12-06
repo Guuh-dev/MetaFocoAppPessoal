@@ -21,7 +21,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 ## 3. Estado do repositório
 
 - Branch ativa: **`main`** (v1.0.0+ já mergeada; `feat/native-android-v1` alinhada em `a8561fc`, não é mais necessário trabalhar em branch separada para correções web/backend, salvo mudanças grandes/nativas).
-- **Regra Git:** sempre rodar `git fetch --all` e `git pull` antes de começar; sempre validar lint, testes e build, atualizar este documento e dar commit + push ao finalizar.
+- **Regra Inquebrável (Git + OTA):** sempre rodar `git fetch --all` e `git pull` antes de começar; sempre validar lint, testes e build, atualizar este documento e dar `git commit` + `git push` ao finalizar. **Sempre que houver alteração em arquivos web/frontend (`src/`), além do `git commit` e `git push`, publicar automaticamente a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) antes de finalizar.**
 - Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.0.8'` em `src/constants/release.ts`.
 
 ### Arquivos principais
