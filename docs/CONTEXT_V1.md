@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.5.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.5.1` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -17,12 +17,17 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - **Matriz Execução Imediata vs. Pop-up:** Operações **não destrutivas** do App META executam imediatamente com `OrionInlineActionCard` rico (mostrando símbolos `✦`/`☾`/etc., horários e antecedência); ações **destrutivas** do META e ações de escrita no **Google Calendar / Gmail / WhatsApp** abrem `OrionPermissionModal`.
   - **Memória Real (Curto + Longo Prazo):** `buildConversationTurnSummary` injeta `[CONTEXTO DE AÇÕES DO TURNO]` no histórico para resolver anáforas (`"Crie pra mim isso por favor"`, `"Faz isso"`), `extractImplicitUserMemories` captura preferências/rotinas duráveis automaticamente e `ProfileSettingsModal` exibe o gerenciador discreto **Memória do Orion**.
   - **Snapshot de Notificações & UI:** `aiService.ts` / `server.ts` serializam `notificationEnabled`, `notificationSymbol`, `notificationLeadMinutes`, `notificationNote` por missão, e `ChatView` ganha fade superior sem `backdrop-blur` nos botões flutuantes.
+- **v1.5.1 (`2026-12-06` — Correções do Orion):**
+  - **Datas e títulos anafóricos:** confirmações como "Cria isso pra mim" preservam a data alvo da proposta anterior (ISO, DD/MM, amanhã/depois de amanhã ou dia da semana); sufixos de duração, atributo, XP e moedas são removidos do título.
+  - **Espelhamento Calendar:** intenção explícita para enviar missões citadas/recém-criadas gera ação Calendar em lote, abre `OrionPermissionModal` e o Contrato de Verdade bloqueia alegações de espelhamento sem ação enfileirada.
+  - **Scroll e memória:** a conversa acompanha o fundo após renderizações enquanto o usuário permanece no fim; frases imperativas como "Anota aí que..." são removidas das memórias salvas.
 
 ## 3. Estado do repositório
 
-- Branch ativa: **`main`** (v1.0.0+ já mergeada; `feat/native-android-v1` alinhada em `a8561fc`, não é mais necessário trabalhar em branch separada para correções web/backend, salvo mudanças grandes/nativas).
-- **Regra Inquebrável (Git + OTA):** sempre rodar `git fetch --all` e `git pull` antes de começar; sempre validar lint, testes e build, atualizar este documento e dar `git commit` + `git push` ao finalizar. **Sempre que houver alteração em arquivos web/frontend (`src/`), além do `git commit` e `git push`, publicar automaticamente a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) antes de finalizar.**
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.5.0'` em `src/constants/release.ts`.
+- Branch padrão de integração: **`main`**. Não trabalhe diretamente nela.
+- **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`.
+- **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.5.1'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |
