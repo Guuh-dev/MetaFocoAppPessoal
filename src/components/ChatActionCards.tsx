@@ -154,7 +154,11 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
             applied={acao.aplicado}
             declined={acao.recusado}
             appliedText="Aplicado no Google Calendar"
-            buttonLabel="Abrir permissão do Google Calendar"
+            buttonLabel={
+              calDescriptor.isDestructive
+                ? 'Revisar e confirmar exclusão'
+                : 'Abrir permissão do Google Calendar'
+            }
             destructive={calDescriptor.isDestructive}
             onReview={() => onOpenCalendarPermission(messageId, acao)}
           />

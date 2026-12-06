@@ -14,21 +14,22 @@ import type {
 import {
   GOOGLE_CALENDAR_COLORS,
   type GoogleCalendarColorId,
+  detectCalendarDeduplicateIntent,
   detectCalendarDeleteIntent,
   detectCalendarIntentInPrompt,
   detectCalendarReadOnlyIntent,
+  detectCalendarReplaceIntent,
   detectCalendarWriteIntent,
+  isBrokenCalendarMetadataTitle,
   isReadOnlyGoogleEventType,
   isValidGoogleColorId,
   resolveColorIdForCategory,
   resolveMissionColorId,
 } from './calendarHelpers';
-import { extractSuggestedMissionsFromMarkdown } from './orionAppActions';
 import {
   METADATA_ONLY_TITLE_RE,
+  buildScheduleDedupKey,
   normalizeTextKey,
-  parseDayMonthToISO,
-  parseMarkdownBulletEntries,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
 
@@ -314,49 +315,6 @@ export function inferGoogleColorIdFromText(text: string): GoogleCalendarColorId 
   return resolveColorIdForCategory(text);
 }
 
-/**
- * Extracts Google Calendar create payloads from Orion's markdown bullets when the LLM
- * wrote "- 🎯 **Deep Work** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*" in prose
- * while omitting `acao.eventosGoogleParaCriar`.
- */
-export function extractCalendarEventsFromMarkdown(
-  markdownText: string,
-  todayStr: string,
-): GoogleCalendarCreateItem[] {
-  const items: GoogleCalendarCreateItem[] = [];
-
-  for (const entry of parseMarkdownBulletEntries(markdownText, 4)) {
-    const { combined, title, normTitle, timeMatch, dateMatch, durMatch, rangeMinutes } = entry;
-    if (!timeMatch) continue;
-
-    const colorMatch = combined.match(/Cor:\s*([^\n·)]+)/i);
-    const data = dateMatch
-      ? dateMatch[0].includes('-')
-        ? dateMatch[1]
-        : parseDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
-      : todayStr;
-    const defaultDuration = /pausa|descanso|desconex|along/.test(normTitle)
-      ? 20
-      : /deep work|codigo|engenharia|arquitetura|projeto/.test(normTitle)
-        ? 60
-        : 45;
-
-    items.push({
-      titulo: title.slice(0, 140),
-      data,
-      horario: `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`,
-      duracaoMin: durMatch
-        ? Math.max(15, Math.min(240, Number(durMatch[1])))
-        : rangeMinutes ?? defaultDuration,
-      colorId: inferGoogleColorIdFromText(colorMatch?.[1] || `${title} ${combined}`),
-      descricao: 'Sincronizado pelo Orion (META — Rotina & Disciplina)',
-      lembreteMinutos: 15,
-    });
-  }
-
-  return items;
-}
-
 function normalizeCreateCalendarItems(
   rawItems: unknown,
   todayStr: string,
@@ -408,25 +366,136 @@ function isCalendarEventEditable(ev: { canEdit?: boolean; eventType?: string }):
   return ev.canEdit !== false && !isReadOnlyGoogleEventType(ev.eventType);
 }
 
+/**
+ * Returns excess duplicate (and optionally broken metadata) editable Google Calendar events,
+ * preserving strictly 1 best copy per `(date, normalizedTitle, startTime)`.
+ */
+export function findDuplicateCalendarEvents(
+  events: GoogleCalendarEvent[],
+  options?: {
+    date?: string;
+    includeBrokenMetadata?: boolean;
+    linkedEventIds?: Set<string>;
+  },
+): GoogleCalendarEvent[] {
+  const filterDate =
+    options?.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : undefined;
+  const editable = events.filter(
+    (e) => isCalendarEventEditable(e) && (!filterDate || e.date === filterDate),
+  );
+  const includeBroken = options?.includeBrokenMetadata !== false;
+  const linkedIds = options?.linkedEventIds;
+
+  const toRemoveIds = new Set<string>();
+  const groups = new Map<string, GoogleCalendarEvent[]>();
+
+  for (const ev of editable) {
+    if (includeBroken && isBrokenCalendarMetadataTitle(ev.summary)) {
+      toRemoveIds.add(ev.id);
+      continue;
+    }
+    const key = buildScheduleDedupKey({
+      date: ev.date,
+      title: ev.summary,
+      startTime: ev.startTime,
+      allDay: ev.allDay,
+    });
+    if (!key) continue;
+    const list = groups.get(key);
+    if (list) list.push(ev);
+    else groups.set(key, [ev]);
+  }
+
+  const scoreEvent = (ev: GoogleCalendarEvent): number => {
+    let score = 0;
+    if (linkedIds?.has(ev.id)) score += 200;
+    if (ev.fromMeta) score += 80;
+    if (isValidGoogleColorId(ev.colorId)) score += 40;
+    if ((ev.description?.trim().length || 0) > 0) score += 20;
+    if (ev.calendarPrimary) score += 10;
+    return score;
+  };
+
+  for (const group of groups.values()) {
+    if (group.length <= 1) continue;
+    let keeperIdx = 0;
+    let bestScore = scoreEvent(group[0]);
+    for (let i = 1; i < group.length; i++) {
+      const s = scoreEvent(group[i]);
+      if (s > bestScore) {
+        bestScore = s;
+        keeperIdx = i;
+      }
+    }
+    for (let i = 0; i < group.length; i++) {
+      if (i !== keeperIdx) {
+        toRemoveIds.add(group[i].id);
+      }
+    }
+  }
+
+  return editable.filter((ev) => toRemoveIds.has(ev.id));
+}
+
+function cleanCalTitleForMatch(raw: string): string {
+  const withoutMeta = String(raw || '').replace(/^\s*\[meta\]\s*/i, '');
+  return normalizeTextKey(stripMarkdownAndLeadingEmojis(withoutMeta) || withoutMeta);
+}
+
 function attachCalendarIdsToMutations(
   rawAction: ChatActionPayload,
   calendarEvents: GoogleCalendarEvent[],
 ): ChatActionPayload {
   const byEventId = new Map(calendarEvents.map((e) => [e.id, e]));
-  const findByTitle = (title?: string) => {
-    const target = normalizeTextKey(stripMarkdownAndLeadingEmojis(title || '') || title || '');
+  const hasKnownCatalog = calendarEvents.length > 0;
+
+  const findByTitle = (
+    title?: string,
+    claimedIds?: Set<string>,
+    preferDate?: string,
+    preferTime?: string,
+  ): GoogleCalendarEvent | undefined => {
+    const target = cleanCalTitleForMatch(title || '');
     if (!target) return undefined;
-    return calendarEvents.find((e) => {
-      const s = normalizeTextKey(stripMarkdownAndLeadingEmojis(e.summary) || e.summary);
+    const candidates = calendarEvents.filter((e) => {
+      if (!isCalendarEventEditable(e)) return false;
+      if (claimedIds?.has(e.id)) return false;
+      const s = cleanCalTitleForMatch(e.summary);
       return s === target || s.includes(target) || target.includes(s);
     });
+    if (candidates.length === 0) return undefined;
+    if (preferDate || preferTime) {
+      const exactDateAndTime = candidates.find(
+        (e) =>
+          (!preferDate || e.date === preferDate) &&
+          (!preferTime || e.startTime === preferTime),
+      );
+      if (exactDateAndTime) return exactDateAndTime;
+      if (preferDate) {
+        const exactDate = candidates.find((e) => e.date === preferDate);
+        if (exactDate) return exactDate;
+      }
+    }
+    return candidates[0];
   };
 
+  const claimedEditIds = new Set<string>();
   const edits: GoogleCalendarUpdateItem[] | undefined = Array.isArray(rawAction.eventosGoogleParaEditar)
     ? rawAction.eventosGoogleParaEditar.flatMap((ev) => {
-        const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.tituloAtual);
-        if (matched && !isCalendarEventEditable(matched)) {
+        const byId = ev.googleEventId ? byEventId.get(ev.googleEventId) : undefined;
+        const matched =
+          byId && isCalendarEventEditable(byId)
+            ? byId
+            : findByTitle(ev.tituloAtual, claimedEditIds, ev.novaData);
+        if (byId && !isCalendarEventEditable(byId)) {
           return [];
+        }
+        if (hasKnownCatalog && !matched) {
+          return [];
+        }
+        if (matched) {
+          if (claimedEditIds.has(matched.id)) return [];
+          claimedEditIds.add(matched.id);
         }
         const rawNovoHorario = typeof ev.novoHorario === 'string' ? ev.novoHorario.trim() : '';
         const normalizedNovoHorario = rawNovoHorario ? normalizeTimeHHMM(rawNovoHorario, '') : undefined;
@@ -450,13 +519,25 @@ function attachCalendarIdsToMutations(
       })
     : undefined;
 
+  const claimedDeleteIds = new Set<string>();
   const deletes: GoogleCalendarDeleteItem[] | undefined = Array.isArray(
     rawAction.eventosGoogleParaExcluir,
   )
     ? rawAction.eventosGoogleParaExcluir.flatMap((ev) => {
-        const matched = byEventId.get(ev.googleEventId) || findByTitle(ev.titulo);
-        if (matched && !isCalendarEventEditable(matched)) {
+        const byId = ev.googleEventId ? byEventId.get(ev.googleEventId) : undefined;
+        const matched =
+          byId && isCalendarEventEditable(byId)
+            ? byId
+            : findByTitle(ev.titulo, claimedDeleteIds, ev.data, ev.horario);
+        if (byId && !isCalendarEventEditable(byId)) {
           return [];
+        }
+        if (hasKnownCatalog && !matched) {
+          return [];
+        }
+        if (matched) {
+          if (claimedDeleteIds.has(matched.id)) return [];
+          claimedDeleteIds.add(matched.id);
         }
         return [
           {
@@ -478,16 +559,118 @@ function attachCalendarIdsToMutations(
   };
 }
 
+function reconcileCalendarCreatesWithExisting(params: {
+  creates: GoogleCalendarCreateItem[];
+  existingEdits: GoogleCalendarUpdateItem[];
+  existingDeletes: GoogleCalendarDeleteItem[];
+  calendarEvents: GoogleCalendarEvent[];
+}): {
+  creates: GoogleCalendarCreateItem[];
+  edits: GoogleCalendarUpdateItem[];
+} {
+  const { creates, existingEdits, existingDeletes, calendarEvents } = params;
+  const deletingIds = new Set(existingDeletes.map((d) => d.googleEventId).filter(Boolean));
+  const editingIds = new Set(existingEdits.map((e) => e.googleEventId).filter(Boolean));
+  const existingByKey = new Map<string, GoogleCalendarEvent>();
+  for (const ev of calendarEvents) {
+    if (!isCalendarEventEditable(ev) || deletingIds.has(ev.id)) continue;
+    const key = buildScheduleDedupKey({
+      date: ev.date,
+      title: ev.summary,
+      startTime: ev.startTime,
+      allDay: ev.allDay,
+    });
+    if (key && !existingByKey.has(key)) {
+      existingByKey.set(key, ev);
+    }
+  }
+
+  const finalCreates: GoogleCalendarCreateItem[] = [];
+  const finalEdits: GoogleCalendarUpdateItem[] = [...existingEdits];
+  const seenCreateKeys = new Set<string>();
+
+  for (const item of creates) {
+    const key = buildScheduleDedupKey({
+      date: item.data,
+      title: item.titulo,
+      startTime: item.horario,
+      allDay: item.diaTodo,
+    });
+    if (key && seenCreateKeys.has(key)) {
+      continue;
+    }
+    if (key) {
+      seenCreateKeys.add(key);
+    }
+    const existing = key ? existingByKey.get(key) : undefined;
+    if (existing) {
+      if (!editingIds.has(existing.id)) {
+        editingIds.add(existing.id);
+        finalEdits.push({
+          googleEventId: existing.id,
+          calendarId: existing.calendarId,
+          accountEmail: existing.accountEmail,
+          tituloAtual: existing.summary,
+          novoTitulo: item.titulo,
+          novaData: item.data,
+          ...(item.diaTodo ? {} : { novoHorario: item.horario, novaDuracaoMin: item.duracaoMin }),
+          novaDescricao: item.descricao,
+          colorId: item.colorId,
+          novoLocal: item.local,
+          lembreteMinutos: item.lembreteMinutos,
+          motivo: 'Atualizar evento já existente (evitando duplicata)',
+        });
+      }
+      continue;
+    }
+    finalCreates.push(item);
+  }
+
+  return { creates: finalCreates, edits: finalEdits };
+}
+
 function buildDeleteFallbackItems(
   userPrompt: string,
   calendarEvents: GoogleCalendarEvent[],
+  todayStr: string,
+  linkedEventIds?: Set<string>,
 ): GoogleCalendarDeleteItem[] {
   const editable = calendarEvents.filter((e) => isCalendarEventEditable(e));
   const normPrompt = normalizeTextKey(userPrompt);
-  const deleteAll = /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt);
+  const wantsTodayScope =
+    /\b(hoje|do dia|de hoje|deste dia|dia atual|dia de hoje|restante do dia)\b/.test(
+      normPrompt,
+    );
+  const wantsDuplicates =
+    /duplicad|repetid|clonad|dobrad|deduplic|errad|lixo|(?:apenas|so)\s+(?:1|uma)\s+copia/.test(
+      normPrompt,
+    );
+  const wantsTodayClear =
+    wantsTodayScope &&
+    !wantsDuplicates &&
+    /\b(limp\w*|zer\w*|tod[ao]s?|tudo|grade|dia)\b/.test(normPrompt);
+  const deleteAll =
+    !wantsDuplicates &&
+    !wantsTodayScope &&
+    /\b(tudo|todos|todas|inteir[oa]|complet[oa]|limp\w*|zer\w*)\b/.test(normPrompt);
 
-  let selected = editable;
-  if (!deleteAll) {
+  let selected: GoogleCalendarEvent[] = [];
+  let defaultReason = 'Exclusão solicitada pelo usuário';
+
+  if (wantsDuplicates) {
+    selected = findDuplicateCalendarEvents(editable, {
+      date: wantsTodayScope ? todayStr : undefined,
+      includeBrokenMetadata: true,
+      linkedEventIds,
+    });
+    defaultReason = 'Remover evento duplicado mantendo 1 cópia';
+  } else if (wantsTodayClear) {
+    selected = editable.filter((ev) => ev.date === todayStr);
+    defaultReason = `Limpeza de eventos do dia (${todayStr}) solicitada pelo usuário`;
+  } else if (deleteAll) {
+    selected = editable;
+    defaultReason = 'Limpeza completa solicitada pelo usuário';
+  } else {
     const stopWords = new Set([
       'excluir',
       'exclua',
@@ -497,8 +680,13 @@ function buildDeleteFallbackItems(
       'remova',
       'deletar',
       'delete',
+      'limpar',
+      'limpe',
+      'tirar',
       'evento',
       'eventos',
+      'compromisso',
+      'compromissos',
       'google',
       'calendar',
       'calendario',
@@ -521,35 +709,42 @@ function buildDeleteFallbackItems(
       'das',
       'por',
       'favor',
+      'hoje',
+      'dia',
+      'atual',
+      'grade',
+      'missao',
+      'missoes',
+      'rotina',
+      'meta',
+      'app',
+      'bloco',
+      'blocos',
+      'substituir',
+      'manter',
+      'apenas',
+      'limpa',
+      'colorida',
       'duplicado',
       'duplicados',
+      'duplicada',
+      'duplicadas',
       'repetido',
       'repetidos',
+      'copia',
+      'copias',
+      'restante',
     ]);
     const tokens = normPrompt
       .split(/[^a-z0-9:]+/)
       .filter((t) => t.length >= 3 && !stopWords.has(t));
 
-    const matched = editable.filter((ev) => {
-      const hay = normalizeTextKey(`${ev.summary} ${ev.date} ${ev.startTime || ''}`);
-      return tokens.some((tok) => hay.includes(tok));
-    });
-
-    if (matched.length > 0) {
-      selected = matched;
-    } else if (/duplicad|repetid|errad|lixo/.test(normPrompt)) {
-      const seen = new Set<string>();
-      const dupOrGarbage = editable.filter((ev) => {
-        const cleanTitle = normalizeTextKey(ev.summary);
-        if (/^(horario|data|cor):?$/i.test(cleanTitle)) return true;
-        const key = `${cleanTitle}::${ev.date}::${ev.startTime || ''}`;
-        if (seen.has(key)) return true;
-        seen.add(key);
-        return false;
+    if (tokens.length > 0) {
+      selected = editable.filter((ev) => {
+        if (wantsTodayScope && ev.date !== todayStr) return false;
+        const hay = normalizeTextKey(`${ev.summary} ${ev.date} ${ev.startTime || ''}`);
+        return tokens.some((tok) => hay.includes(tok));
       });
-      selected = dupOrGarbage;
-    } else {
-      selected = [];
     }
   }
 
@@ -560,14 +755,13 @@ function buildDeleteFallbackItems(
     titulo: ev.summary,
     data: ev.date,
     horario: ev.allDay ? 'Dia todo' : ev.startTime,
-    motivo: deleteAll ? 'Limpeza completa solicitada pelo usuário' : 'Exclusão solicitada pelo usuário',
+    motivo: defaultReason,
   }));
 }
 
 /**
- * Guarantees a valid `ChatActionPayload` for Google Calendar permission popup & sync
- * whenever the user requested Calendar sync or the LLM promised a Calendar popup in prose
- * while omitting or emptying `acao.eventosGoogleParaCriar`.
+ * Resolves a validated, idempotent `ChatActionPayload` for Google Calendar permission popup & sync
+ * strictly from explicit structured actions (never scraping descriptive prose bullets).
  */
 export function resolveCalendarActionWithFallback(params: {
   rawAction: Omit<ChatActionPayload, 'aplicado' | 'recusado'> | ChatActionPayload | undefined | null;
@@ -584,7 +778,6 @@ export function resolveCalendarActionWithFallback(params: {
   const {
     rawAction,
     userPrompt,
-    aiResponseText,
     todayStr,
     googleConnected,
     conversationHistory = [],
@@ -612,12 +805,17 @@ export function resolveCalendarActionWithFallback(params: {
     : undefined;
 
   const isReadOnly = detectCalendarReadOnlyIntent(userPrompt);
+  const isDeduplicateIntent = detectCalendarDeduplicateIntent(userPrompt);
+  const isReplaceIntent = detectCalendarReplaceIntent(userPrompt);
   const isDeleteIntent = detectCalendarDeleteIntent(userPrompt) || Boolean(continuationDeletePrompt);
   const isWriteIntent = detectCalendarWriteIntent(userPrompt) || Boolean(continuationWritePrompt);
   const wantsCal =
     Boolean(rawAction?.adicionarAoCalendario) ||
     detectCalendarIntentInPrompt(userPrompt) ||
     isWriteIntent;
+  const linkedEventIds = new Set(
+    stateMissions.map((m) => m.googleEventId).filter((id): id is string => Boolean(id)),
+  );
 
   // Promote explicit Google Calendar arrays even if the model left `rawAction.tipo === 'nenhuma'`
   const rawHasDirectCalendarOps = Boolean(
@@ -648,26 +846,71 @@ export function resolveCalendarActionWithFallback(params: {
         return undefined;
       }
 
-      if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
-        const attached = attachCalendarIdsToMutations(
-          {
-            ...rawAction,
-            tipo: 'gerenciar_google_calendar',
-            adicionarAoCalendario: true,
-            eventosGoogleParaCriar: normalizedCreate,
-            aplicado: false,
-            recusado: false,
-          },
-          calendarEvents,
-        );
-        const remainingEdits = attached.eventosGoogleParaEditar?.length || 0;
-        const remainingDeletes = attached.eventosGoogleParaExcluir?.length || 0;
-        if (normalizedCreate.length > 0 || remainingEdits > 0 || remainingDeletes > 0) {
-          return attached;
+      const isPureDeleteOrDedup = (isDeleteIntent || isDeduplicateIntent) && !isReplaceIntent;
+      if (!(isPureDeleteOrDedup && !hasDeletes && !hasEdits && normalizedCreate.length > 0)) {
+        if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
+          const attached = attachCalendarIdsToMutations(
+            {
+              ...rawAction,
+              tipo: 'gerenciar_google_calendar',
+              adicionarAoCalendario: true,
+              eventosGoogleParaCriar: normalizedCreate,
+              aplicado: false,
+              recusado: false,
+            },
+            calendarEvents,
+          );
+          const reconciled = reconcileCalendarCreatesWithExisting({
+            creates: attached.eventosGoogleParaCriar || [],
+            existingEdits: attached.eventosGoogleParaEditar || [],
+            existingDeletes: attached.eventosGoogleParaExcluir || [],
+            calendarEvents,
+          });
+          let finalDeletes = attached.eventosGoogleParaExcluir || [];
+          if (isReplaceIntent && reconciled.creates.length > 0 && finalDeletes.length === 0) {
+            const targetDates = new Set(reconciled.creates.map((c) => c.data));
+            const dupsOnDates = Array.from(targetDates).flatMap((d) =>
+              findDuplicateCalendarEvents(calendarEvents, {
+                date: d,
+                includeBrokenMetadata: true,
+                linkedEventIds,
+              }),
+            );
+            if (dupsOnDates.length > 0) {
+              finalDeletes = dupsOnDates.map((ev) => ({
+                googleEventId: ev.id,
+                calendarId: ev.calendarId,
+                accountEmail: ev.accountEmail,
+                titulo: ev.summary,
+                data: ev.date,
+                horario: ev.allDay ? 'Dia todo' : ev.startTime,
+                motivo: 'Remover duplicata ao substituir grade',
+              }));
+            }
+          }
+          const finalAction: ChatActionPayload = {
+            ...attached,
+            eventosGoogleParaCriar: reconciled.creates,
+            eventosGoogleParaEditar: reconciled.edits,
+            eventosGoogleParaExcluir: finalDeletes,
+          };
+          if (
+            (finalAction.eventosGoogleParaCriar?.length || 0) > 0 ||
+            (finalAction.eventosGoogleParaEditar?.length || 0) > 0 ||
+            (finalAction.eventosGoogleParaExcluir?.length || 0) > 0
+          ) {
+            return finalAction;
+          }
         }
       }
-      // Fall through to prose/history/delete recovery if the model returned empty/read-only arrays
-    } else {
+      // Fall through to deterministic delete/history recovery if spurious or empty
+    } else if (
+      !(
+        (isDeleteIntent || isDeduplicateIntent) &&
+        !isReplaceIntent &&
+        rawAction.tipo === 'adicionar_missoes'
+      )
+    ) {
       return {
         ...rawAction,
         adicionarAoCalendario: isReadOnly ? false : wantsCal,
@@ -684,9 +927,15 @@ export function resolveCalendarActionWithFallback(params: {
     return undefined;
   }
 
-  // Deterministic delete fallback when user asks to delete/clear Google Calendar events
-  if (isDeleteIntent && calendarEvents.length > 0) {
-    const deleteItems = buildDeleteFallbackItems(continuationDeletePrompt || userPrompt, calendarEvents);
+  // Deterministic delete / deduplicate fallback (ALWAYS terminates — never falls through to creates)
+  if ((isDeleteIntent || isDeduplicateIntent) && !isReplaceIntent) {
+    if (calendarEvents.length === 0) return undefined;
+    const deleteItems = buildDeleteFallbackItems(
+      continuationDeletePrompt || userPrompt,
+      calendarEvents,
+      todayStr,
+      linkedEventIds,
+    );
     if (deleteItems.length > 0) {
       return {
         tipo: 'gerenciar_google_calendar',
@@ -703,74 +952,95 @@ export function resolveCalendarActionWithFallback(params: {
     return undefined;
   }
 
-  const normAi = normalizeTextKey(aiResponseText);
-  const aiMentionsCalendarOrAgenda = /\b(google\s*calendar|calendario|agenda)\b/.test(normAi);
-  const aiPromisedPopup =
-    /(pop-?up\w*\s+de\s+permissao|abri\s+o\s+pop-?up|confirme\s+no[s]?\s+pop-?up|toque\s+em\s+permitir)/.test(
-      normAi,
-    ) &&
-    (aiMentionsCalendarOrAgenda || isWriteIntent || detectCalendarIntentInPrompt(userPrompt));
-  const aiPromisedCalendarSync =
-    /(sincroniz\w*[^\n.]{0,40}google\s*calendar|eventos\s+estarao\s+salvos\s+na\s+sua\s+agenda|eventos\s+reagendados\s+no\s+google\s*calendar)/.test(
-      normAi,
-    );
-  const asksCalendarWrite = isWriteIntent || aiPromisedPopup || aiPromisedCalendarSync;
+  const currentAddMissions = currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+  const asksCalendarWrite =
+    isWriteIntent ||
+    (currentAddMissions.length > 0 && wantsCal) ||
+    (isContinuationPrompt && Boolean(continuationWritePrompt));
 
   if (!asksCalendarWrite) return undefined;
 
-  // 1. If currentAppOps created META missions AND user asked to write to Calendar, mirror them directly
-  const currentAddMissions = currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+  // 1. If currentAppOps created META missions AND user asked to write to Calendar, mirror/reconcile them
   if (currentAddMissions.length > 0) {
-    return {
-      tipo: 'gerenciar_google_calendar',
-      tituloCard: 'Sincronizar blocos no Google Calendar',
-      adicionarAoCalendario: true,
-      eventosGoogleParaCriar: currentAddMissions.map((m) => ({
-        titulo: m.titulo,
-        data: m.data || todayStr,
-        horario: m.horario || '19:00',
-        duracaoMin: m.duracaoMin || 45,
-        colorId: inferGoogleColorIdFromText(`${m.atributo} ${m.titulo}`),
-        descricao: `Atributo: ${m.atributo} · +${m.xp} XP · +${m.moedas} moedas`,
-        lembreteMinutos: 15,
-      })),
-      aplicado: false,
-      recusado: false,
-    };
-  }
-
-  // 2. Extract directly from AI's current markdown bullets
-  const fromCurrentAi = extractCalendarEventsFromMarkdown(aiResponseText, todayStr);
-  if (fromCurrentAi.length > 0) {
-    return {
-      tipo: 'gerenciar_google_calendar',
-      tituloCard: 'Sincronizar eventos no Google Calendar',
-      adicionarAoCalendario: true,
-      eventosGoogleParaCriar: fromCurrentAi,
-      aplicado: false,
-      recusado: false,
-    };
-  }
-
-  // 2. Recover from recent assistant turns (proposed missions in text or operacoesAppPropostas)
-  for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 4); i--) {
-    const msg = conversationHistory[i];
-    if (msg.role !== 'assistant') continue;
-
-    const appAddOp = msg.operacoesAppPropostas?.find((op) => op.tipo === 'adicionar_missoes');
-    const candidateMissions =
-      appAddOp?.missoes?.length
-        ? appAddOp.missoes
-        : msg.acao?.missoesParaAdicionar?.length
-          ? msg.acao.missoesParaAdicionar
-          : extractSuggestedMissionsFromMarkdown(msg.content, attributes, todayStr);
-
-    if (candidateMissions.length > 0) {
+    const mappedCreates: GoogleCalendarCreateItem[] = currentAddMissions.map((m) => ({
+      titulo: m.titulo,
+      data: m.data || todayStr,
+      horario: m.horario || '19:00',
+      duracaoMin: m.duracaoMin || 45,
+      colorId: inferGoogleColorIdFromText(`${m.atributo} ${m.titulo}`),
+      descricao: `Atributo: ${m.atributo} · +${m.xp} XP · +${m.moedas} moedas`,
+      lembreteMinutos: 15,
+    }));
+    const reconciled = reconcileCalendarCreatesWithExisting({
+      creates: mappedCreates,
+      existingEdits: [],
+      existingDeletes: [],
+      calendarEvents,
+    });
+    if (reconciled.creates.length > 0 || reconciled.edits.length > 0) {
       return {
         tipo: 'gerenciar_google_calendar',
         tituloCard: 'Sincronizar blocos no Google Calendar',
         adicionarAoCalendario: true,
-        eventosGoogleParaCriar: candidateMissions.map((m) => ({
+        eventosGoogleParaCriar: reconciled.creates,
+        ...(reconciled.edits.length > 0 ? { eventosGoogleParaEditar: reconciled.edits } : {}),
+        aplicado: false,
+        recusado: false,
+      };
+    }
+  }
+
+  // 2. Recover ONLY from explicit structured payloads in recent assistant turns (ZERO prose scraping)
+  if (isContinuationPrompt) {
+    for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 4); i--) {
+      const msg = conversationHistory[i];
+      if (msg.role !== 'assistant') continue;
+
+      if (msg.acao?.tipo === 'gerenciar_google_calendar' && !msg.acao.aplicado) {
+        const hasStructuredCal =
+          (msg.acao.eventosGoogleParaCriar?.length || 0) > 0 ||
+          (msg.acao.eventosGoogleParaEditar?.length || 0) > 0 ||
+          (msg.acao.eventosGoogleParaExcluir?.length || 0) > 0;
+        if (hasStructuredCal) {
+          const attached = attachCalendarIdsToMutations(
+            {
+              ...msg.acao,
+              adicionarAoCalendario: true,
+              aplicado: false,
+              recusado: false,
+            },
+            calendarEvents,
+          );
+          const reconciled = reconcileCalendarCreatesWithExisting({
+            creates: attached.eventosGoogleParaCriar || [],
+            existingEdits: attached.eventosGoogleParaEditar || [],
+            existingDeletes: attached.eventosGoogleParaExcluir || [],
+            calendarEvents,
+          });
+          if (
+            reconciled.creates.length > 0 ||
+            reconciled.edits.length > 0 ||
+            (attached.eventosGoogleParaExcluir?.length || 0) > 0
+          ) {
+            return {
+              ...attached,
+              eventosGoogleParaCriar: reconciled.creates,
+              eventosGoogleParaEditar: reconciled.edits,
+            };
+          }
+        }
+      }
+
+      const appAddOp = msg.operacoesAppPropostas?.find((op) => op.tipo === 'adicionar_missoes');
+      const candidateMissions =
+        appAddOp?.missoes?.length
+          ? appAddOp.missoes
+          : msg.acao?.tipo === 'adicionar_missoes' && msg.acao?.missoesParaAdicionar?.length && !msg.acao.aplicado
+            ? msg.acao.missoesParaAdicionar
+            : [];
+
+      if (candidateMissions.length > 0) {
+        const mappedCreates: GoogleCalendarCreateItem[] = candidateMissions.map((m) => ({
           titulo: m.titulo,
           data: m.data || todayStr,
           horario: m.horario || '19:00',
@@ -778,52 +1048,81 @@ export function resolveCalendarActionWithFallback(params: {
           colorId: inferGoogleColorIdFromText(`${m.atributo} ${m.titulo}`),
           descricao: `Atributo: ${m.atributo} · +${m.xp} XP · +${m.moedas} moedas`,
           lembreteMinutos: 15,
-        })),
-        aplicado: false,
-        recusado: false,
-      };
-    }
-
-    const fromHistCal = extractCalendarEventsFromMarkdown(msg.content, todayStr);
-    if (fromHistCal.length > 0) {
-      return {
-        tipo: 'gerenciar_google_calendar',
-        tituloCard: 'Sincronizar eventos no Google Calendar',
-        adicionarAoCalendario: true,
-        eventosGoogleParaCriar: fromHistCal,
-        aplicado: false,
-        recusado: false,
-      };
+        }));
+        const reconciled = reconcileCalendarCreatesWithExisting({
+          creates: mappedCreates,
+          existingEdits: [],
+          existingDeletes: [],
+          calendarEvents,
+        });
+        if (reconciled.creates.length > 0 || reconciled.edits.length > 0) {
+          return {
+            tipo: 'gerenciar_google_calendar',
+            tituloCard: 'Sincronizar blocos no Google Calendar',
+            adicionarAoCalendario: true,
+            eventosGoogleParaCriar: reconciled.creates,
+            ...(reconciled.edits.length > 0 ? { eventosGoogleParaEditar: reconciled.edits } : {}),
+            aplicado: false,
+            recusado: false,
+          };
+        }
+      }
     }
   }
 
-  // 3. Final fallback: pending unsynced missions in app state
-  const pendingUnsynced = stateMissions
-    .filter((m) => !m.completed && !m.googleEventId && m.date >= todayStr)
-    .slice(0, 6);
-  if (pendingUnsynced.length > 0) {
-    const attrMap = new Map(attributes.map((a) => [a.id, a]));
-    return {
-      tipo: 'gerenciar_google_calendar',
-      tituloCard: 'Sincronizar missões no Google Calendar',
-      adicionarAoCalendario: true,
-      eventosGoogleParaCriar: pendingUnsynced.map((m) => {
-        const attr = attrMap.get(m.attributeId);
-        return {
-          titulo: m.title,
-          data: m.date,
-          horario: m.time || '19:00',
-          duracaoMin: m.durationMin || 45,
-          colorId: resolveMissionColorId(attr?.name, attr?.color),
-          descricao: `Atributo: ${attr?.name || 'META'} · +${m.xp} XP · +${m.coins} moedas`,
-          lembreteMinutos: 15,
-        };
-      }),
-      aplicado: false,
-      recusado: false,
-    };
+  // 3. Final fallback: pending unsynced missions in app state ONLY when user explicitly asked to sync META missions
+  const explicitlyAsksToSyncAppMissions =
+    /\b(sincroniz\w*|envi\w*|espelh\w*|export\w*|coloc\w*|adicion\w*)\b/.test(normUser) &&
+    /\b(miss\w*|rotina|meta)\b/.test(normUser);
+
+  if (explicitlyAsksToSyncAppMissions) {
+    const existingCalKeys = new Set(
+      calendarEvents
+        .filter((e) => isCalendarEventEditable(e))
+        .map((e) =>
+          buildScheduleDedupKey({
+            date: e.date,
+            title: e.summary,
+            startTime: e.startTime,
+            allDay: e.allDay,
+          }),
+        )
+        .filter((k): k is string => Boolean(k)),
+    );
+    const pendingUnsynced = stateMissions
+      .filter((m) => {
+        if (m.completed || m.googleEventId || m.date < todayStr) return false;
+        const key = buildScheduleDedupKey({
+          date: m.date,
+          title: m.title,
+          startTime: m.time || '19:00',
+        });
+        return !key || !existingCalKeys.has(key);
+      })
+      .slice(0, 6);
+    if (pendingUnsynced.length > 0) {
+      const attrMap = new Map(attributes.map((a) => [a.id, a]));
+      return {
+        tipo: 'gerenciar_google_calendar',
+        tituloCard: 'Sincronizar missões no Google Calendar',
+        adicionarAoCalendario: true,
+        eventosGoogleParaCriar: pendingUnsynced.map((m) => {
+          const attr = attrMap.get(m.attributeId);
+          return {
+            titulo: m.title,
+            data: m.date,
+            horario: m.time || '19:00',
+            duracaoMin: m.durationMin || 45,
+            colorId: resolveMissionColorId(attr?.name, attr?.color),
+            descricao: `Atributo: ${attr?.name || 'META'} · +${m.xp} XP · +${m.coins} moedas`,
+            lembreteMinutos: 15,
+          };
+        }),
+        aplicado: false,
+        recusado: false,
+      };
+    }
   }
 
   return undefined;
 }
-

@@ -6,7 +6,9 @@ import {
   buildAppReadSummary,
   buildLiveThinkingSteps,
   executeAppMutationsInState,
+  findDuplicateMissions,
   resolveAppOperationsWithFallback,
+  upsertMissionsIdempotent,
 } from './orionAppActions';
 
 test('limpar_missoes removes all current missions and produces accurate trace steps', () => {
@@ -229,7 +231,7 @@ test('resolveAppOperationsWithFallback normalizes LLM alias tipo and matches spe
   assert.ok(specific[0].ids && specific[0].ids.length >= 1);
 });
 
-test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action and markdown bullets into App META popup ops', () => {
+test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action and NEVER scrapes prose bullets', () => {
   const state = createSeedState();
 
   // 1. Legacy `acao.tipo === "adicionar_missoes"` without operacoesApp
@@ -262,13 +264,12 @@ test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action 
   assert.equal(fromLegacy[0].tipo, 'adicionar_missoes');
   assert.equal(fromLegacy[0].missoes?.length, 1);
 
-  // 2. Markdown prose bullets when Gemini forgets both operacoesApp and acao
+  // 2. Descriptive markdown bullets when Gemini forgets JSON operacoesApp MUST NOT be scraped into missions
   const markdownProse = [
-    'Excelente, Gustavo! Preparei as 4 missões estratégicas para a sua semana direto no app META:',
+    'Organizei uma sugestão descritiva:',
+    '- Manter apenas a grade limpa e colorida para o restante do seu dia:',
+    '  - ⏰ Horário: 14:00 - 15:00',
     '- 🎯 **Bloco de Deep Work: Código & Arquitetura** (Sexta, 05/12 às 14:00 - 60 min) | +70 XP / 40 moedas',
-    '- 📚 **Estudo Técnico de Engenharia** (Sábado, 06/12 às 10:00 - 45 min) | +45 XP / 25 moedas',
-    '- 🧘 **Pausa Intencional & Desconexão** (Segunda, 08/12 às 14:00 - 20 min) | +25 XP / 15 moedas',
-    '- 📊 **Planejamento & Organização Semanal** (Segunda, 08/12 às 14:30 - 30 min) | +45 XP / 25 moedas',
     'Por favor, toque em "Permitir uma vez" no pop-up de permissão que apareceu no app!',
   ].join('\n');
 
@@ -279,62 +280,154 @@ test('resolveAppOperationsWithFallback converts legacy adicionar_missoes action 
     state,
     '2026-12-05',
   );
-  assert.equal(fromMarkdown.length, 1);
-  assert.equal(fromMarkdown[0].tipo, 'adicionar_missoes');
-  assert.equal(fromMarkdown[0].missoes?.length, 4);
-  assert.equal(fromMarkdown[0].missoes?.[0].horario, '14:00');
-  assert.equal(fromMarkdown[0].missoes?.[0].duracaoMin, 60);
-  assert.equal(fromMarkdown[0].missoes?.[2].duracaoMin, 20);
-  assert.equal(fromMarkdown[0].missoes?.[3].horario, '14:30');
-
-  const desc = buildAppPermissionDescriptor(fromMarkdown, state, '2026-12-05');
-  assert.ok(desc);
-  assert.equal(desc.scope, 'app');
-  assert.equal(desc.operationCount, 4);
+  assert.equal(fromMarkdown.length, 0);
 });
 
-test('resolveAppOperationsWithFallback recovers BOTH missions (with [HH:MM - HH:MM] range) and daily habits from screenshot scenario', () => {
-  const state = createSeedState();
-  const aiMarkdown = [
-    'Sensacional, Gustavo! Montei um plano completo e equilibrado para a sua nova rotina.',
-    '### 📋 O que foi preparado no App META:',
-    'Missões para Hoje (05/12):',
-    '- 🎯 [14:00 - 17:00] Dev & Projetos AI Studio (180 min | Pilar Projetos)',
-    '- 💼 [17:15 - 18:15] Pesquisa & Prospecção de Freelances IA (60 min | Pilar Negócio)',
-    '- 🏋️ [19:00 - 20:00] Treino de Calistenia em Casa (60 min | Pilar Saúde)',
-    '- 🚀 [20:30 - 22:30] Sprint GitHub & Melhorias no Código (120 min | Pilar Projetos)',
-    'Hábitos Diários Inclusos:',
-    '- 🌅 Rotina Matinal & Alinhamento de Prompts (Manhã)',
-    '- 💧 Hidratação & Pausas Ativas na Reforma (Ao longo do dia)',
-    '- 📚 Leitura / Estudo Teórico de IA (Tarde/Noite)',
-    'Por favor, toque em "Permitir uma vez" no pop-up de permissão que apareceu na tela.',
-  ].join('\n');
+test('deduplicar_missoes, limpar_missoes(hoje), strict ID excluir_missoes, idempotent upsert, pure-delete guard, and replace flow', () => {
+  const initial = createSeedState();
+  const today = '2026-12-06';
+  const otherDay = '2026-12-07';
+  const attrId = initial.attributes[0].id;
 
-  const ops = resolveAppOperationsWithFallback(
-    undefined,
-    'Pode sim. Crie as missões no meta e habitos, e também adicione em meu google calendar',
-    aiMarkdown,
-    state,
-    '2026-12-05',
+  const dupTodayA = {
+    id: 'm-dup-a',
+    title: '🚀 Deep Work API',
+    attributeId: attrId,
+    date: today,
+    time: '14:00',
+    durationMin: 60,
+    difficulty: 'G' as const,
+    xp: 70,
+    coins: 40,
+    completed: false,
+    priority: false,
+  };
+  const dupTodayBLinked = {
+    ...dupTodayA,
+    id: 'm-dup-b',
+    title: '[META] Deep Work API',
+    googleEventId: 'evt-keep-1',
+    priority: true,
+  };
+  const uniqueToday = {
+    ...dupTodayA,
+    id: 'm-unique-today',
+    title: 'Treino de Calistenia',
+    time: '19:00',
+  };
+  const tomorrowMission = {
+    ...dupTodayA,
+    id: 'm-tomorrow',
+    title: 'Estudo Dominical',
+    date: otherDay,
+    time: '10:00',
+  };
+
+  const stateWithDups = {
+    ...initial,
+    missions: [dupTodayA, dupTodayBLinked, uniqueToday, tomorrowMission],
+  };
+
+  // 1. findDuplicateMissions finds excess copy while preserving linked/higher-priority keeper
+  const dups = findDuplicateMissions(stateWithDups.missions, { date: today });
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].id, 'm-dup-a');
+
+  // 2. Pure delete/dedupe prompt suppresses spurious LLM adicionar_missoes and emits deduplicar_missoes
+  const resolvedDedup = resolveAppOperationsWithFallback(
+    [
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Manter apenas a grade limpa e colorida para o restante do seu dia:',
+            atributo: initial.attributes[0].name,
+            data: today,
+            horario: '14:00',
+            duracaoMin: 60,
+            xp: 70,
+            moedas: 40,
+          },
+        ],
+      },
+    ],
+    'Exclua as missões e eventos duplicados de hoje mantendo apenas 1 cópia',
+    'Vou limpar os duplicados de hoje:',
+    stateWithDups,
+    today,
   );
+  assert.equal(resolvedDedup.some((op) => op.tipo === 'adicionar_missoes'), false);
+  assert.equal(resolvedDedup[0]?.tipo, 'deduplicar_missoes');
 
-  const addMissionsOp = ops.find((op) => op.tipo === 'adicionar_missoes');
-  const addHabitsOp = ops.find((op) => op.tipo === 'adicionar_habitos');
+  const dedupResult = executeAppMutationsInState(stateWithDups, resolvedDedup, today);
+  assert.equal(dedupResult.nextState.missions.some((m) => m.id === 'm-dup-b'), true);
+  assert.equal(dedupResult.nextState.missions.some((m) => m.id === 'm-dup-a'), false);
+  assert.equal(dedupResult.nextState.missions.some((m) => m.id === 'm-tomorrow'), true);
 
-  assert.ok(addMissionsOp, 'Must emit adicionar_missoes operation');
-  assert.ok(addHabitsOp, 'Must emit adicionar_habitos operation');
-  assert.equal(addMissionsOp.missoes?.length, 4);
-  assert.equal(addMissionsOp.missoes?.[0].titulo, 'Dev & Projetos AI Studio');
-  assert.equal(addMissionsOp.missoes?.[0].horario, '14:00');
-  assert.equal(addMissionsOp.missoes?.[0].duracaoMin, 180);
-  assert.equal(addMissionsOp.missoes?.[3].duracaoMin, 120);
+  // 3. excluir_missoes with explicit ids matches ONLY exact IDs (never substring collisions)
+  const strictDeleteResult = executeAppMutationsInState(
+    {
+      ...initial,
+      missions: [dupTodayBLinked, { ...uniqueToday, title: 'Deep Work API Extra' }],
+    },
+    [{ tipo: 'excluir_missoes', ids: ['m-dup-b'], titulos: ['Deep Work API'] }],
+    today,
+  );
+  assert.equal(strictDeleteResult.nextState.missions.length, 1);
+  assert.equal(strictDeleteResult.nextState.missions[0].id, 'm-unique-today');
 
-  assert.equal(addHabitsOp.habitos?.length, 3);
-  assert.equal(addHabitsOp.habitos?.[0].titulo, 'Rotina Matinal & Alinhamento de Prompts');
+  // 4. limpar_missoes with escopo 'hoje' keeps other days untouched
+  const clearTodayRes = executeAppMutationsInState(
+    stateWithDups,
+    [{ tipo: 'limpar_missoes', escopo: 'hoje' }],
+    today,
+  );
+  assert.equal(clearTodayRes.nextState.missions.length, 1);
+  assert.equal(clearTodayRes.nextState.missions[0].id, 'm-tomorrow');
 
-  const desc = buildAppPermissionDescriptor(ops, state, '2026-12-05');
-  assert.ok(desc);
-  assert.equal(desc.operationCount, 7);
+  // 5. Idempotent upsert updates instead of duplicating same (date, normalizedTitle, startTime)
+  const upserted = upsertMissionsIdempotent([dupTodayBLinked], [
+    {
+      ...dupTodayA,
+      id: 'm-new-random',
+      title: 'Deep Work API',
+      durationMin: 90,
+      xp: 90,
+    },
+  ]);
+  assert.equal(upserted.missions.length, 1);
+  assert.equal(upserted.created.length, 0);
+  assert.equal(upserted.updated.length, 1);
+  assert.equal(upserted.missions[0].id, 'm-dup-b');
+  assert.equal(upserted.missions[0].googleEventId, 'evt-keep-1');
+  assert.equal(upserted.missions[0].durationMin, 90);
+
+  // 6. Replace flow prepends limpar_missoes(hoje) before adicionar_missoes
+  const replaceOps = resolveAppOperationsWithFallback(
+    [
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Bloco Novo Substituto',
+            atributo: initial.attributes[0].name,
+            data: today,
+            horario: '16:00',
+            duracaoMin: 45,
+            xp: 45,
+            moedas: 25,
+          },
+        ],
+      },
+    ],
+    'Substitua a grade de hoje no app META por este novo bloco',
+    'Substituindo a grade de hoje.',
+    stateWithDups,
+    today,
+  );
+  assert.equal(replaceOps[0]?.tipo, 'limpar_missoes');
+  assert.equal(replaceOps[0]?.escopo, 'hoje');
+  assert.equal(replaceOps[1]?.tipo, 'adicionar_missoes');
 });
 
 test('full App CRUD operations edit/complete habits, edit attributes, manage rewards, record focus, save review, and update profile', () => {

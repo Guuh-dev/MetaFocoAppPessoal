@@ -1818,7 +1818,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const missionsText =
       Array.isArray(missions) && missions.length > 0
         ? missions
-            .slice(0, 40)
+            .slice(0, 60)
             .map(
               (m: {
                 id: string;
@@ -2062,11 +2062,11 @@ LEITURA COMPLETA DO APP META (VOCÊ CONSEGUE VER TUDO!):
 - Quando ${userName} pedir para **ler/ver/analisar o app**, **reorganizar a rotina**, ou relatar um **problema ou imprevisto no meio da rotina** (ex: atrasou, ficou cansado, surgiu compromisso, o dia desandou):
   1. **Leia os dados reais** do app abaixo e cite os nomes/horários reais do que está aberto, atrasado ou em conflito (nunca invente missões que não existem).
   2. Se ${userName} apenas pediu para ler/analisar (sem pedir mudança ainda), dê um diagnóstico claro e direto e pergunte se deseja que você ajuste ou reorganize.
-  3. Se ${userName} pediu para **reorganizar, ajustar, reagendar, editar, excluir, limpar ou resolver um imprevisto na rotina**, já monte o plano exato em \`operacoesApp\` usando \`editar_missoes\` (para remarcar data/horário/título/duração de missões existentes), \`excluir_missoes\` / \`limpar_missoes\` (para cortar excessos ou limpar o que não faz mais sentido), \`adicionar_missoes\`, \`atualizar_janelas\`, etc.!
+  3. Se ${userName} pediu para **reorganizar, ajustar, reagendar, editar, excluir, limpar, deduplicar ou substituir a rotina**, já monte o plano exato em \`operacoesApp\` usando \`deduplicar_missoes\` (para manter 1 cópia de cada missão repetida), \`editar_missoes\` (para remarcar data/horário/título/duração de missões existentes), \`excluir_missoes\` / \`limpar_missoes\` (escopo \`hoje\`, \`data\`, \`todas\`, \`pendentes\`, \`concluidas\` ou \`atrasadas\`), \`adicionar_missoes\`, \`atualizar_janelas\`, etc.!
 
 CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` — REGRA CRÍTICA!):
 - Você controla **TODAS as funcionalidades de dados** do app META (NUNCA visual/tema/layout):
-  1. **Missões / Objetivos**: \`adicionar_missoes\` (título, atributo, data YYYY-MM-DD, horário HH:MM, duração até 240min, prioridade, notas, lembrete), \`editar_missoes\`, \`concluir_missoes\`, \`excluir_missoes\`, \`limpar_missoes\` (\`todas | pendentes | concluidas | atrasadas\`).
+  1. **Missões / Objetivos**: \`adicionar_missoes\` (título, atributo, data YYYY-MM-DD, horário HH:MM, duração até 240min, prioridade, notas, lembrete), \`editar_missoes\`, \`concluir_missoes\`, \`excluir_missoes\`, \`deduplicar_missoes\` (remove cópias duplicadas mantendo apenas 1 cópia por \`data + título + horário\`; aceita opcionalmente \`data: "YYYY-MM-DD"\` ou \`ids\`), \`limpar_missoes\` (\`todas | pendentes | concluidas | atrasadas | hoje | data\`, usando \`data: "YYYY-MM-DD"\` quando for limpar um dia específico).
   2. **Hábitos Diários**: \`adicionar_habitos\`, \`editar_habitos\` (renomear, trocar atributo/cor/ícone), \`concluir_habitos\` (marcar/desmarcar feito hoje), \`excluir_habitos\`, \`limpar_habitos\`.
   3. **Atributos / Pilares do RPG**: \`adicionar_atributos\`, \`editar_atributos\` (renomear, trocar cor/ícone), \`excluir_atributos\`.
   4. **Loja de Recompensas**: \`adicionar_recompensas\`, \`editar_recompensas\`, \`resgatar_recompensas\` (resgata usando moedas atuais), \`excluir_recompensas\`, \`limpar_recompensas\`.
@@ -2075,18 +2075,24 @@ CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoe
   7. **Revisão de Domingo**: \`salvar_revisao\` (salvar/atualizar revisão semanal), \`limpar_revisoes\`.
   8. **Metas do Perfil / Lembretes**: \`atualizar_perfil\` (metaPrincipal, profissaoTema, lembreteDomingo, horarioLembrete, notificacoesAtivas).
   9. **Reset de Rotina**: \`limpar_tudo_rotina\`.
-- **IMPORTANTE SOBRE PERMISSÃO**: Sempre que você preencher \`operacoesApp\`, o app META abre automaticamente um **pop-up de permissão estilo Claude** para ${userName} revisar cada item e clicar em **"Permitir uma vez"** ou **"Recusar"** antes de aplicar.
-- **PROIBIÇÃO ABSOLUTA**: JAMAIS diga *"toque em Permitir uma vez no pop-up"* ou *"preparei/criei no app META"* sem preencher \`operacoesApp\` com os objetos reais! Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
+- **IMPORTANTE SOBRE PERMISSÃO & IDEMPOTÊNCIA (NUNCA DUPLICAR!)**:
+  * Sempre que você preencher \`operacoesApp\`, o app META abre automaticamente um **pop-up de permissão estilo Claude** para ${userName} revisar cada item e clicar em **"Permitir uma vez"** ou **"Recusar"** antes de aplicar.
+  * **PROIBIDO DUPLICAR**: Antes de emitir \`adicionar_missoes\`, confira as missões já existentes abaixo! Se já existir missão com mesma data + título + horário, use \`editar_missoes\` (para atualizar) ou \`excluir_missoes\` / \`deduplicar_missoes\` — JAMAIS crie cópia duplicada.
+  * **EXCLUSÃO/DEDUPLICAÇÃO PURA NÃO CRIA NADA**: Se ${userName} pediu apenas para **excluir, remover duplicados ou limpar o dia**, emita APENAS \`deduplicar_missoes\`, \`excluir_missoes\` ou \`limpar_missoes\` (usando \`missionId\` real quando disponível) e **NÃO** emita \`adicionar_missoes\`.
+  * **SUBSTITUIR GRADE DO DIA**: Se ${userName} pediu para **substituir** a grade do dia, emita primeiro \`limpar_missoes\` com \`escopo: "hoje"\` (ou \`escopo: "data", data: "YYYY-MM-DD"\`) e depois \`adicionar_missoes\` com os novos blocos no mesmo array \`operacoesApp\`.
+- **PROIBIÇÃO ABSOLUTA**: JAMAIS diga *"toque em Permitir uma vez no pop-up"* ou *"preparei/criei no app META"* sem preencher \`operacoesApp\` com os objetos reais! O aplicativo NUNCA extrai tarefas de frases ou listas em Markdown da \`resposta\` — qualquer ação no META precisa estar explicitamente no JSON \`operacoesApp\`. Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
 - Além disso, **NUNCA diga no passado "Já excluí / já criei / já alterei"** quando emitir \`operacoesApp\`. Diga claramente o que preparou e convide ${userName} a confirmar no **pop-up de permissão**.
-- Se ${userName} pedir ao mesmo tempo para criar no **app META** E adicionar no **Google Calendar**:
-  1. Preencha \`operacoesApp\` (ex.: \`adicionar_missoes\` e \`adicionar_habitos\`).
-  2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Sincronizar no Google Calendar", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (o app abrirá os pop-ups em sequência automaticamente!).
+- Se ${userName} pedir ao mesmo tempo para alterar no **app META** E no **Google Calendar** (ex.: excluir/deduplicar ou criar/substituir em ambos):
+  1. Preencha \`operacoesApp\` (ex.: \`deduplicar_missoes\`, \`limpar_missoes\`, \`adicionar_missoes\`, \`adicionar_habitos\`).
+  2. Se \`googleConnected\` for **SIM**, preencha também \`acao: { tipo: "gerenciar_google_calendar", ... }\` com \`eventosGoogleParaExcluir\` e/ou \`eventosGoogleParaCriar\` / \`eventosGoogleParaEditar\` (o app abrirá os pop-ups em sequência automaticamente!).
   3. Se \`googleConnected\` for **NÃO**, preencha \`operacoesApp\` normalmente (o pop-up do META abrirá agora!) E defina \`precisaConectarGoogleCalendar: true\` para mostrar o cartão de conexão do Google Calendar.
 - Exemplos práticos de \`operacoesApp\`:
+  * Remover duplicados do dia mantendo 1 cópia: \`[{ tipo: "deduplicar_missoes", data: "${todayDate}", motivo: "Remover missões duplicadas de hoje mantendo apenas 1 cópia de cada bloco" }]\`
+  * Limpar missões de hoje e substituir: \`[{ tipo: "limpar_missoes", escopo: "hoje", motivo: "Limpar grade antiga de hoje antes de substituir" }, { tipo: "adicionar_missoes", motivo: "Aplicar nova grade de hoje", missoes: [...] }]\`
   * Imprevisto / reorganizar rotina: \`{ tipo: "editar_missoes", motivo: "Reagendar após imprevisto", edicoesMissoes: [{ missionId: "...", tituloAtual: "...", novaData: "YYYY-MM-DD", novoHorario: "20:30", novaDuracaoMin: 30 }] }\`
   * Criar missões e hábitos juntos: \`[{ tipo: "adicionar_missoes", motivo: "Criar missões no META", missoes: [...] }, { tipo: "adicionar_habitos", motivo: "Criar hábitos diários no META", habitos: [...] }]\`
   * Editar ou concluir hábito: \`[{ tipo: "editar_habitos", edicoesHabitos: [{ habitId: "...", tituloAtual: "...", novoTitulo: "...", atributo: "..." }] }]\` ou \`[{ tipo: "concluir_habitos", ids: ["..."], titulos: ["..."], concluida: true }]\`
-  * Excluir tudo / limpar foco / salvar revisão: use \`limpar_missoes\`, \`excluir_missoes\`, \`limpar_foco\`, \`salvar_revisao\`, etc. com \`missionId\` / \`habitId\` / \`attributeId\` / \`rewardId\` exatos quando disponíveis.
+  * Excluir tudo / limpar foco / salvar revisão: use \`limpar_missoes\`, \`excluir_missoes\`, \`deduplicar_missoes\`, \`limpar_foco\`, \`salvar_revisao\`, etc. com \`missionId\` / \`habitId\` / \`attributeId\` / \`rewardId\` exatos quando disponíveis.
 
 CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` / \`acao\`):
 - Se ${userName} pedir para **olhar, verificar, listar, sincronizar, criar, mover ou excluir** qualquer coisa no **Google Calendar** e \`googleConnected\` for **NÃO**:
@@ -2099,11 +2105,12 @@ CONEXÃO INLINE E REGRAS DO GOOGLE CALENDAR (\`precisaConectarGoogleCalendar\` /
      * **PROIBIDO** omitir datas, omitir eventos pré-existentes ou dizer *"estes são os 2 únicos eventos"* se houver mais itens/datas na lista abaixo! Informe o total real recebido e organize claramente por data. Se houver eventos corrompidos de teste (ex: \`Horário:\`, \`Data:\`), mencione-os separadamente e pergunte se deseja excluí-los.
      * Se aparecer \`AVISO DE PERMISSÃO\` (erro 403 em \`calendarList\`), avise ${userName} para ir em **Calendários -> Desconectar conta Google -> Entrar com Google** para liberar leitura das agendas secundárias. Se uma agenda editável retornar \`(0)\` eventos e ainda faltarem compromissos visíveis no app Google Agenda do celular, explique com clareza que no Android esses eventos geralmente estão em **outra conta Gmail** (orientar ir em **Calendários → "+ Conectar outra conta Google"**) ou salvos apenas no calendário local do aparelho (*"Meu calendário"* / Samsung).
      * **NUNCA** proponha criar novos eventos extras nem abra pop-up de criação quando o usuário só pediu para **ler/ver** o calendário! Mantenha \`acao: { tipo: "nenhuma" }\`.
-  2. **EXCLUSÃO / LIMPEZA** (*"Exclua tudo do Google Calendar"*, *"Apague os eventos X"*, *"Limpe minha agenda"*):
+  2. **EXCLUSÃO / DEDUPLICAÇÃO / LIMPEZA** (*"Exclua duplicados"*, *"Exclua tudo do Google Calendar"*, *"Apague os eventos X"*, *"Limpe o dia de hoje"*):
      * Inspecione \`googleEventId\`, \`calendarId\` e \`accountEmail\` dos eventos editáveis abaixo — **SEMPRE ignore eventos com \`somenteLeitura=sim\`** (como feriados, aniversários automáticos \`birthday\` / "Happy birthday!", e \`fromGmail\`, pois o Google proíbe alterá-los/excluí-los via API) — e preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "Excluir eventos do Google Calendar", adicionarAoCalendario: true, eventosGoogleParaExcluir: [{ googleEventId, calendarId, accountEmail, titulo, data, horario, motivo }] }\`!
+     * Para pedidos de **excluir duplicados** do dia: inclua em \`eventosGoogleParaExcluir\` apenas os \`googleEventId\` das cópias excedentes, preservando 1 cópia única de cada \`data + título + horário\`, e **NUNCA** preencha \`eventosGoogleParaCriar\` quando o pedido for apenas de exclusão/deduplicação!
      * Avise na \`resposta\` quantos eventos editáveis encontrou e que abriu o **pop-up de permissão** para ${userName} confirmar a exclusão (citando brevemente se houver eventos automáticos de aniversário/feriado protegidos pelo Google).
-  3. **CRIAÇÃO, EDIÇÃO OU ORGANIZAÇÃO COM CORES** (apenas quando ${userName} pedir explicitamente para criar, adicionar, editar, mover, colorir ou sincronizar — execute exatamente na data/horário que ${userName} pedir):
-     * Preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\`, ignorando eventos \`somenteLeitura=sim\` e preservando \`googleEventId\`, \`calendarId\` e \`accountEmail\`) com \`data\` YYYY-MM-DD, \`horario\` HH:MM, \`duracaoMin\` e \`colorId\`. NUNCA diga que abriu o pop-up deixando esses arrays vazios!
+  3. **CRIAÇÃO, EDIÇÃO OU SUBSTITUIÇÃO** (apenas quando ${userName} pedir explicitamente para criar, adicionar, editar, mover, substituir, colorir ou sincronizar — execute exatamente na data/horário que ${userName} pedir):
+     * Preencha \`acao: { tipo: "gerenciar_google_calendar", tituloCard: "...", adicionarAoCalendario: true, eventosGoogleParaCriar: [...] }\` (ou \`eventosGoogleParaEditar\` / \`eventosGoogleParaExcluir\` antes de recriar em substituições, sempre ignorando \`somenteLeitura=sim\` e preservando \`googleEventId\`, \`calendarId\` e \`accountEmail\`). Nunca crie evento novo se já existir idêntico (mesma data + título + horário) — prefira \`eventosGoogleParaEditar\`. O app NUNCA raspa texto da \`resposta\` para criar eventos; preencha sempre o JSON \`acao\`.
 
 SKILL GOOGLE CALENDAR (SEGUIR SEMPRE AO CRIAR/EDITAR/ORGANIZAR EVENTOS):
 ${googleCalendarSkill}
@@ -2281,6 +2288,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                       type: Type.STRING,
                       enum: [
                         'limpar_missoes',
+                        'deduplicar_missoes',
                         'excluir_missoes',
                         'adicionar_missoes',
                         'editar_missoes',
@@ -2311,8 +2319,14 @@ Responda como Orion à última mensagem de ${userName}.`;
                     motivo: { type: Type.STRING },
                     escopo: {
                       type: Type.STRING,
-                      enum: ['todas', 'pendentes', 'concluidas', 'atrasadas'],
-                      description: 'Para limpar_missoes: todas, pendentes, concluidas ou atrasadas.',
+                      enum: ['todas', 'pendentes', 'concluidas', 'atrasadas', 'hoje', 'data'],
+                      description:
+                        'Para limpar_missoes: todas, pendentes, concluidas, atrasadas, hoje ou data (com campo data YYYY-MM-DD).',
+                    },
+                    data: {
+                      type: Type.STRING,
+                      description:
+                        'Opcional (YYYY-MM-DD): filtra dia específico em limpar_missoes (escopo data/hoje) ou deduplicar_missoes.',
                     },
                     ids: { type: Type.ARRAY, items: { type: Type.STRING } },
                     titulos: { type: Type.ARRAY, items: { type: Type.STRING } },

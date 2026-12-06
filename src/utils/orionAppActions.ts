@@ -23,9 +23,11 @@ import {
 } from './metaEngine';
 import { getProfessionById } from './professionsData';
 import {
+  METADATA_ONLY_TITLE_RE,
+  buildScheduleDedupKey,
+  normalizeScheduleTitleKey,
   normalizeTextKey as normalizeKey,
-  parseDayMonthToISO,
-  parseMarkdownBulletEntries,
+  stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
 
 const DIFFICULTY_DEFAULTS = {
@@ -90,6 +92,152 @@ function mapSuggestedMission(
     priority: Boolean(item.prioridade),
     reminder: item.lembrete !== undefined ? Boolean(item.lembrete) : true,
     ...(typeof item.notas === 'string' && item.notas.trim() ? { notes: item.notas.trim().slice(0, 400) } : {}),
+  };
+}
+
+/**
+ * Returns excess duplicate missions (same date + normalized title + start time),
+ * keeping strictly 1 best copy per unique key (preferring completed, Google-linked, priority, notes).
+ */
+export function findDuplicateMissions(
+  missions: Mission[],
+  options?: { date?: string },
+): Mission[] {
+  const filterDate =
+    options?.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : undefined;
+  const candidates = filterDate ? missions.filter((m) => m.date === filterDate) : missions;
+  const groups = new Map<string, Mission[]>();
+  for (const m of candidates) {
+    const key = buildScheduleDedupKey({
+      date: m.date,
+      title: m.title,
+      startTime: m.time,
+    });
+    if (!key) continue;
+    const list = groups.get(key);
+    if (list) list.push(m);
+    else groups.set(key, [m]);
+  }
+
+  const scoreMission = (m: Mission): number => {
+    let score = 0;
+    if (m.completed) score += 100;
+    if (m.googleEventId) score += 50;
+    if (m.priority) score += 10;
+    if (m.notes?.trim()) score += 5;
+    return score;
+  };
+
+  const duplicates: Mission[] = [];
+  for (const group of groups.values()) {
+    if (group.length <= 1) continue;
+    let keeperIdx = 0;
+    let bestScore = scoreMission(group[0]);
+    for (let i = 1; i < group.length; i++) {
+      const s = scoreMission(group[i]);
+      if (s > bestScore) {
+        bestScore = s;
+        keeperIdx = i;
+      }
+    }
+    for (let i = 0; i < group.length; i++) {
+      if (i !== keeperIdx) {
+        duplicates.push(group[i]);
+      }
+    }
+  }
+
+  return duplicates;
+}
+
+/**
+ * Idempotently merges incoming missions into existing state: if `(date, normalizedTitle, startTime)`
+ * already exists (or repeats inside the incoming batch), updates in-place instead of creating duplicates.
+ */
+export function upsertMissionsIdempotent(
+  existing: Mission[],
+  incoming: Mission[],
+): { missions: Mission[]; created: Mission[]; updated: Mission[] } {
+  const next = [...existing];
+  const indexByKey = new Map<string, number>();
+  next.forEach((m, idx) => {
+    const key = buildScheduleDedupKey({
+      date: m.date,
+      title: m.title,
+      startTime: m.time,
+    });
+    if (key && !indexByKey.has(key)) {
+      indexByKey.set(key, idx);
+    }
+  });
+
+  const created: Mission[] = [];
+  const createdByKey = new Map<string, number>();
+  const updatedById = new Map<string, Mission>();
+
+  for (const item of incoming) {
+    const key = buildScheduleDedupKey({
+      date: item.date,
+      title: item.title,
+      startTime: item.time,
+    });
+
+    if (key && indexByKey.has(key)) {
+      const idx = indexByKey.get(key)!;
+      const prev = next[idx];
+      const merged: Mission = {
+        ...prev,
+        title: item.title,
+        attributeId: item.attributeId,
+        date: item.date,
+        time: item.time,
+        durationMin: item.durationMin,
+        difficulty: item.difficulty,
+        xp: item.xp,
+        coins: item.coins,
+        priority: item.priority !== undefined ? item.priority : prev.priority,
+        reminder: item.reminder !== undefined ? item.reminder : prev.reminder,
+        notes: item.notes?.trim() ? item.notes : prev.notes,
+        googleEventId: prev.googleEventId || item.googleEventId,
+        googleEventLink: prev.googleEventLink || item.googleEventLink,
+      };
+      next[idx] = merged;
+      updatedById.set(merged.id, merged);
+      continue;
+    }
+
+    if (key && createdByKey.has(key)) {
+      const cIdx = createdByKey.get(key)!;
+      const prevCreated = created[cIdx];
+      created[cIdx] = {
+        ...prevCreated,
+        title: item.title,
+        attributeId: item.attributeId,
+        date: item.date,
+        time: item.time,
+        durationMin: item.durationMin,
+        difficulty: item.difficulty,
+        xp: item.xp,
+        coins: item.coins,
+        priority: item.priority !== undefined ? item.priority : prevCreated.priority,
+        reminder: item.reminder !== undefined ? item.reminder : prevCreated.reminder,
+        notes: item.notes?.trim() ? item.notes : prevCreated.notes,
+        googleEventId: prevCreated.googleEventId || item.googleEventId,
+        googleEventLink: prevCreated.googleEventLink || item.googleEventLink,
+      };
+      continue;
+    }
+
+    if (key) {
+      createdByKey.set(key, created.length);
+    }
+    created.push(item);
+  }
+
+  return {
+    missions: [...created, ...next],
+    created,
+    updated: Array.from(updatedById.values()),
   };
 }
 
@@ -172,6 +320,8 @@ export function executeAppMutationsInState(
 
       case 'limpar_missoes': {
         const escopo = op.escopo || 'todas';
+        const targetDate =
+          op.data && /^\d{4}-\d{2}-\d{2}$/.test(op.data) ? op.data : todayStr;
         const before = state.missions;
         let removed: Mission[] = [];
         let kept: Mission[] = [];
@@ -185,6 +335,9 @@ export function executeAppMutationsInState(
         } else if (escopo === 'atrasadas') {
           removed = before.filter((m) => isMissionOverdue(m, todayStr));
           kept = before.filter((m) => !isMissionOverdue(m, todayStr));
+        } else if (escopo === 'hoje' || escopo === 'data') {
+          removed = before.filter((m) => m.date === targetDate);
+          kept = before.filter((m) => m.date !== targetDate);
         } else {
           removed = before;
           kept = [];
@@ -197,6 +350,8 @@ export function executeAppMutationsInState(
           pendentes: 'missões pendentes',
           concluidas: 'missões concluídas',
           atrasadas: 'missões atrasadas',
+          hoje: 'missões de hoje',
+          data: `missões do dia ${targetDate}`,
         };
         const title =
           removed.length > 0
@@ -214,6 +369,39 @@ export function executeAppMutationsInState(
         break;
       }
 
+      case 'deduplicar_missoes': {
+        const targetDate =
+          op.escopo === 'todas'
+            ? undefined
+            : op.data && /^\d{4}-\d{2}-\d{2}$/.test(op.data)
+              ? op.data
+              : todayStr;
+        const duplicates = findDuplicateMissions(
+          state.missions,
+          targetDate ? { date: targetDate } : undefined,
+        );
+        const dupIds = new Set(duplicates.map((m) => m.id));
+        const kept = state.missions.filter((m) => !dupIds.has(m.id));
+        if (duplicates.length > 0) {
+          state = { ...state, missions: kept, aiDeviationDismissedDate: todayStr };
+          changedCount += duplicates.length;
+        }
+        const title =
+          duplicates.length > 0
+            ? `Removeu ${duplicates.length} ${duplicates.length === 1 ? 'missão duplicada' : 'missões duplicadas'} (mantendo 1 cópia de cada)`
+            : 'Nenhuma missão duplicada encontrada';
+        summaryLines.push(title);
+        traceSteps.push({
+          id: stepId,
+          kind: 'tool',
+          title,
+          detail: op.motivo || 'Limpeza de duplicatas preservando 1 cópia por bloco único.',
+          items: duplicates.map((m) => `${m.title} (${m.date}${m.time ? ` às ${m.time}` : ''})`),
+          status: 'done',
+        });
+        break;
+      }
+
       case 'excluir_missoes': {
         const idSet = new Set((op.ids || []).filter(Boolean));
         const titleNorms = (op.titulos || []).map(normalizeKey).filter(Boolean);
@@ -223,9 +411,11 @@ export function executeAppMutationsInState(
         state.missions.forEach((m) => {
           const matchesId = idSet.has(m.id);
           const normTitle = normalizeKey(m.title);
-          const matchesTitle = titleNorms.some(
-            (t) => normTitle === t || normTitle.includes(t) || t.includes(normTitle),
-          );
+          const matchesTitle =
+            idSet.size === 0 &&
+            titleNorms.some(
+              (t) => normTitle === t || normTitle.includes(t) || t.includes(normTitle),
+            );
           if (matchesId || matchesTitle) {
             removed.push(m);
           } else {
@@ -339,23 +529,35 @@ export function executeAppMutationsInState(
       case 'adicionar_missoes': {
         const rawList = Array.isArray(op.missoes) ? op.missoes.filter((m) => m && m.titulo) : [];
         if (rawList.length === 0) break;
-        const created = rawList.map((item, idx) =>
+        const mapped = rawList.map((item, idx) =>
           mapSuggestedMission(item, state.attributes, todayStr, idx),
+        );
+        const { missions: nextMissions, created, updated } = upsertMissionsIdempotent(
+          state.missions,
+          mapped,
         );
         state = {
           ...state,
-          missions: [...created, ...state.missions],
+          missions: nextMissions,
           aiDeviationDismissedDate: todayStr,
         };
-        changedCount += created.length;
-        const title = `Criou ${created.length} ${created.length === 1 ? 'missão' : 'missões'} na rotina`;
+        changedCount += created.length + updated.length;
+        const title =
+          created.length > 0 && updated.length > 0
+            ? `Criou ${created.length} e atualizou ${updated.length} missões na rotina`
+            : created.length > 0
+              ? `Criou ${created.length} ${created.length === 1 ? 'missão' : 'missões'} na rotina`
+              : `Atualizou ${updated.length} ${updated.length === 1 ? 'missão já existente' : 'missões já existentes'} (sem duplicar)`;
         summaryLines.push(title);
         traceSteps.push({
           id: stepId,
           kind: 'tool',
           title,
           detail: op.motivo,
-          items: created.map((m) => `${m.title} · ${m.date} às ${m.time} (${m.durationMin} min)`),
+          items: [
+            ...created.map((m) => `${m.title} · ${m.date} às ${m.time} (${m.durationMin} min)`),
+            ...updated.map((m) => `Atualizada: ${m.title} · ${m.date} às ${m.time} (${m.durationMin} min)`),
+          ],
           status: 'done',
         });
         break;
@@ -446,27 +648,66 @@ export function executeAppMutationsInState(
       case 'adicionar_habitos': {
         const raw = Array.isArray(op.habitos) ? op.habitos.filter((h) => h && h.titulo) : [];
         if (raw.length === 0) break;
-        const created: Habit[] = raw.map((h, idx) => {
+        const nextHabits = [...state.habits];
+        const existingIdxByKey = new Map<string, number>();
+        nextHabits.forEach((h, idx) => {
+          const k = normalizeScheduleTitleKey(h.title);
+          if (k && !existingIdxByKey.has(k)) existingIdxByKey.set(k, idx);
+        });
+        const created: Habit[] = [];
+        const createdIdxByKey = new Map<string, number>();
+        const updated: Habit[] = [];
+
+        raw.forEach((h, idx) => {
+          const cleanTitle = String(h.titulo).trim().slice(0, 100);
+          if (!cleanTitle) return;
+          const key = normalizeScheduleTitleKey(cleanTitle);
           const attrId = resolveAttributeId(state.attributes, h.atributo);
           const attr = state.attributes.find((a) => a.id === attrId);
-          return {
+          const color = h.cor && VALID_COLORS.includes(h.cor) ? h.cor : attr?.color || 'sage';
+          const icon = h.icone && VALID_ICONS.includes(h.icone) ? h.icone : attr?.icon || 'sparkles';
+
+          if (key && existingIdxByKey.has(key)) {
+            const exIdx = existingIdxByKey.get(key)!;
+            const prev = nextHabits[exIdx];
+            const merged: Habit = {
+              ...prev,
+              title: cleanTitle,
+              attributeId: h.atributo ? attrId : prev.attributeId,
+              color: h.cor && VALID_COLORS.includes(h.cor) ? h.cor : prev.color,
+              icon: h.icone && VALID_ICONS.includes(h.icone) ? h.icone : prev.icon,
+            };
+            nextHabits[exIdx] = merged;
+            updated.push(merged);
+            return;
+          }
+          if (key && createdIdxByKey.has(key)) {
+            return;
+          }
+          const newHabit: Habit = {
             id: makeEntityId('h-orion', idx),
-            title: String(h.titulo).trim().slice(0, 100),
+            title: cleanTitle,
             attributeId: attrId,
-            color: h.cor && VALID_COLORS.includes(h.cor) ? h.cor : attr?.color || 'sage',
-            icon: h.icone && VALID_ICONS.includes(h.icone) ? h.icone : attr?.icon || 'sparkles',
+            color,
+            icon,
             completedDates: [],
           };
+          if (key) createdIdxByKey.set(key, created.length);
+          created.push(newHabit);
         });
-        state = { ...state, habits: [...created, ...state.habits] };
-        changedCount += created.length;
-        const title = `Adicionou ${created.length} ${created.length === 1 ? 'hábito diário' : 'hábitos diários'}`;
+
+        state = { ...state, habits: [...created, ...nextHabits] };
+        changedCount += created.length + updated.length;
+        const title =
+          created.length > 0
+            ? `Adicionou ${created.length} ${created.length === 1 ? 'hábito diário' : 'hábitos diários'}`
+            : `Atualizou ${updated.length} ${updated.length === 1 ? 'hábito já existente' : 'hábitos já existentes'}`;
         summaryLines.push(title);
         traceSteps.push({
           id: stepId,
           kind: 'tool',
           title,
-          items: created.map((h) => h.title),
+          items: [...created, ...updated].map((h) => h.title),
           status: 'done',
         });
         break;
@@ -1109,10 +1350,13 @@ export function buildAppPermissionDescriptor(
 
       case 'limpar_missoes': {
         const escopo = op.escopo || 'todas';
+        const targetDate =
+          op.data && /^\d{4}-\d{2}-\d{2}$/.test(op.data) ? op.data : todayStr;
         const affected = state.missions.filter((m) => {
           if (escopo === 'pendentes') return !m.completed;
           if (escopo === 'concluidas') return m.completed;
           if (escopo === 'atrasadas') return isMissionOverdue(m, todayStr);
+          if (escopo === 'hoje' || escopo === 'data') return m.date === targetDate;
           return true;
         });
         const label =
@@ -1122,7 +1366,11 @@ export function buildAppPermissionDescriptor(
               ? 'missões concluídas'
               : escopo === 'atrasadas'
                 ? 'missões atrasadas'
-                : 'todas as missões';
+                : escopo === 'hoje'
+                  ? 'missões de hoje'
+                  : escopo === 'data'
+                    ? `missões de ${targetDate}`
+                    : 'todas as missões';
         details.push({
           actionLabel: 'Excluir',
           title: `Excluir ${label} (${affected.length})`,
@@ -1138,13 +1386,36 @@ export function buildAppPermissionDescriptor(
         break;
       }
 
+      case 'deduplicar_missoes': {
+        const targetDate =
+          op.escopo === 'todas'
+            ? undefined
+            : op.data && /^\d{4}-\d{2}-\d{2}$/.test(op.data)
+              ? op.data
+              : todayStr;
+        const duplicates = findDuplicateMissions(
+          state.missions,
+          targetDate ? { date: targetDate } : undefined,
+        );
+        duplicates.forEach((m) => {
+          details.push({
+            actionLabel: 'Excluir',
+            title: m.title,
+            subtitle: `${m.date}${m.time ? ` às ${m.time}` : ''} · Duplicada (mantendo 1 cópia)`,
+            isDelete: true,
+          });
+        });
+        break;
+      }
+
       case 'excluir_missoes': {
         const idSet = new Set((op.ids || []).filter(Boolean));
         const titleNorms = (op.titulos || []).map(normalizeKey).filter(Boolean);
         const matched = state.missions.filter(
           (m) =>
             idSet.has(m.id) ||
-            titleNorms.some((t) => normalizeKey(m.title).includes(t) || t.includes(normalizeKey(m.title))),
+            (idSet.size === 0 &&
+              titleNorms.some((t) => normalizeKey(m.title).includes(t) || t.includes(normalizeKey(m.title)))),
         );
         if (matched.length > 0) {
           matched.forEach((m) => {
@@ -1189,11 +1460,27 @@ export function buildAppPermissionDescriptor(
       }
 
       case 'adicionar_missoes': {
+        const existingKeys = new Set(
+          state.missions
+            .map((m) => buildScheduleDedupKey({ date: m.date, title: m.title, startTime: m.time }))
+            .filter((k): k is string => Boolean(k)),
+        );
+        const seenBatch = new Set<string>();
         (op.missoes || []).forEach((m) => {
-          details.push({
-            actionLabel: 'Criar',
+          const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(m.data || '') ? m.data : todayStr;
+          const timeVal = /^\d{2}:\d{2}$/.test(m.horario || '') ? m.horario : '19:00';
+          const key = buildScheduleDedupKey({
+            date: dateVal,
             title: m.titulo,
-            subtitle: `${m.atributo} · ${m.data} às ${m.horario} · ${m.duracaoMin} min`,
+            startTime: timeVal,
+          });
+          if (key && seenBatch.has(key)) return;
+          if (key) seenBatch.add(key);
+          const alreadyExists = Boolean(key && existingKeys.has(key));
+          details.push({
+            actionLabel: alreadyExists ? 'Editar' : 'Criar',
+            title: m.titulo,
+            subtitle: `${m.atributo} · ${dateVal} às ${timeVal} · ${m.duracaoMin} min${alreadyExists ? ' · Já existe (atualizar)' : ''}`,
             isDelete: false,
           });
         });
@@ -1583,6 +1870,7 @@ export function buildLiveThinkingSteps(
 
 const VALID_APP_MUTATION_TYPES = new Set<string>([
   'limpar_missoes',
+  'deduplicar_missoes',
   'excluir_missoes',
   'adicionar_missoes',
   'editar_missoes',
@@ -1638,8 +1926,9 @@ function normalizeSuggestedMissionList(
   rawList.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
     const rec = raw as Record<string, unknown>;
-    const titulo = String(rec.titulo ?? rec.title ?? rec.nome ?? '').trim();
-    if (!titulo) return;
+    const rawTitulo = String(rec.titulo ?? rec.title ?? rec.nome ?? '').trim();
+    const titulo = stripMarkdownAndLeadingEmojis(rawTitulo) || rawTitulo;
+    if (!titulo || METADATA_ONLY_TITLE_RE.test(normalizeKey(titulo))) return;
     const duracaoRaw = Number(rec.duracaoMin ?? rec.durationMin ?? rec.duracao ?? 30);
     const duracaoMin = Number.isFinite(duracaoRaw) ? Math.max(15, Math.min(240, Math.round(duracaoRaw))) : 30;
     const difficulty = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
@@ -1649,7 +1938,7 @@ function normalizeSuggestedMissionList(
     const dataRaw = String(rec.data ?? rec.date ?? '').trim();
     const horarioRaw = String(rec.horario ?? rec.time ?? '').trim();
     const attrRaw = String(rec.atributo ?? rec.attribute ?? '').trim();
-    const notasRaw = typeof rec.notas === 'string' ? rec.notas.trim() : typeof rec.notes === 'string' ? rec.notes.trim() : '';
+    const notasRaw = typeof rec.notas === 'string' ? rec.notas.trim() : '';
 
     items.push({
       titulo: titulo.slice(0, 140),
@@ -1665,111 +1954,6 @@ function normalizeSuggestedMissionList(
     });
   });
   return items;
-}
-
-/**
- * Extracts structured mission proposals from Orion's markdown bullet prose when
- * the model wrote the missions cleanly in text but forgot to populate `operacoesApp`.
- */
-export function extractSuggestedMissionsFromMarkdown(
-  markdownText: string,
-  attributes: Attribute[],
-  todayStr: string,
-): SuggestedMission[] {
-  const extracted: SuggestedMission[] = [];
-
-  for (const entry of parseMarkdownBulletEntries(markdownText, 5)) {
-    const { combined, title, normTitle, timeMatch, dateMatch, durMatch, rangeMinutes } = entry;
-    const xpMatch = combined.match(/\+?(\d{1,3})\s*XP\b/i);
-    const coinsMatch = combined.match(/\+?(\d{1,3})\s*moedas?\b/i);
-    const attrInlineMatch = combined.match(/(?:Atributo|Pilar)\s*:\s*([^|\n·)]+)/i) || combined.match(/\|\s*Pilar\s+([^|\n·)]+)/i);
-
-    if (!timeMatch && !(durMatch && (xpMatch || dateMatch))) continue;
-    if (/^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle)) continue;
-
-    const data = dateMatch
-      ? dateMatch[0].includes('-')
-        ? dateMatch[1]
-        : parseDayMonthToISO(dateMatch[1], dateMatch[2], todayStr)
-      : todayStr;
-    const horario = timeMatch
-      ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`
-      : '19:00';
-    const duracaoMin = durMatch
-      ? Math.max(15, Math.min(240, Number(durMatch[1])))
-      : rangeMinutes ?? 30;
-    const difficulty = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
-    const cfg = DIFFICULTY_DEFAULTS[difficulty];
-
-    extracted.push({
-      titulo: title.slice(0, 140),
-      atributo: attrInlineMatch?.[1]?.trim() || inferAttributeNameFromText(`${title} ${combined}`, attributes),
-      data,
-      horario,
-      duracaoMin,
-      xp: xpMatch ? Math.max(10, Math.min(120, Number(xpMatch[1]))) : cfg.xp,
-      moedas: coinsMatch ? Math.max(5, Math.min(80, Number(coinsMatch[1]))) : cfg.coins,
-    });
-  }
-
-  return extracted;
-}
-
-/**
- * Extracts daily habit proposals written in markdown sections (e.g. "Hábitos Diários Inclusos:")
- * when Orion lists habits in prose without populating `operacoesApp`.
- */
-export function extractSuggestedHabitsFromMarkdown(
-  markdownText: string,
-  attributes: Attribute[],
-): { titulo: string; atributo?: string }[] {
-  if (!markdownText || !markdownText.trim()) return [];
-  const lines = markdownText.split(/\r?\n/);
-  const sectionLines: string[] = [];
-  let inHabitSection = false;
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      if (inHabitSection) sectionLines.push('');
-      continue;
-    }
-    const isBullet = /^[-*•\d.)]+\s+/.test(trimmed);
-    const norm = normalizeKey(trimmed);
-
-    if (!isBullet) {
-      if (/\bhabit[oa]s?\b/.test(norm) && /[:#*]|\bdiario|\bsugerid|\binclus|\bno meta\b/.test(norm)) {
-        inHabitSection = true;
-        continue;
-      }
-      if (/^(#+|por favor|clique|toque|missoes|agenda|resumo|google calendar)/.test(norm)) {
-        inHabitSection = false;
-      }
-      continue;
-    }
-
-    if (inHabitSection) {
-      sectionLines.push(rawLine);
-    }
-  }
-
-  if (sectionLines.length === 0) return [];
-
-  const extracted: { titulo: string; atributo?: string }[] = [];
-  const seen = new Set<string>();
-  for (const entry of parseMarkdownBulletEntries(sectionLines.join('\n'), 2)) {
-    const { title, normTitle, combined } = entry;
-    if (entry.timeMatch) continue;
-    if (/^(agora|por favor|clique|toque|voce|confirme)\b/i.test(normTitle)) continue;
-    if (seen.has(normTitle)) continue;
-    seen.add(normTitle);
-    const attrInlineMatch = combined.match(/(?:Atributo|Pilar)\s*:\s*([^|\n·)]+)/i) || combined.match(/\|\s*Pilar\s+([^|\n·)]+)/i);
-    extracted.push({
-      titulo: title.slice(0, 100),
-      atributo: attrInlineMatch?.[1]?.trim() || inferAttributeNameFromText(`${title} ${combined}`, attributes),
-    });
-  }
-  return extracted;
 }
 
 function normalizeRawAppOperation(
@@ -1793,6 +1977,36 @@ function normalizeRawAppOperation(
       if (habits.length === 0) return [];
       return [{ ...raw, tipo: 'adicionar_habitos', habitos: habits }];
     }
+    if (t === 'limpar_missoes') {
+      const escopo =
+        raw.escopo === 'todas' ||
+        raw.escopo === 'pendentes' ||
+        raw.escopo === 'concluidas' ||
+        raw.escopo === 'atrasadas' ||
+        raw.escopo === 'hoje' ||
+        raw.escopo === 'data'
+          ? raw.escopo
+          : 'todas';
+      const data =
+        typeof raw.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.data)
+          ? raw.data
+          : undefined;
+      return [{ ...raw, tipo: 'limpar_missoes', escopo, ...(data ? { data } : {}) }];
+    }
+    if (t === 'deduplicar_missoes') {
+      const data =
+        typeof raw.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.data)
+          ? raw.data
+          : undefined;
+      return [
+        {
+          ...raw,
+          tipo: 'deduplicar_missoes',
+          escopo: raw.escopo === 'todas' ? 'todas' : data ? 'data' : 'hoje',
+          ...(data ? { data } : {}),
+        },
+      ];
+    }
     return [{ ...raw, tipo: t as AppMutationOperation['tipo'] }];
   }
   if (
@@ -1802,6 +2016,48 @@ function normalizeRawAppOperation(
     t.includes('excluir_tudo')
   ) {
     return [{ tipo: 'limpar_tudo_rotina', motivo: raw.motivo || 'Limpeza completa da rotina' }];
+  }
+  if (
+    (t.includes('deduplic') || t.includes('duplicad') || t.includes('repetid')) &&
+    (t.includes('miss') || t.includes('dia') || t.includes('hoje') || t.includes('rotina') || t.includes('taref'))
+  ) {
+    const data =
+      typeof raw.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.data) ? raw.data : undefined;
+    return [
+      {
+        tipo: 'deduplicar_missoes',
+        escopo: raw.escopo || (data ? 'data' : 'hoje'),
+        ...(data ? { data } : {}),
+        motivo: raw.motivo,
+      },
+    ];
+  }
+  if (
+    (t.includes('substitu') || t.includes('recri') || t.includes('refaz')) &&
+    (t.includes('miss') || t.includes('grade') || t.includes('rotina'))
+  ) {
+    const normalizedMissions = normalizeSuggestedMissionList(
+      (raw as unknown as Record<string, unknown>).missoes ??
+        (raw as unknown as Record<string, unknown>).missoesParaAdicionar ??
+        (raw as unknown as Record<string, unknown>).items,
+      attributes,
+      todayStr,
+    );
+    if (normalizedMissions.length > 0) {
+      const targetDate =
+        typeof raw.data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.data)
+          ? raw.data
+          : normalizedMissions[0].data || todayStr;
+      return [
+        {
+          tipo: 'limpar_missoes',
+          escopo: targetDate === todayStr ? 'hoje' : 'data',
+          data: targetDate,
+          motivo: raw.motivo || 'Substituir grade anterior do dia',
+        },
+        { tipo: 'adicionar_missoes', motivo: raw.motivo, missoes: normalizedMissions },
+      ];
+    }
   }
   if (t.includes('missoes') && t.includes('habitos') && (t.includes('limp') || t.includes('exclu'))) {
     return [
@@ -1890,9 +2146,8 @@ function normalizeRawAppOperation(
 }
 
 /**
- * Normalizes LLM-produced `operacoesApp` AND guarantees deterministic fallbacks
- * for both deletions and mission/routine proposals (from legacy `acao`, markdown bullets,
- * or recent chat history) so the permission modal NEVER silently fails to appear.
+ * Normalizes LLM-produced `operacoesApp` AND applies deterministic fallbacks ONLY for
+ * explicit structured payloads or delete/dedupe/replace intents — NEVER scraping markdown prose bullets.
  */
 export function resolveAppOperationsWithFallback(
   rawOps: AppMutationOperation[] | undefined,
@@ -1911,61 +2166,180 @@ export function resolveAppOperationsWithFallback(
       normalized.push(...normalizeRawAppOperation(op, state.attributes, todayStr));
     });
   }
-  if (normalized.length > 0) return normalized;
 
   const normPrompt = normalizeKey(userPrompt);
   const normAi = normalizeKey(aiResponseText);
 
+  const wantsDuplicates =
+    /\b(duplicad\w*|repetid\w*|clonad\w*|dobrad\w*|deduplic\w*|copia\w*\s+repetid\w*|(?:apenas|so)\s+(?:1|uma)\s+copia)\b/.test(
+      normPrompt,
+    );
+  const wantsTodayScope =
+    /\b(hoje|do dia|de hoje|deste dia|dia atual|dia de hoje|restante do dia)\b/.test(
+      normPrompt,
+    );
+  const hasDeleteVerb =
+    /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*|zerar|zero|reset\w*|tirar)\b/.test(
+      normPrompt,
+    );
+  const hasReplaceVerb =
+    /\b(substitu\w*|refaz\w*|recri\w*|troc\w*\s+(?:a\s+)?grade)\b/.test(normPrompt);
+  const hasCreateVerb =
+    /\b(cri[ae]\w*|adicion\w*|inclu\w*|mont\w*|agend\w*|ger\w*)\b/.test(normPrompt);
+  const isPureDeleteOrDedupe =
+    (wantsDuplicates || hasDeleteVerb) && !hasReplaceVerb && !hasCreateVerb;
+
   const mentionsAppDomain =
-    /\b(miss\w*|habit\w*|rotina|atribut\w*|recompens\w*|foco|revis\w*|no meta|no app)\b/.test(
+    /\b(miss\w*|habit\w*|rotina|atribut\w*|recompens\w*|foco|revis\w*|no meta|no app|grade)\b/.test(
       normPrompt,
     );
   const isPureCalendarRequest =
     /\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) && !mentionsAppDomain;
 
-  // Fallback 1: Legacy `acao.tipo === 'adicionar_missoes'` without Google Calendar override -> open App META permission popup
-  if (
-    !isPureCalendarRequest &&
-    extraContext?.legacyAction?.tipo === 'adicionar_missoes' &&
-    Array.isArray(extraContext.legacyAction.missoesParaAdicionar) &&
-    extraContext.legacyAction.missoesParaAdicionar.length > 0
-  ) {
-    const missions = normalizeSuggestedMissionList(
-      extraContext.legacyAction.missoesParaAdicionar,
-      state.attributes,
-      todayStr,
+  if (normalized.length > 0) {
+    const hasAnyDeleteOrClear = normalized.some(
+      (op) =>
+        op.tipo === 'deduplicar_missoes' ||
+        op.tipo === 'excluir_missoes' ||
+        op.tipo === 'limpar_missoes' ||
+        op.tipo === 'limpar_habitos' ||
+        op.tipo === 'excluir_habitos' ||
+        op.tipo === 'limpar_tudo_rotina' ||
+        op.tipo === 'limpar_foco' ||
+        op.tipo === 'limpar_recompensas' ||
+        op.tipo === 'limpar_revisoes',
     );
-    if (missions.length > 0) {
-      return [
-        {
-          tipo: 'adicionar_missoes',
-          motivo: extraContext.legacyAction.tituloCard || 'Adicionar missões sugeridas no app META',
-          missoes: missions,
-        },
-      ];
+    const onlyCreates = normalized.every(
+      (op) => op.tipo === 'adicionar_missoes' || op.tipo === 'adicionar_habitos',
+    );
+
+    // Guard: if user asked purely to delete/deduplicate, discard spurious LLM creates and fall through
+    if (!(isPureDeleteOrDedupe && onlyCreates && !hasAnyDeleteOrClear)) {
+      if (hasReplaceVerb && !hasAnyDeleteOrClear) {
+        const addMissionOps = normalized.filter((op) => op.tipo === 'adicionar_missoes');
+        const targetDates = Array.from(
+          new Set(
+            addMissionOps
+              .flatMap((op) => (op.missoes || []).map((m) => m.data || todayStr))
+              .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+          ),
+        );
+        const clearOps: AppMutationOperation[] = targetDates
+          .filter((d) => state.missions.some((m) => m.date === d))
+          .map((d) => ({
+            tipo: 'limpar_missoes',
+            escopo: d === todayStr ? 'hoje' : 'data',
+            data: d,
+            motivo: 'Substituir grade anterior do dia',
+          }));
+        if (clearOps.length > 0) {
+          return [...clearOps, ...normalized];
+        }
+      }
+      return normalized;
     }
   }
 
-  // Fallback 2: Delete intent inference (original behavior)
-  const hasDeleteIntent =
-    /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*|zerar|zero|reset\w*|tirar)\b/.test(normPrompt);
-  if (hasDeleteIntent) {
-    const mentionsMissions = /\b(miss\w*|objetiv\w*|taref\w*|bloc\w*)\b/.test(normPrompt);
+  // Fallback 1: Explicit structured legacy `acao` payload (delete or create when not pure delete)
+  if (!isPureCalendarRequest && extraContext?.legacyAction) {
+    if (
+      extraContext.legacyAction.tipo === 'excluir_missoes' &&
+      Array.isArray(extraContext.legacyAction.missoesParaExcluir) &&
+      extraContext.legacyAction.missoesParaExcluir.length > 0
+    ) {
+      return [
+        {
+          tipo: 'excluir_missoes',
+          ids: extraContext.legacyAction.missoesParaExcluir.map((m) => m.missionId).filter(Boolean),
+          titulos: extraContext.legacyAction.missoesParaExcluir.map((m) => m.titulo).filter(Boolean),
+          motivo: extraContext.legacyAction.tituloCard || 'Excluir missões solicitadas no chat',
+        },
+      ];
+    }
+
+    if (
+      !isPureDeleteOrDedupe &&
+      extraContext.legacyAction.tipo === 'adicionar_missoes' &&
+      Array.isArray(extraContext.legacyAction.missoesParaAdicionar) &&
+      extraContext.legacyAction.missoesParaAdicionar.length > 0
+    ) {
+      const missions = normalizeSuggestedMissionList(
+        extraContext.legacyAction.missoesParaAdicionar,
+        state.attributes,
+        todayStr,
+      );
+      if (missions.length > 0) {
+        return [
+          {
+            tipo: 'adicionar_missoes',
+            motivo: extraContext.legacyAction.tituloCard || 'Adicionar missões sugeridas no app META',
+            missoes: missions,
+          },
+        ];
+      }
+    }
+  }
+
+  // Fallback 2: Deterministic delete / deduplicate / clear-day inference (ALWAYS terminates)
+  if (hasDeleteVerb || wantsDuplicates) {
+    const mentionsMissions = /\b(miss\w*|objetiv\w*|taref\w*|bloc\w*|grade)\b/.test(normPrompt);
     const mentionsHabits = /\b(habit\w*)\b/.test(normPrompt);
     const mentionsFocus = /\b(foco|distrac\w*)\b/.test(normPrompt);
     const mentionsRewards = /\b(recompens\w*|loja)\b/.test(normPrompt);
     const mentionsReviews = /\b(revis\w*)\b/.test(normPrompt);
     const mentionsRoutine = /\b(rotina|app|meta)\b/.test(normPrompt);
     const mentionsOnlyCalendar =
-      /\b(google calendar|calendario|evento)\b/.test(normPrompt) &&
+      /\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) &&
       !mentionsMissions &&
       !mentionsHabits &&
       !mentionsFocus &&
       !mentionsRewards &&
+      !mentionsReviews &&
       !mentionsRoutine;
 
     if (!mentionsOnlyCalendar) {
+      // 2a. Priority: deduplicate repeated missions (keeps 1 copy per unique block)
+      if (wantsDuplicates) {
+        const scopeDate = wantsTodayScope ? todayStr : undefined;
+        const dups = findDuplicateMissions(
+          state.missions,
+          scopeDate ? { date: scopeDate } : undefined,
+        );
+        if (dups.length > 0) {
+          return [
+            {
+              tipo: 'deduplicar_missoes',
+              escopo: wantsTodayScope ? 'hoje' : 'todas',
+              ...(scopeDate ? { data: scopeDate } : {}),
+              motivo: wantsTodayScope
+                ? 'Remover missões duplicadas de hoje mantendo 1 cópia de cada'
+                : 'Remover missões duplicadas mantendo 1 cópia de cada',
+            },
+          ];
+        }
+        return [];
+      }
+
+      // 2b. Priority: clear today's schedule ("limpar o dia" / "excluir tudo de hoje")
+      if (
+        wantsTodayScope &&
+        /\b(limp\w*|zer\w*|tod[ao]s?|tudo|grade|dia)\b/.test(normPrompt) &&
+        (mentionsMissions || mentionsRoutine)
+      ) {
+        if (state.missions.some((m) => m.date === todayStr)) {
+          return [
+            {
+              tipo: 'limpar_missoes',
+              escopo: 'hoje',
+              data: todayStr,
+              motivo: 'Limpar missões do dia atual',
+            },
+          ];
+        }
+      }
+
       const wantsAll =
+        !wantsTodayScope &&
         /\b(tod[ao]s?|tudo|geral|complet\w*|inteir\w*|limpeza total|reset\w*|do zero|zerar)\b/.test(
           normPrompt,
         );
@@ -2028,10 +2402,10 @@ export function resolveAppOperationsWithFallback(
             motivo: 'Limpeza completa da rotina atual',
           });
         }
-        if (inferred.length > 0) return inferred;
+        return inferred;
       }
 
-      // Specific mission/habit deletion matched by title words
+      // 2c. Specific mission/habit deletion matched by title words
       const stopWords = new Set([
         'quero',
         'excluir',
@@ -2051,6 +2425,34 @@ export function resolveAppOperationsWithFallback(
         'habitos',
         'objetivo',
         'objetivos',
+        'evento',
+        'eventos',
+        'google',
+        'calendar',
+        'calendario',
+        'agenda',
+        'duplicado',
+        'duplicados',
+        'duplicada',
+        'duplicadas',
+        'repetido',
+        'repetidos',
+        'grade',
+        'atual',
+        'substituir',
+        'manter',
+        'apenas',
+        'limpa',
+        'colorida',
+        'rotina',
+        'meta',
+        'bloco',
+        'blocos',
+        'copia',
+        'copias',
+        'restante',
+        'todas',
+        'todos',
         'minha',
         'meus',
         'minhas',
@@ -2090,88 +2492,51 @@ export function resolveAppOperationsWithFallback(
         }
       }
 
-      if (inferred.length > 0) return inferred;
+      return inferred;
     }
+
+    return [];
   }
 
-  // Fallback 3: Mission and habit creation / approval described in AI response or recent chat history
+  // Fallback 3: Recover ONLY explicit structured proposals from recent history on user confirmation (NO prose scraping)
   if (!isPureCalendarRequest) {
-    const aiPromisesPopupOrProposal =
-      /(pop-?up|permitir uma vez|permissao para salvar|aprov\w* (?:a |as |esses )?(?:miss|habit)|preparei (?:as|os|todas as|todos os) (?:\d+ )?(?:miss|habit)|criei a proposta no app|\b(preparei|criei|montei|adicionei|agendei|organizei)\b[^.\n]{0,55}\b(miss|habit|bloc|rotina)\b)/.test(
-        normAi,
-      );
     const userAsksToApproveOrAdd =
-      /\b(aprov\w*|cri[ae]\w*|adicion\w*|salv\w*|inclu\w*|mont\w*|aplic\w*|fazer isso|pode criar|pode aplicar|pode sim)\b/.test(
+      /\b(aprov\w*|aplic\w*|pode aplicar|pode criar|pode sim|confirm\w*|faz isso)\b/.test(
         normPrompt,
-      ) && /\b(miss\w*|habit\w*|rotina|bloc\w*|atribut\w*|recompens\w*|meta|no app)\b/.test(normPrompt);
-
-    if (aiPromisesPopupOrProposal || userAsksToApproveOrAdd) {
-      const fromCurrentMissions = extractSuggestedMissionsFromMarkdown(
-        aiResponseText,
-        state.attributes,
-        todayStr,
       );
-      const fromCurrentHabits = extractSuggestedHabitsFromMarkdown(
-        aiResponseText,
-        state.attributes,
-      );
-      const currentOps: AppMutationOperation[] = [];
-      if (fromCurrentMissions.length > 0) {
-        currentOps.push({
-          tipo: 'adicionar_missoes',
-          motivo: 'Adicionar missões propostas pelo Orion no app META',
-          missoes: fromCurrentMissions,
-        });
-      }
-      if (fromCurrentHabits.length > 0) {
-        currentOps.push({
-          tipo: 'adicionar_habitos',
-          motivo: 'Adicionar hábitos diários propostos pelo Orion no app META',
-          habitos: fromCurrentHabits,
-        });
-      }
-      if (currentOps.length > 0) {
-        return currentOps;
-      }
 
+    if (userAsksToApproveOrAdd) {
       const history = extraContext?.conversationHistory || [];
       for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
         const msg = history[i];
         if (msg.role !== 'assistant') continue;
-        if (Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0 && msg.operacoesAppStatus !== 'aplicado') {
+        if (
+          Array.isArray(msg.operacoesAppPropostas) &&
+          msg.operacoesAppPropostas.length > 0 &&
+          msg.operacoesAppStatus !== 'aplicado'
+        ) {
           return msg.operacoesAppPropostas;
         }
-        const historyOps: AppMutationOperation[] = [];
-        if (msg.acao?.tipo === 'adicionar_missoes' && Array.isArray(msg.acao.missoesParaAdicionar) && msg.acao.missoesParaAdicionar.length > 0) {
-          historyOps.push({
-            tipo: 'adicionar_missoes',
-            motivo: 'Adicionar missões propostas pelo Orion no app META',
-            missoes: msg.acao.missoesParaAdicionar,
-          });
-        } else {
-          const fromHistMissions = extractSuggestedMissionsFromMarkdown(
-            msg.content,
+        if (
+          msg.acao?.tipo === 'adicionar_missoes' &&
+          Array.isArray(msg.acao.missoesParaAdicionar) &&
+          msg.acao.missoesParaAdicionar.length > 0 &&
+          !msg.acao.aplicado
+        ) {
+          const missions = normalizeSuggestedMissionList(
+            msg.acao.missoesParaAdicionar,
             state.attributes,
             todayStr,
           );
-          if (fromHistMissions.length > 0) {
-            historyOps.push({
-              tipo: 'adicionar_missoes',
-              motivo: 'Adicionar missões propostas pelo Orion no app META',
-              missoes: fromHistMissions,
-            });
+          if (missions.length > 0) {
+            return [
+              {
+                tipo: 'adicionar_missoes',
+                motivo: msg.acao.tituloCard || 'Adicionar missões propostas pelo Orion no app META',
+                missoes: missions,
+              },
+            ];
           }
-        }
-        const fromHistHabits = extractSuggestedHabitsFromMarkdown(msg.content, state.attributes);
-        if (fromHistHabits.length > 0) {
-          historyOps.push({
-            tipo: 'adicionar_habitos',
-            motivo: 'Adicionar hábitos diários propostos pelo Orion no app META',
-            habitos: fromHistHabits,
-          });
-        }
-        if (historyOps.length > 0) {
-          return historyOps;
         }
       }
     }
@@ -2179,3 +2544,4 @@ export function resolveAppOperationsWithFallback(
 
   return [];
 }
+

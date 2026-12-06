@@ -314,6 +314,7 @@ export interface OrionTraceStep {
 
 export type AppMutationType =
   | 'limpar_missoes'
+  | 'deduplicar_missoes'
   | 'excluir_missoes'
   | 'editar_missoes'
   | 'adicionar_missoes'
@@ -408,7 +409,8 @@ export interface ProfileRoutineUpdate {
 export interface AppMutationOperation {
   tipo: AppMutationType;
   motivo?: string;
-  escopo?: 'todas' | 'pendentes' | 'concluidas' | 'atrasadas';
+  escopo?: 'todas' | 'pendentes' | 'concluidas' | 'atrasadas' | 'hoje' | 'data';
+  data?: string; // YYYY-MM-DD (used by limpar_missoes escopo 'hoje'/'data' and deduplicar_missoes)
   ids?: string[];
   titulos?: string[];
   concluida?: boolean;

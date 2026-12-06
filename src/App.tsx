@@ -51,7 +51,12 @@ import {
   mergeUniqueMemories,
   sanitizeFirestoreId,
 } from './utils/orionMemoryHelpers';
-import { type AppMutationResult, executeAppMutationsInState } from './utils/orionAppActions';
+import {
+  type AppMutationResult,
+  executeAppMutationsInState,
+  upsertMissionsIdempotent,
+} from './utils/orionAppActions';
+import { buildScheduleDedupKey } from './utils/textHelpers';
 import {
   STORAGE_KEY,
   buildOnboardingAttributes,
@@ -787,19 +792,25 @@ export default function App() {
     options?: { syncToGoogleCalendar?: boolean },
   ) => {
     const newMissions = mapSuggestedToMissions(suggested);
+    let appliedMissions: Mission[] = [];
 
-    setState((prev) => ({
-      ...prev,
-      missions: [...newMissions, ...prev.missions],
-      aiDeviationDismissedDate: todayStr,
-    }));
+    setState((prev) => {
+      const result = upsertMissionsIdempotent(prev.missions, newMissions);
+      appliedMissions = [...result.created, ...result.updated];
+      return {
+        ...prev,
+        missions: result.missions,
+        aiDeviationDismissedDate: todayStr,
+      };
+    });
+    const changedCount = appliedMissions.length > 0 ? appliedMissions.length : newMissions.length;
     showToast(
-      `${newMissions.length} ${newMissions.length === 1 ? 'missão aplicada' : 'missões aplicadas'} na semana`,
+      `${changedCount} ${changedCount === 1 ? 'missão aplicada' : 'missões aplicadas'} na semana`,
     );
 
     if (options?.syncToGoogleCalendar && newMissions.length > 0) {
       setCalendarAuthError(null);
-      setPendingSyncMissions(newMissions);
+      setPendingSyncMissions(appliedMissions.length > 0 ? appliedMissions : newMissions);
       setCalendarModalOpen(true);
     }
   };
@@ -1004,7 +1015,62 @@ export default function App() {
 
     const executeWithToken = async (token: string): Promise<void> => {
       if (action.tipo === 'adicionar_missoes' && action.missoesParaAdicionar?.length) {
-        const newMissions = mapSuggestedToMissions(action.missoesParaAdicionar);
+        const candidateMissions = mapSuggestedToMissions(action.missoesParaAdicionar);
+        const existingMissionsByKey = new Map<string, Mission>();
+        for (const m of state.missions) {
+          const key = buildScheduleDedupKey({ date: m.date, title: m.title, startTime: m.time });
+          if (key && !existingMissionsByKey.has(key)) {
+            existingMissionsByKey.set(key, m);
+          }
+        }
+        const existingPrimaryEventsByKey = new Map<string, GoogleCalendarEvent>();
+        for (const ev of googleEvents) {
+          if (ev.canEdit === false || isReadOnlyGoogleEventType(ev.eventType)) continue;
+          if (ev.calendarId && ev.calendarId !== 'primary') continue;
+          const key = buildScheduleDedupKey({
+            date: ev.date,
+            title: ev.summary,
+            startTime: ev.startTime,
+            allDay: ev.allDay,
+          });
+          if (key && !existingPrimaryEventsByKey.has(key)) {
+            existingPrimaryEventsByKey.set(key, ev);
+          }
+        }
+
+        const dedupedBatch = new Map<string, Mission>();
+        const unkeyedBatch: Mission[] = [];
+        for (const candidate of candidateMissions) {
+          const key = buildScheduleDedupKey({
+            date: candidate.date,
+            title: candidate.title,
+            startTime: candidate.time,
+          });
+          const existingMission = key ? existingMissionsByKey.get(key) : undefined;
+          const existingEvent = key ? existingPrimaryEventsByKey.get(key) : undefined;
+          const prepared: Mission = {
+            ...candidate,
+            ...(existingMission ? { id: existingMission.id, completed: existingMission.completed } : {}),
+            ...(existingMission?.googleEventId
+              ? {
+                  googleEventId: existingMission.googleEventId,
+                  googleEventLink: existingMission.googleEventLink,
+                }
+              : existingEvent
+                ? {
+                    googleEventId: existingEvent.id,
+                    googleEventLink: existingEvent.htmlLink,
+                  }
+                : {}),
+          };
+          if (key) {
+            dedupedBatch.set(key, prepared);
+          } else {
+            unkeyedBatch.push(prepared);
+          }
+        }
+
+        const newMissions = [...dedupedBatch.values(), ...unkeyedBatch];
         const attrMap = new Map(state.attributes.map((a) => [a.id, a.name]));
         const linkedResults = new Map<string, { eventId: string; htmlLink?: string }>();
 
@@ -1022,15 +1088,21 @@ export default function App() {
           return linked ? { ...m, googleEventId: linked.eventId, googleEventLink: linked.htmlLink } : m;
         });
 
-        setState((prev) => ({
-          ...prev,
-          missions: [...missionsWithLinks, ...prev.missions],
-          aiDeviationDismissedDate: todayStr,
-        }));
+        let appliedCount = 0;
+        setState((prev) => {
+          const upserted = upsertMissionsIdempotent(prev.missions, missionsWithLinks);
+          appliedCount = upserted.created.length + upserted.updated.length;
+          return {
+            ...prev,
+            missions: upserted.missions,
+            aiDeviationDismissedDate: todayStr,
+          };
+        });
+        const shownCount = appliedCount > 0 ? appliedCount : missionsWithLinks.length;
         showToast(
-          `${missionsWithLinks.length} ${missionsWithLinks.length === 1 ? 'bloco salvo' : 'blocos salvos'} na rotina e no Google Calendar`,
+          `${shownCount} ${shownCount === 1 ? 'bloco salvo' : 'blocos salvos'} na rotina e no Google Calendar`,
         );
-        void handleRefreshGoogleEvents(token).catch(() => {});
+        await handleRefreshGoogleEvents(token).catch(() => {});
         return;
       }
 
@@ -1052,39 +1124,7 @@ export default function App() {
         const deletedEventIds = new Set<string>();
         const itemErrors: string[] = [];
 
-        for (const item of createList) {
-          try {
-            await createDirectGoogleCalendarEvent(token, item);
-            createdCount += 1;
-          } catch (itemErr) {
-            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
-              throw itemErr;
-            }
-            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao criar evento';
-            itemErrors.push(`Criar "${item.titulo}": ${reason}`);
-          }
-        }
-
-        for (const item of editList) {
-          if (!item.googleEventId?.trim()) {
-            itemErrors.push(
-              `Editar "${item.tituloAtual}": ID do evento no Google Calendar não encontrado.`,
-            );
-            continue;
-          }
-          try {
-            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
-            await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
-            updatedCount += 1;
-          } catch (itemErr) {
-            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
-              throw itemErr;
-            }
-            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao atualizar evento';
-            itemErrors.push(`Editar "${item.tituloAtual}": ${reason}`);
-          }
-        }
-
+        // 1. Delete first (supports replace flows and deduplication cleanly before creates/edits)
         for (const item of deleteList) {
           if (!item.googleEventId?.trim()) {
             itemErrors.push(`Excluir "${item.titulo}": ID do evento ausente.`);
@@ -1113,16 +1153,119 @@ export default function App() {
         }
 
         if (deletedEventIds.size > 0) {
+          setGoogleEvents((prev) => prev.filter((ev) => !deletedEventIds.has(ev.id)));
           setState((prev) => ({
             ...prev,
-            missions: prev.missions.filter(
-              (m) => !m.googleEventId || !deletedEventIds.has(m.googleEventId),
+            missions: prev.missions.map((m) =>
+              m.googleEventId && deletedEventIds.has(m.googleEventId)
+                ? { ...m, googleEventId: undefined, googleEventLink: undefined }
+                : m,
             ),
           }));
         }
 
+        // 2. Edit existing events
+        for (const item of editList) {
+          if (!item.googleEventId?.trim()) {
+            itemErrors.push(
+              `Editar "${item.tituloAtual}": ID do evento no Google Calendar não encontrado.`,
+            );
+            continue;
+          }
+          try {
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
+            updatedCount += 1;
+          } catch (itemErr) {
+            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+              throw itemErr;
+            }
+            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao atualizar evento';
+            itemErrors.push(`Editar "${item.tituloAtual}": ${reason}`);
+          }
+        }
+
+        // 3. Create new events idempotently (update instead of duplicating if same date + title + startTime)
+        const existingEditableByKey = new Map<string, GoogleCalendarEvent>();
+        for (const ev of googleEvents) {
+          if (deletedEventIds.has(ev.id)) continue;
+          if (ev.canEdit === false || isReadOnlyGoogleEventType(ev.eventType)) continue;
+          const key = buildScheduleDedupKey({
+            date: ev.date,
+            title: ev.summary,
+            startTime: ev.startTime,
+            allDay: ev.allDay,
+          });
+          if (key && !existingEditableByKey.has(key)) {
+            existingEditableByKey.set(key, ev);
+          }
+        }
+        const seenCreateKeys = new Set<string>();
+
+        for (const item of createList) {
+          const itemDate = item.data || todayStr;
+          const key = buildScheduleDedupKey({
+            date: itemDate,
+            title: item.titulo,
+            startTime: item.horario,
+            allDay: item.diaTodo,
+          });
+          if (key && seenCreateKeys.has(key)) {
+            continue;
+          }
+
+          const existingMatch = key ? existingEditableByKey.get(key) : undefined;
+          if (
+            existingMatch &&
+            (!item.calendarId || !existingMatch.calendarId || existingMatch.calendarId === item.calendarId)
+          ) {
+            try {
+              const itemToken = getAccessTokenForGoogleAccount(existingMatch.accountEmail) || token;
+              await updateDirectGoogleCalendarEvent(
+                itemToken,
+                {
+                  googleEventId: existingMatch.id,
+                  calendarId: existingMatch.calendarId || item.calendarId,
+                  accountEmail: existingMatch.accountEmail,
+                  tituloAtual: existingMatch.summary,
+                  novoTitulo: item.titulo,
+                  novaData: itemDate,
+                  novoHorario: item.diaTodo ? undefined : item.horario,
+                  novaDuracaoMin: item.diaTodo ? undefined : item.duracaoMin,
+                  novaDescricao: item.descricao,
+                  colorId: item.colorId,
+                  novoLocal: item.local,
+                  lembreteMinutos: item.lembreteMinutos,
+                },
+                todayStr,
+              );
+              updatedCount += 1;
+              if (key) seenCreateKeys.add(key);
+            } catch (itemErr) {
+              if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+                throw itemErr;
+              }
+              const reason = itemErr instanceof Error ? itemErr.message : 'erro ao atualizar evento';
+              itemErrors.push(`Atualizar "${item.titulo}": ${reason}`);
+            }
+            continue;
+          }
+
+          try {
+            await createDirectGoogleCalendarEvent(token, item);
+            createdCount += 1;
+            if (key) seenCreateKeys.add(key);
+          } catch (itemErr) {
+            if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
+              throw itemErr;
+            }
+            const reason = itemErr instanceof Error ? itemErr.message : 'erro ao criar evento';
+            itemErrors.push(`Criar "${item.titulo}": ${reason}`);
+          }
+        }
+
         if (createdCount + updatedCount + deletedCount > 0) {
-          void handleRefreshGoogleEvents(token).catch(() => {});
+          await handleRefreshGoogleEvents(token).catch(() => {});
         }
 
         if (itemErrors.length > 0) {

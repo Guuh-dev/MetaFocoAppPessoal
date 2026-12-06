@@ -941,7 +941,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const mentionsCalendarOrAgenda =
         detectCalendarIntentInPrompt(text) ||
-        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete|30\s*dias|m[eê]s|tudo|todos|exclua|apague|limpe|reconhe\w*)\b/i.test(
+        /\b(google\s*calendar|calend[aá]rio|agenda|evento|compromisso|ontem|hoje|amanh[aã]|semana|hor[aá]rio|rotina|reuni[aã]o|lembrete|30\s*dias|m[eê]s|tudo|todos|exclua|apague|limpe|duplicad\w*|substitu\w*|grade|dia|reconhe\w*)\b/i.test(
           text,
         );
 

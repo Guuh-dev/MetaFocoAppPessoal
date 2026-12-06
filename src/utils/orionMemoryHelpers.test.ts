@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildCalendarPermissionDescriptor,
   deriveChatTitle,
-  extractCalendarEventsFromMarkdown,
+  findDuplicateCalendarEvents,
   mergeUniqueMemories,
   resolveCalendarActionWithFallback,
   sanitizeFirestoreId,
   sanitizeQuickReplies,
 } from './orionMemoryHelpers';
 import { detectCalendarWriteIntent } from './calendarHelpers';
-import type { ChatMessage, OrionMemory } from '../types/meta';
+import type { ChatMessage, GoogleCalendarEvent, OrionMemory } from '../types/meta';
 
 test('sanitizeFirestoreId strips disallowed characters and enforces max 128 chars', () => {
   assert.equal(sanitizeFirestoreId('chat-abc_123'), 'chat-abc_123');
@@ -99,59 +99,26 @@ test('buildCalendarPermissionDescriptor flags deletions as destructive and disab
   assert.equal(createDesc.canAlwaysAllow, true);
 });
 
-test('extractCalendarEventsFromMarkdown & resolveCalendarActionWithFallback recover Google Calendar popup payloads', () => {
-  const calProse = [
-    'Perfeito, Gustavo! Montei a sincronização exata das suas 4 novas missões da semana direto para o seu Google Calendar:',
+test('resolveCalendarActionWithFallback NEVER scrapes prose bullets (including schedule headers) into Calendar events', () => {
+  const descriptiveProse = [
+    'Organizei a sugestão para o restante do seu dia:',
+    '- Manter apenas a grade limpa e colorida para o restante do seu dia:',
+    '  - ⏰ Horário: 14:00 às 15:00',
+    '  - 🎨 Cor: Uva (Foco Profundo)',
     '- 🎯 **Deep Work: Código & Arquitetura** (05/12 às 14:00) — *Cor: Uva (Foco Profundo)*',
-    '- 📚 **Estudo Técnico de Engenharia** (06/12 às 10:00) — *Cor: Pavão (Estudos)*',
-    '- 🧘 **Pausa Intencional & Desconexão** (08/12 às 14:00) — *Cor: Manjericão (Saúde)*',
     '- 📊 **Planejamento & Organização Semanal** (08/12 às 14:30) — *Cor: Lavanda (Rotina)*',
     'Abri o **pop-up de permissão** na tela para você aprovar o envio ao Google Calendar.',
   ].join('\n');
 
-  const events = extractCalendarEventsFromMarkdown(calProse, '2026-12-05');
-  assert.equal(events.length, 4);
-  assert.equal(events[0].data, '2026-12-05');
-  assert.equal(events[0].horario, '14:00');
-  assert.equal(events[0].colorId, '3'); // Uva
-  assert.equal(events[1].colorId, '7'); // Pavão
-  assert.equal(events[2].colorId, '10'); // Manjericão
-  assert.equal(events[3].colorId, '1'); // Lavanda
-
   const resolved = resolveCalendarActionWithFallback({
     rawAction: { tipo: 'nenhuma' },
     userPrompt: 'Sincronizar no Google Calendar',
-    aiResponseText: calProse,
+    aiResponseText: descriptiveProse,
     todayStr: '2026-12-05',
     googleConnected: true,
   });
 
-  assert.ok(resolved);
-  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
-  assert.equal(resolved.eventosGoogleParaCriar?.length, 4);
-
-  const descriptor = buildCalendarPermissionDescriptor(resolved);
-  assert.ok(descriptor);
-  assert.equal(descriptor.operationCount, 4);
-  assert.equal(descriptor.details[0].colorName, 'Uva');
-});
-
-test('extractCalendarEventsFromMarkdown skips emoji metadata bullets like Data/Horário and prevents bogus events', () => {
-  const markdown = [
-    'Aqui está sua agenda atual:',
-    '- 📅 **Data:** Hoje (05/12/2026)',
-    '- ⏰ **Horário:** 14:00 às 14:45',
-    '- 🎨 **Cor:** Uva (Foco Profundo)',
-    '- 🎯 **Deep Work: Arquitetura de Software**',
-    '  - 📅 Data: Hoje (05/12/2026)',
-    '  - ⏰ Horário: 14:00 às 15:00',
-    '  - 🎨 Cor: Uva (Foco Profundo)',
-  ].join('\n');
-
-  const events = extractCalendarEventsFromMarkdown(markdown, '2026-12-05');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].titulo, 'Deep Work: Arquitetura de Software');
-  assert.equal(events[0].horario, '14:00');
+  assert.equal(resolved, undefined);
 });
 
 test('resolveCalendarActionWithFallback suppresses creations on read-only queries and builds delete pop-up with calendarId', () => {
@@ -353,7 +320,7 @@ test('resolveCalendarActionWithFallback mirrors currentAppOps missions into Goog
   );
 });
 
-test('resolveCalendarActionWithFallback recovers prior Google Calendar intent after post-connect continuation prompt', () => {
+test('resolveCalendarActionWithFallback recovers prior structured proposal after post-connect continuation prompt', () => {
   const history: ChatMessage[] = [
     {
       id: 'u1',
@@ -364,11 +331,32 @@ test('resolveCalendarActionWithFallback recovers prior Google Calendar intent af
     {
       id: 'a1',
       role: 'assistant',
-      content: [
-        'Missões para Hoje (05/12):',
-        '- 🎯 [14:00 - 17:00] Dev & Projetos AI Studio (180 min | Pilar Projetos)',
-        '- 🚀 [20:30 - 22:30] Sprint GitHub & Melhorias no Código (120 min | Pilar Projetos)',
-      ].join('\n'),
+      content: 'Preparei suas 2 missões da rotina e abri o pop-up.',
+      operacoesAppPropostas: [
+        {
+          tipo: 'adicionar_missoes',
+          missoes: [
+            {
+              titulo: 'Dev & Projetos AI Studio',
+              atributo: 'Projetos',
+              data: '2026-12-05',
+              horario: '14:00',
+              duracaoMin: 180,
+              xp: 70,
+              moedas: 40,
+            },
+            {
+              titulo: 'Sprint GitHub & Melhorias no Código',
+              atributo: 'Projetos',
+              data: '2026-12-05',
+              horario: '20:30',
+              duracaoMin: 120,
+              xp: 70,
+              moedas: 40,
+            },
+          ],
+        },
+      ],
       createdAt: '2026-12-05T12:38:05Z',
     },
   ];
@@ -510,6 +498,174 @@ test('sanitizeQuickReplies removes assistant-to-user remarks and preserves 1st-p
     'Ver minha agenda de hoje',
   ]);
 });
+
+test('deduplicar eventos do dia, bloquear criacoes em pedidos de exclusao, limpar apenas hoje e reconciliar duplicatas existentes para editar', () => {
+  const today = '2026-12-06';
+  const events: GoogleCalendarEvent[] = [
+    {
+      id: 'evt-keep-linked',
+      calendarId: 'primary',
+      canEdit: true,
+      summary: '[META] 🚀 Deep Work API',
+      date: today,
+      startTime: '14:00',
+      endTime: '15:00',
+      fromMeta: true,
+    },
+    {
+      id: 'evt-dup-excess',
+      calendarId: 'primary',
+      canEdit: true,
+      summary: 'Deep Work API',
+      date: today,
+      startTime: '14:00',
+      endTime: '15:00',
+      fromMeta: false,
+    },
+    {
+      id: 'evt-broken-meta',
+      calendarId: 'primary',
+      canEdit: true,
+      summary: 'Horário:',
+      date: today,
+      startTime: '15:00',
+      endTime: '15:30',
+      fromMeta: false,
+    },
+    {
+      id: 'evt-holiday-readonly',
+      calendarId: 'br.brazilian#holiday@group.v.calendar.google.com',
+      canEdit: false,
+      eventType: 'birthday',
+      summary: 'Happy birthday!',
+      date: today,
+      allDay: true,
+    },
+    {
+      id: 'evt-tomorrow-unique',
+      calendarId: 'primary',
+      canEdit: true,
+      summary: 'Revisão Semanal',
+      date: '2026-12-07',
+      startTime: '10:00',
+      endTime: '11:00',
+      fromMeta: true,
+    },
+  ];
+
+  // 1. findDuplicateCalendarEvents keeps META/linked copy and targets excess copy + broken metadata (never read-only/other-day)
+  const duplicates = findDuplicateCalendarEvents(events, {
+    date: today,
+    includeBrokenMetadata: true,
+    linkedEventIds: new Set(['evt-keep-linked']),
+  });
+  assert.deepEqual(
+    duplicates.map((d) => d.id),
+    ['evt-dup-excess', 'evt-broken-meta'],
+  );
+
+  // 2. Pure delete/dedupe prompt suppresses spurious LLM eventosGoogleParaCriar and emits Excluir popup
+  const dedupResolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Manter apenas a grade limpa e colorida para o restante do seu dia:',
+          data: today,
+          horario: '14:00',
+          duracaoMin: 60,
+        },
+      ],
+    },
+    userPrompt: 'Exclua as missões e eventos duplicados de hoje do Google Calendar',
+    aiResponseText: 'Vou remover as cópias repetidas de hoje.',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: events,
+    stateMissions: [
+      {
+        id: 'm1',
+        title: 'Deep Work API',
+        attributeId: 'attr-proj',
+        date: today,
+        time: '14:00',
+        durationMin: 60,
+        difficulty: 'G',
+        xp: 70,
+        coins: 40,
+        completed: false,
+        priority: false,
+        googleEventId: 'evt-keep-linked',
+      },
+    ],
+  });
+
+  assert.ok(dedupResolved);
+  assert.equal(dedupResolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(dedupResolved.eventosGoogleParaCriar?.length || 0, 0);
+  assert.deepEqual(
+    dedupResolved.eventosGoogleParaExcluir?.map((e) => e.googleEventId),
+    ['evt-dup-excess', 'evt-broken-meta'],
+  );
+
+  const descriptor = buildCalendarPermissionDescriptor(dedupResolved);
+  assert.ok(descriptor);
+  assert.equal(descriptor.isDestructive, true);
+  assert.equal(descriptor.canAlwaysAllow, false);
+  assert.equal(descriptor.details.every((d) => d.actionLabel === 'Excluir'), true);
+
+  // 3. Clearing today in Google Calendar NEVER includes tomorrow or read-only events
+  const clearTodayResolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Limpe o dia de hoje do meu Google Calendar',
+    aiResponseText: 'Vou limpar os eventos de hoje.',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: events,
+  });
+  assert.ok(clearTodayResolved);
+  assert.deepEqual(
+    clearTodayResolved.eventosGoogleParaExcluir?.map((e) => e.googleEventId),
+    ['evt-keep-linked', 'evt-dup-excess', 'evt-broken-meta'],
+  );
+
+  // 4. Idempotent reconciliation converts duplicate create into edit on existing event
+  const idempotentResolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Deep Work API',
+          data: today,
+          horario: '14:00',
+          duracaoMin: 90,
+          colorId: '3',
+        },
+        {
+          titulo: 'Novo Bloco Noturno',
+          data: today,
+          horario: '20:00',
+          duracaoMin: 45,
+          colorId: '7',
+        },
+      ],
+    },
+    userPrompt: 'Sincronize esses blocos de hoje no Google Calendar',
+    aiResponseText: 'Sincronizando blocos.',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: [events[0]],
+  });
+
+  assert.ok(idempotentResolved);
+  assert.equal(idempotentResolved.eventosGoogleParaCriar?.length, 1);
+  assert.equal(idempotentResolved.eventosGoogleParaCriar?.[0].titulo, 'Novo Bloco Noturno');
+  assert.equal(idempotentResolved.eventosGoogleParaEditar?.length, 1);
+  assert.equal(idempotentResolved.eventosGoogleParaEditar?.[0].googleEventId, 'evt-keep-linked');
+});
+
 
 
 

@@ -279,10 +279,6 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
         ? 'Enviar mensagem pelo seu WhatsApp'
         : 'Criar, atualizar ou excluir eventos';
 
-  const hasMixedActions =
-    descriptor !== null &&
-    new Set(descriptor.details.map((item) => item.actionLabel)).size > 1;
-
   return (
     <AnimatePresence>
       {descriptor && (
@@ -392,7 +388,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
                       className="rounded-[14px] px-4 py-3 border text-left space-y-1"
                       style={{
                         backgroundColor: palette.detailRowBg,
-                        borderColor: palette.detailRowBorder,
+                        borderColor: item.isDelete ? palette.errorBorder : palette.detailRowBorder,
                       }}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -410,19 +406,17 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
                           )}
                           <span>{item.title}</span>
                         </span>
-                        {hasMixedActions && (
-                          <span
-                            className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0 mt-0.5"
-                            style={{
-                              backgroundColor: item.isDelete
-                                ? palette.deleteBadgeBg
-                                : palette.safeBadgeBg,
-                              color: item.isDelete ? palette.deleteBadgeFg : palette.safeBadgeFg,
-                            }}
-                          >
-                            {item.actionLabel}
-                          </span>
-                        )}
+                        <span
+                          className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full shrink-0 mt-0.5"
+                          style={{
+                            backgroundColor: item.isDelete
+                              ? palette.deleteBadgeBg
+                              : palette.safeBadgeBg,
+                            color: item.isDelete ? palette.deleteBadgeFg : palette.safeBadgeFg,
+                          }}
+                        >
+                          {item.actionLabel}
+                        </span>
                       </div>
                       {item.subtitle && (
                         <p

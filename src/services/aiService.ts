@@ -259,7 +259,7 @@ export async function requestOrionChat(params: {
       start: w.start,
       end: w.end,
     })),
-    missions: sortedMissions.slice(0, 40).map((m) => ({
+    missions: sortedMissions.slice(0, 60).map((m) => ({
       id: m.id,
       title: m.title,
       date: m.date,

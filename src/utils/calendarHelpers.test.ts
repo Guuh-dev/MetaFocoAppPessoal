@@ -4,9 +4,11 @@ import {
   buildGoogleCalendarTemplateUrl,
   buildGoogleEventPayload,
   buildLocalDateTimeString,
+  detectCalendarDeduplicateIntent,
   detectCalendarDeleteIntent,
   detectCalendarIntentInPrompt,
   detectCalendarReadOnlyIntent,
+  detectCalendarReplaceIntent,
   detectCalendarWriteIntent,
   generateCustomICS,
   GOOGLE_CALENDAR_COLORS,
@@ -183,6 +185,14 @@ test('Read-only vs Delete vs Write Google Calendar intent detectors distinguish 
   assert.equal(detectCalendarReadOnlyIntent('Adicione Deep Work amanhã às 14:00 no Google Calendar'), false);
 
   assert.equal(detectCalendarReadOnlyIntent('Leia meu Google Calendar e veja se precisa mudar algo'), true);
+
+  assert.equal(detectCalendarDeduplicateIntent('Exclua os eventos duplicados de hoje no Google Calendar'), true);
+  assert.equal(detectCalendarDeleteIntent('Exclua os eventos duplicados de hoje no Google Calendar'), true);
+  assert.equal(detectCalendarDeduplicateIntent('Adicione Deep Work hoje às 14:00'), false);
+
+  assert.equal(detectCalendarReplaceIntent('Substitua a grade de hoje por esses blocos'), true);
+  assert.equal(detectCalendarWriteIntent('Substitua a grade de hoje no Google Calendar'), true);
+  assert.equal(detectCalendarReplaceIntent('Remova apenas os duplicados de hoje'), false);
 });
 
 test('generateCustomICS exports single mission with VCALENDAR and VALARM', () => {

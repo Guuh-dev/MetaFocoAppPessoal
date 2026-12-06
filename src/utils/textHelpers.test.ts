@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildScheduleDedupKey,
+  normalizeScheduleTitleKey,
   parseInlineMarkdownTokens,
   parseMarkdownMessageBlocks,
 } from './textHelpers';
@@ -39,4 +41,34 @@ test('parseMarkdownMessageBlocks renders headings (# to ####), bullets, ordered 
     { type: 'hr' },
     { type: 'paragraph', content: 'Texto final.' },
   ]);
+});
+
+test('normalizeScheduleTitleKey and buildScheduleDedupKey normalize [META], accents, emojis, and HH:MM consistently', () => {
+  assert.equal(normalizeScheduleTitleKey('[META] 🚀 Sprint GitHub: '), 'sprint github');
+  assert.equal(normalizeScheduleTitleKey('**Dev & Projetos AI**'), 'dev & projetos ai');
+
+  const k1 = buildScheduleDedupKey({
+    date: '2026-12-06',
+    title: '[META] 🚀 Dev & Projetos',
+    startTime: '9:05',
+  });
+  const k2 = buildScheduleDedupKey({
+    date: '2026-12-06',
+    title: 'Dev & Projetos',
+    startTime: '09:05',
+  });
+  const k3 = buildScheduleDedupKey({
+    date: '2026-12-07',
+    title: 'Dev & Projetos',
+    startTime: '09:05',
+  });
+
+  assert.ok(k1);
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+  assert.equal(
+    buildScheduleDedupKey({ date: '2026-12-06', title: 'Feriado', allDay: true }),
+    '2026-12-06::all-day::feriado',
+  );
+  assert.equal(buildScheduleDedupKey({ date: '', title: 'Sem data' }), null);
 });

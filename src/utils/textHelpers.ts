@@ -48,102 +48,61 @@ export function parseDayMonthToISO(dayStr: string, monthStr: string, todayStr: s
   return `${year}-${pad(month)}-${pad(day)}`;
 }
 
-export interface MarkdownBulletEntry {
-  stripped: string;
-  combined: string;
-  title: string;
-  normTitle: string;
-  timeMatch: RegExpMatchArray | null;
-  dateMatch: RegExpMatchArray | null;
-  durMatch: RegExpMatchArray | null;
-  rangeMinutes?: number;
-}
-
-const LEADING_TIME_RANGE_RE =
-  /^\[?\s*[0-2]?\d:[0-5]\d(?:\s*[-–—]+\s*[0-2]?\d:[0-5]\d)?\s*\]?\s*[-–—:]?\s*/i;
+const META_EVENT_PREFIX_RE = /^\s*\[meta\]\s*/i;
+const EMOJI_STRIP_GLOBAL_RE =
+  /[\p{Emoji_Presentation}\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D]+/gu;
 
 /**
- * Parses top-level markdown bullets and collects their indented/metadata sub-bullets
- * cleanly for both mission suggestions and Google Calendar fallback recovery.
+ * Normalizes a mission or Google Calendar event title into a canonical key for deduplication
+ * (strips `[META]` prefix, markdown markers, emojis, accents, extra spaces, and trailing colons).
  */
-export function parseMarkdownBulletEntries(
-  markdownText: string,
-  maxSubLines = 4,
-): MarkdownBulletEntry[] {
-  if (!markdownText || !markdownText.trim()) return [];
-  const lines = markdownText.split(/\r?\n/);
-  const entries: MarkdownBulletEntry[] = [];
+export function normalizeScheduleTitleKey(value: string): string {
+  const withoutPrefix = String(value || '').replace(META_EVENT_PREFIX_RE, '');
+  const withoutMarkdownAndEmoji = withoutPrefix
+    .replace(/[*_`]/g, '')
+    .replace(EMOJI_STRIP_GLOBAL_RE, ' ');
+  const normalized = normalizeTextKey(withoutMarkdownAndEmoji)
+    .replace(/\s+/g, ' ')
+    .replace(/[:;.,\-–—]+$/, '')
+    .trim();
+  if (normalized) return normalized;
+  return normalizeTextKey(withoutPrefix).replace(/\s+/g, ' ').trim();
+}
 
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!/^[-*•\d.)]+\s+/.test(rawLine)) continue;
-
-    const stripped = rawLine.replace(/^[-*•\d.)]+\s+/, '').trim();
-    if (isMetadataSubBulletLabel(stripped)) continue;
-
-    let combined = stripped;
-    for (let j = i + 1; j < lines.length && j <= i + maxSubLines; j++) {
-      const nextTrim = lines[j].trim();
-      if (!nextTrim) break;
-      const nextStripped = nextTrim.replace(/^[-*•]+\s+/, '').trim();
-      if (
-        isMetadataSubBulletLabel(nextStripped) ||
-        /^\s{2,}[-*•]/.test(lines[j]) ||
-        /^\*[^*]+\*$/.test(nextTrim)
-      ) {
-        combined += ' ' + nextTrim;
-      } else {
-        break;
-      }
-    }
-
-    const boldMatch = stripped.match(/\*\*([^*]{3,120})\*\*/);
-    const cleanStripped = stripMarkdownAndLeadingEmojis(stripped)
-      .replace(LEADING_TIME_RANGE_RE, '')
-      .trim();
-    const rawTitle =
-      boldMatch?.[1]?.trim() || cleanStripped.split(/\s*(?:\(|\||—|–|\bàs\b)/i)[0].trim();
-    const title = stripMarkdownAndLeadingEmojis(rawTitle)
-      .replace(LEADING_TIME_RANGE_RE, '')
-      .trim();
-    const normTitle = normalizeTextKey(title);
-
-    if (
-      title.length < 3 ||
-      METADATA_LABEL_PREFIX_RE.test(normTitle) ||
-      METADATA_ONLY_TITLE_RE.test(normTitle)
-    ) {
-      continue;
-    }
-
-    const rangeMatch = combined.match(
-      /\b([01]?\d|2[0-3]):([0-5]\d)\s*(?:-|–|—|\bàs\b|\bas\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i,
-    );
-    let rangeMinutes: number | undefined;
-    if (rangeMatch) {
-      const startTotal = Number(rangeMatch[1]) * 60 + Number(rangeMatch[2]);
-      const endTotal = Number(rangeMatch[3]) * 60 + Number(rangeMatch[4]);
-      const diff = endTotal - startTotal;
-      if (diff >= 15 && diff <= 240) {
-        rangeMinutes = diff;
-      }
-    }
-
-    entries.push({
-      stripped,
-      combined,
-      title,
-      normTitle,
-      timeMatch: combined.match(/(?:às|as|@|\[|\b)\s*([01]?\d|2[0-3]):([0-5]\d)\b/i),
-      dateMatch:
-        combined.match(/\b(\d{4}-\d{2}-\d{2})\b/) ||
-        combined.match(/\b(\d{1,2})\/(\d{1,2})\b/),
-      durMatch: combined.match(/(\d{1,3})\s*(?:min|minutos?)\b/i),
-      rangeMinutes,
-    });
+/**
+ * Normalizes a start time string (`HH:MM` or all-day) for schedule deduplication keys.
+ */
+export function normalizeScheduleTimeKey(
+  value?: string | null,
+  allDay?: boolean,
+): string {
+  if (allDay) return 'all-day';
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^dia\s+todo$/i.test(raw)) return 'all-day';
+  const match = raw.match(/^([01]?\d|2[0-3]):([0-5]\d)/);
+  if (match) {
+    return `${match[1].padStart(2, '0')}:${match[2]}`;
   }
+  return '';
+}
 
-  return entries;
+/**
+ * Builds an idempotency key from `(date, normalizedTitle, startTime)` so identical blocks
+ * in the META app or Google Calendar are updated/deduplicated instead of duplicated.
+ */
+export function buildScheduleDedupKey(params: {
+  date?: string | null;
+  title?: string | null;
+  startTime?: string | null;
+  allDay?: boolean;
+}): string | null {
+  const dateKey = String(params.date || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const titleKey = normalizeScheduleTitleKey(String(params.title || ''));
+  if (!titleKey) return null;
+  const timeKey = normalizeScheduleTimeKey(params.startTime, params.allDay);
+  return `${dateKey}::${timeKey}::${titleKey}`;
 }
 
 export type InlineMarkdownToken =

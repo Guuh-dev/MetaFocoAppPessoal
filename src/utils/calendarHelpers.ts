@@ -350,10 +350,37 @@ export function detectCalendarIntentInPrompt(text: string): boolean {
 }
 
 /**
- * Detects explicit request to delete / clear / remove events from Google Calendar.
+ * Detects explicit request to deduplicate repeated events on Google Calendar.
+ */
+export function detectCalendarDeduplicateIntent(text: string): boolean {
+  const normalized = normalizePromptKey(text);
+  const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
+    normalized,
+  );
+  if (!mentionsCal) return false;
+  return /\b(duplicad\w*|repetid\w*|clonad\w*|dobrad\w*|deduplic\w*|copia\w*\s+repetid\w*|(?:apenas|so)\s+(?:1|uma)\s+copia)\b/i.test(
+    normalized,
+  );
+}
+
+/**
+ * Detects explicit request to replace / rebuild the schedule on Google Calendar.
+ */
+export function detectCalendarReplaceIntent(text: string): boolean {
+  const normalized = normalizePromptKey(text);
+  return /\b(substitu\w*|troc\w*\s+(?:a\s+)?(?:grade|agenda)|nova\s+grade|grade\s+nova|refa[cz]\w*\s+(?:a\s+)?(?:grade|agenda|rotina))\b/i.test(
+    normalized,
+  );
+}
+
+/**
+ * Detects explicit request to delete / clear / remove / deduplicate events from Google Calendar.
  */
 export function detectCalendarDeleteIntent(text: string): boolean {
   const normalized = normalizePromptKey(text);
+  if (detectCalendarDeduplicateIntent(normalized) && !detectCalendarReplaceIntent(normalized)) {
+    return true;
+  }
   const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
     normalized,
   );
@@ -362,18 +389,19 @@ export function detectCalendarDeleteIntent(text: string): boolean {
 }
 
 /**
- * Detects explicit request to create, add, edit, color, decorate, move, or sync Google Calendar events.
+ * Detects explicit request to create, add, edit, color, decorate, move, replace, or sync Google Calendar events.
  */
 export function detectCalendarWriteIntent(text: string): boolean {
   const normalized = normalizePromptKey(text);
-  if (detectCalendarDeleteIntent(normalized)) return false;
+  const isReplace = detectCalendarReplaceIntent(normalized);
+  if (detectCalendarDeleteIntent(normalized) && !isReplace) return false;
 
   const withoutConditionals = normalized
     .replace(/\bse\s+(precis\w*|dev\w*|tem\s+que|ha\s+algo|vale)\s+[a-z]+\b/g, ' ')
     .trim();
 
   const hasExplicitAction =
-    /\b(cri\w*|adicion\w*|agend\w*|coloc\w*|inser\w*|marc\w*|edit\w*|alter\w*|mud\w*|mov\w*|remarc\w*|reagend\w*|reajust\w*|ajust\w*|remanej\w*|replanej\w*|encaix\w*|desloc\w*|troc\w*|antecip\w*|adi\w*|color\w*|decor\w*|reorganiz\w*|atualiz\w*|sincroniz\w*|envi\w*|preench\w*|lanc\w*|mont\w*)\b/i.test(
+    /\b(cri\w*|adicion\w*|agend\w*|coloc\w*|inser\w*|marc\w*|edit\w*|alter\w*|mud\w*|mov\w*|remarc\w*|reagend\w*|reajust\w*|ajust\w*|remanej\w*|replanej\w*|encaix\w*|desloc\w*|troc\w*|antecip\w*|adi\w*|color\w*|decor\w*|reorganiz\w*|atualiz\w*|sincroniz\w*|envi\w*|preench\w*|lanc\w*|mont\w*|substitu\w*|refaz\w*|recri\w*)\b/i.test(
       withoutConditionals,
     );
   const mentionsCal = /\b(google\s*calendar|calendario|agenda|evento|eventos|compromisso|compromissos)\b/i.test(
