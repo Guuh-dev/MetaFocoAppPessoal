@@ -885,7 +885,7 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
   // 1. When App META edits already auto-applied, never instruct user to confirm in a non-existent popup
   const cleanAutoApplied = enforceOrionResponseTruthContract({
     rawResponseText:
-      'Adicionei os símbolos ✦ e ☾ nas suas missões de hoje.\nConfirme as atualizações no pop-up de permissão que abriu na sua tela!',
+      'Adicionei os símbolos ✦ e ☾ nas suas missões de hoje.\n🎉 Adicionar ao App META\nConfirme as atualizações no pop-up de permissão que abriu na sua tela!',
     hasAppliedAppOps: true,
     appliedSummaryLines: ['Editou 2 missões'],
     hasPendingAppPopup: false,
@@ -893,6 +893,7 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
     hasConnectCard: false,
   });
   assert.doesNotMatch(cleanAutoApplied, /pop-?up de permiss/i);
+  assert.doesNotMatch(cleanAutoApplied, /Adicionar ao App META/i);
   assert.match(cleanAutoApplied, /Adicionei os símbolos/);
 
   // 2. When NO operation was applied and NO popup opened, block false past-tense mutation claim

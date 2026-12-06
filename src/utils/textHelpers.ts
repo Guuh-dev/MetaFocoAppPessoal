@@ -13,6 +13,22 @@ export function stripMarkdownAndLeadingEmojis(value: string): string {
     .trim();
 }
 
+export function removePhantomAppActionLines(value: string): string {
+  return String(value || '')
+    .split(/\r?\n/)
+    .filter((line) => {
+      const withoutListMarker = line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '');
+      const normalized = normalizeTextKey(stripMarkdownAndLeadingEmojis(withoutListMarker))
+        .replace(/[.!?]+$/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return !/^(?:adicionar|add)\s+(?:ao|no)\s+app\s+meta$/.test(normalized);
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export const METADATA_LABEL_PREFIX_RE =
   /^(horario|data|atributo|recompensa|objetivo|motivo|cor|local|descricao|dica|lembrete|calendario|agenda|status|prioridade)\s*:/i;
 

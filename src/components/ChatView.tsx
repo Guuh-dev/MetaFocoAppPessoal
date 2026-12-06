@@ -395,6 +395,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [executingPermission, setExecutingPermission] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
 
+  const chatRootRef = useRef<HTMLDivElement | null>(null);
+  const chatContentRef = useRef<HTMLDivElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const isPinnedToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -403,27 +406,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!isPinnedToBottomRef.current) return;
     const scrollAtLayoutEnd = () => {
       if (!isPinnedToBottomRef.current) return;
-      const end = scrollEndRef.current;
-      if (!end) return;
-
-      let scrollRoot: HTMLElement | null = end.parentElement;
+      let scrollRoot: HTMLElement | null = chatRootRef.current;
       while (scrollRoot && scrollRoot !== document.body) {
         const { overflowY } = window.getComputedStyle(scrollRoot);
-        if (
-          (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-          scrollRoot.scrollHeight > scrollRoot.clientHeight
-        ) {
-          scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior });
+        if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+          scrollRoot.scrollTop = scrollRoot.scrollHeight;
+          if (behavior === 'smooth') {
+            scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior });
+          }
           return;
         }
         scrollRoot = scrollRoot.parentElement;
       }
 
-      end.scrollIntoView({ behavior, block: 'end' });
+      const documentScroller = document.scrollingElement || document.documentElement;
+      documentScroller.scrollTop = documentScroller.scrollHeight;
+      if (behavior === 'smooth') {
+        window.scrollTo({ top: documentScroller.scrollHeight, behavior });
+      }
     };
 
     window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(scrollAtLayoutEnd);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(scrollAtLayoutEnd);
+      });
     });
   }, []);
 
@@ -505,23 +511,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [activeThread.id, scrollToBottom]);
 
   useLayoutEffect(() => {
-    if (messages.length === 0) return;
     scrollToBottom('auto');
     const frameId = window.requestAnimationFrame(() => scrollToBottom('auto'));
     return () => window.cancelAnimationFrame(frameId);
   }, [messages.length, loading, activeThread.id, scrollToBottom]);
 
   useEffect(() => {
-    const list = scrollEndRef.current?.parentElement;
-    if (!list || typeof ResizeObserver === 'undefined') return;
-
-    let scrollRoot: HTMLElement | null = list.parentElement;
+    let scrollRoot: HTMLElement | null = chatRootRef.current;
     while (scrollRoot && scrollRoot !== document.body) {
       const { overflowY } = window.getComputedStyle(scrollRoot);
-      if (
-        (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-        scrollRoot.scrollHeight > scrollRoot.clientHeight
-      ) {
+      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
         break;
       }
       scrollRoot = scrollRoot.parentElement;
@@ -535,21 +534,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
         return;
       }
       isPinnedToBottomRef.current =
-        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 2;
+        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 8;
     };
 
     const root = scrollRoot;
     if (root) root.addEventListener('scroll', updatePinnedState, { passive: true });
     else window.addEventListener('scroll', updatePinnedState, { passive: true });
 
-    const observer = new ResizeObserver(() => scrollToBottom('auto'));
-    observer.observe(list);
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => scrollToBottom('auto'));
+    [chatRootRef.current, chatContentRef.current, messageListRef.current].forEach((element) => {
+      if (element) observer?.observe(element);
+    });
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       if (root) root.removeEventListener('scroll', updatePinnedState);
       else window.removeEventListener('scroll', updatePinnedState);
     };
-  }, [messages.length > 0, activeThread.id, scrollToBottom]);
+  }, [activeThread.id, scrollToBottom]);
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
@@ -1057,7 +1061,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
 
     const nextHistory = [...messages, userMsg];
+    isPinnedToBottomRef.current = true;
     onUpdateActiveThreadMessages(() => nextHistory.slice(-60), targetMode, [userMsg]);
+    scrollToBottom('auto');
 
     const initialLiveSteps = buildLiveThinkingSteps(text, targetMode, isGoogleConnectedNow);
     setLiveTraceSteps(initialLiveSteps);
@@ -1589,6 +1595,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   return (
     <div
+      ref={chatRootRef}
       className={`flex flex-col pt-12 ${
         isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
       }`}
@@ -1696,7 +1703,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       )}
 
       {/* Main Conversational Body */}
-      <div className="flex-1 flex flex-col">
+      <div ref={chatContentRef} className="flex-1 flex flex-col">
         {messages.length === 0 ? (
           <div className="flex-1 flex flex-col justify-end pb-4 space-y-6 animate-fade-up">
             <div className="space-y-1.5 pt-8">
@@ -1796,7 +1803,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex-1 space-y-4 pb-4">
+          <div ref={messageListRef} className="flex-1 space-y-4 pb-4">
             {messages.map((msg, msgIdx) => {
               const isUser = msg.role === 'user';
               const isLastAssistant = !isUser && msgIdx === messages.length - 1;

@@ -29,6 +29,7 @@ import {
   buildScheduleDedupKey,
   normalizeScheduleTitleKey,
   normalizeTextKey as normalizeKey,
+  removePhantomAppActionLines,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
 
@@ -3291,7 +3292,7 @@ export function enforceOrionResponseTruthContract(params: {
     hasConnectCard,
   } = params;
 
-  const raw = String(rawResponseText || '').trim();
+  const raw = removePhantomAppActionLines(rawResponseText);
   if (!raw) {
     return hasAppliedAppOps
       ? 'Pronto! Apliquei as alterações diretamente no seu App META (confira os detalhes no card acima).'
