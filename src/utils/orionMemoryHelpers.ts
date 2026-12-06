@@ -10,7 +10,9 @@ import type {
   MemoryCategory,
   Mission,
   OrionMemory,
+  SuggestedMission,
 } from '../types/meta';
+import { addDaysISO } from './metaEngine';
 import {
   GOOGLE_CALENDAR_COLORS,
   type GoogleCalendarColorId,
@@ -417,7 +419,15 @@ export function extractImplicitUserMemories(
     results.push({ content: formatted, category });
   };
 
-  const clauses = raw.split(/[\n.;!?]+/).map((s) => s.trim()).filter(Boolean);
+  const clauses = raw
+    .split(/[\n.;!?]+/)
+    .map((s) =>
+      s
+        .replace(/^(?:anota\s+a[ií]\s+que|lembra\s+que|salva\s+que)\s*/i, '')
+        .replace(/^(?:eu\s+)?(?:sempre\s+)?prefiro\b/i, 'Prefere')
+        .trim(),
+    )
+    .filter(Boolean);
   for (const clause of clauses) {
     const cNorm = normalizeTextKey(clause);
     if (clause.length > 150) continue;
@@ -441,7 +451,7 @@ export function extractImplicitUserMemories(
     }
 
     if (
-      /\b(?:eu\s+)?(?:prefiro|meu\s+horario\s+(?:favorito|preferido)\s+e|gosto\s+mais\s+de|nao\s+gosto\s+de)\b/i.test(
+      /\b(?:eu\s+)?(?:prefiro|prefere|meu\s+horario\s+(?:favorito|preferido)\s+e|gosto\s+mais\s+de|nao\s+gosto\s+de)\b/i.test(
         cNorm,
       )
     ) {
@@ -526,6 +536,47 @@ function normalizeCreateCalendarItems(
     });
   });
   return normalized;
+}
+
+function resolveCalendarDateMention(text: string, todayStr: string): string | undefined {
+  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) return isoMatch[1];
+  const normalized = normalizeTextKey(text);
+  if (/\bdepois de amanha\b/.test(normalized)) return addDaysISO(todayStr, 2);
+  if (/\bamanha\b/.test(normalized)) return addDaysISO(todayStr, 1);
+  if (/\bhoje\b/.test(normalized)) return todayStr;
+
+  const dayMonthMatch = text.match(/\b([0-3]?\d)\/([01]?\d)(?:\/(\d{2,4}))?\b/);
+  if (dayMonthMatch) {
+    const [, dayText, monthText, yearText] = dayMonthMatch;
+    const todayYear = Number(todayStr.slice(0, 4));
+    let year = yearText ? Number(yearText) : todayYear;
+    if (year < 100) year += 2000;
+    const month = Number(monthText);
+    const day = Number(dayText);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      month < 1 ||
+      month > 12 ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) {
+      return undefined;
+    }
+    return date.toISOString().slice(0, 10);
+  }
+
+  const weekdayNames = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+  const weekdayMatch = normalized.match(
+    /\b(proxima\s+)?(domingo|segunda(?:\s+feira)?|terca(?:\s+feira)?|quarta(?:\s+feira)?|quinta(?:\s+feira)?|sexta(?:\s+feira)?|sabado)\b/,
+  );
+  if (weekdayMatch) {
+    const weekday = weekdayNames.findIndex((name) => weekdayMatch[2].startsWith(name));
+    const todayWeekday = new Date(`${todayStr}T12:00:00Z`).getUTCDay();
+    const offset = (weekday - todayWeekday + 7) % 7 || 7;
+    return addDaysISO(todayStr, offset);
+  }
+  return undefined;
 }
 
 function isCalendarEventEditable(ev: { canEdit?: boolean; eventType?: string }): boolean {
@@ -982,6 +1033,17 @@ export function resolveCalendarActionWithFallback(params: {
   const linkedEventIds = new Set(
     stateMissions.map((m) => m.googleEventId).filter((id): id is string => Boolean(id)),
   );
+  const explicitMissionMirrorIntent =
+    /\b(jog\w*|espelh\w*|sincroniz\w*|coloc\w*|adicion\w*)\b/.test(normUser) &&
+    /\b(miss\w*|blocos?)\b/.test(normUser) &&
+    /\bgoogle\s*calendar\b/.test(normUser);
+  const requestedTargetDate =
+    resolveCalendarDateMention(userPrompt, todayStr) ||
+    [...conversationHistory]
+      .reverse()
+      .filter((msg) => msg.role === 'assistant')
+      .map((msg) => resolveCalendarDateMention(msg.content, todayStr))
+      .find((date): date is string => Boolean(date));
 
   // Promote explicit Google Calendar arrays even if the model left `rawAction.tipo === 'nenhuma'`
   const rawHasDirectCalendarOps = Boolean(
@@ -1086,12 +1148,102 @@ export function resolveCalendarActionWithFallback(params: {
     }
   }
 
-  if (!googleConnected) return undefined;
-
   // Never invent Calendar creations on pure read-only queries ("Olhe meu google calendar atual inteiro")
   if (isReadOnly) {
     return undefined;
   }
+
+  const currentAddMissions =
+    currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+  if (explicitMissionMirrorIntent) {
+    let priorProposedMissions: SuggestedMission[] = [];
+    for (
+      let i = conversationHistory.length - 1;
+      i >= Math.max(0, conversationHistory.length - 6);
+      i--
+    ) {
+      const msg = conversationHistory[i];
+      if (msg.role !== 'assistant') continue;
+      const appAddOp = msg.operacoesAppPropostas?.find((op) => op.tipo === 'adicionar_missoes');
+      const legacyMissions =
+        msg.acao?.tipo === 'adicionar_missoes' && Array.isArray(msg.acao.missoesParaAdicionar)
+          ? msg.acao.missoesParaAdicionar
+          : [];
+      const missions = appAddOp?.missoes?.length ? appAddOp.missoes : legacyMissions;
+      if (missions.length === 0) continue;
+
+      const precedingUserPrompt = conversationHistory
+        .slice(0, i)
+        .reverse()
+        .find((entry) => entry.role === 'user')?.content;
+      const priorDate =
+        resolveCalendarDateMention(msg.content, todayStr) ||
+        (precedingUserPrompt
+          ? resolveCalendarDateMention(precedingUserPrompt, todayStr)
+          : undefined);
+      priorProposedMissions = missions.map((mission) => ({
+        ...mission,
+        data: requestedTargetDate || priorDate || mission.data || todayStr,
+      }));
+      break;
+    }
+
+    const stateMissionCandidates = stateMissions
+      .filter((mission) => !mission.completed && mission.date >= todayStr)
+      .map((mission) => ({
+        titulo: mission.title,
+        atributo:
+          attributes.find((attribute) => attribute.id === mission.attributeId)?.name || 'META',
+        data: mission.date,
+        horario: mission.time || '19:00',
+        duracaoMin: mission.durationMin || 45,
+        xp: mission.xp,
+        moedas: mission.coins,
+        prioridade: mission.priority,
+      }));
+    let missionCandidates =
+      currentAddMissions.length > 0
+        ? currentAddMissions
+        : priorProposedMissions.length > 0
+          ? priorProposedMissions
+          : stateMissionCandidates;
+    if (requestedTargetDate) {
+      missionCandidates = missionCandidates.filter((mission) => mission.data === requestedTargetDate);
+    }
+    if (/\b(duas|2)\b/.test(normUser)) {
+      missionCandidates = missionCandidates.slice(0, 2);
+    }
+    if (missionCandidates.length > 0) {
+      const mappedCreates: GoogleCalendarCreateItem[] = missionCandidates.map((mission) => ({
+        titulo: mission.titulo,
+        data: mission.data || requestedTargetDate || todayStr,
+        horario: mission.horario || '19:00',
+        duracaoMin: mission.duracaoMin || 45,
+        colorId: inferGoogleColorIdFromText(`${mission.atributo} ${mission.titulo}`),
+        descricao: `Atributo: ${mission.atributo} · +${mission.xp} XP · +${mission.moedas} moedas`,
+        lembreteMinutos: 15,
+      }));
+      const reconciled = reconcileCalendarCreatesWithExisting({
+        creates: mappedCreates,
+        existingEdits: [],
+        existingDeletes: [],
+        calendarEvents,
+      });
+      if (reconciled.creates.length > 0 || reconciled.edits.length > 0) {
+        return {
+          tipo: 'gerenciar_google_calendar',
+          tituloCard: 'Espelhar missões no Google Calendar',
+          adicionarAoCalendario: true,
+          eventosGoogleParaCriar: reconciled.creates,
+          ...(reconciled.edits.length > 0 ? { eventosGoogleParaEditar: reconciled.edits } : {}),
+          aplicado: false,
+          recusado: false,
+        };
+      }
+    }
+  }
+
+  if (!googleConnected) return undefined;
 
   // Deterministic delete / deduplicate fallback (ALWAYS terminates — never falls through to creates)
   if ((isDeleteIntent || isDeduplicateIntent) && !isReplaceIntent) {
@@ -1118,7 +1270,6 @@ export function resolveCalendarActionWithFallback(params: {
     return undefined;
   }
 
-  const currentAddMissions = currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
   const asksCalendarWrite =
     isWriteIntent ||
     (currentAddMissions.length > 0 && wantsCal) ||
@@ -1158,15 +1309,16 @@ export function resolveCalendarActionWithFallback(params: {
 
   // 1b. If user asked to recreate/sync Google Calendar using the app's current schedule (`stateMissions`), build creates deterministically
   const asksToMirrorAppSchedule =
-    /\b(grade(?:\s+atual)?\s+do\s+app|miss\w*\s+do\s+app|rotina\s+do\s+app|igual\s+ao\s+app|espelh\w*|sincroniz\w*)\b/.test(
+    /\b(grade(?:\s+atual)?\s+do\s+app|miss\w*\s+do\s+app|rotina\s+do\s+app|igual\s+ao\s+app|espelh\w*|sincroniz\w*|jog\w*)\b/.test(
       normUser,
     );
   if (asksToMirrorAppSchedule && stateMissions.length > 0) {
-    const todayMissions = stateMissions.filter((m) => m.date === todayStr && !m.completed);
+    const targetDate = requestedTargetDate || todayStr;
+    const todayMissions = stateMissions.filter((m) => m.date === targetDate && !m.completed);
     const sourceMissions =
       todayMissions.length > 0
         ? todayMissions
-        : stateMissions.filter((m) => m.date === todayStr);
+        : stateMissions.filter((m) => m.date === targetDate);
     if (sourceMissions.length > 0) {
       const attrMap = new Map(attributes.map((a) => [a.id, a.name]));
       const mappedCreates: GoogleCalendarCreateItem[] = sourceMissions.map((m) => {

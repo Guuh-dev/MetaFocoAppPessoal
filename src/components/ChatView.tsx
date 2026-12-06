@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -396,8 +396,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [permissionError, setPermissionError] = useState<string | null>(null);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const isPinnedToBottomRef = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const consumedPromptKeyRef = useRef<string | null>(null);
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    if (!isPinnedToBottomRef.current) return;
+    window.requestAnimationFrame(() => {
+      if (isPinnedToBottomRef.current) {
+        scrollEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+      }
+    });
+  }, []);
 
   useEffect(() => {
     void fetchWhatsAppStatus()
@@ -472,28 +481,72 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [input, isComposerExpanded]);
 
   useEffect(() => {
-    if (messages.length > 0) {
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    isPinnedToBottomRef.current = true;
+    scrollToBottom('auto');
+  }, [activeThread.id, scrollToBottom]);
+
+  useLayoutEffect(() => {
+    if (messages.length === 0) return;
+    scrollToBottom('auto');
+    const frameId = window.requestAnimationFrame(() => scrollToBottom('auto'));
+    return () => window.cancelAnimationFrame(frameId);
+  }, [messages.length, loading, activeThread.id, scrollToBottom]);
+
+  useEffect(() => {
+    const list = scrollEndRef.current?.parentElement;
+    if (!list || typeof ResizeObserver === 'undefined') return;
+
+    let scrollRoot: HTMLElement | null = list.parentElement;
+    while (scrollRoot && scrollRoot !== document.body) {
+      const { overflowY } = window.getComputedStyle(scrollRoot);
+      if (
+        (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+        scrollRoot.scrollHeight > scrollRoot.clientHeight
+      ) {
+        break;
+      }
+      scrollRoot = scrollRoot.parentElement;
     }
-  }, [messages.length, loading]);
+
+    const updatePinnedState = () => {
+      if (!scrollRoot) {
+        const doc = document.scrollingElement || document.documentElement;
+        isPinnedToBottomRef.current =
+          doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 72;
+        return;
+      }
+      isPinnedToBottomRef.current =
+        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 72;
+    };
+
+    const root = scrollRoot;
+    if (root) root.addEventListener('scroll', updatePinnedState, { passive: true });
+    else window.addEventListener('scroll', updatePinnedState, { passive: true });
+
+    const observer = new ResizeObserver(() => scrollToBottom('auto'));
+    observer.observe(list);
+    return () => {
+      observer.disconnect();
+      if (root) root.removeEventListener('scroll', updatePinnedState);
+      else window.removeEventListener('scroll', updatePinnedState);
+    };
+  }, [messages.length > 0, activeThread.id, scrollToBottom]);
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
-    const scrollToBottom = () => {
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    };
-    const t1 = window.setTimeout(scrollToBottom, 80);
-    const t2 = window.setTimeout(scrollToBottom, 240);
-    const t3 = window.setTimeout(scrollToBottom, 400);
+    const scrollToBottomAfterKeyboard = () => scrollToBottom('smooth');
+    const t1 = window.setTimeout(scrollToBottomAfterKeyboard, 80);
+    const t2 = window.setTimeout(scrollToBottomAfterKeyboard, 240);
+    const t3 = window.setTimeout(scrollToBottomAfterKeyboard, 400);
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    vv?.addEventListener('resize', scrollToBottom);
+    vv?.addEventListener('resize', scrollToBottomAfterKeyboard);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.clearTimeout(t3);
-      vv?.removeEventListener('resize', scrollToBottom);
+      vv?.removeEventListener('resize', scrollToBottomAfterKeyboard);
     };
-  }, [isKeyboardOpen, messages.length]);
+  }, [isKeyboardOpen, messages.length, scrollToBottom]);
 
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
     onUpdateActiveThreadMessages((prev) =>
@@ -1359,7 +1412,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const hasAppliedAppOps = Boolean(
         shouldAutoApplyAppOps && appMutationResult.changedCount > 0,
       );
-      const hasPendingCalendarPopup = Boolean(calendarDescriptor && validAction && isGoogleConnectedNow);
+      const hasPendingCalendarPopup = Boolean(
+        calendarDescriptor && validAction && (!appPermDescriptor || shouldAutoApplyAppOps),
+      );
       const hasAnyConnectCard = Boolean(needsGoogleConnect || needsGmailConnect || needsWhatsAppConnect);
 
       const rawReplyText = response.resposta || 'Pronto! Como posso ajudar na sua rotina agora?';
@@ -1426,8 +1481,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
           setError(calendarValidationWarning);
         }
 
-        if (calendarDescriptor && validAction && isGoogleConnectedNow) {
-          if (alwaysAllowCalendarWrites && calendarDescriptor.canAlwaysAllow) {
+        if (calendarDescriptor && validAction) {
+          if (
+            isGoogleConnectedNow &&
+            alwaysAllowCalendarWrites &&
+            calendarDescriptor.canAlwaysAllow
+          ) {
             try {
               await onExecuteGoogleCalendarAction(validAction);
               markActionState(assistantMsg.id, { aplicado: true });
@@ -2064,7 +2123,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             <div
               ref={scrollEndRef}
-              className={isKeyboardOpen ? 'h-20' : 'h-2'}
+              className={isKeyboardOpen ? 'h-20' : 'h-36'}
               aria-hidden="true"
             />
           </div>
