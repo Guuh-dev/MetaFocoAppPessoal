@@ -815,6 +815,29 @@ test('buildConversationTurnSummary and extractImplicitUserMemories preserve turn
   assert.match(formatted, /CONTEXTO DE AÇÕES DO TURNO/);
   assert.match(formatted, /App META \(aplicado\): Editou 2 missões/);
 
+  const datedProposal = buildConversationTurnSummary({
+    role: 'assistant',
+    content: 'Separei um bloco para amanhã.',
+    operacoesAppPropostas: [
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Sprint GitHub',
+            atributo: 'Projetos',
+            data: '2026-12-07',
+            horario: '14:00',
+            duracaoMin: 60,
+            xp: 70,
+            moedas: 40,
+            prioridade: false,
+          },
+        ],
+      },
+    ],
+  });
+  assert.match(datedProposal, /2026-12-07 14:00/);
+
   const extracted = extractImplicitUserMemories(
     'Eu sempre treino calistenia às 18:30. Meu foco principal é lançar meu SaaS este mês.',
   );
@@ -879,14 +902,65 @@ test('explicitly mirroring two missions for tomorrow builds a Calendar permissio
   assert.equal(buildCalendarPermissionDescriptor(resolved)?.details.length, 2);
 });
 
-test('implicit memory removes conversational imperatives and stores a direct preference', () => {
-  const memories = extractImplicitUserMemories(
-    'Anota aí que eu sempre prefiro blocos de 50 minutos de foco com 10 de pausa',
-  );
+test('explicit mission mirroring converts a legacy add-missions payload into a Calendar permission action', () => {
+  const tomorrowMissions = [
+    {
+      titulo: 'Python Avançado: Type Hints & Decorators',
+      atributo: 'Estudo',
+      data: '2026-12-06',
+      horario: '14:00',
+      duracaoMin: 60,
+      xp: 70,
+      moedas: 40,
+      prioridade: false,
+    },
+    {
+      titulo: 'Mini-Sprint: Automação com Scripts & CLI',
+      atributo: 'Projetos',
+      data: '2026-12-06',
+      horario: '15:15',
+      duracaoMin: 60,
+      xp: 70,
+      moedas: 40,
+      prioridade: false,
+    },
+  ];
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'adicionar_missoes', missoesParaAdicionar: tomorrowMissions },
+    userPrompt: 'Joga essas duas missões de amanhã pro meu Google Calendar também',
+    aiResponseText: 'Preparei o espelhamento das duas missões para o Google Calendar.',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+  });
 
-  assert.equal(memories.length, 1);
-  assert.equal(memories[0].category, 'preferencia');
-  assert.equal(memories[0].content, 'Prefere blocos de 50 minutos de foco com 10 de pausa');
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.adicionarAoCalendario, true);
+  assert.deepEqual(
+    resolved.eventosGoogleParaCriar?.map((event) => event.data),
+    ['2026-12-07', '2026-12-07'],
+  );
+  assert.equal(buildCalendarPermissionDescriptor(resolved)?.details.length, 2);
+});
+
+test('implicit memory removes conversational imperatives and stores a direct preference', () => {
+  const cases = [
+    'Anota aí que eu sempre prefiro blocos de 50 minutos de foco com 10 de pausa',
+    'Lembra que eu prefiro estudar no período da manhã',
+    'Salva que eu prefiro treinos curtos durante a semana',
+  ];
+
+  for (const prompt of cases) {
+    const memories = extractImplicitUserMemories(prompt);
+    assert.equal(memories.length, 1);
+    assert.equal(memories[0].category, 'preferencia');
+    assert.doesNotMatch(memories[0].content, /^(?:Anota aí que|Lembra que|Salva que)/i);
+  }
+
+  assert.equal(
+    extractImplicitUserMemories(cases[0])[0].content,
+    'Prefere blocos de 50 minutos de foco com 10 de pausa',
+  );
 });
 
 

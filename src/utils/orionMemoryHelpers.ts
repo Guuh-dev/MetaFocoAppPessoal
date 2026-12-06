@@ -344,7 +344,7 @@ export function buildConversationTurnSummary(
         if (op.tipo === 'adicionar_missoes' && op.missoes?.length) {
           return `adicionar_missoes(${op.missoes
             .slice(0, 5)
-            .map((m) => `${m.titulo}@${m.horario}`)
+            .map((m) => `${m.titulo}@${m.data} ${m.horario}`)
             .join(', ')})`;
         }
         if (op.tipo === 'editar_missoes' && op.edicoesMissoes?.length) {
@@ -1137,7 +1137,8 @@ export function resolveCalendarActionWithFallback(params: {
         (isDeleteIntent || isDeduplicateIntent) &&
         !isReplaceIntent &&
         rawAction.tipo === 'adicionar_missoes'
-      )
+      ) &&
+      !(explicitMissionMirrorIntent && rawAction.tipo === 'adicionar_missoes')
     ) {
       return {
         ...rawAction,
@@ -1153,8 +1154,18 @@ export function resolveCalendarActionWithFallback(params: {
     return undefined;
   }
 
-  const currentAddMissions =
+  const appOperationMissions =
     currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+  const currentAddMissions =
+    appOperationMissions.length > 0
+      ? appOperationMissions
+      : explicitMissionMirrorIntent && rawAction?.tipo === 'adicionar_missoes'
+        ? rawAction.missoesParaAdicionar || []
+        : [];
+  const calendarReadyCurrentMissions =
+    explicitMissionMirrorIntent && requestedTargetDate
+      ? currentAddMissions.map((mission) => ({ ...mission, data: requestedTargetDate }))
+      : currentAddMissions;
   if (explicitMissionMirrorIntent) {
     let priorProposedMissions: SuggestedMission[] = [];
     for (
@@ -1202,8 +1213,8 @@ export function resolveCalendarActionWithFallback(params: {
         prioridade: mission.priority,
       }));
     let missionCandidates =
-      currentAddMissions.length > 0
-        ? currentAddMissions
+      calendarReadyCurrentMissions.length > 0
+        ? calendarReadyCurrentMissions
         : priorProposedMissions.length > 0
           ? priorProposedMissions
           : stateMissionCandidates;

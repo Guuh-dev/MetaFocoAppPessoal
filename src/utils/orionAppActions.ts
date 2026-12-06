@@ -55,6 +55,10 @@ const VALID_ICONS: IconKey[] = [
 ];
 
 function resolveDateMention(text: string, todayStr: string): string | undefined {
+  const normalized = normalizeKey(text);
+  if (/\bdepois de amanha\b/.test(normalized)) return addDaysISO(todayStr, 2);
+  if (/\bamanha\b/.test(normalized)) return addDaysISO(todayStr, 1);
+
   const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
   if (isoMatch) {
     const [year, month, day] = isoMatch[1].split('-').map(Number);
@@ -68,9 +72,6 @@ function resolveDateMention(text: string, todayStr: string): string | undefined 
     }
   }
 
-  const normalized = normalizeKey(text);
-  if (/\bdepois de amanha\b/.test(normalized)) return addDaysISO(todayStr, 2);
-  if (/\bamanha\b/.test(normalized)) return addDaysISO(todayStr, 1);
   if (/\bhoje\b/.test(normalized)) return todayStr;
   if (/\bontem\b/.test(normalized)) return addDaysISO(todayStr, -1);
 
@@ -122,7 +123,7 @@ function resolveDateMention(text: string, todayStr: string): string | undefined 
 function cleanMissionTitle(rawTitle: string): string {
   return (stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle)
     .replace(
-      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*\)\s*$/i,
+      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*(?:\)|$)\s*$/i,
       '',
     )
     .replace(
@@ -2635,9 +2636,18 @@ function resolveAnaphoricMissionOperations(
       .slice(0, i)
       .reverse()
       .find((entry) => entry.role === 'user')?.content;
+    const proposedMissions =
+      msg.operacoesAppPropostas
+        ?.filter((op) => op.tipo === 'adicionar_missoes')
+        .flatMap((op) => op.missoes || []) ||
+      (msg.acao?.tipo === 'adicionar_missoes' ? msg.acao.missoesParaAdicionar || [] : []);
+    const structuredDate = proposedMissions.find((mission) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(mission.data || ''),
+    )?.data;
     const targetDate =
+      (precedingUserPrompt ? resolveDateMention(precedingUserPrompt, todayStr) : undefined) ||
       resolveDateMention(msg.content, todayStr) ||
-      (precedingUserPrompt ? resolveDateMention(precedingUserPrompt, todayStr) : undefined);
+      structuredDate;
 
     let operations: AppMutationOperation[] = [];
     if (
