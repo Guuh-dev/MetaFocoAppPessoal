@@ -828,6 +828,67 @@ test('buildConversationTurnSummary and extractImplicitUserMemories preserve turn
   assert.equal(ignoredCommand.length, 0);
 });
 
+test('explicitly mirroring two missions for tomorrow builds a Calendar permission action', () => {
+  const tomorrowMissions = [
+    {
+      titulo: 'Python Avançado: Type Hints & Decorators',
+      atributo: 'Estudo',
+      data: '2026-12-07',
+      horario: '14:00',
+      duracaoMin: 60,
+      xp: 70,
+      moedas: 40,
+      prioridade: false,
+    },
+    {
+      titulo: 'Mini-Sprint: Automação com Scripts & CLI',
+      atributo: 'Projetos',
+      data: '2026-12-07',
+      horario: '15:15',
+      duracaoMin: 60,
+      xp: 70,
+      moedas: 40,
+      prioridade: false,
+    },
+  ];
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: { tipo: 'nenhuma' },
+    userPrompt: 'Joga essas duas missões de amanhã pro meu Google Calendar também',
+    aiResponseText: 'Preparei o espelhamento das duas missões para o Google Calendar.',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    conversationHistory: [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Dois blocos para amanhã (2026-12-07).',
+        createdAt: '2026-12-06T12:00:00Z',
+        operacoesAppPropostas: [{ tipo: 'adicionar_missoes', missoes: tomorrowMissions }],
+        operacoesAppStatus: 'aplicado',
+      },
+    ],
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.adicionarAoCalendario, true);
+  assert.deepEqual(
+    resolved.eventosGoogleParaCriar?.map((event) => event.data),
+    ['2026-12-07', '2026-12-07'],
+  );
+  assert.equal(buildCalendarPermissionDescriptor(resolved)?.details.length, 2);
+});
+
+test('implicit memory removes conversational imperatives and stores a direct preference', () => {
+  const memories = extractImplicitUserMemories(
+    'Anota aí que eu sempre prefiro blocos de 50 minutos de foco com 10 de pausa',
+  );
+
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0].category, 'preferencia');
+  assert.equal(memories[0].content, 'Prefere blocos de 50 minutos de foco com 10 de pausa');
+});
+
 
 
 
