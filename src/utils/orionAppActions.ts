@@ -32,6 +32,7 @@ import {
   removePhantomAppActionLines,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
+import { isBulkDeleteIntent, resolveOrionDateScope } from './orionIntentHelpers';
 
 const DIFFICULTY_DEFAULTS = {
   P: { xp: 25, coins: 15 },
@@ -2629,7 +2630,7 @@ function resolveAnaphoricMissionOperations(
   attributes: Attribute[],
   todayStr: string,
 ): AppMutationOperation[] {
-  for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
+  for (let i = history.length - 1; i >= Math.max(0, history.length - 12); i--) {
     const msg = history[i];
     if (msg.role !== 'assistant') continue;
 
@@ -2734,6 +2735,63 @@ export function resolveAppOperationsWithFallback(
   }
 
   const normPrompt = normalizeKey(userPrompt);
+  const bulkDateScope = resolveOrionDateScope(userPrompt, todayStr);
+  const isCalendarOnlyBulkRequest =
+    /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(normPrompt) &&
+    !/\b(missoes|objetivos|tarefas|habitos)\b/.test(normPrompt);
+  if (
+    isBulkDeleteIntent(userPrompt) &&
+    (bulkDateScope?.kind === 'date' || bulkDateScope?.kind === 'range') &&
+    !isCalendarOnlyBulkRequest
+  ) {
+    const scope = bulkDateScope;
+    const inScope = (date: string) =>
+      !scope ||
+      scope.kind === 'all' ||
+      (Boolean(scope.startDate) &&
+        Boolean(scope.endDate) &&
+        date >= scope.startDate! &&
+        date <= scope.endDate!);
+    const selectedMissions = state.missions.filter((mission) => inScope(mission.date));
+    const selectedHabits = /\bhabitos?\b/.test(normPrompt) ? state.habits : [];
+    const operations: AppMutationOperation[] = [];
+
+    if (selectedMissions.length > 0) {
+      operations.push({
+        tipo: 'excluir_missoes',
+        ids: selectedMissions.map((mission) => mission.id),
+        titulos: selectedMissions.map((mission) => mission.title),
+        motivo: scope?.kind === 'range'
+          ? `Excluir missões de ${scope.startDate} a ${scope.endDate}`
+          : scope?.kind === 'date'
+            ? `Excluir missões de ${scope.startDate}`
+            : 'Excluir todas as missões solicitadas',
+      });
+    }
+    if (selectedHabits.length > 0) {
+      operations.push({
+        tipo: 'excluir_habitos',
+        ids: selectedHabits.map((habit) => habit.id),
+        titulos: selectedHabits.map((habit) => habit.title),
+        motivo: 'Excluir hábitos solicitados',
+      });
+    }
+    if (/\b(foco|distrac\w*)\b/.test(normPrompt) && scope?.kind === 'all') {
+      operations.push({
+        tipo: 'limpar_foco',
+        incluirDistracoes: true,
+        motivo: 'Limpar histórico de foco e distrações',
+      });
+    }
+    if (/\b(recompens\w*|loja)\b/.test(normPrompt) && scope?.kind === 'all') {
+      operations.push({ tipo: 'limpar_recompensas', motivo: 'Limpar recompensas da loja' });
+    }
+    if (/\brevis\w*\b/.test(normPrompt) && scope?.kind === 'all') {
+      operations.push({ tipo: 'limpar_revisoes', motivo: 'Limpar revisões de domingo' });
+    }
+    return operations;
+  }
+
   const isAnaphoricCreation =
     /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
       normPrompt,
@@ -2777,7 +2835,7 @@ export function resolveAppOperationsWithFallback(
       normPrompt,
     );
   const recentHistoryMentionsCal = (extraContext?.conversationHistory || [])
-    .slice(-4)
+    .slice(-12)
     .some(
       (m) =>
         m.acao?.tipo === 'gerenciar_google_calendar' ||
@@ -2878,6 +2936,215 @@ export function resolveAppOperationsWithFallback(
         }
         return actionableNormalized;
       }
+    }
+  }
+
+  const missionCreateMatch = userPrompt.match(
+    /\b(?:cria|crie|adiciona|adicione|agenda|agende|monta|monte)\s+(?:(?:uma?|nova?)\s+)?(?:miss[aã]o|tarefa|bloco)\s+(?:de\s+)?(.+)/i,
+  );
+  if (!isPureCalendarRequest && missionCreateMatch && !isPureDeleteOrDedupe) {
+    const rawTitle = missionCreateMatch[1]
+      .replace(/(?:^|\s)(?:[àa]s?|pras?|para\s+as|para|por\s+volta\s+das)\s+\d{1,2}(?::\d{2}|h(?:\d{2})?)?(?=\s|$)/gi, ' ')
+      .replace(/\b(?:por\s+)?\d{1,3}\s*(?:min(?:utos?)?|h(?:oras?)?)\b/gi, '')
+      .replace(/(?:^|\s)(?:hoje|amanh[aã]|depois de amanh[aã]|ontem|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo)(?=\s|$)/gi, ' ')
+      .replace(/\b\d{4}-\d{2}-\d{2}\b|\b[0-3]?\d\/[01]?\d(?:\/\d{2,4})?\b/g, '')
+      .replace(/\b(?:no app meta|no meta|no app|por favor)\b/gi, '')
+      .replace(/^[\s:,-]+|[\s,.-]+$/g, '');
+    const title = cleanMissionTitle(rawTitle);
+    if (title.length >= 3 && !/^(isso|aquilo|tudo|algo)$/i.test(title)) {
+      const timeMatch = normPrompt.match(
+        /\b(?:as?\s+|pras?\s+|para\s+as\s+|para\s+|por\s+volta\s+das\s+)([01]?\d|2[0-3])(?:h|(?:\s+([0-5]\d)))?\b/,
+      );
+      const attribute =
+        state.attributes.find((candidate) => normPrompt.includes(normalizeKey(candidate.name)))?.name ||
+        state.attributes[0]?.name ||
+        'Geral';
+      const durationMatch = userPrompt.match(/\b(\d{1,3})\s*(?:min(?:utos?)?)\b/i);
+      const duration = Math.max(15, Math.min(240, Number(durationMatch?.[1] || 45)));
+      const mission = {
+        titulo: title,
+        atributo: attribute,
+        data: resolveDateMention(userPrompt, todayStr) || todayStr,
+        horario: timeMatch
+          ? `${String(Number(timeMatch[1])).padStart(2, '0')}:${String(Number(timeMatch[2] || 0)).padStart(2, '0')}`
+          : '19:00',
+        duracaoMin: duration,
+        xp: DIFFICULTY_DEFAULTS.M.xp,
+        moedas: DIFFICULTY_DEFAULTS.M.coins,
+        prioridade: false,
+      };
+      return [
+        {
+          tipo: 'adicionar_missoes',
+          motivo: 'Criar missão solicitada no chat',
+          missoes: normalizeSuggestedMissionList([mission], state.attributes, todayStr),
+        },
+      ];
+    }
+  }
+
+  const recentMissionTargets: Mission[] = [];
+  for (
+    let index = (extraContext?.conversationHistory || []).length - 1;
+    index >= Math.max(0, (extraContext?.conversationHistory || []).length - 12);
+    index--
+  ) {
+    const message = extraContext?.conversationHistory?.[index];
+    if (!message || message.role !== 'assistant') continue;
+    const candidates: { missionId?: string; title?: string; date?: string }[] = [
+      ...(message.lastCreatedItems || []).map((item) => ({
+        missionId: item.missionId,
+        title: item.title,
+        date: item.date,
+      })),
+      ...(message.lastSuggestedItems || []).map((item) => ({
+        title: item.titulo,
+        date: item.data,
+      })),
+      ...(message.operacoesAppPropostas || []).flatMap((operation) =>
+        operation.tipo === 'adicionar_missoes'
+          ? (operation.missoes || []).map((item) => ({
+              title: item.titulo,
+              date: item.data,
+            }))
+          : [],
+      ),
+    ];
+    for (const candidate of candidates) {
+      const mission = candidate.missionId
+        ? state.missions.find((item) => item.id === candidate.missionId)
+        : state.missions.find(
+            (item) =>
+              normalizeKey(item.title) === normalizeKey(candidate.title || '') &&
+              (!candidate.date || item.date === candidate.date),
+          );
+      if (mission && !recentMissionTargets.some((item) => item.id === mission.id)) {
+        recentMissionTargets.push(mission);
+      }
+    }
+    if (recentMissionTargets.length > 0) break;
+  }
+
+  const requestedTimeMatch = userPrompt.match(
+    /\b(?:as?\s+|pras?\s+|para\s+as\s+|para\s+)([01]?\d|2[0-3])(?:\s*[:h]\s*([0-5]\d)?)?\b/i,
+  );
+  const updateIntent =
+    /\b(mud\w*|alter\w*|edit\w*|troc\w*|remarc\w*|reagend\w*|jog\w*|pass\w*)\b/.test(
+      normPrompt,
+    );
+  if (!isPureCalendarRequest && updateIntent && requestedTimeMatch) {
+    const hour = String(Number(requestedTimeMatch[1])).padStart(2, '0');
+    const minute = String(Number(requestedTimeMatch[2] || 0)).padStart(2, '0');
+    const targetTime = `${hour}:${minute}`;
+    const scope = resolveOrionDateScope(userPrompt, todayStr);
+    let targets =
+      scope && scope.kind !== 'all'
+        ? state.missions.filter(
+            (mission) =>
+              mission.date >= (scope.startDate || mission.date) &&
+              mission.date <= (scope.endDate || mission.date),
+          )
+        : recentMissionTargets;
+    if (/\b(dois|duas|2)\b/.test(normPrompt)) targets = targets.slice(0, 2);
+    if (targets.length > 0) {
+      return [
+        {
+          tipo: 'editar_missoes',
+          motivo: `Reagendar missões para ${targetTime}`,
+          edicoesMissoes: targets.map((mission) => ({
+            missionId: mission.id,
+            tituloAtual: mission.title,
+            novoHorario: targetTime,
+          })),
+        },
+      ];
+    }
+  }
+
+  const completionIntent =
+    /\b(conclu\w*|finaliz\w*|marca\w*.*feit\w*|check\w*)\b/.test(normPrompt);
+  if (!isPureCalendarRequest && completionIntent) {
+    if (/\bhabitos?\b/.test(normPrompt)) {
+      const habitTokens = normPrompt
+        .split(/[^a-z0-9]+/)
+        .filter(
+          (token) =>
+            token.length >= 4 &&
+            !/^(conclu|finaliz|marca|marcar|habito|habitos|como|feito|feita|feitos|todos|todas|tudo)$/.test(
+              token,
+            ),
+        );
+      const habits = state.habits.filter(
+        (habit) =>
+          habitTokens.length === 0 ||
+          habitTokens.some((token) => normalizeKey(habit.title).includes(token)),
+      );
+      if (habits.length > 0) {
+        return [
+          {
+            tipo: 'concluir_habitos',
+            ids: habits.map((habit) => habit.id),
+            titulos: habits.map((habit) => habit.title),
+            concluida: true,
+            motivo: 'Marcar hábitos como feitos conforme solicitado',
+          },
+        ];
+      }
+      return [];
+    }
+
+    const scope = resolveOrionDateScope(userPrompt, todayStr);
+    let targets = state.missions.filter((mission) => !mission.completed);
+    if (scope?.kind === 'date' || scope?.kind === 'range') {
+      targets = targets.filter(
+        (mission) =>
+          mission.date >= (scope.startDate || mission.date) &&
+          mission.date <= (scope.endDate || mission.date),
+      );
+    }
+    const titleTokens = normPrompt
+      .split(/[^a-z0-9]+/)
+      .filter(
+        (token) =>
+          token.length >= 4 &&
+          !new Set([
+            'conclui',
+            'concluir',
+            'finaliza',
+            'finalizar',
+            'marca',
+            'marcar',
+            'feito',
+            'feita',
+            'como',
+            'missao',
+            'missoes',
+            'hoje',
+            'amanha',
+            'ontem',
+            'todas',
+            'todos',
+            'tudo',
+            'para',
+          ]).has(token),
+      );
+    if (titleTokens.length > 0) {
+      const matches = targets.filter((mission) =>
+        titleTokens.some((token) => normalizeKey(mission.title).includes(token)),
+      );
+      if (matches.length > 0) targets = matches;
+    } else if (targets.length === 0 && recentMissionTargets.length > 0) {
+      targets = recentMissionTargets.filter((mission) => !mission.completed);
+    }
+    if (targets.length > 0) {
+      return [
+        {
+          tipo: 'concluir_missoes',
+          ids: targets.map((mission) => mission.id),
+          titulos: targets.map((mission) => mission.title),
+          motivo: 'Marcar missões como concluídas conforme solicitado',
+        },
+      ];
     }
   }
 
@@ -3194,7 +3461,7 @@ export function resolveAppOperationsWithFallback(
       const history = extraContext?.conversationHistory || [];
 
       // 3a. Recover explicit unapplied structured proposals from recent history
-      for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
+      for (let i = history.length - 1; i >= Math.max(0, history.length - 12); i--) {
         const msg = history[i];
         if (msg.role !== 'assistant') continue;
         if (
@@ -3228,7 +3495,7 @@ export function resolveAppOperationsWithFallback(
       }
 
       // 3b. Recent conversation turns discussed symbols/notifications on current missions
-      const recentSlice = history.slice(-6);
+      const recentSlice = history.slice(-12);
       const recentDiscussedSymbolsOrNotifs = recentSlice.some((m) =>
         /\b(simbol\w*|notificac\w*|lembret\w*)\b.*\b(miss\w*|atuais|hoje|rotina)\b|\b(miss\w*|atuais|hoje|rotina)\b.*\b(simbol\w*|notificac\w*|lembret\w*)\b/.test(
           normalizeKey(m.content || ''),
@@ -3245,7 +3512,7 @@ export function resolveAppOperationsWithFallback(
         /\b(cri[ae]\w*|adicion\w*|aplic\w*|salv\w*|pode\s+criar|faz\s+isso)\b/.test(normPrompt) &&
         !/\b(aprov\w*\s+missoes\s+no\s+meta)\b/.test(normPrompt);
       if (explicitAnaphoricCreate) {
-        for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
+        for (let i = history.length - 1; i >= Math.max(0, history.length - 12); i--) {
           const msg = history[i];
           if (msg.role !== 'assistant') continue;
           const extractedBlocks = extractExplicitTimedBlocksFromPriorTurn(
@@ -3277,24 +3544,35 @@ export function resolveAppOperationsWithFallback(
  */
 export function enforceOrionResponseTruthContract(params: {
   rawResponseText: string;
-  hasAppliedAppOps: boolean;
-  appliedSummaryLines?: string[];
-  hasPendingAppPopup: boolean;
-  hasPendingCalendarPopup: boolean;
+  appliedActions: readonly unknown[];
+  queuedModals: readonly { kind: string; details?: readonly unknown[] }[];
   hasConnectCard: boolean;
+  noActionResponse?: string;
 }): string {
   const {
     rawResponseText,
-    hasAppliedAppOps,
-    appliedSummaryLines = [],
-    hasPendingAppPopup,
-    hasPendingCalendarPopup,
+    appliedActions,
+    queuedModals,
     hasConnectCard,
+    noActionResponse,
   } = params;
 
   const raw = removePhantomAppActionLines(rawResponseText);
+  const hasAppliedActions = appliedActions.length > 0;
+  const queuedKinds = new Set(queuedModals.map((modal) => modal.kind));
+  const hasPendingAppPopup = queuedKinds.has('app');
+  const hasPendingCalendarPopup = queuedKinds.has('calendar');
+  const hasAnyQueuedModal = queuedModals.length > 0;
+  const cleanFalsePopupClaims = (text: string) =>
+    text
+      .replace(
+        /(?:^|\n)[^\n]*(?:pop-?up|modal|confirme(?:\s+(?:a|as|o|os|a remo[cç][aã]o|as altera[cç][oõ]es))?|toque no bot[aã]o abaixo|aguardando sua confirma[cç][aã]o|permitir uma vez)[^\n]*/gi,
+        '',
+      )
+      .trim();
+
   if (!raw) {
-    return hasAppliedAppOps
+    return hasAppliedActions
       ? 'Pronto! Apliquei as alterações diretamente no seu App META (confira os detalhes no card acima).'
       : 'Pronto! Como posso ajudar na sua rotina agora?';
   }
@@ -3310,36 +3588,30 @@ export function enforceOrionResponseTruthContract(params: {
   }
 
   // Case 1: Non-destructive App META operations were applied immediately (no popup needed for App META)
-  if (hasAppliedAppOps && !hasPendingAppPopup && !hasPendingCalendarPopup) {
-    const cleaned = raw
-      .replace(
-        /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme (?:as atualiza[cç][oõ]es|a cria[cç][aã]o|as altera[cç][oõ]es) no pop-?up|abriu na sua tela)[^\n]*/gi,
-        '',
-      )
-      .trim();
+  if (hasAppliedActions && !hasAnyQueuedModal) {
+    const cleaned = cleanFalsePopupClaims(raw);
     if (cleaned.length > 0) return cleaned;
-    return appliedSummaryLines.length > 0
-      ? `Pronto! Apliquei no seu App META: ${appliedSummaryLines.join(' · ')}.`
+    return appliedActions.length > 0
+      ? `Pronto! Apliquei no seu App META: ${appliedActions.join(' · ')}.`
       : 'Pronto! Apliquei as alterações diretamente no seu App META.';
   }
 
-  // Case 2: No operation was applied AND no permission popup or connect card is open
-  if (!hasAppliedAppOps && !hasPendingAppPopup && !hasPendingCalendarPopup && !hasConnectCard) {
-    const withoutPopupMentions = raw
-      .replace(
-        /\n*[^\n]*(?:pop-?up de permiss[aã]o|toque em ["“]?Permitir uma vez["”]?|confirme (?:as atualiza[cç][oõ]es|a cria[cç][aã]o|as altera[cç][oõ]es) no pop-?up|abriu na sua tela)[^\n]*/gi,
-        '',
-      )
-      .trim();
-
-    const normText = normalizeKey(withoutPopupMentions || raw);
-    const hasFalsePastMutationClaim =
-      /\b(foram\s+(?:atualizad|criad|excluid|aplicad|adicionad)[ao]s\s+com\s+sucesso|atualizei\s+(?:suas|as|os)\s+(?:missoes|blocos|simbolos|notificacoes)|missoes\s+(?:de\s+hoje\s+)?foram\s+atualizadas|adicionei\s+(?:os\s+)?simbolos\s+e\s+notificacoes|suas\s+missoes\s+foram\s+atualizadas)\b/.test(
+  if (!hasAppliedActions && !hasAnyQueuedModal) {
+    const withoutPopupMentions = cleanFalsePopupClaims(raw);
+    const normText = normalizeKey(raw);
+    if (noActionResponse) return noActionResponse;
+    const hasFalseMutationClaim =
+      /\b(preparei|preparamos|montei|organizei|exclui|excluí|apaguei|limpei|removi|criei|adicionei|atualizei|reagendei|conclui|concluí|foram\s+(?:atualizad|criad|excluid|aplicad|adicionad)[ao]s)\b/.test(
+        normText,
+      ) &&
+      /\b(missao|missoes|evento|eventos|agenda|rotina|habito|habitos|acao|alterac|remoc|exclus|criac|calendar|calendario|bloco|blocos)\b/.test(
         normText,
       );
-
-    if (hasFalsePastMutationClaim) {
-      return 'Ainda não consegui identificar quais blocos específicos aplicar ou atualizar na sua rotina. Diga o nome e o horário da missão (ou peça *"Coloca símbolos e notificações nas missões atuais"*) que aplico imediatamente para você.';
+    if (hasFalseMutationClaim || raw !== withoutPopupMentions) {
+      return noActionResponse ||
+        (hasConnectCard
+          ? 'Preciso confirmar o acesso necessário antes de preparar essa ação.'
+          : 'Ainda não consegui identificar uma ação válida para executar. Pode especificar quais itens deseja alterar?');
     }
 
     return withoutPopupMentions || raw;

@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.5.2` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.6.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -24,13 +24,17 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **v1.5.2 (`2026-12-06` — Sugestões e scroll do Orion):**
   - **Sugestões limpas:** a linha não clicável "Adicionar ao App META" é removida no cliente e no servidor; quando apenas sugere missões, Orion pergunta naturalmente se a pessoa quer adicioná-las à grade.
   - **Auto-scroll:** o chat detecta o elemento rolável real, fixa o documento no fundo após montar, enviar mensagens e renderizar conteúdo, e preserva a leitura manual do histórico.
+- **v1.6.0 (`2026-12-06` — Orion Action Engine & Truth Contract):**
+  - **Ações em lote por escopo:** comandos destrutivos por data, weekday ou semana resolvem missões META por IDs/títulos reais e eventos Google editáveis; quando ambas as plataformas têm itens, o modal de Calendar é enfileirado após a confirmação META.
+  - **Extração determinística e verdade:** servidor e cliente recuperam intenções estruturadas; o contrato final verifica ações aplicadas e a fila real de modais, removendo alegações falsas e informando quando o escopo não contém itens.
+  - **Contexto multi-turno:** os últimos seis turnos preservam sugestões/criações estruturadas, data-alvo e plataforma para edição, conclusão e espelhamento anafóricos.
 
 ## 3. Estado do repositório
 
 - Branch padrão de integração: **`main`**. Não trabalhe diretamente nela.
-- **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
+- **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.5.2'` em `src/constants/release.ts`.
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.6.0'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |

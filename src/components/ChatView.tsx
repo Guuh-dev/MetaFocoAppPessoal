@@ -36,6 +36,11 @@ import type {
 } from '../types/meta';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
 import {
+  isBulkDeleteIntent,
+  isUniversalCalendarDeleteIntent,
+  resolveOrionDateScope,
+} from '../utils/orionIntentHelpers';
+import {
   buildCalendarPermissionDescriptor,
   extractImplicitUserMemories,
   resolveCalendarActionWithFallback,
@@ -640,6 +645,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ...stagedMessage,
             operacoesAppStatus: 'aplicado',
             resumoExecucaoApp: appliedSummary,
+            lastCreatedItems: (stagedMessage.lastSuggestedItems || []).flatMap((suggestion) => {
+              const created = res.nextState.missions.find(
+                (mission) =>
+                  mission.title === suggestion.titulo &&
+                  mission.date === suggestion.data &&
+                  mission.time === suggestion.horario,
+              );
+              return created
+                ? [
+                    {
+                      missionId: created.id,
+                      title: created.title,
+                      date: created.date,
+                      time: created.time,
+                    },
+                  ]
+                : [];
+            }),
             etapasPensamento: [...prevSteps, ...appliedSteps],
           };
           onUpdateActiveThreadMessages(
@@ -1245,7 +1268,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         !isGoogleConnectedNow &&
         (Boolean(response.precisaConectarGoogleCalendar) ||
           (response.acao?.tipo === 'gerenciar_google_calendar' && !isGoogleConnectedNow) ||
-          (/google\s*calendar/i.test(text) && !isGoogleConnectedNow));
+          (/google\s*calendar/i.test(text) && !isGoogleConnectedNow) ||
+          isUniversalCalendarDeleteIntent(text));
 
       const needsGmailConnect =
         !isGmailConnectedNow &&
@@ -1437,20 +1461,108 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const hasAppliedAppOps = Boolean(
         shouldAutoApplyAppOps && appMutationResult.changedCount > 0,
       );
-      const hasPendingCalendarPopup = Boolean(
-        calendarDescriptor && validAction && (!appPermDescriptor || shouldAutoApplyAppOps),
-      );
       const hasAnyConnectCard = Boolean(needsGoogleConnect || needsGmailConnect || needsWhatsAppConnect);
 
       const rawReplyText = response.resposta || 'Pronto! Como posso ajudar na sua rotina agora?';
+      const queuedModals: { kind: string; details: readonly unknown[] }[] = [];
+      if (hasPendingAppPopup && appPermDescriptor) {
+        queuedModals.push({ kind: 'app', details: appPermDescriptor.details });
+      }
+      if (
+        calendarDescriptor &&
+        validAction &&
+        !(isGoogleConnectedNow && alwaysAllowCalendarWrites && calendarDescriptor.canAlwaysAllow)
+      ) {
+        queuedModals.push({ kind: 'calendar', details: calendarDescriptor.details });
+      }
+      if (validGmailAction && isGmailConnectedNow) {
+        queuedModals.push({ kind: 'gmail', details: [validGmailAction] });
+      }
+      if (validWhatsAppAction && isWhatsAppConnectedNow) {
+        queuedModals.push({ kind: 'whatsapp', details: [validWhatsAppAction] });
+      }
+      const bulkScope = resolveOrionDateScope(text, todayStr);
+      const targetCalendarEvents =
+        bulkScope?.kind === 'date' || bulkScope?.kind === 'range'
+          ? activeCalendarEvents.filter(
+              (event) =>
+                event.date >= (bulkScope.startDate || event.date) &&
+                event.date <= (bulkScope.endDate || event.date),
+            )
+          : activeCalendarEvents;
+      const readonlyCalendarEvents = targetCalendarEvents.filter(
+        (event) =>
+          event.canEdit === false ||
+          event.eventType === 'birthday' ||
+          event.eventType === 'fromGmail',
+      );
+      const requestsCalendarDeletion = isUniversalCalendarDeleteIntent(text);
+      const noActionResponse =
+        isBulkDeleteIntent(text) &&
+        proposedAppOps.length === 0 &&
+        !calendarDescriptor &&
+        (isGoogleConnectedNow || !isUniversalCalendarDeleteIntent(text))
+          ? requestsCalendarDeletion && readonlyCalendarEvents.length > 0
+            ? `Não há missões nem eventos removíveis${bulkScope?.startDate ? ` para ${bulkScope.startDate}` : ''}; encontrei ${readonlyCalendarEvents.length} evento(s) somente leitura no Google Calendar.`
+            : requestsCalendarDeletion
+              ? bulkScope?.kind === 'date'
+                ? `Não há missões nem eventos agendados para ${bulkScope.startDate}.`
+                : bulkScope?.kind === 'range'
+                  ? `Não há missões nem eventos agendados entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
+                  : 'Não há missões nem eventos agendados para remover.'
+              : bulkScope?.kind === 'date'
+                ? `Não há missões agendadas para ${bulkScope.startDate}.`
+                : bulkScope?.kind === 'range'
+                  ? `Não há missões agendadas entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
+                  : 'Não há missões agendadas para remover.'
+          : undefined;
       const cleanReplyText = enforceOrionResponseTruthContract({
         rawResponseText: rawReplyText,
-        hasAppliedAppOps,
-        appliedSummaryLines: appMutationResult.summaryLines,
-        hasPendingAppPopup,
-        hasPendingCalendarPopup,
+        appliedActions: hasAppliedAppOps ? appMutationResult.summaryLines : [],
+        queuedModals,
         hasConnectCard: hasAnyConnectCard,
+        noActionResponse,
       });
+
+      const lastSuggestedItems =
+        proposedAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes ||
+        (response.acao?.tipo === 'adicionar_missoes'
+          ? response.acao.missoesParaAdicionar
+          : undefined);
+      const lastCreatedItems = hasAppliedAppOps
+        ? (lastSuggestedItems || []).flatMap((suggestion) => {
+            const created = appMutationResult.nextState.missions.find(
+              (mission) =>
+                mission.title === suggestion.titulo &&
+                mission.date === suggestion.data &&
+                mission.time === suggestion.horario,
+            );
+            return created
+              ? [
+                  {
+                    missionId: created.id,
+                    title: created.title,
+                    date: created.date,
+                    time: created.time,
+                  },
+                ]
+              : [];
+          })
+        : [];
+      const lastTargetDate =
+        bulkScope?.startDate ||
+        lastSuggestedItems?.[0]?.data ||
+        proposedAppOps.flatMap((op) => op.edicoesMissoes || []).find((edit) => edit.novaData)?.novaData ||
+        [...messages].reverse().find((message) => message.lastTargetDate)?.lastTargetDate;
+      const lastTargetPlatform = calendarDescriptor
+        ? 'google_calendar'
+        : validGmailAction
+          ? 'gmail'
+          : validWhatsAppAction
+            ? 'whatsapp'
+            : proposedAppOps.length > 0
+              ? 'meta'
+              : undefined;
 
       const assistantMsg: ChatMessage = {
         id: `chat-a-${Date.now().toString(36)}`,
@@ -1478,6 +1590,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ? 'aplicado'
             : 'pendente'
           : undefined,
+        lastSuggestedItems,
+        lastCreatedItems,
+        lastTargetDate,
+        lastTargetPlatform,
       };
 
       // Claude-exact flow: pause the assistant's final message behind the permission popup

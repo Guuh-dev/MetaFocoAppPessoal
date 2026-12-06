@@ -19,6 +19,11 @@ import {
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
+import {
+  isBulkDeleteIntent,
+  isUniversalCalendarDeleteIntent,
+  resolveOrionDateScope,
+} from './src/utils/orionIntentHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2086,10 +2091,22 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         : 'Nenhuma memória permanente salva ainda.';
 
     const transcript = messages
-      .slice(-16)
-      .map((m: { role: string; content: string }) =>
-        `${m.role === 'user' ? userName : 'Orion'}: ${String(m.content || '').slice(0, 1400)}`,
-      )
+      .slice(-12)
+      .map((m: { role: string; content: string; context?: Record<string, unknown> }) => {
+        const context = m.context
+          ? `\n[METADADOS ESTRUTURADOS: ${JSON.stringify({
+              lastSuggestedItems: Array.isArray(m.context.lastSuggestedItems)
+                ? m.context.lastSuggestedItems.slice(0, 6)
+                : [],
+              lastCreatedItems: Array.isArray(m.context.lastCreatedItems)
+                ? m.context.lastCreatedItems.slice(0, 6)
+                : [],
+              lastTargetDate: m.context.lastTargetDate,
+              lastTargetPlatform: m.context.lastTargetPlatform,
+            })}]`
+          : '';
+        return `${m.role === 'user' ? userName : 'Orion'}: ${String(m.content || '').slice(0, 1400)}${context}`;
+      })
       .join('\n');
 
     const googleCalendarSkill = loadSkillMarkdown('google-calendar');
@@ -2179,6 +2196,9 @@ CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoe
   * **PROIBIDO DUPLICAR**: Antes de emitir \`adicionar_missoes\`, confira as missões já existentes abaixo! Se já existir missão com mesma data + título + horário (ou se o usuário pediu para adicionar símbolos/notificações nas missões atuais), use \`editar_missoes\` com \`missionId\` e \`tituloAtual\` reais — JAMAIS crie cópia duplicada.
   * **EXCLUSÃO/DEDUPLICAÇÃO PURA NÃO CRIA NADA**: Se ${userName} pediu apenas para **excluir, remover duplicados ou limpar o dia**, emita APENAS \`deduplicar_missoes\`, \`excluir_missoes\` ou \`limpar_missoes\` (usando \`missionId\` real quando disponível) e **NÃO** emita \`adicionar_missoes\`.
   * **SUBSTITUIR GRADE DO DIA**: Se ${userName} pediu para **substituir** a grade do dia, emita primeiro \`limpar_missoes\` com \`escopo: "hoje"\` (ou \`escopo: "data", data: "YYYY-MM-DD"\`) e depois \`adicionar_missoes\` com os novos blocos no mesmo array \`operacoesApp\`.
+- **CONTRATO DE AÇÃO ESTRUTURADA (INVIOLÁVEL)**: qualquer resposta que diga que criou, editou, concluiu, excluiu, sincronizou ou preparou uma ação precisa incluir o payload concreto correspondente em \`operacoesApp\`, \`acao\`, \`acaoGmail\` ou \`acaoWhatsApp\`. Nunca diga que uma confirmação/modal está aberta ou aguardando se não houver ação estruturada válida com itens reais para aquele destino.
+- Para exclusões em lote, resolva datas e escopos usando o snapshot atual. Em pedidos como "exclua tudo de amanhã", "limpa minha agenda de hoje", "apaga as missões e eventos da semana" ou um dia da semana, selecione apenas missões/eventos correspondentes e elegíveis; não invente IDs nem inclua eventos Google somente leitura. O servidor e o cliente também fazem essa resolução deterministicamente, portanto seus arrays devem conter apenas alvos reais.
+- Em referências de continuação, use os últimos seis turnos e os metadados estruturados de sugestões/criações, data-alvo e plataforma para resolver "faz isso", "muda os dois" e "joga pro Calendar".
 - **PROIBIÇÃO ABSOLUTA (CONTRATO DE VERDADE)**: JAMAIS diga que aplicou, criou, atualizou, adicionou símbolos/notificações ou abriu pop-up se \`operacoesApp\` (e \`acao\`) estiverem vazios! O aplicativo NUNCA extrai tarefas de prosa descritiva sem anáfora explícita — toda criação ou edição no META precisa estar explicitamente preenchida no JSON \`operacoesApp\`. Se listar missões e hábitos para salvar no META, retorne \`operacoesApp\` contendo \`adicionar_missoes\` E \`adicionar_habitos\` no mesmo array!
 - Nunca coloque uma linha solta como \`🎉 Adicionar ao App META\` na resposta: ela não é um botão clicável. Quando estiver apenas sugerindo missões sem payload de criação, pergunte naturalmente se ${userName} quer adicioná-las à grade.
 - Além disso, para ações **destrutivas** do META ou ações do **Google Calendar/Gmail/WhatsApp**, **NUNCA diga no passado "Já excluí / já agendei / já enviei"** — diga claramente o que preparou e peça para confirmar no **pop-up de permissão**.
@@ -2381,7 +2401,7 @@ Responda como Orion à última mensagem de ${userName}.`;
               operacoesApp: {
                 type: Type.ARRAY,
                 description:
-                  'Operações propostas no app META (exibem pop-up de permissão estilo Claude antes de aplicar). Omita se nenhuma alteração no app foi pedida.',
+                  'Payloads concretos e validados para operações do app META. Ações destrutivas aguardam o modal de permissão; ações seguras podem ser aplicadas imediatamente. Nunca alegue uma ação sem itens válidos neste array ou em um dos payloads de integração.',
                 items: {
                   type: Type.OBJECT,
                   properties: {
@@ -2752,6 +2772,106 @@ Responda como Orion à última mensagem de ${userName}.`;
       });
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
+      const bulkDeleteScope = resolveOrionDateScope(lastUserText, todayDate);
+      const normalizedLastUserText = normalizeServerText(lastUserText);
+      const isCalendarOnlyBulkRequest =
+        /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(
+          normalizedLastUserText,
+        ) &&
+        !/\b(missoes|objetivos|tarefas|habitos)\b/.test(normalizedLastUserText);
+      const requestsAppBulkDelete =
+        isBulkDeleteIntent(lastUserText) &&
+        !isCalendarOnlyBulkRequest &&
+        (bulkDeleteScope?.kind === 'date' ||
+          bulkDeleteScope?.kind === 'range' ||
+          /\b(missoes|objetivos|tarefas|habitos|rotina|app|meta)\b/.test(
+            normalizedLastUserText,
+          ));
+      if (requestsAppBulkDelete) {
+        const scope = bulkDeleteScope;
+        const isInScope = (date: string) =>
+          !scope ||
+          scope.kind === 'all' ||
+          (date >= (scope.startDate || date) && date <= (scope.endDate || date));
+        const selectedMissions = (Array.isArray(missions) ? missions : []).filter(
+          (item: unknown) => {
+            if (!item || typeof item !== 'object') return false;
+            const mission = item as Record<string, unknown>;
+            return (
+              typeof mission.id === 'string' &&
+              mission.id.trim().length > 0 &&
+              typeof mission.date === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(mission.date) &&
+              isInScope(mission.date)
+            );
+          },
+        ) as Array<{ id: string; title?: string }>;
+
+        parsedRecord.operacoesApp =
+          selectedMissions.length > 0
+            ? [
+                {
+                  tipo: 'excluir_missoes',
+                  ids: selectedMissions.map((mission) => mission.id),
+                  titulos: selectedMissions
+                    .map((mission) => mission.title)
+                    .filter((title): title is string => typeof title === 'string' && Boolean(title.trim())),
+                  motivo: 'Excluir missões conforme o escopo solicitado',
+                },
+              ]
+            : [];
+      }
+
+      if (googleConnected && isUniversalCalendarDeleteIntent(lastUserText)) {
+        const scope = resolveOrionDateScope(lastUserText, todayDate);
+        const isInScope = (date: string) =>
+          !scope ||
+          scope.kind === 'all' ||
+          (date >= (scope.startDate || date) && date <= (scope.endDate || date));
+        const selectedEvents = (Array.isArray(calendarEvents) ? calendarEvents : []).filter(
+          (item: unknown) => {
+            if (!item || typeof item !== 'object') return false;
+            const event = item as Record<string, unknown>;
+            return (
+              typeof event.id === 'string' &&
+              event.id.trim().length > 0 &&
+              typeof event.summary === 'string' &&
+              Boolean(event.summary.trim()) &&
+              typeof event.date === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(event.date) &&
+              event.canEdit !== false &&
+              event.eventType !== 'birthday' &&
+              event.eventType !== 'fromGmail' &&
+              isInScope(event.date)
+            );
+          },
+        ) as Array<{
+          id: string;
+          calendarId?: string;
+          accountEmail?: string;
+          summary: string;
+          date: string;
+          startTime?: string;
+          allDay?: boolean;
+        }>;
+        parsedRecord.acao =
+          selectedEvents.length > 0
+            ? {
+                tipo: 'gerenciar_google_calendar',
+                tituloCard: `Excluir ${selectedEvents.length} eventos do Google Calendar`,
+                adicionarAoCalendario: true,
+                eventosGoogleParaExcluir: selectedEvents.map((event) => ({
+                  googleEventId: event.id,
+                  calendarId: event.calendarId,
+                  accountEmail: event.accountEmail,
+                  titulo: event.summary,
+                  data: event.date,
+                  horario: event.allDay ? 'Dia todo' : event.startTime,
+                  motivo: 'Exclusão solicitada pelo usuário',
+                })),
+              }
+            : { tipo: 'nenhuma' };
+      }
       if (typeof parsedRecord.resposta === 'string') {
         parsedRecord.resposta = removePhantomAppActionLines(parsedRecord.resposta);
       }
@@ -2853,15 +2973,156 @@ Responda como Orion à última mensagem de ${userName}.`;
       }
 
       const responsePayload =
-        webResults.length > 0
-          ? {
-              ...parsedRecord,
-              pesquisaWebRealizada:
-                (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
-                lastUserText.slice(0, 80),
-              webSearchResults: webResults,
+        (() => {
+          const appOps = Array.isArray(parsedRecord.operacoesApp)
+            ? parsedRecord.operacoesApp.filter(
+                (operation): operation is Record<string, unknown> =>
+                  Boolean(operation) && typeof operation === 'object',
+              )
+            : [];
+          const action = parsedRecord.acao as Record<string, unknown> | undefined;
+          const validOperationTypes = new Set([
+            'limpar_missoes',
+            'deduplicar_missoes',
+            'excluir_missoes',
+            'adicionar_missoes',
+            'editar_missoes',
+            'concluir_missoes',
+            'limpar_habitos',
+            'excluir_habitos',
+            'adicionar_habitos',
+            'editar_habitos',
+            'concluir_habitos',
+            'excluir_atributos',
+            'adicionar_atributos',
+            'editar_atributos',
+            'limpar_foco',
+            'registrar_foco',
+            'limpar_recompensas',
+            'excluir_recompensas',
+            'adicionar_recompensas',
+            'editar_recompensas',
+            'resgatar_recompensas',
+            'atualizar_janelas',
+            'salvar_revisao',
+            'limpar_revisoes',
+            'atualizar_perfil',
+            'limpar_tudo_rotina',
+          ]);
+          const hasAppActionPayload = appOps.some((operation) => {
+            const type = String(operation.tipo || '');
+            if (!validOperationTypes.has(type)) return false;
+            const hasArrayPayload = Object.entries(operation).some(
+              ([key, value]) =>
+                key !== 'tipo' &&
+                key !== 'motivo' &&
+                Array.isArray(value) &&
+                value.length > 0,
+            );
+            if (hasArrayPayload) return true;
+            if (type === 'limpar_missoes' || type === 'deduplicar_missoes') {
+              const date = typeof operation.data === 'string' ? operation.data : todayDate;
+              if (type === 'deduplicar_missoes') {
+                if (!Array.isArray(missions)) return false;
+                const seen = new Set<string>();
+                return missions.some((item: unknown) => {
+                  if (!item || typeof item !== 'object') return false;
+                  const mission = item as { title?: string; date?: string; time?: string };
+                  if (operation.escopo !== 'todas' && mission.date !== date) return false;
+                  const key = `${normalizeServerText(mission.title || '')}|${mission.date || ''}|${mission.time || ''}`;
+                  if (seen.has(key)) return true;
+                  seen.add(key);
+                  return false;
+                });
+              }
+              return Array.isArray(missions) && missions.some((item: unknown) => {
+                if (!item || typeof item !== 'object') return false;
+                const mission = item as { date?: string; completed?: boolean; overdue?: boolean };
+                if (operation.escopo === 'hoje' || operation.escopo === 'data') return mission.date === date;
+                if (operation.escopo === 'pendentes') return !mission.completed;
+                if (operation.escopo === 'concluidas') return mission.completed === true;
+                if (operation.escopo === 'atrasadas') return mission.overdue === true;
+                return true;
+              });
             }
-          : parsedRecord;
+            if (type === 'limpar_habitos') {
+              return Array.isArray(habits) && habits.length > 0;
+            }
+            if (type === 'limpar_tudo_rotina') {
+              return (
+                (Array.isArray(missions) && missions.length > 0) ||
+                (Array.isArray(habits) && habits.length > 0)
+              );
+            }
+            if (type === 'limpar_foco') return Number(focusSessionsCount) > 0;
+            if (type === 'limpar_recompensas') {
+              return Array.isArray(rewards) && rewards.length > 0;
+            }
+            if (type === 'limpar_revisoes') return Number(sundayReviewsCount) > 0;
+            return ['perfil', 'revisao', 'janelas'].some(
+              (key) => operation[key] && typeof operation[key] === 'object',
+            );
+          });
+          const hasCalendarActionPayload =
+            action?.tipo === 'gerenciar_google_calendar' &&
+            ['eventosGoogleParaCriar', 'eventosGoogleParaEditar', 'eventosGoogleParaExcluir']
+              .some(
+                (key) =>
+                  Array.isArray(action[key]) &&
+                  (action[key] as unknown[]).some(
+                    (item) => Boolean(item) && typeof item === 'object',
+                  ),
+              );
+          const hasActionPayload =
+            hasAppActionPayload ||
+            hasCalendarActionPayload ||
+            (['acaoGmail', 'acaoWhatsApp'] as const).some((key) => {
+              const candidate = parsedRecord[key] as Record<string, unknown> | undefined;
+              return Boolean(
+                candidate &&
+                  candidate.tipo &&
+                  candidate.tipo !== 'nenhuma' &&
+                  (candidate.messageId || candidate.para || candidate.mensagem || candidate.corpo),
+              );
+            });
+          const normalizedReply = normalizeServerText(String(parsedRecord.resposta || ''));
+          const claimsAction =
+            /\b(preparei|preparamos|montei|organizei|exclui|apaguei|limpei|removi|criei|adicionei|atualizei|reagendei|conclui|sincronizei)\b/.test(
+              normalizedReply,
+            ) &&
+            /\b(missao|missoes|evento|eventos|agenda|rotina|habito|habitos|acao|alterac|remoc|exclus|criac|calendar|calendario|bloco|blocos)\b/.test(
+              normalizedReply,
+            );
+          if (!hasActionPayload && claimsAction) {
+            const scope = resolveOrionDateScope(lastUserText, todayDate);
+            const calendarDeletes = action?.eventosGoogleParaExcluir;
+            const calendarScopeVerified =
+              !isUniversalCalendarDeleteIntent(lastUserText) || googleConnected;
+            const noTargets =
+              isBulkDeleteIntent(lastUserText) &&
+              (Array.isArray(parsedRecord.operacoesApp) ? parsedRecord.operacoesApp.length : 0) === 0 &&
+              calendarScopeVerified &&
+              (!Array.isArray(calendarDeletes) || calendarDeletes.length === 0);
+            parsedRecord.resposta = noTargets
+              ? scope?.kind === 'date'
+                ? `Não há missões nem eventos agendados para ${scope.startDate}.`
+                : scope?.kind === 'range'
+                  ? `Não há missões nem eventos agendados entre ${scope.startDate} e ${scope.endDate}.`
+                  : 'Não há missões nem eventos agendados para remover.'
+              : isUniversalCalendarDeleteIntent(lastUserText) && !googleConnected
+                ? 'Para verificar os eventos do Google Calendar, conecte sua conta Google e tente novamente.'
+                : 'Ainda não consegui validar uma ação concreta para preparar. Especifique os itens que deseja alterar.';
+          }
+          return webResults.length > 0
+            ? {
+                ...parsedRecord,
+                pesquisaWebRealizada:
+                  (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
+                  lastUserText.slice(0, 80),
+                webSearchResults: webResults,
+              }
+            : parsedRecord;
+        })();
       res.json(responsePayload);
     } catch (err) {
       const { status, message } = formatGeminiError(err);
