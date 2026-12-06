@@ -39,9 +39,6 @@ function normalizeServerText(text: string): string {
 }
 
 function resolveServerDateMention(text: string, todayDate: string): string | undefined {
-  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-  if (isoMatch) return isoMatch[1];
-
   const normalized = normalizeServerText(text);
   const addDays = (days: number) => {
     const [year, month, day] = todayDate.split('-').map(Number);
@@ -50,6 +47,20 @@ function resolveServerDateMention(text: string, todayDate: string): string | und
   };
   if (/\bdepois de amanha\b/.test(normalized)) return addDays(2);
   if (/\bamanha\b/.test(normalized)) return addDays(1);
+
+  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) {
+    const [year, month, day] = isoMatch[1].split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return isoMatch[1];
+    }
+  }
+
   if (/\bhoje\b/.test(normalized)) return todayDate;
   if (/\bontem\b/.test(normalized)) return addDays(-1);
 
@@ -90,7 +101,7 @@ function cleanServerMissionTitle(rawTitle: unknown): string {
     .replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '')
     .replace(/^\s*[\p{Extended_Pictographic}\p{Emoji_Presentation}\s]+/u, '')
     .replace(
-      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*\)\s*$/i,
+      /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*(?:\)|$)\s*$/i,
       '',
     )
     .replace(
@@ -2785,10 +2796,10 @@ Responda como Orion à última mensagem de ${userName}.`;
           normalizeServerText(lastUserText),
         );
       const referencedDate = isAnaphoricCreate
-        ? resolveServerDateMention(
-            `${String(priorAssistant?.content || '')}\n${String(priorUserPrompt || '')}`,
-            todayDate,
-          )
+        ? (priorUserPrompt
+            ? resolveServerDateMention(String(priorUserPrompt), todayDate)
+            : undefined) ||
+          resolveServerDateMention(String(priorAssistant?.content || ''), todayDate)
         : undefined;
       const sanitizeMissionItems = (items: unknown): unknown[] =>
         Array.isArray(items)
