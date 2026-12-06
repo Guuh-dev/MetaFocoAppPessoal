@@ -17,6 +17,7 @@ import {
 import type { Attribute, Difficulty, Mission } from '../types/meta';
 import { DIFFICULTY_REWARDS, addDaysISO } from '../utils/metaEngine';
 import { buildGoogleCalendarTemplateUrl } from '../utils/calendarHelpers';
+import { MISSION_NOTIFICATION_SYMBOLS } from '../services/nativeNotifications';
 import { BottomSheetModal, SmoothCollapse } from './MotionPrimitives';
 
 interface MissionModalProps {
@@ -57,7 +58,12 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   const [difficulty, setDifficulty] = useState<Difficulty>('M');
   const [durationMin, setDurationMin] = useState(30);
   const [priority, setPriority] = useState(false);
-  const [reminder, setReminder] = useState(true);
+  const [notificationEnabled, setNotificationEnabled] = useState(true);
+  const [notificationSymbol, setNotificationSymbol] = useState('');
+  const [notificationLeadMinutes, setNotificationLeadMinutes] = useState<
+    'default' | 0 | 5 | 10 | 15 | 30
+  >('default');
+  const [notificationNote, setNotificationNote] = useState('');
   const [notes, setNotes] = useState('');
   const [syncToGoogleOnSave, setSyncToGoogleOnSave] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -77,7 +83,18 @@ export const MissionModal: React.FC<MissionModalProps> = ({
       setDifficulty(initialMission.difficulty);
       setDurationMin(initialMission.durationMin);
       setPriority(Boolean(initialMission.priority));
-      setReminder(initialMission.reminder !== false);
+      const notifOn =
+        initialMission.notificationEnabled !== undefined
+          ? initialMission.notificationEnabled
+          : initialMission.reminder !== false;
+      setNotificationEnabled(notifOn);
+      setNotificationSymbol(initialMission.notificationSymbol || '');
+      setNotificationLeadMinutes(
+        initialMission.notificationLeadMinutes !== undefined
+          ? initialMission.notificationLeadMinutes
+          : 'default',
+      );
+      setNotificationNote(initialMission.notificationNote || '');
       setNotes(initialMission.notes || '');
       setSyncToGoogleOnSave(false);
       setShowMoreOptions(Boolean(initialMission.notes || initialMission.priority));
@@ -91,7 +108,10 @@ export const MissionModal: React.FC<MissionModalProps> = ({
       setDifficulty('M');
       setDurationMin(30);
       setPriority(false);
-      setReminder(true);
+      setNotificationEnabled(true);
+      setNotificationSymbol('');
+      setNotificationLeadMinutes('default');
+      setNotificationNote('');
       setNotes('');
       setSyncToGoogleOnSave(false);
       setShowMoreOptions(false);
@@ -126,7 +146,12 @@ export const MissionModal: React.FC<MissionModalProps> = ({
         xp: rewardSpec.xp,
         coins: rewardSpec.coins,
         priority,
-        reminder,
+        reminder: notificationEnabled,
+        notificationEnabled,
+        notificationSymbol: notificationSymbol.trim() || undefined,
+        notificationLeadMinutes:
+          notificationLeadMinutes === 'default' ? undefined : notificationLeadMinutes,
+        notificationNote: notificationNote.trim().slice(0, 80) || undefined,
         notes: notes.trim() || undefined,
       },
       initialMission?.id,
@@ -397,6 +422,129 @@ export const MissionModal: React.FC<MissionModalProps> = ({
             })}
           </div>
 
+          {/* 5. Per-mission Notification (Clean Toggle + Progressive Expansion) */}
+          <div
+            className="rounded-[16px] p-3.5 border space-y-2.5"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Bell size={15} style={{ color: notificationEnabled ? 'var(--accent)' : 'var(--text-secondary)' }} />
+                <span className="text-[13px] font-semibold">
+                  Receber notificação desta missão
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Receber notificação desta missão"
+                aria-checked={notificationEnabled}
+                onClick={() => setNotificationEnabled((v) => !v)}
+                className="w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0"
+                style={{
+                  backgroundColor: notificationEnabled ? 'var(--accent)' : 'var(--border-strong)',
+                  justifyContent: notificationEnabled ? 'flex-end' : 'flex-start',
+                }}
+              >
+                <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+              </button>
+            </div>
+
+            <SmoothCollapse open={notificationEnabled}>
+              <div
+                className="pt-2.5 border-t space-y-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      Símbolo na notificação
+                    </span>
+                    {notificationSymbol && (
+                      <button
+                        type="button"
+                        onClick={() => setNotificationSymbol('')}
+                        className="text-[11px] font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        Limpar ({notificationSymbol})
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {MISSION_NOTIFICATION_SYMBOLS.map((item) => {
+                      const active = notificationSymbol === item.symbol;
+                      return (
+                        <button
+                          key={item.symbol}
+                          type="button"
+                          title={item.label}
+                          aria-label={`${item.label} (${item.symbol})`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setNotificationSymbol((prev) => (prev === item.symbol ? '' : item.symbol))
+                          }
+                          className="min-h-[36px] rounded-[11px] border text-[14px] font-semibold flex items-center justify-center transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {item.symbol}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[11.5px] font-semibold block" style={{ color: 'var(--text-secondary)' }}>
+                    Antecedência individual
+                  </span>
+                  <div className="grid grid-cols-6 gap-1">
+                    {(['default', 0, 5, 10, 15, 30] as const).map((opt) => {
+                      const active = notificationLeadMinutes === opt;
+                      const label = opt === 'default' ? 'Padrão' : opt === 0 ? 'Hora' : `${opt}m`;
+                      return (
+                        <button
+                          key={String(opt)}
+                          type="button"
+                          onClick={() => setNotificationLeadMinutes(opt)}
+                          className="min-h-[32px] rounded-[10px] border text-[11px] font-semibold transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={notificationNote}
+                  onChange={(e) => setNotificationNote(e.target.value)}
+                  placeholder="Texto curto na notificação (opcional)"
+                  className="w-full min-h-[36px] rounded-[11px] px-3 text-[12px] border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            </SmoothCollapse>
+          </div>
+
           {/* Collapsible Advanced Options */}
           <div className="border-t pt-2" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
@@ -412,7 +560,7 @@ export const MissionModal: React.FC<MissionModalProps> = ({
 
             <SmoothCollapse open={showMoreOptions}>
               <div className="space-y-3 pt-2.5">
-                <div className="grid grid-cols-3 gap-2 items-end">
+                <div className="grid grid-cols-2 gap-2 items-end">
                   <label className="block space-y-1">
                     <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                       Minutos
@@ -446,21 +594,6 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                   >
                     <Star size={13} />
                     Prioridade
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setReminder((v) => !v)}
-                    aria-pressed={reminder}
-                    className="min-h-[40px] rounded-[12px] px-2 border text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors"
-                    style={{
-                      backgroundColor: reminder ? 'var(--pastel-amber-bg)' : 'var(--bg-card)',
-                      borderColor: reminder ? 'var(--pastel-amber-fg)' : 'var(--border-subtle)',
-                      color: reminder ? 'var(--pastel-amber-fg)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    <Bell size={13} />
-                    Lembrete
                   </button>
                 </div>
 

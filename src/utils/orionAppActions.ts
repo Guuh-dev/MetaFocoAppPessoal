@@ -70,7 +70,14 @@ function resolveAttributeId(attributes: Attribute[], nameOrId?: string): string 
 }
 
 function mapSuggestedMission(
-  item: SuggestedMission & { notas?: string; lembrete?: boolean },
+  item: SuggestedMission & {
+    notas?: string;
+    lembrete?: boolean;
+    notificationEnabled?: boolean;
+    notificationSymbol?: string;
+    notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+    notificationNote?: string;
+  },
   attributes: Attribute[],
   todayStr: string,
   idx: number,
@@ -78,6 +85,12 @@ function mapSuggestedMission(
   const duration = Math.max(15, Math.min(240, Math.round(item.duracaoMin || 30)));
   const difficulty = duration <= 20 ? 'P' : duration <= 40 ? 'M' : 'G';
   const cfg = DIFFICULTY_DEFAULTS[difficulty];
+  const notifOn =
+    item.notificationEnabled !== undefined
+      ? Boolean(item.notificationEnabled)
+      : item.lembrete !== undefined
+        ? Boolean(item.lembrete)
+        : true;
   return {
     id: makeEntityId('m-orion', idx),
     title: String(item.titulo || 'Bloco de foco').trim().slice(0, 140),
@@ -90,7 +103,18 @@ function mapSuggestedMission(
     coins: Math.max(5, Math.min(80, Math.round(item.moedas || cfg.coins))),
     completed: false,
     priority: Boolean(item.prioridade),
-    reminder: item.lembrete !== undefined ? Boolean(item.lembrete) : true,
+    reminder: notifOn,
+    notificationEnabled: notifOn,
+    ...(typeof item.notificationSymbol === 'string' && item.notificationSymbol.trim()
+      ? { notificationSymbol: item.notificationSymbol.trim().slice(0, 8) }
+      : {}),
+    ...(typeof item.notificationLeadMinutes === 'number' &&
+    [0, 5, 10, 15, 30].includes(item.notificationLeadMinutes)
+      ? { notificationLeadMinutes: item.notificationLeadMinutes }
+      : {}),
+    ...(typeof item.notificationNote === 'string' && item.notificationNote.trim()
+      ? { notificationNote: item.notificationNote.trim().slice(0, 80) }
+      : {}),
     ...(typeof item.notas === 'string' && item.notas.trim() ? { notes: item.notas.trim().slice(0, 400) } : {}),
   };
 }
@@ -197,6 +221,16 @@ export function upsertMissionsIdempotent(
         coins: item.coins,
         priority: item.priority !== undefined ? item.priority : prev.priority,
         reminder: item.reminder !== undefined ? item.reminder : prev.reminder,
+        notificationEnabled:
+          item.notificationEnabled !== undefined
+            ? item.notificationEnabled
+            : prev.notificationEnabled,
+        notificationSymbol: item.notificationSymbol || prev.notificationSymbol,
+        notificationLeadMinutes:
+          item.notificationLeadMinutes !== undefined
+            ? item.notificationLeadMinutes
+            : prev.notificationLeadMinutes,
+        notificationNote: item.notificationNote || prev.notificationNote,
         notes: item.notes?.trim() ? item.notes : prev.notes,
         googleEventId: prev.googleEventId || item.googleEventId,
         googleEventLink: prev.googleEventLink || item.googleEventLink,
@@ -221,6 +255,16 @@ export function upsertMissionsIdempotent(
         coins: item.coins,
         priority: item.priority !== undefined ? item.priority : prevCreated.priority,
         reminder: item.reminder !== undefined ? item.reminder : prevCreated.reminder,
+        notificationEnabled:
+          item.notificationEnabled !== undefined
+            ? item.notificationEnabled
+            : prevCreated.notificationEnabled,
+        notificationSymbol: item.notificationSymbol || prevCreated.notificationSymbol,
+        notificationLeadMinutes:
+          item.notificationLeadMinutes !== undefined
+            ? item.notificationLeadMinutes
+            : prevCreated.notificationLeadMinutes,
+        notificationNote: item.notificationNote || prevCreated.notificationNote,
         notes: item.notes?.trim() ? item.notes : prevCreated.notes,
         googleEventId: prevCreated.googleEventId || item.googleEventId,
         googleEventLink: prevCreated.googleEventLink || item.googleEventLink,
@@ -479,7 +523,30 @@ export function executeAppMutationsInState(
             const nextNotes =
               typeof match.notas === 'string' ? match.notas.trim().slice(0, 400) || undefined : m.notes;
             const nextReminder =
-              typeof match.lembrete === 'boolean' ? match.lembrete : m.reminder;
+              typeof match.notificationEnabled === 'boolean'
+                ? match.notificationEnabled
+                : typeof match.lembrete === 'boolean'
+                  ? match.lembrete
+                  : m.reminder;
+            const nextNotifEnabled =
+              typeof match.notificationEnabled === 'boolean'
+                ? match.notificationEnabled
+                : typeof match.lembrete === 'boolean'
+                  ? match.lembrete
+                  : m.notificationEnabled;
+            const nextNotifSymbol =
+              typeof match.notificationSymbol === 'string' && match.notificationSymbol.trim()
+                ? match.notificationSymbol.trim().slice(0, 8)
+                : m.notificationSymbol;
+            const nextNotifLead =
+              typeof match.notificationLeadMinutes === 'number' &&
+              [0, 5, 10, 15, 30].includes(match.notificationLeadMinutes)
+                ? match.notificationLeadMinutes
+                : m.notificationLeadMinutes;
+            const nextNotifNote =
+              typeof match.notificationNote === 'string'
+                ? match.notificationNote.trim().slice(0, 80) || undefined
+                : m.notificationNote;
 
             const changeDesc = [
               match.novaData && match.novaData !== m.date ? `${m.date} → ${nextDate}` : null,
@@ -505,6 +572,10 @@ export function executeAppMutationsInState(
               attributeId: nextAttrId,
               notes: nextNotes,
               reminder: nextReminder,
+              ...(nextNotifEnabled !== undefined ? { notificationEnabled: nextNotifEnabled } : {}),
+              ...(nextNotifSymbol ? { notificationSymbol: nextNotifSymbol } : {}),
+              ...(nextNotifLead !== undefined ? { notificationLeadMinutes: nextNotifLead } : {}),
+              ...(nextNotifNote !== undefined ? { notificationNote: nextNotifNote } : {}),
             };
           }),
           aiDeviationDismissedDate: todayStr,
@@ -1920,9 +1991,23 @@ function normalizeSuggestedMissionList(
   rawList: unknown,
   attributes: Attribute[],
   todayStr: string,
-): (SuggestedMission & { notas?: string; lembrete?: boolean })[] {
+): (SuggestedMission & {
+  notas?: string;
+  lembrete?: boolean;
+  notificationEnabled?: boolean;
+  notificationSymbol?: string;
+  notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+  notificationNote?: string;
+})[] {
   if (!Array.isArray(rawList)) return [];
-  const items: (SuggestedMission & { notas?: string; lembrete?: boolean })[] = [];
+  const items: (SuggestedMission & {
+    notas?: string;
+    lembrete?: boolean;
+    notificationEnabled?: boolean;
+    notificationSymbol?: string;
+    notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+    notificationNote?: string;
+  })[] = [];
   rawList.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
     const rec = raw as Record<string, unknown>;
@@ -1939,6 +2024,9 @@ function normalizeSuggestedMissionList(
     const horarioRaw = String(rec.horario ?? rec.time ?? '').trim();
     const attrRaw = String(rec.atributo ?? rec.attribute ?? '').trim();
     const notasRaw = typeof rec.notas === 'string' ? rec.notas.trim() : '';
+    const notifSymRaw = typeof rec.notificationSymbol === 'string' ? rec.notificationSymbol.trim() : '';
+    const notifNoteRaw = typeof rec.notificationNote === 'string' ? rec.notificationNote.trim() : '';
+    const notifLeadRaw = Number(rec.notificationLeadMinutes);
 
     items.push({
       titulo: titulo.slice(0, 140),
@@ -1951,6 +2039,14 @@ function normalizeSuggestedMissionList(
       prioridade: Boolean(rec.prioridade ?? rec.priority),
       ...(notasRaw ? { notas: notasRaw.slice(0, 400) } : {}),
       ...(typeof rec.lembrete === 'boolean' ? { lembrete: rec.lembrete } : {}),
+      ...(typeof rec.notificationEnabled === 'boolean'
+        ? { notificationEnabled: rec.notificationEnabled }
+        : {}),
+      ...(notifSymRaw ? { notificationSymbol: notifSymRaw.slice(0, 8) } : {}),
+      ...(Number.isFinite(notifLeadRaw) && [0, 5, 10, 15, 30].includes(notifLeadRaw)
+        ? { notificationLeadMinutes: notifLeadRaw as 0 | 5 | 10 | 15 | 30 }
+        : {}),
+      ...(notifNoteRaw ? { notificationNote: notifNoteRaw.slice(0, 80) } : {}),
     });
   });
   return items;

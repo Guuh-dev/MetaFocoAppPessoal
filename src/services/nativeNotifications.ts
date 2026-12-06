@@ -54,7 +54,7 @@ function parseMissionDateTime(mission: Mission, now: Date, leadMinutes = 0): Dat
   ) {
     return null;
   }
-  const safeLead = [0, 5, 10, 15].includes(leadMinutes) ? leadMinutes : 0;
+  const safeLead = [0, 5, 10, 15, 30].includes(leadMinutes) ? leadMinutes : 0;
   const triggerAt = new Date(date.getTime() - safeLead * 60_000);
   if (triggerAt.getTime() <= now.getTime()) return null;
   return triggerAt;
@@ -88,6 +88,24 @@ export async function initNativeNotifications(): Promise<void> {
 
 export const ensureNotificationChannels = initNativeNotifications;
 
+export const MISSION_NOTIFICATION_SYMBOLS: ReadonlyArray<{
+  symbol: string;
+  label: string;
+}> = [
+  { symbol: '✦', label: 'Foco' },
+  { symbol: '☾', label: 'Descanso' },
+  { symbol: '⚡', label: 'Energia' },
+  { symbol: '</>', label: 'Dev' },
+  { symbol: '🏋️', label: 'Treino' },
+  { symbol: '📚', label: 'Estudos' },
+  { symbol: '🔥', label: 'Hábito' },
+  { symbol: '🎯', label: 'Meta' },
+  { symbol: '🎮', label: 'Lazer' },
+  { symbol: '☕', label: 'Pausa' },
+  { symbol: '🔔', label: 'Geral' },
+  { symbol: '⏱️', label: 'Rápido' },
+];
+
 export function buildNotificationSchedule(
   state: AppState,
   now = new Date(),
@@ -95,19 +113,39 @@ export function buildNotificationSchedule(
   if (!state?.profile?.notificationsEnabled) return [];
   const notifications: Array<Record<string, unknown>> = [];
   const missions = Array.isArray(state.missions) ? state.missions : [];
-  const leadMinutes =
+  const profileLead =
     typeof state.profile.missionReminderLeadMinutes === 'number' &&
-    [0, 5, 10, 15].includes(state.profile.missionReminderLeadMinutes)
+    [0, 5, 10, 15, 30].includes(state.profile.missionReminderLeadMinutes)
       ? state.profile.missionReminderLeadMinutes
       : 0;
 
   for (const mission of missions) {
-    if (!mission || mission.completed || mission.reminder === false) continue;
+    if (!mission || mission.completed) continue;
+    if (mission.notificationEnabled === false || mission.reminder === false) continue;
+
+    const leadMinutes =
+      typeof mission.notificationLeadMinutes === 'number' &&
+      [0, 5, 10, 15, 30].includes(mission.notificationLeadMinutes)
+        ? mission.notificationLeadMinutes
+        : profileLead;
+
     const at = parseMissionDateTime(mission, now, leadMinutes);
     if (!at) continue;
+
+    const symbol = typeof mission.notificationSymbol === 'string' ? mission.notificationSymbol.trim() : '';
+    const note = typeof mission.notificationNote === 'string' ? mission.notificationNote.trim() : '';
+    const prefix = symbol ? `${symbol} ` : '';
+
     const cleanTitle =
-      leadMinutes > 0 ? `${mission.title} começa em ${leadMinutes} min` : 'Hora da missão';
-    const cleanBody = leadMinutes > 0 ? `Bloco às ${mission.time}` : mission.title;
+      leadMinutes > 0
+        ? `${prefix}${mission.title} começa em ${leadMinutes} min`
+        : symbol
+          ? `${symbol} ${mission.title}`
+          : 'Hora da missão';
+
+    const cleanBody =
+      note || (leadMinutes > 0 ? `Bloco às ${mission.time}` : mission.title);
+
     notifications.push({
       id: getMissionNotificationId(String(mission.id || '')),
       title: cleanTitle,

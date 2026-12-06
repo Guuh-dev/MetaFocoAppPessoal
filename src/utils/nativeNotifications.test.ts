@@ -270,4 +270,72 @@ describe('nativeNotifications unit tests', () => {
     assert.equal(at.getHours(), 14);
     assert.equal(at.getMinutes(), 50);
   });
+
+  it('uses per-mission notificationSymbol, individual leadMinutes, custom note, and skips notificationEnabled: false', () => {
+    const now = new Date(2026, 11, 6, 13, 0, 0);
+    const state = makeTestState({
+      profile: {
+        name: 'Gustavo',
+        theme: 'obsidian',
+        notificationsEnabled: true,
+        dailyReminderTime: '08:30',
+        missionReminderLeadMinutes: 10,
+        weeklyReviewReminderEnabled: false,
+      },
+      missions: [
+        {
+          id: 'm-symbol-lead',
+          title: 'Sprint GitHub',
+          attributeId: 'a1',
+          date: '2026-12-06',
+          time: '14:00',
+          durationMin: 60,
+          difficulty: 'G',
+          xp: 70,
+          coins: 40,
+          completed: false,
+          notificationEnabled: true,
+          notificationSymbol: '✦',
+          notificationLeadMinutes: 15,
+          notificationNote: 'Foco total no PR',
+        },
+        {
+          id: 'm-sleep',
+          title: 'Hora de dormir',
+          attributeId: 'a1',
+          date: '2026-12-06',
+          time: '22:30',
+          durationMin: 30,
+          difficulty: 'P',
+          xp: 25,
+          coins: 15,
+          completed: false,
+          notificationEnabled: true,
+          notificationSymbol: '☾',
+          notificationLeadMinutes: 0,
+        },
+        {
+          id: 'm-muted',
+          title: 'Silenciada',
+          attributeId: 'a1',
+          date: '2026-12-06',
+          time: '16:00',
+          durationMin: 30,
+          difficulty: 'P',
+          xp: 25,
+          coins: 15,
+          completed: false,
+          notificationEnabled: false,
+          notificationSymbol: '🔥',
+        },
+      ],
+    });
+
+    const schedule = buildNotificationSchedule(state, now);
+    assert.equal(schedule.length, 2);
+    assert.equal(schedule[0].title, '✦ Sprint GitHub começa em 15 min');
+    assert.equal(schedule[0].body, 'Foco total no PR');
+    assert.equal(schedule[1].title, '☾ Hora de dormir');
+    assert.equal(schedule[1].body, 'Hora de dormir');
+  });
 });

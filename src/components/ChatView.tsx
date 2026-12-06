@@ -1485,89 +1485,66 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   return (
     <div
-      className={`flex flex-col pt-[56px] ${
+      className={`flex flex-col pt-12 ${
         isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
       }`}
     >
-      {/* ChatGPT-style Permanently Fixed Top Bar: [Two-Line Menu + Mode Pill] on left | [Novo chat] on right */}
+      {/* Minimalist Floating Top Controls: Menu (=) on left | New Chat on right */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
         <div
-          className={`w-full pointer-events-auto flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-2.5 border-b ${
-            isNativeApp
-              ? ''
-              : 'md:max-w-[430px] md:mt-4 md:rounded-t-[36px] md:border-x md:border-t'
+          className={`w-full pointer-events-none flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-1 ${
+            isNativeApp ? '' : 'md:max-w-[430px] md:mt-4'
           }`}
-          style={{
-            backgroundColor: 'color-mix(in srgb, var(--bg-app) 96%, transparent)',
-            borderColor: 'var(--border-subtle)',
-          }}
         >
-          {/* Left cluster: ChatGPT two-bar menu + Mode Pill */}
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir barra de chats e memória do Orion"
-              className="relative w-10 h-10 rounded-full flex items-center justify-center border shrink-0 transition-transform active:scale-95"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Abrir barra de chats e memória do Orion"
+            className="pointer-events-auto relative w-10 h-10 rounded-full flex items-center justify-center border shrink-0 shadow-sm transition-transform active:scale-95"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 18 18"
+              fill="none"
+              aria-hidden="true"
             >
-              {/* ChatGPT signature two staggered horizontal lines */}
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 18 18"
-                fill="none"
+              <path
+                d="M3 6.25H15"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <path
+                d="M3 11.75H10.5"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+            {memories.length > 0 && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  borderColor: 'var(--bg-app)',
+                }}
                 aria-hidden="true"
-              >
-                <path
-                  d="M3 6.25H15"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M3 11.75H10.5"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
-              {memories.length > 0 && (
-                <span
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    borderColor: 'var(--bg-app)',
-                  }}
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+              />
+            )}
+          </button>
 
-            <div
-              className="min-h-[40px] px-3.5 rounded-full border flex items-center gap-2 text-[13.5px] font-semibold whitespace-nowrap"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <OrionMark size={13} active={loading} />
-              <span>Orion</span>
-            </div>
-          </div>
-
-          {/* Right corner: Permanently fixed New Chat button */}
           <button
             type="button"
             onClick={() => handleNewChatClick('geral')}
             aria-label="Novo chat com Orion"
             title="Novo chat"
-            className="w-10 h-10 rounded-full flex items-center justify-center border shrink-0 transition-transform active:scale-95"
+            className="pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center border shrink-0 shadow-sm transition-transform active:scale-95"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',

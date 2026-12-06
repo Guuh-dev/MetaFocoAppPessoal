@@ -2066,7 +2066,7 @@ LEITURA COMPLETA DO APP META (VOCÊ CONSEGUE VER TUDO!):
 
 CONTROLE COMPLETO DO APP META COM POP-UP DE PERMISSÃO ESTILO CLAUDE (\`operacoesApp\` — REGRA CRÍTICA!):
 - Você controla **TODAS as funcionalidades de dados** do app META (NUNCA visual/tema/layout):
-  1. **Missões / Objetivos**: \`adicionar_missoes\` (título, atributo, data YYYY-MM-DD, horário HH:MM, duração até 240min, prioridade, notas, lembrete), \`editar_missoes\`, \`concluir_missoes\`, \`excluir_missoes\`, \`deduplicar_missoes\` (remove cópias duplicadas mantendo apenas 1 cópia por \`data + título + horário\`; aceita opcionalmente \`data: "YYYY-MM-DD"\` ou \`ids\`), \`limpar_missoes\` (\`todas | pendentes | concluidas | atrasadas | hoje | data\`, usando \`data: "YYYY-MM-DD"\` quando for limpar um dia específico).
+  1. **Missões / Objetivos**: \`adicionar_missoes\` (título, atributo, data YYYY-MM-DD, horário HH:MM, duração até 240min, prioridade, notas, lembrete, \`notificationEnabled: true\`, \`notificationSymbol\` adequado ao contexto como \`✦\` Foco/GitHub, \`</>\` Dev, \`☾\` Dormir/Descanso, \`🏋️\` Calistenia/Treino, \`📚\` Estudos, \`🎯\` Prospecção/Negócio, \`⚡\` Sprint, \`🔥\` Hábito, \`🎮\` Lazer, \`☕\` Pausa, \`🔔\` Geral, \`⏱️\` Rápido), \`editar_missoes\`, \`concluir_missoes\`, \`excluir_missoes\`, \`deduplicar_missoes\` (remove cópias duplicadas mantendo apenas 1 cópia por \`data + título + horário\`; aceita opcionalmente \`data: "YYYY-MM-DD"\` ou \`ids\`), \`limpar_missoes\` (\`todas | pendentes | concluidas | atrasadas | hoje | data\`, usando \`data: "YYYY-MM-DD"\` quando for limpar um dia específico).
   2. **Hábitos Diários**: \`adicionar_habitos\`, \`editar_habitos\` (renomear, trocar atributo/cor/ícone), \`concluir_habitos\` (marcar/desmarcar feito hoje), \`excluir_habitos\`, \`limpar_habitos\`.
   3. **Atributos / Pilares do RPG**: \`adicionar_atributos\`, \`editar_atributos\` (renomear, trocar cor/ícone), \`excluir_atributos\`.
   4. **Loja de Recompensas**: \`adicionar_recompensas\`, \`editar_recompensas\`, \`resgatar_recompensas\` (resgata usando moedas atuais), \`excluir_recompensas\`, \`limpar_recompensas\`.
@@ -2349,6 +2349,16 @@ Responda como Orion à última mensagem de ${userName}.`;
                           atributo: { type: Type.STRING },
                           notas: { type: Type.STRING },
                           lembrete: { type: Type.BOOLEAN },
+                          notificationEnabled: { type: Type.BOOLEAN },
+                          notificationSymbol: {
+                            type: Type.STRING,
+                            description: 'Símbolo visual curto para notificação: ✦, ☾, ⚡, </>, 🏋️, 📚, 🔥, 🎯, 🎮, ☕, 🔔 ou ⏱️.',
+                          },
+                          notificationLeadMinutes: {
+                            type: Type.INTEGER,
+                            description: 'Antecedência em minutos: 0, 5, 10, 15 ou 30.',
+                          },
+                          notificationNote: { type: Type.STRING },
                           motivo: { type: Type.STRING },
                         },
                       },
@@ -2448,6 +2458,16 @@ Responda como Orion à última mensagem de ${userName}.`;
                           prioridade: { type: Type.BOOLEAN },
                           notas: { type: Type.STRING },
                           lembrete: { type: Type.BOOLEAN },
+                          notificationEnabled: { type: Type.BOOLEAN },
+                          notificationSymbol: {
+                            type: Type.STRING,
+                            description: 'Símbolo visual curto para notificação: ✦, ☾, ⚡, </>, 🏋️, 📚, 🔥, 🎯, 🎮, ☕, 🔔 ou ⏱️.',
+                          },
+                          notificationLeadMinutes: {
+                            type: Type.INTEGER,
+                            description: 'Antecedência em minutos: 0, 5, 10, 15 ou 30.',
+                          },
+                          notificationNote: { type: Type.STRING },
                         },
                         required: ['titulo', 'atributo', 'data', 'horario', 'duracaoMin', 'xp', 'moedas'],
                       },

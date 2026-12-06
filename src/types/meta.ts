@@ -67,6 +67,10 @@ export interface Mission {
   completedAt?: string; // ISO
   priority?: boolean;
   reminder?: boolean;
+  notificationEnabled?: boolean;
+  notificationSymbol?: string;
+  notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+  notificationNote?: string;
   notes?: string;
   googleEventId?: string;
   googleEventLink?: string;
@@ -353,6 +357,10 @@ export interface MissionEditItem {
   atributo?: string;
   notas?: string;
   lembrete?: boolean;
+  notificationEnabled?: boolean;
+  notificationSymbol?: string;
+  notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+  notificationNote?: string;
   motivo?: string;
 }
 
@@ -418,7 +426,14 @@ export interface AppMutationOperation {
   concluida?: boolean;
   incluirDistracoes?: boolean;
   distracoes?: string[];
-  missoes?: (SuggestedMission & { notas?: string; lembrete?: boolean })[];
+  missoes?: (SuggestedMission & {
+    notas?: string;
+    lembrete?: boolean;
+    notificationEnabled?: boolean;
+    notificationSymbol?: string;
+    notificationLeadMinutes?: 0 | 5 | 10 | 15 | 30;
+    notificationNote?: string;
+  })[];
   edicoesMissoes?: MissionEditItem[];
   habitos?: { titulo: string; atributo?: string; cor?: ColorToken; icone?: IconKey }[];
   edicoesHabitos?: HabitEditItem[];
