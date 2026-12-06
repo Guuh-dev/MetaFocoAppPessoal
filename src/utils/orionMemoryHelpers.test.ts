@@ -666,6 +666,62 @@ test('deduplicar eventos do dia, bloquear criacoes em pedidos de exclusao, limpa
   assert.equal(idempotentResolved.eventosGoogleParaEditar?.[0].googleEventId, 'evt-keep-linked');
 });
 
+test('exclude-and-recreate ("Exclua o do google calendar também, e recrie") proceeds with creates when today has 0 events to delete', () => {
+  const today = '2026-12-06';
+  const yesterdayEvents: GoogleCalendarEvent[] = [
+    {
+      id: 'evt-yday-1',
+      calendarId: 'primary',
+      canEdit: true,
+      summary: 'Bloco Ontem',
+      date: '2026-12-05',
+      startTime: '14:00',
+      endTime: '15:00',
+      fromMeta: true,
+    },
+  ];
+
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaExcluir: [
+        {
+          googleEventId: 'non-existent-today',
+          titulo: 'Inexistente Hoje',
+          data: today,
+        },
+      ],
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Novo Bloco Hoje 1',
+          data: today,
+          horario: '14:00',
+          duracaoMin: 60,
+          colorId: '3',
+        },
+        {
+          titulo: 'Novo Bloco Hoje 2',
+          data: today,
+          horario: '16:00',
+          duracaoMin: 45,
+          colorId: '7',
+        },
+      ],
+    },
+    userPrompt: 'Exclua o do google calendar também, e recrie',
+    aiResponseText: 'Preparei os 2 novos blocos de hoje.',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: yesterdayEvents,
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.equal(resolved.eventosGoogleParaExcluir?.length || 0, 0);
+  assert.equal(resolved.eventosGoogleParaCriar?.length, 2);
+});
+
 
 
 

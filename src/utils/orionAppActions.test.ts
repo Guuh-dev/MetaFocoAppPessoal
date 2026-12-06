@@ -549,4 +549,32 @@ test('full App CRUD operations edit/complete habits, edit attributes, manage rew
   assert.equal(redeemRes.nextState.redemptions.length, result.nextState.redemptions.length + 1);
 });
 
+test('follow-up Google Calendar delete ("Eu quero que exclua. Tudo que tiver lá") NEVER triggers limpar_tudo_rotina in App META', () => {
+  const state = createSeedState();
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Eu quero que exclua. Tudo que tiver lá',
+    'Preparei a exclusão de todos os 24 eventos editáveis da agenda no pop-up de permissão.',
+    state,
+    '2026-12-06',
+    {
+      conversationHistory: [
+        {
+          id: 'u-prev',
+          role: 'user',
+          content: 'Olhe meu Google Calendar e veja se tem eventos duplicados',
+          createdAt: '2026-12-06T15:00:00Z',
+        },
+        {
+          id: 'a-prev',
+          role: 'assistant',
+          content: 'Encontrei 24 eventos editáveis no Google Calendar.',
+          createdAt: '2026-12-06T15:00:05Z',
+        },
+      ],
+    },
+  );
+  assert.equal(ops.length, 0);
+});
+
 

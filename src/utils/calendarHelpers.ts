@@ -368,7 +368,7 @@ export function detectCalendarDeduplicateIntent(text: string): boolean {
  */
 export function detectCalendarReplaceIntent(text: string): boolean {
   const normalized = normalizePromptKey(text);
-  return /\b(substitu\w*|troc\w*\s+(?:a\s+)?(?:grade|agenda)|nova\s+grade|grade\s+nova|refa[cz]\w*\s+(?:a\s+)?(?:grade|agenda|rotina))\b/i.test(
+  return /\b(substitu\w*|troc\w*\s+(?:a\s+)?(?:grade|agenda)|nova\s+grade|grade\s+nova|refa[cz]\w*\s+(?:a\s+)?(?:grade|agenda|rotina)|recri[ae]\w*)\b/i.test(
     normalized,
   );
 }

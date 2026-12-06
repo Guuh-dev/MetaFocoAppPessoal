@@ -2193,8 +2193,23 @@ export function resolveAppOperationsWithFallback(
     /\b(miss\w*|habit\w*|rotina|atribut\w*|recompens\w*|foco|revis\w*|no meta|no app|grade)\b/.test(
       normPrompt,
     );
+  const recentHistoryMentionsCal = (extraContext?.conversationHistory || [])
+    .slice(-4)
+    .some(
+      (m) =>
+        m.acao?.tipo === 'gerenciar_google_calendar' ||
+        Boolean(m.precisaConectarGoogleCalendar) ||
+        /\b(google\s*calendar|calendario|eventos?\s+editaveis|agenda\s+do\s+google)\b/.test(
+          normalizeKey(m.content || ''),
+        ),
+    );
   const isPureCalendarRequest =
-    /\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) && !mentionsAppDomain;
+    !mentionsAppDomain &&
+    (/\b(google calendar|calendario|evento\w*)\b/.test(normPrompt) ||
+      (recentHistoryMentionsCal &&
+        /\b(tudo que tiver la|tudo la|exclua|apague|limpe|pode excluir|pode apagar)\b/.test(
+          normPrompt,
+        )));
 
   if (normalized.length > 0) {
     const hasAnyDeleteOrClear = normalized.some(
@@ -2393,10 +2408,7 @@ export function resolveAppOperationsWithFallback(
             motivo: 'Limpar revisões de domingo',
           });
         }
-        if (
-          inferred.length === 0 &&
-          (mentionsRoutine || /limpeza|pop-?up de permissao|reset/.test(normAi))
-        ) {
+        if (inferred.length === 0 && mentionsRoutine) {
           inferred.push({
             tipo: 'limpar_tudo_rotina',
             motivo: 'Limpeza completa da rotina atual',

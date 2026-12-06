@@ -811,6 +811,47 @@ export const ChatView: React.FC<ChatViewProps> = ({
             resolvedMode || 'geral',
             [declinedMsg],
           );
+
+          const queuedCalAction = googleCalendarConnected ? declinedMsg.acao : undefined;
+          const queuedGmail =
+            googleCalendarConnected && !gmailAuthNeeded ? declinedMsg.acaoGmail : undefined;
+          const queuedWhatsApp = whatsappConnected ? declinedMsg.acaoWhatsApp : undefined;
+
+          if (
+            googleCalendarConnected &&
+            queuedCalAction &&
+            (queuedCalAction.tipo === 'gerenciar_google_calendar' ||
+              (queuedCalAction.tipo === 'adicionar_missoes' && queuedCalAction.adicionarAoCalendario))
+          ) {
+            const calDesc = buildCalendarPermissionDescriptor(queuedCalAction);
+            if (calDesc) {
+              openPermissionPopup(
+                declinedMsg.id,
+                queuedCalAction,
+                null,
+                queuedGmail,
+                queuedWhatsApp,
+              );
+              return;
+            }
+          }
+          if (queuedGmail && queuedGmail.tipo !== 'nenhuma') {
+            setPendingPermission({
+              kind: 'gmail',
+              messageId: declinedMsg.id,
+              gmailAction: queuedGmail,
+              followUpWhatsApp: queuedWhatsApp,
+            });
+            return;
+          }
+          if (queuedWhatsApp && queuedWhatsApp.tipo === 'enviar_mensagem') {
+            setPendingPermission({
+              kind: 'whatsapp',
+              messageId: declinedMsg.id,
+              whatsappAction: queuedWhatsApp,
+            });
+            return;
+          }
         } else {
           onUpdateActiveThreadMessages((prev) =>
             prev.map((m) => {
