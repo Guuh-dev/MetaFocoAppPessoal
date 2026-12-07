@@ -123,3 +123,302 @@ export function isUniversalCalendarDeleteIntent(text: string): boolean {
     (asksForAll || pluralCalendarItems || (mentionsCalendar && !namesSingleCalendarItem))
   );
 }
+
+export type OrionSubIntentKind =
+  | 'delete_overdue_missions'
+  | 'delete_scoped_missions'
+  | 'create_focus_mission_with_notification'
+  | 'create_hydration_reminders'
+  | 'create_mission'
+  | 'edit_missions'
+  | 'mirror_google_calendar'
+  | 'web_research'
+  | 'gmail_action'
+  | 'whatsapp_action'
+  | 'memory_update';
+
+export type OrionSubIntentStatus =
+  | 'pending'
+  | 'resolved'
+  | 'queued_for_permission'
+  | 'needs_clarification';
+
+export interface OrionSubIntent {
+  kind: OrionSubIntentKind;
+  status: OrionSubIntentStatus;
+  detail: string;
+  timeHint?: string;
+  dateHint?: string;
+  wantsNotification?: boolean;
+}
+
+export function decomposeOrionSubIntents(
+  userText: string,
+  todayIso: string,
+): OrionSubIntent[] {
+  const norm = normalizeIntentText(userText || '');
+  if (!norm) return [];
+
+  const intents: OrionSubIntent[] = [];
+  const dateScope = resolveOrionDateScope(userText, todayIso);
+  const dateHint = dateScope?.startDate || todayIso;
+
+  const hasDeleteVerb =
+    /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*|zerar|reset\w*)\b/.test(norm);
+  const mentionsOverdue = /\b(atrasad[oa]s?|vencid[oa]s?)\b/.test(norm);
+  const isCalendarOnly =
+    /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(norm) &&
+    !/\b(missoes|objetivos|tarefas|habitos|rotinas?)\b/.test(norm);
+
+  if (hasDeleteVerb && mentionsOverdue && !isCalendarOnly) {
+    intents.push({
+      kind: 'delete_overdue_missions',
+      status: 'pending',
+      detail: 'Excluir rotinas/missões atrasadas',
+    });
+  } else if (isBulkDeleteIntent(userText) && !isCalendarOnly) {
+    intents.push({
+      kind: 'delete_scoped_missions',
+      status: 'pending',
+      detail: `Excluir missões no escopo (${dateHint})`,
+      dateHint,
+    });
+  }
+
+  const wantsNotification = /\b(notificac\w*|lembret\w*|alerta\w*|avis\w*)\b/.test(norm);
+  const focusTimeMatch = norm.match(
+    /\b(?:(?:as?|pras?|para\s+as?|quando\s+for)\s*)([01]?\d|2[0-3])\s*(?::\s*([0-5]\d)|h(?:\s*([0-5]\d))?)\b/i,
+  );
+  const focusTime = focusTimeMatch
+    ? `${String(Number(focusTimeMatch[1])).padStart(2, '0')}:${String(
+        Number(focusTimeMatch[2] ?? focusTimeMatch[3] ?? 0),
+      ).padStart(2, '0')}`
+    : undefined;
+  const mentionsFocusBlock =
+    /\b(focar|foco|deep\s*work|github|estudar|programar|trabalhar\s+no|sessao\s+de\s+foco)\b/.test(
+      norm,
+    ) &&
+    (Boolean(focusTime) || /\b(quero|vou|cri[ae]\w*|coloc\w*|planej\w*|agend\w*)\b/.test(norm));
+
+  if (mentionsFocusBlock && focusTime) {
+    intents.push({
+      kind: 'create_focus_mission_with_notification',
+      status: 'pending',
+      detail: `Criar bloco de foco às ${focusTime}${wantsNotification ? ' com notificação' : ''}`,
+      timeHint: focusTime,
+      dateHint,
+      wantsNotification,
+    });
+  } else if (
+    /\b(cri[ae]\w*|adicion\w*|agend\w*|coloc\w*|mont\w*)\s+(?:(?:uma?|nova?)\s+)?(?:missao|tarefa|bloco)\b/.test(
+      norm,
+    )
+  ) {
+    intents.push({
+      kind: 'create_mission',
+      status: 'pending',
+      detail: 'Criar missão solicitada',
+      timeHint: focusTime,
+      dateHint,
+      wantsNotification,
+    });
+  }
+
+  const mentionsHydration =
+    /\b(hidratac\w*|beber\s+agua|tomar\s+agua|agua\s+.*horari\w*|lembretes?\s+de\s+agua|lembretes?\s+de\s+hidratac\w*)\b/.test(
+      norm,
+    );
+  if (mentionsHydration) {
+    intents.push({
+      kind: 'create_hydration_reminders',
+      status: 'pending',
+      detail: 'Criar lembretes de hidratação em horários livres do dia',
+      dateHint,
+      wantsNotification: true,
+    });
+  }
+
+  if (
+    /\b(mud\w*|alter\w*|edit\w*|troc\w*|remarc\w*|reagend\w*)\b/.test(norm) &&
+    !/\b(suger\w*|sugest\w*)\b/.test(norm)
+  ) {
+    intents.push({
+      kind: 'edit_missions',
+      status: 'pending',
+      detail: 'Editar ou reagendar missões existentes',
+      dateHint,
+    });
+  }
+
+  if (
+    /\b(google\s*calendar|calendario)\b/.test(norm) &&
+    /\b(jog\w*|espelh\w*|sincroniz\w*|adicion\w*|coloc\w*|cri[ae]\w*|exclu\w*|apag\w*|limp\w*|mud\w*)\b/.test(
+      norm,
+    )
+  ) {
+    intents.push({
+      kind: 'mirror_google_calendar',
+      status: 'pending',
+      detail: 'Atualizar ou espelhar eventos no Google Calendar',
+      dateHint,
+    });
+  }
+
+  if (
+    /\b(suger\w*|sugest\w*|pesquis\w*|busqu\w*|roteir\w*|boas\s+praticas|melhores\s+praticas|roadmap|como\s+funciona)\b/.test(
+      norm,
+    )
+  ) {
+    intents.push({
+      kind: 'web_research',
+      status: 'pending',
+      detail: 'Pesquisar referências técnicas na web',
+    });
+  }
+
+  if (/\b(gmail|e-?mail)\b/.test(norm) && /\b(envi\w*|mand\w*|arquiv\w*|lido)\b/.test(norm)) {
+    intents.push({
+      kind: 'gmail_action',
+      status: 'pending',
+      detail: 'Executar ação no Gmail',
+    });
+  }
+
+  if (
+    /\b(whatsapp|wpp|zap)\b/.test(norm) &&
+    /\b(envi\w*|mand\w*|avis\w*|mensagem)\b/.test(norm)
+  ) {
+    intents.push({
+      kind: 'whatsapp_action',
+      status: 'pending',
+      detail: 'Enviar mensagem no WhatsApp',
+    });
+  }
+
+  if (/\b(anota\s+ai|lembra\s+que|salva\s+que|sempre\s+prefiro)\b/.test(norm)) {
+    intents.push({
+      kind: 'memory_update',
+      status: 'pending',
+      detail: 'Salvar preferência na Memória do Orion',
+    });
+  }
+
+  return intents;
+}
+
+export interface OrionIntentCoverageReport {
+  detected: OrionSubIntent[];
+  covered: OrionSubIntent[];
+  missing: OrionSubIntent[];
+}
+
+export function verifyOrionIntentCoverage(params: {
+  intents: OrionSubIntent[];
+  operacoesApp?: ReadonlyArray<{
+    tipo?: string;
+    missoes?: ReadonlyArray<{ titulo?: string; horario?: string; notificationEnabled?: boolean; lembrete?: boolean }>;
+    ids?: ReadonlyArray<string>;
+    escopo?: string;
+  }>;
+  acao?: { tipo?: string; eventosGoogleParaCriar?: unknown[]; eventosGoogleParaEditar?: unknown[]; eventosGoogleParaExcluir?: unknown[] } | null;
+  acaoGmail?: { tipo?: string } | null;
+  acaoWhatsApp?: { tipo?: string } | null;
+  hasOverdueMissionsInState?: boolean;
+}): OrionIntentCoverageReport {
+  const {
+    intents,
+    operacoesApp = [],
+    acao,
+    acaoGmail,
+    acaoWhatsApp,
+    hasOverdueMissionsInState = true,
+  } = params;
+
+  const addMissions = operacoesApp
+    .filter((op) => op.tipo === 'adicionar_missoes')
+    .flatMap((op) => op.missoes || []);
+  const hasDeleteOp = operacoesApp.some(
+    (op) =>
+      op.tipo === 'excluir_missoes' ||
+      op.tipo === 'limpar_missoes' ||
+      op.tipo === 'limpar_tudo_rotina',
+  );
+  const hasEditOp = operacoesApp.some((op) => op.tipo === 'editar_missoes');
+  const hasCalOp = Boolean(
+    acao &&
+      acao.tipo === 'gerenciar_google_calendar' &&
+      ((acao.eventosGoogleParaCriar?.length || 0) > 0 ||
+        (acao.eventosGoogleParaEditar?.length || 0) > 0 ||
+        (acao.eventosGoogleParaExcluir?.length || 0) > 0),
+  );
+
+  const covered: OrionSubIntent[] = [];
+  const missing: OrionSubIntent[] = [];
+
+  for (const intent of intents) {
+    let isCovered = true;
+    switch (intent.kind) {
+      case 'delete_overdue_missions':
+        isCovered = !hasOverdueMissionsInState || hasDeleteOp;
+        break;
+      case 'delete_scoped_missions':
+        isCovered = hasDeleteOp;
+        break;
+      case 'create_focus_mission_with_notification': {
+        const hasFocusMission = addMissions.some(
+          (m) =>
+            (intent.timeHint && m.horario === intent.timeHint) ||
+            /\b(foco|focar|github|deep\s*work|estudo|sprint)\b/.test(
+              normalizeIntentText(m.titulo || ''),
+            ),
+        );
+        isCovered = hasFocusMission;
+        break;
+      }
+      case 'create_hydration_reminders': {
+        const hasHydrationMission = addMissions.some((m) =>
+          /\b(hidrat\w*|agua|beber)\b/.test(normalizeIntentText(m.titulo || '')),
+        );
+        isCovered = hasHydrationMission;
+        break;
+      }
+      case 'create_mission':
+        isCovered = addMissions.length > 0;
+        break;
+      case 'edit_missions':
+        isCovered = hasEditOp;
+        break;
+      case 'mirror_google_calendar':
+        isCovered = hasCalOp;
+        break;
+      case 'gmail_action':
+        isCovered = Boolean(acaoGmail && acaoGmail.tipo && acaoGmail.tipo !== 'nenhuma');
+        break;
+      case 'whatsapp_action':
+        isCovered = Boolean(acaoWhatsApp && acaoWhatsApp.tipo === 'enviar_mensagem');
+        break;
+      case 'web_research':
+      case 'memory_update':
+        isCovered = true;
+        break;
+    }
+
+    if (isCovered) {
+      covered.push({
+        ...intent,
+        status:
+          intent.kind === 'delete_overdue_missions' ||
+          intent.kind === 'delete_scoped_missions' ||
+          intent.kind === 'mirror_google_calendar' ||
+          intent.kind === 'gmail_action' ||
+          intent.kind === 'whatsapp_action'
+            ? 'queued_for_permission'
+            : 'resolved',
+      });
+    } else {
+      missing.push({ ...intent, status: 'pending' });
+    }
+  }
+
+  return { detected: intents, covered, missing };
+}
