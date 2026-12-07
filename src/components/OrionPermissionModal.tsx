@@ -20,7 +20,7 @@ import type {
 } from '../types/meta';
 import { buildCalendarPermissionDescriptor } from '../utils/orionMemoryHelpers';
 import { buildAppPermissionDescriptor } from '../utils/orionAppActions';
-import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
+import { META_EASE } from './MotionPrimitives';
 
 interface OrionPermissionModalProps {
   open: boolean;
@@ -34,6 +34,9 @@ interface OrionPermissionModalProps {
   isDarkMode?: boolean;
   executing: boolean;
   errorMessage: string | null;
+  queueStep?: number;
+  queueTotal?: number;
+  stepKey?: string;
   onAllowOnce: () => void;
   onAlwaysAllow: () => void;
   onDecline: () => void;
@@ -71,6 +74,9 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
   isDarkMode = true,
   executing,
   errorMessage,
+  queueStep,
+  queueTotal,
+  stepKey,
   onAllowOnce,
   onAlwaysAllow,
   onDecline,
@@ -279,41 +285,91 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
         ? 'Enviar mensagem pelo seu WhatsApp'
         : 'Criar, atualizar ou excluir eventos';
 
+  const resolvedStepKey = descriptor
+    ? stepKey || `${descriptor.scope}-${descriptor.headline}`
+    : 'closed';
+  const hasQueueProgress =
+    typeof queueStep === 'number' && typeof queueTotal === 'number' && queueTotal > 1;
+  const queuePercent = hasQueueProgress
+    ? Math.min(100, Math.max(8, Math.round((queueStep / queueTotal) * 100)))
+    : 100;
+
   return (
     <AnimatePresence>
       {descriptor && (
         <motion.div
+          key="orion-permission-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label={descriptor.headline}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.26, ease: META_EASE }}
+          transition={{ duration: 0.24, ease: META_EASE }}
           className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4"
           style={{ backgroundColor: palette.backdrop }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !executing) onDecline();
           }}
         >
-          <motion.div
-            initial={{ opacity: 0, y: 36 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 28 }}
-            transition={SPRING_SHEET}
-            className="w-full md:max-w-[430px] max-h-[75dvh] md:max-h-[80dvh] flex flex-col overflow-hidden rounded-t-[26px] md:rounded-[26px] border"
-            style={{
-              backgroundColor: palette.cardBg,
-              borderColor: palette.cardBorder,
-              color: palette.cardText,
-              boxShadow: palette.cardShadow,
-            }}
-          >
-            {/* Pinned Compact Header */}
-            <div className="shrink-0 px-5 pt-4 pb-2">
-              <p className="text-[13px] leading-tight" style={{ color: palette.mutedText }}>
-                {accessLabel}
-              </p>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={resolvedStepKey}
+              initial={{ opacity: 0, y: 18, scale: 0.985 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+              }}
+              exit={{
+                opacity: 0,
+                y: 12,
+                scale: 0.98,
+                transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+              }}
+              className="w-full md:max-w-[430px] max-h-[75dvh] md:max-h-[80dvh] flex flex-col overflow-hidden rounded-t-[26px] md:rounded-[26px] border"
+              style={{
+                backgroundColor: palette.cardBg,
+                borderColor: palette.cardBorder,
+                color: palette.cardText,
+                boxShadow: palette.cardShadow,
+              }}
+            >
+              {/* Pinned Compact Header */}
+              <div className="shrink-0 px-5 pt-4 pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[13px] leading-tight" style={{ color: palette.mutedText }}>
+                    {accessLabel}
+                  </p>
+                  {hasQueueProgress && (
+                    <span
+                      className="text-[11px] font-semibold tracking-wide px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: palette.scopeBg,
+                        color: palette.mutedText,
+                        border: `1px solid ${palette.scopeBorder}`,
+                      }}
+                    >
+                      Etapa {queueStep} de {queueTotal}
+                    </span>
+                  )}
+                </div>
+                {hasQueueProgress && (
+                  <div
+                    className="mt-2 h-1 w-full rounded-full overflow-hidden"
+                    style={{ backgroundColor: palette.scopeBg }}
+                    aria-hidden="true"
+                  >
+                    <motion.div
+                      className="h-full rounded-full"
+                      initial={false}
+                      animate={{ width: `${queuePercent}%` }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    />
+                  </div>
+                )}
 
               {/* Bordered Horizontal Scope Box */}
               <div
@@ -534,6 +590,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
               </p>
             </div>
           </motion.div>
+          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>
