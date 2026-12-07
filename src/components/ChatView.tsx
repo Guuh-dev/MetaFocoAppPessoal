@@ -55,6 +55,7 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  buildUndoAppOperations,
   classifyOrionIntent,
   enforceOrionResponseTruthContract,
   extractSuggestedMissionsFromReply,
@@ -646,6 +647,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const committedMsg: ChatMessage = {
             ...stagedMessage,
             operacoesAppStatus: 'aplicado',
+            missionsUndoSnapshot: state.missions,
             resumoExecucaoApp: appliedSummary,
             lastCreatedItems: (stagedMessage.lastSuggestedItems || []).flatMap((suggestion) => {
               const created = res.nextState.missions.find(
@@ -1605,6 +1607,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ? 'aplicado'
             : 'pendente'
           : undefined,
+        missionsUndoSnapshot: shouldAutoApplyAppOps ? state.missions : undefined,
         lastSuggestedItems,
         lastCreatedItems,
         lastTargetDate,
@@ -2024,34 +2027,68 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {/* Claude-style Inline Card for META App actions (applied immediately or awaiting permission) */}
                       {Array.isArray(msg.operacoesAppPropostas) &&
                         msg.operacoesAppPropostas.length > 0 &&
-                        (appDescriptor || msg.operacoesAppStatus === 'aplicado') && (
+                        (appDescriptor ||
+                          msg.operacoesAppStatus === 'aplicado' ||
+                          msg.operacoesAppStatus === 'desfeito') && (
                           <OrionInlineActionCard
                             title={
                               appDescriptor?.isDestructive
                                 ? 'App META · Excluir itens'
-                                : msg.operacoesAppStatus === 'aplicado'
-                                  ? 'App META · Rotina atualizada'
-                                  : 'App META · Alterar rotina'
+                                : msg.operacoesAppStatus === 'desfeito'
+                                  ? 'App META · Ação desfeita'
+                                  : msg.operacoesAppStatus === 'aplicado'
+                                    ? 'App META · Rotina atualizada'
+                                    : 'App META · Alterar rotina'
                             }
                             subtitle={
-                              msg.operacoesAppStatus === 'aplicado'
-                                ? msg.resumoExecucaoApp?.[0] || 'Alterações aplicadas no META.'
-                                : msg.operacoesAppStatus === 'recusado'
-                                  ? 'Permissão recusada. Toque para revisar.'
-                                  : 'O Orion precisa de permissão para continuar.'
+                              msg.operacoesAppStatus === 'desfeito'
+                                ? 'Missões restauradas para o estado anterior.'
+                                : msg.operacoesAppStatus === 'aplicado'
+                                  ? msg.resumoExecucaoApp?.[0] || 'Alterações aplicadas no META.'
+                                  : msg.operacoesAppStatus === 'recusado'
+                                    ? 'Permissão recusada. Toque para revisar.'
+                                    : 'O Orion precisa de permissão para continuar.'
                             }
                             status={
-                              msg.operacoesAppStatus === 'aplicado'
-                                ? 'applied'
-                                : msg.operacoesAppStatus === 'recusado'
-                                  ? 'declined'
-                                  : 'pending'
+                              msg.operacoesAppStatus === 'desfeito'
+                                ? 'undone'
+                                : msg.operacoesAppStatus === 'aplicado'
+                                  ? 'applied'
+                                  : msg.operacoesAppStatus === 'recusado'
+                                    ? 'declined'
+                                    : 'pending'
                             }
                             isDestructive={Boolean(appDescriptor?.isDestructive)}
                             isDarkMode={isDarkMode}
                             details={appDescriptor?.details}
                             onAction={() =>
                               openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
+                            }
+                            onUndo={
+                              msg.operacoesAppStatus === 'aplicado' &&
+                              Array.isArray(msg.missionsUndoSnapshot)
+                                ? () => {
+                                    const undoOps = buildUndoAppOperations(
+                                      msg.missionsUndoSnapshot!,
+                                      state.missions,
+                                      state.attributes,
+                                    );
+                                    if (undoOps.length > 0) {
+                                      onApplyOrionAppMutations(undoOps);
+                                    }
+                                    onUpdateActiveThreadMessages((prev) =>
+                                      prev.map((m) =>
+                                        m.id === msg.id
+                                          ? {
+                                              ...m,
+                                              operacoesAppStatus: 'desfeito',
+                                              resumoExecucaoApp: ['Ação desfeita pelo usuário.'],
+                                            }
+                                          : m,
+                                      ),
+                                    );
+                                  }
+                                : undefined
                             }
                           />
                         )}

@@ -532,7 +532,8 @@ export interface ChatMessage {
   webSearchResults?: WebSearchResultItem[];
   resumoExecucaoApp?: string[];
   operacoesAppPropostas?: AppMutationOperation[];
-  operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado';
+  operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado' | 'desfeito';
+  missionsUndoSnapshot?: Mission[];
   lastSuggestedItems?: SuggestedMission[];
   lastCreatedItems?: { missionId: string; title: string; date: string; time?: string }[];
   lastTargetDate?: string;

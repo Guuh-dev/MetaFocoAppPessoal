@@ -290,7 +290,7 @@ export const OrionWhatsAppConnectCard: React.FC<{
 export const OrionInlineActionCard: React.FC<{
   title: string;
   subtitle: string;
-  status: 'pending' | 'applied' | 'declined';
+  status: 'pending' | 'applied' | 'declined' | 'undone';
   isDestructive?: boolean;
   isDarkMode: boolean;
   actionLabel?: string;
@@ -303,6 +303,7 @@ export const OrionInlineActionCard: React.FC<{
     badge?: string;
   }[];
   onAction: () => void;
+  onUndo?: () => void;
 }> = ({
   title,
   subtitle,
@@ -312,6 +313,7 @@ export const OrionInlineActionCard: React.FC<{
   actionLabel,
   details,
   onAction,
+  onUndo,
 }) => {
   const badgeStatus =
     status === 'applied' ? 'connected' : status === 'pending' ? 'warning' : 'none';
@@ -399,15 +401,42 @@ export const OrionInlineActionCard: React.FC<{
         </div>
 
         {status === 'applied' ? (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onUndo && (
+              <button
+                type="button"
+                onClick={onUndo}
+                className="min-h-[32px] px-2.5 rounded-full text-[11.5px] font-semibold border transition-transform active:scale-95"
+                style={{
+                  backgroundColor: 'var(--bg-card-soft)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Desfazer
+              </button>
+            )}
+            <span
+              className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'var(--bg-hero)',
+                color: 'var(--accent)',
+              }}
+            >
+              <Check size={13.5} strokeWidth={2.6} />
+              Aplicado
+            </span>
+          </div>
+        ) : status === 'undone' ? (
           <span
-            className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+            className="min-h-[32px] px-3 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 border"
             style={{
-              backgroundColor: 'var(--bg-hero)',
-              color: 'var(--accent)',
+              backgroundColor: 'var(--bg-card-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
             }}
           >
-            <Check size={13.5} strokeWidth={2.6} />
-            Aplicado
+            Desfeito
           </span>
         ) : (
           <button
