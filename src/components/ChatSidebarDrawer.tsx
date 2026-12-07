@@ -287,25 +287,26 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                   type="button"
                   onClick={onToggleDarkMode}
                   aria-pressed={isDarkMode}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
+                  aria-label={isDarkMode ? 'Alternar para modo claro' : 'Alternar para modo escuro'}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
                     {isDarkMode ? (
-                      <Sun size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
+                      <Moon size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
                     ) : (
-                      <Moon size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
+                      <Sun size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
                     )}
-                    {isDarkMode ? 'Modo claro' : 'Modo escuro'}
+                    {isDarkMode ? 'Modo escuro' : 'Modo claro'}
                   </span>
                   <span
                     className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
                     style={{
-                      backgroundColor: isDarkMode ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-                      color: isDarkMode ? 'var(--accent)' : 'var(--text-secondary)',
+                      backgroundColor: 'var(--bg-hero)',
+                      color: 'var(--accent)',
                     }}
                   >
-                    {isDarkMode ? 'Ativo' : 'Desativado'}
+                    Ativo
                   </span>
                 </button>
 
