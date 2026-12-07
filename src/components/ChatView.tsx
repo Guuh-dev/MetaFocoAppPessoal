@@ -2375,7 +2375,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 setShowScrollToBottom(false);
                 scrollToBottom('smooth');
               }}
-              className="pointer-events-auto w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-transform active:scale-95"
+              className="pointer-events-auto w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: 'var(--border-strong)',

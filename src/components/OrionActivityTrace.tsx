@@ -406,7 +406,8 @@ export const OrionInlineActionCard: React.FC<{
               <button
                 type="button"
                 onClick={onUndo}
-                className="min-h-[32px] px-2.5 rounded-full text-[11.5px] font-semibold border transition-transform active:scale-95"
+                aria-label={`Desfazer ${title}`}
+                className="min-h-[32px] px-2.5 rounded-full text-[11.5px] font-semibold border transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   backgroundColor: 'var(--bg-card-soft)',
                   borderColor: 'var(--border-subtle)',
@@ -442,7 +443,8 @@ export const OrionInlineActionCard: React.FC<{
           <button
             type="button"
             onClick={onAction}
-            className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95"
+            aria-label={`${actionLabel || (status === 'declined' ? 'Revisar' : 'Aguardando confirmação')} — ${title}`}
+            className="min-h-[38px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{
               backgroundColor: isDarkMode ? '#F4F2EE' : '#1C1917',
               color: isDarkMode ? '#141413' : '#FAF8F5',

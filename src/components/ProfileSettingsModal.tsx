@@ -1098,10 +1098,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <button
                   type="button"
                   disabled={otaBusy}
+                  aria-label="Forçar verificação de atualização OTA agora"
                   onClick={() => {
                     void handleCheckOtaUpdate();
                   }}
-                  className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold border"
+                  className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold border focus-visible:outline-2 focus-visible:outline-offset-2"
                   style={{
                     backgroundColor: 'var(--bg-card-soft)',
                     borderColor: 'var(--border-subtle)',
@@ -1115,10 +1116,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <button
                     type="button"
                     disabled={otaBusy}
+                    aria-label="Aplicar atualização OTA encontrada"
                     onClick={() => {
                       void handleApplyOtaUpdate();
                     }}
-                    className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold"
+                    className="flex-1 min-h-[38px] px-3 rounded-full text-[12.5px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
                     style={{
                       backgroundColor: 'var(--accent)',
                       color: 'var(--accent-fg)',
@@ -1131,10 +1133,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <button
                   type="button"
                   disabled={otaBusy}
+                  aria-label="Executar rollback da atualização OTA"
                   onClick={() => {
                     void handleRollbackOta();
                   }}
-                  className="min-h-[38px] px-3 rounded-full text-[12px] font-semibold border"
+                  className="min-h-[38px] px-3 rounded-full text-[12px] font-semibold border focus-visible:outline-2 focus-visible:outline-offset-2"
                   style={{
                     backgroundColor: 'var(--bg-card)',
                     borderColor: 'var(--border-subtle)',
