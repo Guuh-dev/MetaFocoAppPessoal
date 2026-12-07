@@ -3161,7 +3161,14 @@ Responda como Orion à última mensagem de ${userName}.`;
               normalizedReply,
             );
           const orionIntent = classifyOrionIntent(lastUserText);
-          if (orionIntent === 'MUTATION_ACTION' && !hasActionPayload && claimsAction) {
+          const isOverdueOrPlanningMultiIntent =
+            /\b(atrasad[oa]s?|planej\w*)\b/.test(normalizeServerText(lastUserText));
+          if (
+            orionIntent === 'MUTATION_ACTION' &&
+            !isOverdueOrPlanningMultiIntent &&
+            !hasActionPayload &&
+            claimsAction
+          ) {
             const scope = resolveOrionDateScope(lastUserText, todayDate);
             const calendarDeletes = action?.eventosGoogleParaExcluir;
             const calendarScopeVerified =
