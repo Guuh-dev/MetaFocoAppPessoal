@@ -20,6 +20,7 @@ import {
 import { resolveToggledThemeVariant } from './themeHelpers';
 import { shouldShowScrollToBottomButton } from './textHelpers';
 import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
+import { decomposeOrionSubIntents, verifyOrionIntentCoverage } from './orionIntentHelpers';
 import {
   buildOrionSearchQueries,
   runFreeWebSearchWithStatus,
@@ -1696,6 +1697,161 @@ test('v1.9.1: enforceCanonicalTodayDateInProse replaces hallucinated date for ho
   assert.equal(shouldShowScrollToBottomButton(180), false);
   assert.equal(shouldShowScrollToBottomButton(181), true);
 });
+
+test('v2.0.0: decomposeOrionSubIntents decomposes overdue delete + focus with notification + hydration into 3 distinct sub-intents', () => {
+  const prompt =
+    'Pode excluir minhas rotinas atrasadas, por favor. Quero focar no GitHub às 14:45 com notificação e coloca lembretes de hidratação pra hoje.';
+  const subIntents = decomposeOrionSubIntents(prompt, '2026-12-07');
+
+  const kinds = subIntents.map((s) => s.kind);
+  assert.ok(kinds.includes('delete_overdue_missions'), 'must detect delete_overdue_missions');
+  assert.ok(
+    kinds.includes('create_focus_mission_with_notification'),
+    'must detect create_focus_mission_with_notification',
+  );
+  assert.ok(
+    kinds.includes('create_hydration_reminders'),
+    'must detect create_hydration_reminders',
+  );
+
+  const focusIntent = subIntents.find((s) => s.kind === 'create_focus_mission_with_notification');
+  assert.equal(focusIntent?.timeHint, '14:45');
+  assert.equal(focusIntent?.wantsNotification, true);
+  assert.match(focusIntent?.detail || '', /14:45/);
+});
+
+test('v2.0.0: verifyOrionIntentCoverage flags missing focus & hydration sub-intents when LLM only outputs delete', () => {
+  const prompt =
+    'Pode excluir minhas rotinas atrasadas, por favor. Quero focar no GitHub às 14:45 com notificação e coloca lembretes de hidratação pra hoje.';
+  const subIntents = decomposeOrionSubIntents(prompt, '2026-12-07');
+
+  const partialCoverage = verifyOrionIntentCoverage({
+    intents: subIntents,
+    operacoesApp: [{ tipo: 'excluir_missoes', ids: ['overdue-1', 'overdue-2'] }],
+    hasOverdueMissionsInState: true,
+  });
+
+  assert.ok(partialCoverage.missing.length >= 2);
+  assert.ok(partialCoverage.missing.some((m) => m.kind === 'create_focus_mission_with_notification'));
+  assert.ok(partialCoverage.missing.some((m) => m.kind === 'create_hydration_reminders'));
+
+  const fullCoverage = verifyOrionIntentCoverage({
+    intents: subIntents,
+    operacoesApp: [
+      { tipo: 'excluir_missoes', ids: ['overdue-1'] },
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Focar no GitHub',
+            horario: '14:45',
+            notificationEnabled: true,
+          },
+          {
+            titulo: 'Hidratação (Manhã)',
+            horario: '10:30',
+            notificationEnabled: true,
+          },
+        ],
+      },
+    ],
+    hasOverdueMissionsInState: true,
+  });
+
+  assert.equal(fullCoverage.missing.length, 0);
+  assert.equal(fullCoverage.covered.length, subIntents.length);
+});
+
+test('v2.0.0: resolveAppOperationsWithFallback resolves overdue delete + GitHub focus 14:45 (50m + notification) + conflict-free hydration in one pass', () => {
+  const state = createSeedState();
+  state.missions = [
+    {
+      id: 'overdue-1',
+      title: 'Revisão atrasada',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-05',
+      time: '09:00',
+      durationMin: 40,
+      difficulty: 'M',
+      xp: 45,
+      coins: 25,
+      priority: false,
+      completed: false,
+    },
+    {
+      id: 'overdue-2',
+      title: 'Estudo atrasado',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-06',
+      time: '11:00',
+      durationMin: 45,
+      difficulty: 'M',
+      xp: 45,
+      coins: 25,
+      priority: false,
+      completed: false,
+    },
+  ];
+  state.orionMemories = [
+    {
+      id: 'mem-1',
+      content: 'Prefere blocos de foco de 50 minutos',
+      category: 'preferencia',
+      source: 'usuario',
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z',
+    },
+  ];
+
+  const prompt =
+    'Pode excluir minhas rotinas atrasadas, por favor. Quero focar no GitHub às 14:45 com notificação e coloca lembretes de hidratação pra hoje.';
+  // Simulate partial LLM output that ONLY returned delete (the exact pre-v2.0.0 bug)
+  const ops = resolveAppOperationsWithFallback(
+    [{ tipo: 'excluir_missoes', ids: ['overdue-1', 'overdue-2'], motivo: 'Limpar atrasadas' }],
+    prompt,
+    '',
+    state,
+    '2026-12-07',
+  );
+
+  const deleteOp = ops.find((op) => op.tipo === 'excluir_missoes');
+  const addOp = ops.find((op) => op.tipo === 'adicionar_missoes');
+  assert.ok(deleteOp && deleteOp.tipo === 'excluir_missoes');
+  assert.deepEqual(deleteOp.ids, ['overdue-1', 'overdue-2']);
+  assert.ok(addOp && addOp.tipo === 'adicionar_missoes');
+
+  const addedMissions = addOp.missoes || [];
+  const githubMission = addedMissions.find((m) => /github/i.test(m.titulo));
+  assert.ok(githubMission, 'must synthesize GitHub focus mission');
+  assert.equal(githubMission.horario, '14:45');
+  assert.equal(githubMission.data, '2026-12-07');
+  assert.equal(githubMission.duracaoMin, 50);
+  assert.equal(githubMission.notificationEnabled, true);
+  assert.equal(githubMission.notificationSymbol, '✦');
+
+  const hydrationMissions = addedMissions.filter((m) => /hidrat/i.test(m.titulo));
+  assert.ok(hydrationMissions.length >= 2, 'must synthesize multiple hydration reminders');
+  assert.ok(
+    hydrationMissions.every((h) => h.notificationEnabled === true && h.horario !== '14:45'),
+    'hydration reminders must have notifications enabled and avoid colliding with 14:45 focus block',
+  );
+});
+
+test('v2.0.0: enforceOrionResponseTruthContract catches partial hallucination when ledger only has delete but prose claims creation', () => {
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Pronto! Excluí suas rotinas atrasadas e já criei o bloco de foco no GitHub às 14:45 e os lembretes de hidratação.',
+    appliedActions: [],
+    queuedModals: [{ kind: 'app' }],
+    hasConnectCard: false,
+    ledgerOperations: [{ tipo: 'excluir_missoes', ids: ['overdue-1', 'overdue-2'] }],
+  });
+
+  assert.match(reply, /Preparei apenas as ações validadas no App META/i);
+  assert.match(reply, /remover 2 itens/i);
+  assert.doesNotMatch(reply, /já criei o bloco de foco/i);
+});
+
 
 
 
