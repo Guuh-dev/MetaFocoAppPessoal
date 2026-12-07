@@ -180,6 +180,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const [otaManifest, setOtaManifest] = useState<OtaManifest | null>(null);
   const [otaActiveBundleId, setOtaActiveBundleId] = useState<string | null>(null);
   const [otaStatus, setOtaStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [otaLastCheckedAt, setOtaLastCheckedAt] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -192,6 +193,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       setServerTestStatus(null);
       setOtaStatus(null);
       setOtaManifest(null);
+
+      try {
+        setOtaLastCheckedAt(localStorage.getItem('meta_ota_last_check_v1'));
+      } catch {
+        setOtaLastCheckedAt(null);
+      }
 
       const savedConn = getServerConnectionConfig();
       setBackendUrlInput(savedConn.backendUrl || '');
@@ -358,12 +365,34 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setOtaStatus(null);
   };
 
+  const formatOtaLastCheckLabel = (iso: string | null): string => {
+    if (!iso) return 'Última verificação: ainda não realizada';
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return 'Última verificação: ainda não realizada';
+    const now = new Date();
+    const isSameDay =
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth() &&
+      parsed.getDate() === now.getDate();
+    const timeStr = parsed.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (isSameDay) return `Última verificação: hoje às ${timeStr}`;
+    const dateStr = parsed.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    return `Última verificação: ${dateStr} às ${timeStr}`;
+  };
+
   const handleCheckOtaUpdate = async () => {
     if (otaBusy) return;
     setOtaBusy(true);
     setOtaStatus(null);
     try {
       const manifest = await fetchOtaManifest(otaChannel);
+      const checkedIso = new Date().toISOString();
+      setOtaLastCheckedAt(checkedIso);
+      try {
+        localStorage.setItem('meta_ota_last_check_v1', checkedIso);
+      } catch {
+        // Ignore storage quota errors
+      }
       setOtaManifest(manifest);
       const isSameWebVersion =
         !otaActiveBundleId && compareOtaSemver(manifest.appVersion, META_WEB_VERSION) === 0;
@@ -1029,6 +1058,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       Nativo v{META_APP_VERSION} · Web v{META_WEB_VERSION} · Bundle:{' '}
                       {otaActiveBundleId || 'integrado (baseline)'}
                     </p>
+                    <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      {formatOtaLastCheckLabel(otaLastCheckedAt)}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1071,7 +1103,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     color: 'var(--text-primary)',
                   }}
                 >
-                  {otaBusy ? 'Consultando...' : 'Verificar atualização'}
+                  {otaBusy ? 'Consultando...' : 'Forçar verificação agora'}
                 </button>
 
                 {otaManifest && (
