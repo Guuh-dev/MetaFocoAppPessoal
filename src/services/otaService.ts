@@ -29,6 +29,51 @@ export interface OtaLocalState {
 }
 
 const DEFAULT_GITHUB_OTA_REPO = 'Guuh-dev/MetaFocoAppPessoal';
+export const OTA_FETCH_TIMEOUT_MS = 10_000;
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = globalThis.setTimeout(() => {
+          reject(new Error(timeoutMessage));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      globalThis.clearTimeout(timer);
+    }
+  }
+}
+
+async function fetchWithTimeout(
+  runFetch: (signal: AbortSignal) => Promise<Response>,
+  timeoutMs: number,
+  timeoutMessage: string,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await runFetch(controller.signal);
+  } catch (err) {
+    if (
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === 'AbortError')
+    ) {
+      throw new Error(timeoutMessage);
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
 
 export function parseSemverTuple(raw: string): [number, number, number] | null {
   if (typeof raw !== 'string') return null;
@@ -154,7 +199,10 @@ function isSameBackendOrigin(targetUrl: string, backendUrl: string): boolean {
   }
 }
 
-export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifest> {
+export async function fetchOtaManifest(
+  channel?: OtaChannel,
+  timeoutMs: number = OTA_FETCH_TIMEOUT_MS,
+): Promise<OtaManifest> {
   const cfg = getServerConnectionConfig();
   const activeChannel: OtaChannel =
     channel ?? (cfg.otaChannel === 'preview' ? 'preview' : 'production');
@@ -164,9 +212,14 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
   let proxyError: Error | null = null;
   if (!isNative || hasBackendUrl) {
     try {
-      const response = await apiFetch(
-        `/api/ota/manifest?channel=${encodeURIComponent(activeChannel)}`,
-        { cache: 'no-store' },
+      const response = await fetchWithTimeout(
+        (signal) =>
+          apiFetch(
+            `/api/ota/manifest?channel=${encodeURIComponent(activeChannel)}`,
+            { cache: 'no-store', signal },
+          ),
+        timeoutMs,
+        'Tempo esgotado ao consultar o servidor OTA.',
       );
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
       const rawText = await response.text().catch(() => '');
@@ -220,7 +273,11 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
 
     if (metaOta?.fetchManifest) {
       try {
-        const res = await metaOta.fetchManifest({ url: directUrl });
+        const res = await withTimeout(
+          metaOta.fetchManifest({ url: directUrl }),
+          timeoutMs,
+          'Tempo esgotado ao consultar o manifesto OTA no GitHub.',
+        );
         const parsed = res?.body ? (JSON.parse(res.body) as unknown) : null;
         const manifest = validateOtaManifest(parsed, META_APP_VERSION);
         if (!manifest) {
@@ -238,11 +295,18 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
   }
 
   try {
-    const directRes = await fetch(directUrl, { cache: 'no-store' });
+    const directRes = await fetchWithTimeout(
+      (signal) => fetch(directUrl, { cache: 'no-store', signal }),
+      timeoutMs,
+      'Tempo esgotado ao consultar atualizações OTA.',
+    );
     const directPayload = await directRes.json().catch(() => null);
     if (!directRes.ok) {
+      if (directRes.status === 404 && !proxyError) {
+        throw new Error('Nenhuma atualização OTA publicada neste canal ainda.');
+      }
       throw new Error(
-        proxyError?.message || 'Não foi possível consultar atualizações OTA.',
+        proxyError?.message || `Não foi possível consultar atualizações OTA (HTTP ${directRes.status}).`,
       );
     }
     const manifest = validateOtaManifest(directPayload, META_APP_VERSION);
@@ -252,6 +316,9 @@ export async function fetchOtaManifest(channel?: OtaChannel): Promise<OtaManifes
     return manifest;
   } catch (fallbackErr) {
     if (isNative && !hasBackendUrl) {
+      if (fallbackErr instanceof Error && /Tempo esgotado/i.test(fallbackErr.message)) {
+        throw fallbackErr;
+      }
       throw new Error(
         'Configure a URL HTTPS do seu servidor Render em "Servidor META" acima e toque em "Salvar e testar conexão" (ou baixe o APK v1.0.0 atualizado no GitHub Releases).',
       );

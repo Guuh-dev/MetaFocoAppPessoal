@@ -217,4 +217,91 @@ describe('otaHelpers & otaService unit tests', () => {
       else g.localStorage = prevLocalStorage;
     }
   });
+
+  it('fetchOtaManifest aborts hanging fetch requests after timeoutMs instead of hanging indefinitely', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevCapacitor = g.Capacitor;
+    const prevLocalStorage = g.localStorage;
+    const prevFetch = globalThis.fetch;
+
+    try {
+      g.localStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      delete g.Capacitor;
+      globalThis.fetch = ((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('The operation was aborted.');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        })) as typeof fetch;
+
+      await assert.rejects(
+        () => fetchOtaManifest('production', 25),
+        /Tempo esgotado/i,
+      );
+    } finally {
+      if (prevCapacitor === undefined) delete g.Capacitor;
+      else g.Capacitor = prevCapacitor;
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('fetchOtaManifest times out hanging native MetaOta.fetchManifest and surfaces clear 404 message', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevCapacitor = g.Capacitor;
+    const prevLocalStorage = g.localStorage;
+    const prevFetch = globalThis.fetch;
+
+    try {
+      g.localStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      g.Capacitor = {
+        isNativePlatform: () => true,
+        Plugins: {
+          MetaOta: {
+            fetchManifest: () => new Promise(() => {}),
+          },
+        },
+      };
+
+      await assert.rejects(
+        () => fetchOtaManifest('production', 25),
+        /Tempo esgotado/i,
+      );
+
+      delete g.Capacitor;
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Response(JSON.stringify({ error: 'Not found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () => fetchOtaManifest('production', 50),
+        /Proxy OTA retornou HTTP 404|Not found/i,
+      );
+    } finally {
+      if (prevCapacitor === undefined) delete g.Capacitor;
+      else g.Capacitor = prevCapacitor;
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
+      globalThis.fetch = prevFetch;
+    }
+  });
 });
