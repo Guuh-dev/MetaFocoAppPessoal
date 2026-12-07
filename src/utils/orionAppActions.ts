@@ -2791,15 +2791,17 @@ export function resolveAppOperationsWithFallback(
     const operations: AppMutationOperation[] = [];
 
     if (selectedMissions.length > 0) {
+      const attrSuffix =
+        isPartialAttributeDelete && matchedAttribute ? ` de ${matchedAttribute.name}` : '';
       operations.push({
         tipo: 'excluir_missoes',
         ids: selectedMissions.map((mission) => mission.id),
         titulos: selectedMissions.map((mission) => mission.title),
         motivo: scope?.kind === 'range'
-          ? `Excluir missões de ${scope.startDate} a ${scope.endDate}`
+          ? `Excluir missões${attrSuffix} de ${scope.startDate} a ${scope.endDate}`
           : scope?.kind === 'date'
-            ? `Excluir missões de ${scope.startDate}`
-            : 'Excluir todas as missões solicitadas',
+            ? `Excluir missões${attrSuffix} de ${scope.startDate}`
+            : `Excluir todas as missões${attrSuffix} solicitadas`,
       });
     }
     if (selectedHabits.length > 0) {
@@ -3775,8 +3777,14 @@ export function enforceOrionResponseTruthContract(params: {
     if (hasAppliedActions && !hasAnyQueuedModal) {
       return `Pronto! Apliquei no seu App META: ${appliedActions.join(' · ')}.`;
     }
+    if (hasAppliedActions && hasPendingCalendarPopup) {
+      return `Pronto! Apliquei no seu App META (${appliedActions.join(' · ')}) e preparei o espelhamento no Google Calendar. Confirme no pop-up para sincronizar.`;
+    }
     if (hasPendingCalendarPopup && !hasPendingAppPopup) {
       return 'Preparei a solicitação do Google Calendar. Confirme no pop-up para aplicar.';
+    }
+    if (hasPendingAppPopup && hasPendingCalendarPopup) {
+      return 'Preparei as alterações no App META e no Google Calendar. Confirme no pop-up para continuar.';
     }
     return 'Preparei as alterações solicitadas. Confirme no pop-up para aplicar.';
   }
