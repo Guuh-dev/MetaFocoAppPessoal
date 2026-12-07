@@ -624,3 +624,39 @@ test('Google OAuth bridge issues sealed sessionHandle on exchange and refreshes/
   );
 });
 
+test('v1.9.0: API responses include X-Request-Id & X-Response-Time-Ms headers and Orion endpoints return clean 400 on invalid payloads', async () => {
+  await withEphemeralServer({ env: { NODE_ENV: 'test' } }, async (baseUrl) => {
+    const healthRes = await fetch(`${baseUrl}/api/health`, {
+      headers: { 'X-Request-Id': 'req-v190-check' },
+    });
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('x-request-id'), 'req-v190-check');
+    assert.ok(/^\d+(?:\.\d+)?$/.test(healthRes.headers.get('x-response-time-ms') || ''));
+
+    const emptyChatRes = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [], todayDate: '2026-12-06' }),
+    });
+    assert.equal(emptyChatRes.status, 400);
+    const emptyChatJson = (await emptyChatRes.json()) as { error?: string };
+    assert.match(emptyChatJson.error || '', /messages/i);
+
+    const badDatePlanRes = await fetch(`${baseUrl}/api/ai/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'organizar', todayDate: 'invalid-date' }),
+    });
+    assert.equal(badDatePlanRes.status, 400);
+
+    const malformedJsonRes = await fetch(`${baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    assert.equal(malformedJsonRes.status, 400);
+    const malformedJson = (await malformedJsonRes.json()) as { error?: string };
+    assert.match(malformedJson.error || '', /JSON inválido/i);
+  });
+});
+
