@@ -8,6 +8,8 @@ import path from 'node:path';
 
 const root = process.cwd();
 const errors = [];
+const expectedAppVersion = '2.0.0';
+const expectedWebVersion = '2.0.0';
 
 function mustRead(relPath) {
   const full = path.join(root, relPath);
@@ -25,8 +27,8 @@ if (pkgRaw) {
   try {
     const pkg = JSON.parse(pkgRaw);
     pkgVersion = String(pkg.version || '');
-    if (pkgVersion !== '1.0.0') {
-      errors.push(`package.json version esperado "1.0.0", encontrado "${pkgVersion}"`);
+    if (pkgVersion !== expectedAppVersion) {
+      errors.push(`package.json version esperado "${expectedAppVersion}", encontrado "${pkgVersion}"`);
     }
   } catch {
     errors.push('package.json inválido');
@@ -36,8 +38,11 @@ if (pkgRaw) {
 // 2. src/constants/release.ts
 const releaseTs = mustRead('src/constants/release.ts');
 if (releaseTs) {
-  if (!releaseTs.includes("META_APP_VERSION = '1.0.0'")) {
-    errors.push('src/constants/release.ts deve declarar META_APP_VERSION = 1.0.0');
+  if (!releaseTs.includes(`META_APP_VERSION = '${expectedAppVersion}'`)) {
+    errors.push(`src/constants/release.ts deve declarar META_APP_VERSION = ${expectedAppVersion}`);
+  }
+  if (!releaseTs.includes(`META_WEB_VERSION = '${expectedWebVersion}'`)) {
+    errors.push(`src/constants/release.ts deve declarar META_WEB_VERSION = ${expectedWebVersion}`);
   }
   if (!releaseTs.includes("META_APP_ID = 'app.metafoco.android'")) {
     errors.push('src/constants/release.ts deve declarar META_APP_ID = app.metafoco.android');
@@ -58,8 +63,12 @@ if (buildGradle) {
   if (!buildGradle.includes('app.metafoco.android')) {
     errors.push('android/app/build.gradle deve declarar applicationId "app.metafoco.android"');
   }
-  if (!/versionName\s+["']1\.0\.0["']/.test(buildGradle)) {
-    errors.push('android/app/build.gradle deve declarar versionName "1.0.0"');
+  if (!new RegExp(`versionName\\s+["']${expectedAppVersion.replaceAll('.', '\\.')}["']`).test(buildGradle)) {
+    errors.push(`android/app/build.gradle deve declarar versionName "${expectedAppVersion}"`);
+  }
+  const versionCode = Number(buildGradle.match(/versionCode\s+(\d+)/)?.[1]);
+  if (!Number.isInteger(versionCode) || versionCode < 2) {
+    errors.push('android/app/build.gradle deve incrementar versionCode para 2 ou superior');
   }
 }
 
@@ -83,5 +92,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `META release-check aprovado: v${pkgVersion || '1.0.0'} (app.metafoco.android sincronizado em package.json, release.ts, capacitor.config.ts, build.gradle e AndroidManifest.xml).`,
+  `META release-check aprovado: v${pkgVersion || expectedAppVersion} (app.metafoco.android sincronizado em package.json, release.ts, capacitor.config.ts, build.gradle e AndroidManifest.xml).`,
 );

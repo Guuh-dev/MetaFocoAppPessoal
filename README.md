@@ -11,6 +11,7 @@
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-111312?style=flat-square&logo=firebase&logoColor=F5C065)](https://firebase.google.com/)
 [![WhatsApp](https://img.shields.io/badge/WhatsApp-Baileys%20QR%20%2F%20C%C3%B3digo-111312?style=flat-square&logo=whatsapp&logoColor=5EEAD4)](https://github.com/WhiskeySockets/Baileys)
 [![PWA](https://img.shields.io/badge/PWA-Offline--First-1B6B52?style=flat-square&logo=pwa&logoColor=white)](https://web.dev/progressive-web-apps/)
+[![Android APK](https://img.shields.io/badge/Android-v2.0.0-1B6B52?style=flat-square&logo=android&logoColor=white)](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0)
 
 O **META** é um Progressive Web App (*mobile-first*) de produtividade e RPG pessoal criado para resolver o maior gargalo da rotina moderna: planos irreais que quebram no primeiro imprevisto e fazem você abandonar tudo na quarta-feira. Aqui, suas missões só entram nas suas **janelas livres reais**, cada execução gera **XP, moedas e evolução de Rank**, e a IA **Orion** ajusta sua agenda sem culpa quando o dia muda.
 
@@ -31,6 +32,18 @@ O **META** é um Progressive Web App (*mobile-first*) de produtividade e RPG pes
 | Home · Modo Sálvia & Creme | Orion IA · Grill-Me & Ferramentas | RPG & Loja de Recompensas |
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/home-light.png" alt="Painel Home no tema claro Sálvia e Creme" width="240" /> | <img src="docs/screenshots/orion-chat.png" alt="Chat com o Orion e sugestões da profissão" width="240" /> | <img src="docs/screenshots/rpg-shop.png" alt="Sistema de Ranks, Atributos e Loja" width="240" /> |
+
+---
+
+## Versão Android & Download
+
+A versão nativa **META Android v2.0.0** reúne o Orion Core v3, pesquisa técnica mais rápida, ações compostas sincronizadas com Google Calendar, rolagem confiável no mobile e atualizações OTA identificadas por `bundleId`.
+
+- **APK oficial:** [Baixar META-v2.0.0.apk no GitHub Releases](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0)
+- **Versão web/OTA:** `2.0.0` (atualizações nativas e web são versionadas separadamente).
+- **Instalação:** baixe o APK em um aparelho Android e permita a instalação para este aplicativo de origem quando solicitado.
+
+Guia de build, assinatura, publicação e OTA: [`docs/ANDROID_2.0.0.md`](docs/ANDROID_2.0.0.md).
 
 ---
 
@@ -151,14 +164,21 @@ PYTHONPATH=. python3 -m unittest tests/e2e/test_tier2_dom.py # 50 testes DOM rea
 
 ## Histórico de Versões (Changelog)
 
-### `v1.0.0` — App Android Nativo (Capacitor 8), Widget Kotlin, OTA Sem Play Store & Backend Standalone (`2026-12-04`)
+### `v2.0.0` — APK Android nativo e Orion Core v3 (`2026-12-07`)
+- **APK nativo para download:** publicação automatizada em GitHub Releases com bundle web de produção sincronizado ao Android, artefato `META-v2.0.0.apk` e release notes consolidadas.
+- **Orion Core v3:** decomposição de múltiplas intenções, execução composta com resumo real e proteção contra alegações de ações não aplicadas.
+- **Pesquisa técnica mais rápida:** query limpa compartilhada entre busca e trace, curadoria imediata de documentação oficial, limite externo de 1,5 s e cache de 15 minutos.
+- **Google Calendar composto:** limpeza diária remove os eventos editáveis anteriores antes de criar a nova agenda; etapas de permissão preservam os controles sem sobreposição de toast.
+- **UX mobile e OTA:** rolagem ao fundo em um toque; atualização OTA da mesma versão web via `bundleId`.
+- Guia de build e publicação Android: [`docs/ANDROID_2.0.0.md`](docs/ANDROID_2.0.0.md).
+- Versões sincronizadas para o APK: `META_APP_VERSION = 2.0.0`, `META_WEB_VERSION = 2.0.0`; [download oficial](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0).
+
+### `v1.0.0` — Fundação do app Android nativo (`2026-12-04`)
 - **App Android Nativo (`app.metafoco.android` · Capacitor 8):** Empacotamento nativo Android (`compileSdk 35`, `targetSdk 35`, `minSdk 24`) com splash escuro `#111312`, `StatusBar` sincronizada aos 4 temas, botão Voltar nativo e deep links `metafoco://home`, `metafoco://focus`, `metafoco://insights` e `app.metafoco.android://auth/callback`.
 - **Widget Nativo Android em Kotlin (`MetaWidgetProvider` + `MetaNativePlugin`):** Widget 4x2 redimensionável para a tela inicial do Android exibindo progresso semanal, nível/rank, ofensiva, top 3 missões priorizadas (atrasadas primeiro), indicador de Modo Foco ativo e botão rápido **Iniciar Foco**.
 - **Notificações Nativas & Timer de Foco Wall-Clock:** Canais nativos `meta_missions_channel`, `meta_focus_channel` e `meta_weekly_channel` via `@capacitor/local-notifications`, lembrete de **Revisão de Domingo às 18:00**, e timer do Modo Foco baseado em `endAtMs` real imune à suspensão do WebView.
 - **Atualizações OTA Self-Hosted (`MetaOtaPlugin` + `otaService.ts`):** Sistema de atualização Over-The-Air gratuito via GitHub Releases (`ota-preview` e `ota-production`) com verificação `SHA-256`, trava anti-path-traversal (`ZipSlip`), validação de `minNativeVersion` e rollback automático anti-crash em loop.
 - **Backend Standalone, OAuth Nativo PKCE & Segurança Hardened:** Autenticação opcional por `META_API_KEY` (`X-Meta-Api-Key`), CORS dinâmico para origens Capacitor (`capacitor://localhost`, `https://localhost`), fluxo OAuth Google nativo com PKCE S256 + handoff single-use de 120s, exportação nativa `.ics`/`.json` via `FileProvider` e CI/CD completo com 9 workflows no GitHub Actions.
-- Guia completo de operação, build Android e OTA em [`docs/ANDROID_1.0.0.md`](docs/ANDROID_1.0.0.md).
-
 ### `v0.7.0` — Animações 60fps, Ilustrações Metamórficas & README Pro (`2026-12-03`)
 - Adicionado componente `WelcomeMorphIllustration` com **6 cenas vetoriais desenhadas ao vivo** representando as áreas de atuação (*Negócios, Código/Engenharia, Produto & Design, Dados & Finanças, Estudo & Pesquisa, Saúde & Operações*), tanto no Boas-Vindas quanto sincronizado em tempo real na etapa de Profissões.
 - Aprimoradas as transições entre etapas do onboarding, molas táteis dos modais (`stiffness: 320, damping: 30`), troca de abas a 60fps e respeito integral a `prefers-reduced-motion`.

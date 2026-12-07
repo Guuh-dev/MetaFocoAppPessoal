@@ -178,7 +178,7 @@ describe('Tier 3 — Cross-Feature Combinations (12 integration flows)', () => {
         saveCfg({ backendUrl: srv.baseUrl, apiKey: secretKey });
         const health = await testConn();
         assert.equal(health.ok, true);
-        assert.equal(health.version, '1.0.0');
+        assert.equal(health.version, '2.0.0');
 
         const waRes = await apiFetch('/api/whatsapp/status');
         assert.equal(waRes.status, 200);

@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.0.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.0.0` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -53,7 +53,8 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - **Estabilização v2.0.0:** pesquisa web limpa o ruído conversacional, usa a mesma query limpa no trace e na busca, retorna curadoria oficial imediatamente, limita DDG/Wikipedia a 1,5s e mantém cache de 15 min; sugestões consultivas de planejamento não acionam reparo de mutações nem são sobrescritas pelo Truth Contract.
   - **Ações compostas e rolagem:** exclusões são avaliadas antes das criações usando o estado pré-turno; cards aplicados mostram o resumo real e não confundem itens novos com exclusões. O botão `↓` usa o mesmo container observado/rolado e força a chegada ao fim absoluto em um toque.
   - **Calendar e permissões compostas:** limpeza diária META combinada a novas missões inclui exclusões dos eventos editáveis daquela data antes das criações no mesmo modal do Google Calendar; o toast intermediário do META é suprimido quando outra etapa de permissão vai abrir.
-  - **OTA da mesma versão:** atualização é identificada pelo `bundleId` (que inclui hash da compilação) quando o semver permanece `2.0.0`; `META_WEB_VERSION` continua `2.0.0` e `META_APP_VERSION` continua `1.0.0`.
+  - **OTA da mesma versão:** atualização é identificada pelo `bundleId` (que inclui hash da compilação) quando o semver permanece `2.0.0`; `META_WEB_VERSION` e `META_APP_VERSION` permanecem `2.0.0`.
+  - **Release nativa Android:** o APK v2.0.0 usa `versionCode = 2`; o workflow `release.yml` publica `META-v2.0.0.apk` no GitHub Releases após a tag `v2.0.0` ou despacho manual em `main`.
 
 ## 3. Estado do repositório
 
@@ -61,7 +62,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** (ou **Rebase and Merge** quando solicitado para preservar commits atômicos) em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
 - **Deploy Automático Render:** configure o secret `RENDER_DEPLOY_HOOK_URL` em **Settings → Secrets and variables → Actions** para que `.github/workflows/render-deploy.yml` dispare o deploy do backend automaticamente ao alterar `server.ts` ou `serverIntegrations.ts` na `main`.
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '2.0.0'` em `src/constants/release.ts`.
+- Versões atuais: `package.json` `version = "2.0.0"`, `META_APP_VERSION = '2.0.0'`, `META_WEB_VERSION = '2.0.0'` em `src/constants/release.ts`; `android/app/build.gradle` usa `versionCode = 2`. Alterações web OTA não incrementam a versão nativa.
 
 ### Arquivos principais
 | Área | Arquivos |
@@ -78,7 +79,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **IDs de notificação:** missões `100_000 + hash % 98_900` (100_000–198_999), foco `200_001`, revisão de domingo `300_001`. Canais: `meta_missions` (importance 4), `meta_focus` (4), `meta_sunday_review` (3). `allowWhileIdle: true`.
 - **Deep links:** `metafoco://focus[?missionId=]`, `metafoco://home`, `metafoco://insights?section=sunday-review`; OAuth: `app.metafoco.android://auth/callback`.
 - **Widget snapshot** (`WidgetSnapshot`): `updatedAt, theme(dark|light), accent/background/surface/text/mutedTextColor, weeklyPercent, completed/totalMissions, overdueCount, level, rank, coins, focusActive, focusLabel?, upcomingMissions[≤3: id,title,time?,overdue,priority?]`. Atrasadas primeiro. Prefs: `meta_widget_prefs` / chave `snapshot`.
-- **OTA manifest** (`schemaVersion 1`): `appVersion` acompanha `META_WEB_VERSION` de `src/constants/release.ts`; `minNativeVersion` continua `1.0.0` e preserva a compatibilidade Android. Campos: `channel(production|preview), appVersion, minNativeVersion, bundleId, commitSha, message, assetName (^meta-ota-[a-z0-9._-]+\.zip$), downloadUrl, sha256, sizeBytes, publishedAt, previousBundleId, history[≤10]`. Bundle ≤ 25 MB; **remover** `aistudio/`, `sw.js`, `workbox-*`, `*.map`, `.env*`. Release GitHub `ota-<channel>` guarda `ota-manifest.json` + zip.
+- **OTA manifest** (`schemaVersion 1`): `appVersion` acompanha `META_WEB_VERSION` de `src/constants/release.ts`; `minNativeVersion` continua `1.0.0` para preservar compatibilidade com instalações anteriores. Campos: `channel(production|preview), appVersion, minNativeVersion, bundleId, commitSha, message, assetName (^meta-ota-[a-z0-9._-]+\.zip$), downloadUrl, sha256, sizeBytes, publishedAt, previousBundleId, history[≤10]`. Bundle ≤ 25 MB; **remover** `aistudio/`, `sw.js`, `workbox-*`, `*.map`, `.env*`. Release GitHub `ota-<channel>` guarda `ota-manifest.json` + zip.
 - **Service Worker desativado no nativo** (`main.tsx` desregistra SW e caches workbox).
 - **Cores de tema** (`themeHelpers.ts`): obsidian `#111312`, sage `#FAF8F5`, claude `#141413`, terracotta `#FAF4EC` (escuros = obsidian/claude).
 - **Nunca** colocar API key do backend dentro do `AppState`/Firestore. Guardar só em storage de conexão (`meta_server_connection_v1`).
@@ -97,6 +98,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - Alterou `server.ts` / `serverIntegrations.ts` → **redeploy do backend no Render**.
   - Alterou `src/` (web/UI/lógica) → incrementar `META_WEB_VERSION` e rodar **`ota-production.yml`** (canal `production`, confirmação `PRODUCTION`).
   - Alterou `android/` → build de **novo APK** (`android-build.yml` / tag `release.yml`).
+- **Release APK oficial v2.0.0:** após o merge do PR, crie e envie a tag anotada `v2.0.0` apontando para `main`; `.github/workflows/release.yml` também aceita despacho manual em `main` com `release_tag=v2.0.0`. Os quatro secrets Android de assinatura são obrigatórios; `GOOGLE_SERVICES_JSON_BASE64` é opcional. O workflow publica APK assinado e baseline OTA em `ota-production`.
 
 ## 6. Ambiente de desenvolvimento
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unified CLI runner for META v1.0.0 E2E & Contract Test Suites (Tiers 1–4).
+ * Unified CLI runner for META v2.0.0 E2E & Contract Test Suites (Tiers 1–4).
  * Usage:
  *   node tests/e2e/v1/run_all.mjs --tier all
  *   node tests/e2e/v1/run_all.mjs --tier 1
@@ -49,7 +49,7 @@ const cmdArgs = fs.existsSync(localTsx)
   ? ['--test', ...selectedFiles]
   : ['tsx', '--test', ...selectedFiles];
 
-console.log(`[META v1.0.0 E2E] Running tier=${tierArg} (${selectedFiles.length} suite file(s))...`);
+console.log(`[META v2.0.0 E2E] Running tier=${tierArg} (${selectedFiles.length} suite file(s))...`);
 const result = spawnSync(cmd, cmdArgs, {
   cwd: REPO_ROOT,
   stdio: 'inherit',
