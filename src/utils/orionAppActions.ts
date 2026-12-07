@@ -2768,7 +2768,23 @@ export function resolveAppOperationsWithFallback(
         Boolean(scope.endDate) &&
         date >= scope.startDate! &&
         date <= scope.endDate!);
-    const selectedMissions = state.missions.filter((mission) => inScope(mission.date));
+    const matchedAttribute = state.attributes.find((attr) =>
+      new RegExp(`\\b${normalizeKey(attr.name).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`).test(
+        normPrompt,
+      ),
+    );
+    const isPartialAttributeDelete = Boolean(
+      matchedAttribute &&
+        (/\b(so|apenas|somente)\b/.test(normPrompt) ||
+          new RegExp(
+            `\\bmissoes\\s+de\\s+${normalizeKey(matchedAttribute.name).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`,
+          ).test(normPrompt)),
+    );
+    const selectedMissions = state.missions.filter(
+      (mission) =>
+        inScope(mission.date) &&
+        (!isPartialAttributeDelete || !matchedAttribute || mission.attributeId === matchedAttribute.id),
+    );
     const selectedHabits = /\bhabitos?\b/.test(normPrompt) ? state.habits : [];
     const operations: AppMutationOperation[] = [];
 
@@ -2960,6 +2976,10 @@ export function resolveAppOperationsWithFallback(
   );
   if (!isPureCalendarRequest && missionCreateMatch && !isPureDeleteOrDedupe) {
     const rawTitle = missionCreateMatch[1]
+      .replace(
+        /\s*(?:e\s+)?(?:j[aá]\s+)?(?:jog\w*|espelh\w*|sincroniz\w*|adicion\w*|coloc\w*|mand\w*)\s+(?:pro|para\s+o|no)\s+(?:google\s*)?calendar\b.*$/i,
+        '',
+      )
       .replace(/(?:^|\s)(?:[àa]s?|pras?|para\s+as|para|por\s+volta\s+das)\s+\d{1,2}(?::\d{2}|h(?:\d{2})?)?(?=\s|$)/gi, ' ')
       .replace(/\b(?:por\s+)?\d{1,3}\s*(?:min(?:utos?)?|h(?:oras?)?)\b/gi, '')
       .replace(/(?:^|\s)(?:hoje|amanh[aã]|depois de amanh[aã]|ontem|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo)(?=\s|$)/gi, ' ')
