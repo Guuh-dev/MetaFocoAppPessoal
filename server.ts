@@ -25,9 +25,11 @@ import {
   enforceCanonicalTodayDateInProse,
 } from './src/utils/orionAppActions.ts';
 import {
+  decomposeOrionSubIntents,
   isBulkDeleteIntent,
   isUniversalCalendarDeleteIntent,
   resolveOrionDateScope,
+  verifyOrionIntentCoverage,
 } from './src/utils/orionIntentHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2332,10 +2334,19 @@ REGRAS DE FORMATO:
 - Em \`resposta\`, use quebras de linha curtas, subtítulos com \`### \` quando útil, listas com \`- \` e \`**negrito**\`.
 - Em \`sugestoesRapidas\`, inclua 2 ou 3 próximos passos genuínos (máx 45 caracteres) escritos **ESTRITAMENTE em 1ª pessoa sob a perspectiva do USUÁRIO** (ex.: \`"Ver minha semana"\`, \`"Iniciar foco agora"\`, \`"Espelhar no Google Calendar"\`, \`"Adicionar hábito diário"\`). **PROIBIDO** gerar chips de confirmação/aprovação falsa como *"Confirmar alterações"*, *"Confirmar símbolos e notificações"*, *"Confirmar limpeza"*, *"Aprovar"* ou *"Permitir"* — confirmações acontecem exclusivamente nos cards ou pop-ups de permissão. Também **PROIBIDO** gerar falas do assistente como *"Bom jogo!"*, *"Divirta-se!"*, *"Boa sorte!"*, *"Parabéns!"*.
 - XP/moedas: 15-20min -> 25 XP / 15 moedas; 25-40min -> 45 XP / 25 moedas; 45-60min -> 70 XP / 40 moedas.
-- Datas sempre YYYY-MM-DD e horários HH:MM. Em confirmação anafórica de uma proposta anterior, preserve a data alvo da proposta (data ISO, DD/MM, amanhã, depois de amanhã ou dia da semana) em todas as missões; nunca substitua essa data por hoje. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
+- Datas sempre YYYY-MM-DD e horários HH:MM. Em confirmação anafórica de uma proposta anterior, preserve a data alvo da proposta (data ISO, DD/MM, amanhã, depois de amanhã ou dia da semana) em todas as missões; nunca substitua essa data por hoje. Use atributos existentes (${attrNamesList}) ao criar/editar missões.
+- **ORION CORE v3 (MULTI-INTENÇÃO PARALELA & CONTEXTO REAL)**: Quando ${userName} combinar várias ações na mesma mensagem (ex.: excluir rotinas atrasadas + criar bloco de foco às 14:45 com notificação/símbolo + adicionar lembretes de hidratação + espelhar no Calendar/Gmail/WhatsApp), emita **TODAS as operações necessárias em paralelo no mesmo JSON** dentro de \`operacoesApp\` e \`acao\`/\`acaoGmail\`/\`acaoWhatsApp\`. Nunca descarte criações ou edições só porque há uma exclusão no mesmo pedido. Respeite o contexto real do dia (horários livres sem conflito, blocos de 50 min + 10 min de pausa, adaptações por imprevistos/reforma em casa) e nunca afirme na \`resposta\` que executou uma sub-intenção que não está no JSON retornado.`;
+
+    const detectedSubIntents = decomposeOrionSubIntents(lastUserText, todayDate);
+    const subIntentsText =
+      detectedSubIntents.length > 0
+        ? detectedSubIntents.map((i, idx) => `${idx + 1}. [${i.kind}] ${i.detail}`).join('\n')
+        : 'Nenhuma sub-intenção estruturada pré-detectada (conversa/consulta livre).';
 
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje (CANÔNICA — sempre use esta data exata ao citar "hoje"): ${todayDate} (${todayDate.split('-').reverse().join('/')}) | Hora local: ${currentTime || 'agora'}
+- Sub-intenções detectadas neste turno (CUBRA TODAS em paralelo no mesmo JSON quando aplicável):
+${subIntentsText}
 - Chat unificado Orion (comandos aceitos: app META, rotina, estudos, Google Calendar, Gmail, WhatsApp e pesquisa web)
 ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atuação / Profissão: ${userProfession.trim()}\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `- Meta principal de 30 dias: "${userPrimaryGoal.trim()}"\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `- Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}\n` : ''}- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
@@ -2857,7 +2868,19 @@ Responda como Orion à última mensagem de ${userName}.`;
           /\b(missoes|objetivos|tarefas|habitos|rotina|app|meta)\b/.test(
             normalizedLastUserText,
           ));
-      if (requestsAppBulkDelete) {
+      const wantsOverdueDelete = detectedSubIntents.some(
+        (i) => i.kind === 'delete_overdue_missions',
+      );
+      if (wantsOverdueDelete || requestsAppBulkDelete) {
+        const existingAppOps = Array.isArray(parsedRecord.operacoesApp)
+          ? parsedRecord.operacoesApp.filter(
+              (op): op is Record<string, unknown> => Boolean(op) && typeof op === 'object',
+            )
+          : [];
+        const nonDeleteOps = existingAppOps.filter((op) => {
+          const t = String(op.tipo || '');
+          return t !== 'excluir_missoes' && t !== 'limpar_missoes';
+        });
         const scope = bulkDeleteScope;
         const isInScope = (date: string) =>
           !scope ||
@@ -2867,17 +2890,18 @@ Responda como Orion à última mensagem de ${userName}.`;
           (item: unknown) => {
             if (!item || typeof item !== 'object') return false;
             const mission = item as Record<string, unknown>;
-            return (
-              typeof mission.id === 'string' &&
-              mission.id.trim().length > 0 &&
-              typeof mission.date === 'string' &&
-              /^\d{4}-\d{2}-\d{2}$/.test(mission.date) &&
-              isInScope(mission.date)
-            );
+            const validId = typeof mission.id === 'string' && mission.id.trim().length > 0;
+            const missionDate = typeof mission.date === 'string' ? mission.date : '';
+            const validDate = /^\d{4}-\d{2}-\d{2}$/.test(missionDate);
+            if (!validId || !validDate) return false;
+            if (wantsOverdueDelete) {
+              return mission.completed !== true && missionDate < todayDate;
+            }
+            return isInScope(missionDate);
           },
         ) as Array<{ id: string; title?: string }>;
 
-        parsedRecord.operacoesApp =
+        const deleteOps =
           selectedMissions.length > 0
             ? [
                 {
@@ -2886,10 +2910,79 @@ Responda como Orion à última mensagem de ${userName}.`;
                   titulos: selectedMissions
                     .map((mission) => mission.title)
                     .filter((title): title is string => typeof title === 'string' && Boolean(title.trim())),
-                  motivo: 'Excluir missões conforme o escopo solicitado',
+                  motivo: wantsOverdueDelete
+                    ? 'Excluir rotinas atrasadas'
+                    : 'Excluir missões conforme o escopo solicitado',
                 },
               ]
             : [];
+        parsedRecord.operacoesApp = [...deleteOps, ...nonDeleteOps];
+      }
+
+      // Orion Core v3: 1-Pass Silent Coverage Verification & Reflection Repair Loop
+      if (detectedSubIntents.length >= 2) {
+        const hasOverdueInState = (Array.isArray(missions) ? missions : []).some((item: unknown) => {
+          if (!item || typeof item !== 'object') return false;
+          const m = item as { date?: string; completed?: boolean };
+          return m.completed !== true && typeof m.date === 'string' && m.date < todayDate;
+        });
+        const coverage = verifyOrionIntentCoverage({
+          intents: detectedSubIntents,
+          operacoesApp: Array.isArray(parsedRecord.operacoesApp)
+            ? (parsedRecord.operacoesApp as Array<{
+                tipo?: string;
+                missoes?: Array<{ titulo?: string; horario?: string }>;
+              }>)
+            : [],
+          acao: parsedRecord.acao as {
+            tipo?: string;
+            eventosGoogleParaCriar?: unknown[];
+            eventosGoogleParaEditar?: unknown[];
+            eventosGoogleParaExcluir?: unknown[];
+          } | null,
+          acaoGmail: parsedRecord.acaoGmail as { tipo?: string } | null,
+          acaoWhatsApp: parsedRecord.acaoWhatsApp as { tipo?: string } | null,
+          hasOverdueMissionsInState: hasOverdueInState,
+        });
+        const actionableMissing = coverage.missing.filter(
+          (m) =>
+            m.kind === 'create_focus_mission_with_notification' ||
+            m.kind === 'create_hydration_reminders' ||
+            m.kind === 'create_mission' ||
+            m.kind === 'edit_missions' ||
+            (m.kind === 'mirror_google_calendar' && googleConnected),
+        );
+        if (actionableMissing.length > 0) {
+          try {
+            const repairPrompt = `${prompt}\n\n[AUTO-REFLEXÃO ORION CORE v3 — REPARO DE COBERTURA]\nSua primeira saída omitiu estas sub-intenções explícitas do pedido de ${userName}:\n${actionableMissing
+              .map((m) => `- [${m.kind}] ${m.detail}`)
+              .join('\n')}\nEmita AGORA APENAS as operações faltantes em \`operacoesApp\` (e \`acao\` se Calendar) para completar 100% do pedido sem repetir o que já foi emitido.`;
+            const repaired = (await generateStructuredJsonWithRetry(ai, {
+              contents: repairPrompt,
+              config: {
+                systemInstruction,
+                responseMimeType: 'application/json',
+              },
+            })) as Record<string, unknown>;
+            if (Array.isArray(repaired.operacoesApp) && repaired.operacoesApp.length > 0) {
+              const prevOps = Array.isArray(parsedRecord.operacoesApp)
+                ? parsedRecord.operacoesApp
+                : [];
+              parsedRecord.operacoesApp = [...prevOps, ...repaired.operacoesApp];
+            }
+            if (
+              repaired.acao &&
+              typeof repaired.acao === 'object' &&
+              (repaired.acao as { tipo?: string }).tipo === 'gerenciar_google_calendar' &&
+              (!parsedRecord.acao ||
+                (parsedRecord.acao as { tipo?: string }).tipo === 'nenhuma')
+            ) {
+              parsedRecord.acao = repaired.acao;
+            }
+          } catch {
+            // Non-fatal: client deterministic multi-intent fallback covers missing creations
+          }
+        }
       }
 
       if (googleConnected && isUniversalCalendarDeleteIntent(lastUserText)) {
