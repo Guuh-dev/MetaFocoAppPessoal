@@ -88,3 +88,51 @@ export function subscribeSystemThemeChange(cb: (prefersLight: boolean) => void):
     return () => {};
   }
 }
+
+const LAST_DARK_THEME_KEY = 'meta_last_dark_theme_v1';
+const LAST_LIGHT_THEME_KEY = 'meta_last_light_theme_v1';
+
+export function rememberThemeVariantPreference(resolved: ResolvedThemeId): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (isDarkResolvedTheme(resolved)) {
+      localStorage.setItem(LAST_DARK_THEME_KEY, resolved);
+    } else {
+      localStorage.setItem(LAST_LIGHT_THEME_KEY, resolved);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getRememberedThemeVariant(mode: 'dark' | 'light'): ResolvedThemeId | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(mode === 'dark' ? LAST_DARK_THEME_KEY : LAST_LIGHT_THEME_KEY);
+    if (!isResolvedThemeId(raw)) return null;
+    if (mode === 'dark' && isDarkResolvedTheme(raw)) return raw;
+    if (mode === 'light' && !isDarkResolvedTheme(raw)) return raw;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveToggledThemeVariant(
+  currentResolved: ResolvedThemeId,
+  rememberedDark: ResolvedThemeId | null = getRememberedThemeVariant('dark'),
+  rememberedLight: ResolvedThemeId | null = getRememberedThemeVariant('light'),
+): ResolvedThemeId {
+  if (isDarkResolvedTheme(currentResolved)) {
+    rememberThemeVariantPreference(currentResolved);
+    if (rememberedLight && !isDarkResolvedTheme(rememberedLight)) {
+      return rememberedLight;
+    }
+    return currentResolved === 'claude' ? 'terracotta' : 'sage';
+  }
+  rememberThemeVariantPreference(currentResolved);
+  if (rememberedDark && isDarkResolvedTheme(rememberedDark)) {
+    return rememberedDark;
+  }
+  return currentResolved === 'terracotta' ? 'claude' : 'obsidian';
+}

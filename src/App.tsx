@@ -68,7 +68,9 @@ import {
   applyResolvedThemeToDocument,
   getSystemPrefersLight,
   isDarkResolvedTheme,
+  rememberThemeVariantPreference,
   resolveTheme,
+  resolveToggledThemeVariant,
   subscribeSystemThemeChange,
 } from './utils/themeHelpers';
 import { getProfessionById } from './utils/professionsData';
@@ -396,6 +398,12 @@ export default function App() {
     : state.profile.theme;
   const resolvedTheme = resolveTheme(effectiveTheme, systemPrefersLight);
   const isDarkMode = isDarkResolvedTheme(resolvedTheme);
+
+  useEffect(() => {
+    if (state.profile.theme && state.profile.theme !== 'system') {
+      rememberThemeVariantPreference(resolvedTheme);
+    }
+  }, [state.profile.theme, resolvedTheme]);
 
   // Listen live to OS prefers-color-scheme changes
   useEffect(() => {
@@ -1952,7 +1960,7 @@ export default function App() {
           : 'animate-tab-left';
 
   const handleToggleDarkMode = () => {
-    const nextTheme: ThemeId = isDarkMode ? 'sage' : 'obsidian';
+    const nextTheme: ThemeId = resolveToggledThemeVariant(resolvedTheme);
     setState((prev) => ({
       ...prev,
       profile: {
@@ -1960,7 +1968,7 @@ export default function App() {
         theme: nextTheme,
       },
     }));
-    showToast(nextTheme === 'obsidian' ? 'Modo escuro ativado' : 'Modo claro ativado');
+    showToast(isDarkResolvedTheme(nextTheme) ? 'Modo escuro ativado' : 'Modo claro ativado');
   };
 
   const isNativeApp = Capacitor.isNativePlatform();
