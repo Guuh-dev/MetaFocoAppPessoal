@@ -1420,6 +1420,25 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  app.use('/api', (req, res, next) => {
+    const startedNs = process.hrtime.bigint();
+    const incomingId =
+      typeof req.headers['x-request-id'] === 'string'
+        ? req.headers['x-request-id'].trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64)
+        : '';
+    const requestId = incomingId || crypto.randomUUID();
+    res.setHeader('X-Request-Id', requestId);
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
+      if (!res.headersSent) {
+        const elapsedMs = Number(process.hrtime.bigint() - startedNs) / 1_000_000;
+        res.setHeader('X-Response-Time-Ms', elapsedMs.toFixed(1));
+      }
+      return origWriteHead(...args);
+    }) as typeof res.writeHead;
+    next();
+  });
+
   // Mount CORS BEFORE API key authentication so OPTIONS preflights succeed cleanly
   app.use('/api', createCorsMiddleware({ env }));
   app.use('/api', createApiAuthMiddleware({ env }));
