@@ -3879,6 +3879,21 @@ export function enforceOrionResponseTruthContract(params: {
   return raw;
 }
 
+export function enforceCanonicalTodayDateInProse(text: string, todayIso: string): string {
+  if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(todayIso)) return text;
+  const [yyyy, mm, dd] = todayIso.split('-');
+  const todayPtBr = `${dd}/${mm}/${yyyy}`;
+  return text
+    .replace(
+      /(\b(?:de\s+)?hoje)\s*\(\s*(?:\d{2}\/\d{2}(?:\/\d{4})?|\d{4}-\d{2}-\d{2})\s*\)/gi,
+      `$1 (${todayPtBr})`,
+    )
+    .replace(
+      /(\b(?:de\s+)?hoje)\s*,\s*(?:\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})\b/gi,
+      `$1, ${todayPtBr}`,
+    );
+}
+
 export function buildUndoAppOperations(
   previousMissions: readonly Mission[],
   currentMissions: readonly Mission[],

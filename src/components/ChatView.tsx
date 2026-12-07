@@ -59,6 +59,7 @@ import {
   buildLiveThinkingSteps,
   buildUndoAppOperations,
   classifyOrionIntent,
+  enforceCanonicalTodayDateInProse,
   enforceOrionResponseTruthContract,
   extractSuggestedMissionsFromReply,
   resolveAppOperationsWithFallback,
@@ -1529,14 +1530,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   : 'Não há missões agendadas para remover.'
           : undefined;
       const orionIntent = classifyOrionIntent(text);
-      const cleanReplyText = enforceOrionResponseTruthContract({
-        rawResponseText: rawReplyText,
-        appliedActions: hasAppliedAppOps ? appMutationResult.summaryLines : [],
-        queuedModals,
-        hasConnectCard: hasAnyConnectCard,
-        noActionResponse,
-        intent: orionIntent,
-      });
+      const cleanReplyText = enforceCanonicalTodayDateInProse(
+        enforceOrionResponseTruthContract({
+          rawResponseText: rawReplyText,
+          appliedActions: hasAppliedAppOps ? appMutationResult.summaryLines : [],
+          queuedModals,
+          hasConnectCard: hasAnyConnectCard,
+          noActionResponse,
+          intent: orionIntent,
+        }),
+        todayStr,
+      );
 
       const advisorySuggestedItems =
         orionIntent === 'ADVISORY_SUGGESTION' && !hasAppliedAppOps

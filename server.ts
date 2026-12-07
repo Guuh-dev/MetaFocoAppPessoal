@@ -20,7 +20,10 @@ import {
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
-import { classifyOrionIntent } from './src/utils/orionAppActions.ts';
+import {
+  classifyOrionIntent,
+  enforceCanonicalTodayDateInProse,
+} from './src/utils/orionAppActions.ts';
 import {
   isBulkDeleteIntent,
   isUniversalCalendarDeleteIntent,
@@ -2332,7 +2335,7 @@ REGRAS DE FORMATO:
 - Datas sempre YYYY-MM-DD e horários HH:MM. Em confirmação anafórica de uma proposta anterior, preserve a data alvo da proposta (data ISO, DD/MM, amanhã, depois de amanhã ou dia da semana) em todas as missões; nunca substitua essa data por hoje. Use atributos existentes (${attrNamesList}) ao criar/editar missões.`;
 
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
-- Data de hoje: ${todayDate} | Hora local: ${currentTime || 'agora'}
+- Data de hoje (CANÔNICA — sempre use esta data exata ao citar "hoje"): ${todayDate} (${todayDate.split('-').reverse().join('/')}) | Hora local: ${currentTime || 'agora'}
 - Chat unificado Orion (comandos aceitos: app META, rotina, estudos, Google Calendar, Gmail, WhatsApp e pesquisa web)
 ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atuação / Profissão: ${userProfession.trim()}\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `- Meta principal de 30 dias: "${userPrimaryGoal.trim()}"\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `- Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}\n` : ''}- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
@@ -3187,6 +3190,12 @@ Responda como Orion à última mensagem de ${userName}.`;
               : isUniversalCalendarDeleteIntent(lastUserText) && !googleConnected
                 ? 'Para verificar os eventos do Google Calendar, conecte sua conta Google e tente novamente.'
                 : 'Ainda não consegui validar uma ação concreta para preparar. Especifique os itens que deseja alterar.';
+          }
+          if (typeof parsedRecord.resposta === 'string') {
+            parsedRecord.resposta = enforceCanonicalTodayDateInProse(
+              parsedRecord.resposta,
+              todayDate,
+            );
           }
           return webResults.length > 0
             ? {
