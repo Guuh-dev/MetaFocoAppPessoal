@@ -9,6 +9,7 @@ import {
   buildUndoAppOperations,
   classifyOrionIntent,
   cleanMissionTitle,
+  enforceCanonicalTodayDateInProse,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
   extractSuggestedMissionsFromReply,
@@ -16,6 +17,8 @@ import {
   resolveAppOperationsWithFallback,
   upsertMissionsIdempotent,
 } from './orionAppActions';
+import { resolveToggledThemeVariant } from './themeHelpers';
+import { shouldShowScrollToBottomButton } from './textHelpers';
 import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
 import {
   buildOrionSearchQueries,
@@ -1596,6 +1599,102 @@ test('v1.9.0: cleanMissionTitle capitalizes extracted titles and fallback durati
   assert.equal(ops[0].tipo, 'adicionar_missoes');
   assert.equal(ops[0].missoes?.[0].titulo, 'Treino');
   assert.equal(ops[0].missoes?.[0].duracaoMin, 50);
+});
+
+test('v1.9.1: resolveToggledThemeVariant preserves Carvão & Terracota (claude) across light/dark toggles', () => {
+  const toLight = resolveToggledThemeVariant('claude', 'claude', null);
+  assert.equal(toLight, 'terracotta');
+
+  const backToDark = resolveToggledThemeVariant('terracotta', 'claude', 'terracotta');
+  assert.equal(backToDark, 'claude');
+
+  const obsidianToLight = resolveToggledThemeVariant('obsidian', 'obsidian', null);
+  assert.equal(obsidianToLight, 'sage');
+});
+
+test('v1.9.1: overdue multi-intent deletion + planning resolves overdue IDs and preserves plan reply', () => {
+  const state = createSeedState();
+  state.missions = [
+    {
+      id: 'overdue-1',
+      title: 'Revisar SQL antigo',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-05',
+      time: '10:00',
+      durationMin: 45,
+      difficulty: 'M',
+      xp: 45,
+      coins: 25,
+      priority: false,
+      completed: false,
+    },
+    {
+      id: 'today-1',
+      title: 'Missão de hoje',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-07',
+      time: '16:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 70,
+      coins: 40,
+      priority: false,
+      completed: false,
+    },
+  ];
+
+  const prompt =
+    'As rotinas atrasadas também por favor. Pode excluir elas. Só vou querer quando for 14:30 eu vou focar no github. Planeja aí.';
+  const ops = resolveAppOperationsWithFallback(
+    [
+      {
+        tipo: 'adicionar_missoes',
+        motivo: 'Planejar foco no GitHub às 14:30',
+        missoes: [
+          {
+            titulo: 'Focar no GitHub',
+            atributo: state.attributes[0].name,
+            data: '2026-12-07',
+            horario: '14:30',
+            duracaoMin: 50,
+            xp: 70,
+            moedas: 40,
+            prioridade: true,
+          },
+        ],
+      },
+    ],
+    prompt,
+    '',
+    state,
+    '2026-12-07',
+  );
+
+  assert.equal(ops[0].tipo, 'excluir_missoes');
+  assert.deepEqual(ops[0].ids, ['overdue-1']);
+  assert.equal(ops[1].tipo, 'adicionar_missoes');
+
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Preparei a exclusão das atrasadas e sugeri:\n- 14:30 - Focar no GitHub (50 min)\n- 15:30 - Hidratação (15 min)',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(reply, /Ainda não consegui validar/i);
+  assert.match(reply, /Focar no GitHub/);
+});
+
+test('v1.9.1: enforceCanonicalTodayDateInProse replaces hallucinated date for hoje and scroll button uses > 180px threshold', () => {
+  const fixed = enforceCanonicalTodayDateInProse(
+    'Preparei a limpeza da sua grade de hoje (20/12/2026).',
+    '2026-12-07',
+  );
+  assert.equal(fixed, 'Preparei a limpeza da sua grade de hoje (07/12/2026).');
+
+  assert.equal(shouldShowScrollToBottomButton(0), false);
+  assert.equal(shouldShowScrollToBottomButton(180), false);
+  assert.equal(shouldShowScrollToBottomButton(181), true);
 });
 
 

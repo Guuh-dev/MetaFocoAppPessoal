@@ -553,17 +553,16 @@ test('T1-39: OnboardingFlow.tsx has Step 6 Sunday review default ON, live theme 
 // Feature 6: App Boot, Theme Quick Toggle, Replay & Recovery (T1-40 .. T1-42)
 // ---------------------------------------------------------------------------
 
-test('T1-40: App.tsx quick dark toggle switches between obsidian and sage (never claude)', () => {
+test('T1-40: App.tsx quick dark toggle uses resolveToggledThemeVariant (obsidian/sage default, preserving claude/terracotta)', () => {
   const appSrc = readRepoFile('src/App.tsx');
   assert.match(appSrc, /resolveTheme/);
   assert.match(appSrc, /subscribeSystemThemeChange/);
   const toggleMatch = appSrc.match(/handleToggleDarkMode[\s\S]{0,600}/);
   assert.ok(toggleMatch, 'App.tsx must define handleToggleDarkMode');
-  assert.match(toggleMatch[0], /obsidian/);
-  assert.match(toggleMatch[0], /sage/);
+  assert.match(toggleMatch[0], /resolveToggledThemeVariant/);
   assert.ok(
     !/theme:\s*isDark\s*\?\s*['"]sage['"]\s*:\s*['"]claude['"]/.test(toggleMatch[0]),
-    'Quick toggle must target obsidian/sage, not claude',
+    'Quick toggle must not hardcode claude unconditionally',
   );
 });
 
