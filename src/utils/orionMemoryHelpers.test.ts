@@ -1069,6 +1069,95 @@ test('implicit memory removes conversational imperatives and stores a direct pre
   );
 });
 
+test('resolveCalendarActionWithFallback mirrors updated stateMissions times (16:00, 17:00) instead of stale creation times (14:00, 15:00)', () => {
+  const resolved = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: 'Joga os dois pro meu Google Calendar',
+    aiResponseText: '',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    attributes: [{ id: 'attr-study', name: 'Estudo', color: 'sage', icon: 'book', xp: 0 }],
+    stateMissions: [
+      {
+        id: 'api-1',
+        title: 'APIs RESTful: Design, Verbos & Status Codes',
+        attributeId: 'attr-study',
+        date: '2026-12-07',
+        time: '16:00',
+        durationMin: 50,
+        difficulty: 'G',
+        xp: 70,
+        coins: 35,
+        priority: false,
+        completed: false,
+      },
+      {
+        id: 'api-2',
+        title: 'Autenticação em APIs: OAuth2 & JWT',
+        attributeId: 'attr-study',
+        date: '2026-12-07',
+        time: '17:00',
+        durationMin: 50,
+        difficulty: 'G',
+        xp: 70,
+        coins: 35,
+        priority: false,
+        completed: false,
+      },
+    ],
+    conversationHistory: [
+      {
+        id: 'created-apis',
+        role: 'assistant',
+        content: 'Pronto! Criei os dois blocos de APIs.',
+        createdAt: '2026-12-06T12:06:00Z',
+        operacoesAppPropostas: [
+          {
+            tipo: 'adicionar_missoes',
+            motivo: 'Criar APIs',
+            missoes: [
+              {
+                titulo: 'APIs RESTful: Design, Verbos & Status Codes',
+                atributo: 'Estudo',
+                data: '2026-12-07',
+                horario: '14:00',
+                duracaoMin: 50,
+                xp: 70,
+                moedas: 35,
+                prioridade: false,
+              },
+              {
+                titulo: 'Autenticação em APIs: OAuth2 & JWT',
+                atributo: 'Estudo',
+                data: '2026-12-07',
+                horario: '15:00',
+                duracaoMin: 50,
+                xp: 70,
+                moedas: 35,
+                prioridade: false,
+              },
+            ],
+          },
+        ],
+        lastCreatedItems: [
+          { missionId: 'api-1', title: 'APIs RESTful: Design, Verbos & Status Codes', date: '2026-12-07', time: '14:00' },
+          { missionId: 'api-2', title: 'Autenticação em APIs: OAuth2 & JWT', date: '2026-12-07', time: '15:00' },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(resolved);
+  assert.equal(resolved.tipo, 'gerenciar_google_calendar');
+  assert.deepEqual(
+    resolved.eventosGoogleParaCriar?.map((e) => [e.titulo, e.horario, e.duracaoMin]),
+    [
+      ['APIs RESTful: Design, Verbos & Status Codes', '16:00', 50],
+      ['Autenticação em APIs: OAuth2 & JWT', '17:00', 50],
+    ],
+  );
+});
+
 
 
 
