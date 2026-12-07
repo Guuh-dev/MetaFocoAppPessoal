@@ -55,7 +55,9 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  classifyOrionIntent,
   enforceOrionResponseTruthContract,
+  extractSuggestedMissionsFromReply,
   resolveAppOperationsWithFallback,
 } from '../utils/orionAppActions';
 import { getProfessionById } from '../utils/professionsData';
@@ -1516,19 +1518,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ? `Não há missões agendadas entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
                   : 'Não há missões agendadas para remover.'
           : undefined;
+      const orionIntent = classifyOrionIntent(text);
       const cleanReplyText = enforceOrionResponseTruthContract({
         rawResponseText: rawReplyText,
         appliedActions: hasAppliedAppOps ? appMutationResult.summaryLines : [],
         queuedModals,
         hasConnectCard: hasAnyConnectCard,
         noActionResponse,
+        intent: orionIntent,
       });
 
+      const advisorySuggestedItems =
+        orionIntent === 'ADVISORY_SUGGESTION' && !hasAppliedAppOps
+          ? extractSuggestedMissionsFromReply(
+              cleanReplyText,
+              state.attributes,
+              todayStr,
+              undefined,
+              text,
+            )
+          : [];
       const lastSuggestedItems =
         proposedAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes ||
         (response.acao?.tipo === 'adicionar_missoes'
           ? response.acao.missoesParaAdicionar
-          : undefined);
+          : undefined) ||
+        (advisorySuggestedItems.length > 0 ? advisorySuggestedItems : undefined);
       const lastCreatedItems = hasAppliedAppOps
         ? (lastSuggestedItems || []).flatMap((suggestion) => {
             const created = appMutationResult.nextState.missions.find(

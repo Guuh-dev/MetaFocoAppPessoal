@@ -3564,6 +3564,137 @@ export function resolveAppOperationsWithFallback(
   return [];
 }
 
+export type OrionIntent = 'ADVISORY_SUGGESTION' | 'READ_QUERY' | 'MUTATION_ACTION';
+
+export function classifyOrionIntent(userText: string): OrionIntent {
+  const norm = normalizeKey(userText || '');
+  if (!norm) return 'MUTATION_ACTION';
+
+  const hasExplicitMutationVerb =
+    /\b(cri[ae]\w*|adicion\w*|inclu\w*|salv\w*|aprov\w*|aplic\w*|confirm\w*|faz\s+isso|faca\s+isso|exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*|deduplic\w*|zerar|reset\w*|mud\w*|alter\w*|edit\w*|troc\w*|remarc\w*|reagend\w*|conclu\w*|finaliz\w*|marca\w*\s+.*feit\w*|joga\w*|espelh\w*|sincroniz\w*|substitu\w*|refaz\w*|recri\w*|envi\w*|mand\w*)\b/.test(
+      norm,
+    );
+
+  const hasAdvisorySignal =
+    /\b(suger\w*|sugest\w*|recomen\w*|ideia\w*|roteir\w*|plano\s+de\s+estudo|trilha|explic\w*|ensin\w*|como\s+funciona|diferenc\w*\s+entre|melhores\s+praticas|boas\s+praticas|o\s+que\s+(?:e|sao|estudar)|compar\w*|resumo\s+sobre|dica\w*|aprofund\w*|roadmap)\b/.test(
+      norm,
+    );
+
+  if (hasAdvisorySignal && !hasExplicitMutationVerb) {
+    return 'ADVISORY_SUGGESTION';
+  }
+
+  const hasReadQuerySignal =
+    /\b(quais|olh\w*|veja|ver\s+(?:minha|meu|os|as)|mostr\w*|list\w*|consult\w*|quant\w*|como\s+esta|resumo\s+(?:da|do|de)|pesquis\w*|busqu\w*|procur\w*)\b/.test(
+      norm,
+    );
+
+  if (hasReadQuerySignal && !hasExplicitMutationVerb) {
+    return 'READ_QUERY';
+  }
+
+  return 'MUTATION_ACTION';
+}
+
+export function extractSuggestedMissionsFromReply(
+  replyText: string,
+  attributes: Attribute[],
+  todayStr: string,
+  targetDate?: string,
+  userPromptHint?: string,
+): SuggestedMission[] {
+  const resolvedDate =
+    targetDate ||
+    resolveDateMention(userPromptHint || '', todayStr) ||
+    resolveDateMention(replyText || '', todayStr) ||
+    todayStr;
+
+  const timed = extractExplicitTimedBlocksFromPriorTurn(
+    replyText,
+    attributes,
+    todayStr,
+    resolvedDate,
+  );
+  if (timed.length > 0) return timed;
+
+  const normHint = normalizeKey(`${userPromptHint || ''} ${replyText || ''}`);
+  const baseHour = /\bmanha\b/.test(normHint)
+    ? 9
+    : /\bnoite\b/.test(normHint)
+      ? 19
+      : 14;
+
+  const extracted: SuggestedMission[] = [];
+  const seen = new Set<string>();
+  const lines = (replyText || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    const headingOrBullet = line.match(
+      /^(?:#{2,4}\s+|(?:[-*•]|\d+[.)])\s+)(?:\*{1,2})?(?:bloco\s*\d+\s*[:—-]\s*)?(.+)$/i,
+    );
+    if (!headingOrBullet) continue;
+    const rawContent = headingOrBullet[1].trim();
+    if (!rawContent || rawContent.endsWith(':') || rawContent.endsWith('?')) continue;
+
+    // Skip sub-bullets like "- Subtópicos:" or "- Prática:"
+    const normHead = normalizeKey(rawContent);
+    if (
+      /^(subtopicos?|pratica|entrega|mini-?entrega|objetivo|horario|duracao|pausa|fonte|fontes|referencia|observac)/.test(
+        normHead,
+      )
+    ) {
+      continue;
+    }
+
+    const durMatch = rawContent.match(/\b(\d{2,3})\s*(?:min(?:utos?)?|m)\b/i);
+    const duracaoMin = durMatch
+      ? Math.max(15, Math.min(240, Number(durMatch[1])))
+      : 50;
+
+    const titleCandidate = cleanMissionTitle(
+      rawContent
+        .replace(/\*\*[^*]*\*\*/g, (m) => m.replace(/\*\*/g, ''))
+        .replace(/\([^)]*\d{2,3}\s*min[^)]*\)/gi, ''),
+    );
+
+    if (
+      !titleCandidate ||
+      titleCandidate.length < 5 ||
+      titleCandidate.length > 110 ||
+      METADATA_ONLY_TITLE_RE.test(normalizeKey(titleCandidate))
+    ) {
+      continue;
+    }
+
+    const key = normalizeKey(titleCandidate);
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const hour = Math.min(23, baseHour + extracted.length);
+    const horario = `${String(hour).padStart(2, '0')}:00`;
+    const diff = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
+    const cfg = DIFFICULTY_DEFAULTS[diff];
+
+    extracted.push({
+      titulo: titleCandidate,
+      atributo: inferAttributeNameFromText(titleCandidate, attributes),
+      data: resolvedDate,
+      horario,
+      duracaoMin,
+      xp: cfg.xp,
+      moedas: cfg.coins,
+      prioridade: false,
+    });
+
+    if (extracted.length >= 6) break;
+  }
+
+  return extracted;
+}
+
 /**
  * Code-Enforced Truth Contract between Orion's text reply (`rawResponseText`) and the real
  * executed/queued action payload. Prevents Orion from claiming a popup opened when changes were
@@ -3575,6 +3706,7 @@ export function enforceOrionResponseTruthContract(params: {
   queuedModals: readonly { kind: string; details?: readonly unknown[] }[];
   hasConnectCard: boolean;
   noActionResponse?: string;
+  intent?: OrionIntent;
 }): string {
   const {
     rawResponseText,
@@ -3582,6 +3714,7 @@ export function enforceOrionResponseTruthContract(params: {
     queuedModals,
     hasConnectCard,
     noActionResponse,
+    intent = 'MUTATION_ACTION',
   } = params;
 
   const raw = removePhantomAppActionLines(rawResponseText);
@@ -3615,6 +3748,16 @@ export function enforceOrionResponseTruthContract(params: {
       return 'Preparei a solicitação do Google Calendar. Confirme no pop-up para aplicar.';
     }
     return 'Preparei as alterações solicitadas. Confirme no pop-up para aplicar.';
+  }
+
+  // Advisory & Read-only modes NEVER get overwritten with "Ainda não consegui validar uma ação concreta..."
+  if (
+    (intent === 'ADVISORY_SUGGESTION' || intent === 'READ_QUERY') &&
+    !hasAppliedActions &&
+    !hasAnyQueuedModal
+  ) {
+    const cleanedAdvisory = cleanFalsePopupClaims(raw);
+    return cleanedAdvisory || raw;
   }
 
   const hasFalseCalendarPreparationClaim =
