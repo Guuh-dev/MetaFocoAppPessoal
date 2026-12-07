@@ -478,14 +478,26 @@ export const WeekView: React.FC<WeekViewProps> = ({
 
         {selectedDayMissions.length === 0 ? (
           <div
-            className="rounded-[18px] px-4 py-4 border text-[13.5px]"
+            className="rounded-[18px] px-4 py-4 border text-[13.5px] flex items-center justify-between gap-3"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-secondary)',
             }}
           >
-            Nada agendado para este dia.
+            <span>Nada agendado para este dia.</span>
+            <button
+              type="button"
+              onClick={onOpenAIReplan}
+              aria-label="Pedir ao Orion para planejar este dia"
+              className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold shrink-0 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
+              style={{
+                backgroundColor: 'var(--bg-hero)',
+                color: 'var(--accent)',
+              }}
+            >
+              Planejar com Orion
+            </button>
           </div>
         ) : (
           <div className="space-y-2">
