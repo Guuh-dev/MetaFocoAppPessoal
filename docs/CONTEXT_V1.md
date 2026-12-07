@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.6.1` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.6.2` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -30,13 +30,15 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - **Contexto multi-turno:** os últimos seis turnos preservam sugestões/criações estruturadas, data-alvo e plataforma para edição, conclusão e espelhamento anafóricos.
 - **v1.6.1 (`2026-12-06` — Timeout & Fallback OTA):**
   - `fetchOtaManifest` aplica timeout explícito de 10s (`AbortController` no proxy/fallback e `Promise.race` no plugin nativo `MetaOta.fetchManifest`) com mensagens claras para timeout/404, e `ProfileSettingsModal` garante `try/finally` + feedback claro quando já está atualizado.
+- **v1.6.2 (`2026-12-06` — Anáfora Multi-turno, Contrato de Verdade & Edição Múltipla):**
+  - `resolveAnaphoricMissionOperations` prioriza `lastSuggestedItems` da última resposta do assistente sobre histórico antigo; `enforceOrionResponseTruthContract` substitui placeholders de erro do servidor quando o cliente aplicou ações ou enfileirou modais; `resolveAppOperationsWithFallback` mapeia múltiplos horários posicionalmente (`16h e 17h`) e `resolveCalendarActionWithFallback` reconcilia horários atualizados de `stateMissions`.
 
 ## 3. Estado do repositório
 
 - Branch padrão de integração: **`main`**. Não trabalhe diretamente nela.
 - **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.6.1'` em `src/constants/release.ts`.
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.6.2'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |

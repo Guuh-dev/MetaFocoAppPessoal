@@ -2654,6 +2654,22 @@ function resolveAnaphoricMissionOperations(
     let operations: AppMutationOperation[] = [];
     if (
       msg.operacoesAppStatus !== 'aplicado' &&
+      Array.isArray(msg.lastSuggestedItems) &&
+      msg.lastSuggestedItems.length > 0
+    ) {
+      operations = normalizeRawAppOperation(
+        {
+          tipo: 'adicionar_missoes',
+          motivo: 'Criar missões sugeridas na última resposta',
+          missoes: msg.lastSuggestedItems,
+        },
+        attributes,
+        todayStr,
+      );
+    }
+    if (
+      operations.length === 0 &&
+      msg.operacoesAppStatus !== 'aplicado' &&
       Array.isArray(msg.operacoesAppPropostas)
     ) {
       operations = msg.operacoesAppPropostas.flatMap((op) =>
@@ -2796,7 +2812,7 @@ export function resolveAppOperationsWithFallback(
     /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
       normPrompt,
     ) ||
-    /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim)\b/.test(
+    /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim|os\s+dois|as\s+duas|ambos|ambas)\b/.test(
       normPrompt,
     );
   if (isAnaphoricCreation && extraContext?.conversationHistory) {
@@ -3025,17 +3041,22 @@ export function resolveAppOperationsWithFallback(
     if (recentMissionTargets.length > 0) break;
   }
 
-  const requestedTimeMatch = userPrompt.match(
-    /\b(?:as?\s+|pras?\s+|para\s+as\s+|para\s+)([01]?\d|2[0-3])(?:\s*[:h]\s*([0-5]\d)?)?\b/i,
-  );
+  const requestedTimes: string[] = [];
+  const multiTimeRe =
+    /\b([01]?\d|2[0-3])(?:\s*:\s*([0-5]\d)|\s*h(?:\s*([0-5]\d))?)\b|(?:(?:pras?|para\s+as?)\s+)([01]?\d|2[0-3])\b(?!\s*(?:miss|bloc|taref|habit))/gi;
+  for (const match of userPrompt.matchAll(multiTimeRe)) {
+    const rawHour = match[1] ?? match[4];
+    if (rawHour === undefined) continue;
+    const rawMinute = match[2] ?? match[3] ?? '0';
+    const hour = String(Number(rawHour)).padStart(2, '0');
+    const minute = String(Number(rawMinute)).padStart(2, '0');
+    requestedTimes.push(`${hour}:${minute}`);
+  }
   const updateIntent =
     /\b(mud\w*|alter\w*|edit\w*|troc\w*|remarc\w*|reagend\w*|jog\w*|pass\w*)\b/.test(
       normPrompt,
     );
-  if (!isPureCalendarRequest && updateIntent && requestedTimeMatch) {
-    const hour = String(Number(requestedTimeMatch[1])).padStart(2, '0');
-    const minute = String(Number(requestedTimeMatch[2] || 0)).padStart(2, '0');
-    const targetTime = `${hour}:${minute}`;
+  if (!isPureCalendarRequest && updateIntent && requestedTimes.length > 0) {
     const scope = resolveOrionDateScope(userPrompt, todayStr);
     let targets =
       scope && scope.kind !== 'all'
@@ -3050,11 +3071,17 @@ export function resolveAppOperationsWithFallback(
       return [
         {
           tipo: 'editar_missoes',
-          motivo: `Reagendar missões para ${targetTime}`,
-          edicoesMissoes: targets.map((mission) => ({
+          motivo:
+            requestedTimes.length > 1
+              ? `Reagendar missões para ${requestedTimes.join(' e ')}`
+              : `Reagendar missões para ${requestedTimes[0]}`,
+          edicoesMissoes: targets.map((mission, index) => ({
             missionId: mission.id,
             tituloAtual: mission.title,
-            novoHorario: targetTime,
+            novoHorario:
+              requestedTimes.length > 1
+                ? (requestedTimes[index] ?? requestedTimes[requestedTimes.length - 1])
+                : requestedTimes[0],
           })),
         },
       ];
@@ -3578,6 +3605,18 @@ export function enforceOrionResponseTruthContract(params: {
   }
 
   const rawNormText = normalizeKey(raw);
+  const isServerNoActionPlaceholder =
+    /^ainda nao consegui (?:validar|identificar) uma acao concreta\b/.test(rawNormText);
+  if (isServerNoActionPlaceholder && (hasAppliedActions || hasAnyQueuedModal)) {
+    if (hasAppliedActions && !hasAnyQueuedModal) {
+      return `Pronto! Apliquei no seu App META: ${appliedActions.join(' · ')}.`;
+    }
+    if (hasPendingCalendarPopup && !hasPendingAppPopup) {
+      return 'Preparei a solicitação do Google Calendar. Confirme no pop-up para aplicar.';
+    }
+    return 'Preparei as alterações solicitadas. Confirme no pop-up para aplicar.';
+  }
+
   const hasFalseCalendarPreparationClaim =
     /\b(preparei|preparemos|montei|organizei)\s+(?:o\s+)?espelhamento\b|\bespelhamento\s+(?:foi\s+)?preparad[oa]\b/.test(
       rawNormText,

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { ChatMessage } from '../types/meta';
 import { createSeedState } from './seedData';
 import {
   buildAppPermissionDescriptor,
@@ -1109,6 +1110,180 @@ test('enforceOrionResponseTruthContract strips fake popup prompts and blocks emp
     hasConnectCard: false,
   });
   assert.match(actualQueuedPopup, /Confirme no pop-up/);
+});
+
+test('resolveAppOperationsWithFallback prioritizes latest lastSuggestedItems (APIs 50min) over stale SQL history on "Cria os dois pra mim"', () => {
+  const baseState = createSeedState();
+  const history: ChatMessage[] = [
+    {
+      id: 'old-sql',
+      role: 'assistant',
+      content: 'Sugestão antiga de SQL',
+      createdAt: '2026-12-06T12:00:00Z',
+      operacoesAppPropostas: [
+        {
+          tipo: 'adicionar_missoes',
+          motivo: 'SQL antigo',
+          missoes: [
+            {
+              titulo: 'Otimização de Queries & Índices',
+              atributo: 'Estudo',
+              data: '2026-12-07',
+              horario: '14:00',
+              duracaoMin: 45,
+              xp: 50,
+              moedas: 25,
+              prioridade: false,
+            },
+            {
+              titulo: 'Modelagem Relacional & Procedures',
+              atributo: 'Estudo',
+              data: '2026-12-07',
+              horario: '15:00',
+              duracaoMin: 45,
+              xp: 50,
+              moedas: 25,
+              prioridade: false,
+            },
+          ],
+        },
+      ],
+      operacoesAppStatus: 'aplicado',
+    },
+    {
+      id: 'new-apis',
+      role: 'assistant',
+      content: 'Posso criar esses dois blocos de APIs para amanhã?',
+      createdAt: '2026-12-06T12:05:00Z',
+      lastSuggestedItems: [
+        {
+          titulo: 'APIs RESTful: Design, Verbos & Status Codes',
+          atributo: 'Estudo',
+          data: '2026-12-07',
+          horario: '14:00',
+          duracaoMin: 50,
+          xp: 70,
+          moedas: 35,
+          prioridade: false,
+        },
+        {
+          titulo: 'Autenticação em APIs: OAuth2 & JWT',
+          atributo: 'Estudo',
+          data: '2026-12-07',
+          horario: '15:00',
+          duracaoMin: 50,
+          xp: 70,
+          moedas: 35,
+          prioridade: false,
+        },
+      ],
+    },
+  ];
+
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Cria os dois pra mim',
+    '',
+    baseState,
+    '2026-12-06',
+    { conversationHistory: history },
+  );
+
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'adicionar_missoes');
+  assert.deepEqual(
+    ops[0].missoes?.map((m) => [m.titulo, m.duracaoMin, m.data]),
+    [
+      ['APIs RESTful: Design, Verbos & Status Codes', 50, '2026-12-07'],
+      ['Autenticação em APIs: OAuth2 & JWT', 50, '2026-12-07'],
+    ],
+  );
+});
+
+test('resolveAppOperationsWithFallback maps multiple times positionally on "Muda os dois pras 16h e 17h"', () => {
+  const baseState = createSeedState();
+  baseState.missions = [
+    {
+      id: 'api-1',
+      title: 'APIs RESTful: Design, Verbos & Status Codes',
+      attributeId: 'attr-study',
+      date: '2026-12-07',
+      time: '14:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 70,
+      coins: 35,
+      priority: false,
+      completed: false,
+    },
+    {
+      id: 'api-2',
+      title: 'Autenticação em APIs: OAuth2 & JWT',
+      attributeId: 'attr-study',
+      date: '2026-12-07',
+      time: '15:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 70,
+      coins: 35,
+      priority: false,
+      completed: false,
+    },
+  ];
+  const history: ChatMessage[] = [
+    {
+      id: 'created-apis',
+      role: 'assistant',
+      content: 'Pronto! Criei os dois blocos de APIs.',
+      createdAt: '2026-12-06T12:06:00Z',
+      lastCreatedItems: [
+        { missionId: 'api-1', title: 'APIs RESTful: Design, Verbos & Status Codes', date: '2026-12-07', time: '14:00' },
+        { missionId: 'api-2', title: 'Autenticação em APIs: OAuth2 & JWT', date: '2026-12-07', time: '15:00' },
+      ],
+    },
+  ];
+
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Muda os dois pras 16h e 17h',
+    '',
+    baseState,
+    '2026-12-06',
+    { conversationHistory: history },
+  );
+
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'editar_missoes');
+  assert.deepEqual(
+    ops[0].edicoesMissoes?.map((e) => [e.missionId, e.novoHorario]),
+    [
+      ['api-1', '16:00'],
+      ['api-2', '17:00'],
+    ],
+  );
+});
+
+test('enforceOrionResponseTruthContract replaces server no-action placeholder when client applied action or queued modal', () => {
+  const serverPlaceholder =
+    'Ainda não consegui validar uma ação concreta para preparar. Especifique os itens que deseja alterar.';
+
+  const appliedReply = enforceOrionResponseTruthContract({
+    rawResponseText: serverPlaceholder,
+    appliedActions: ['2 missões criadas'],
+    queuedModals: [],
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(appliedReply, /Ainda não consegui validar/i);
+  assert.match(appliedReply, /Apliquei no seu App META/i);
+
+  const queuedCalReply = enforceOrionResponseTruthContract({
+    rawResponseText: serverPlaceholder,
+    appliedActions: [],
+    queuedModals: [{ kind: 'calendar' }],
+    hasConnectCard: false,
+  });
+  assert.doesNotMatch(queuedCalReply, /Ainda não consegui validar/i);
+  assert.match(queuedCalReply, /Google Calendar.*pop-up/i);
 });
 
 

@@ -1264,10 +1264,41 @@ export function resolveCalendarActionWithFallback(params: {
         (precedingUserPrompt
           ? resolveCalendarDateMention(precedingUserPrompt, todayStr)
           : undefined);
-      priorProposedMissions = missions.map((mission) => ({
-        ...mission,
-        data: requestedTargetDate || priorDate || mission.data || todayStr,
-      }));
+      const attrNameById = new Map(attributes.map((a) => [a.id, a.name]));
+      const createdByTitle = new Map(
+        (msg.lastCreatedItems || []).map((item) => [
+          normalizeTextKey(item.title),
+          item.missionId,
+        ]),
+      );
+      priorProposedMissions = missions.map((mission) => {
+        const targetDate = requestedTargetDate || priorDate || mission.data || todayStr;
+        const createdId = createdByTitle.get(normalizeTextKey(mission.titulo));
+        const liveMission =
+          (createdId ? stateMissions.find((m) => m.id === createdId) : undefined) ||
+          stateMissions.find(
+            (m) =>
+              !m.completed &&
+              normalizeTextKey(m.title) === normalizeTextKey(mission.titulo) &&
+              m.date === targetDate,
+          );
+        if (liveMission) {
+          return {
+            titulo: liveMission.title,
+            atributo: attrNameById.get(liveMission.attributeId) || mission.atributo,
+            data: liveMission.date,
+            horario: liveMission.time || mission.horario || '19:00',
+            duracaoMin: liveMission.durationMin || mission.duracaoMin || 45,
+            xp: liveMission.xp,
+            moedas: liveMission.coins,
+            prioridade: liveMission.priority,
+          };
+        }
+        return {
+          ...mission,
+          data: targetDate,
+        };
+      });
       break;
     }
 
@@ -1293,7 +1324,7 @@ export function resolveCalendarActionWithFallback(params: {
     if (requestedTargetDate) {
       missionCandidates = missionCandidates.filter((mission) => mission.data === requestedTargetDate);
     }
-    if (/\b(duas|2)\b/.test(normUser)) {
+    if (/\b(dois|duas|2)\b/.test(normUser)) {
       missionCandidates = missionCandidates.slice(0, 2);
     }
     if (missionCandidates.length > 0) {
