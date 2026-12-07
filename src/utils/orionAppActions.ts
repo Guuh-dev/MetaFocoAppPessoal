@@ -3802,6 +3802,78 @@ export function enforceOrionResponseTruthContract(params: {
   return raw;
 }
 
+export function buildUndoAppOperations(
+  previousMissions: readonly Mission[],
+  currentMissions: readonly Mission[],
+  attributes: readonly Attribute[],
+): AppMutationOperation[] {
+  const prevById = new Map(previousMissions.map((m) => [m.id, m]));
+  const currById = new Map(currentMissions.map((m) => [m.id, m]));
+  const attrNameById = new Map(attributes.map((a) => [a.id, a.name]));
+  const ops: AppMutationOperation[] = [];
+
+  const toDelete = currentMissions.filter((m) => !prevById.has(m.id));
+  if (toDelete.length > 0) {
+    ops.push({
+      tipo: 'excluir_missoes',
+      ids: toDelete.map((m) => m.id),
+      titulos: toDelete.map((m) => m.title),
+      motivo: 'Desfazer criação de missões do Orion',
+    });
+  }
+
+  const toRestore = previousMissions.filter((m) => !currById.has(m.id));
+  if (toRestore.length > 0) {
+    ops.push({
+      tipo: 'adicionar_missoes',
+      motivo: 'Restaurar missões removidas pelo Orion',
+      missoes: toRestore.map((m) => ({
+        titulo: m.title,
+        atributo: attrNameById.get(m.attributeId) || attributes[0]?.name || 'Geral',
+        data: m.date,
+        horario: m.time || '19:00',
+        duracaoMin: m.durationMin || 45,
+        xp: m.xp,
+        moedas: m.coins,
+        prioridade: m.priority,
+        notas: m.notes,
+      })),
+    });
+  }
+
+  const edits: NonNullable<AppMutationOperation['edicoesMissoes']> = [];
+  for (const prev of previousMissions) {
+    const curr = currById.get(prev.id);
+    if (!curr) continue;
+    if (
+      prev.title !== curr.title ||
+      prev.date !== curr.date ||
+      prev.time !== curr.time ||
+      prev.durationMin !== curr.durationMin ||
+      prev.priority !== curr.priority
+    ) {
+      edits.push({
+        missionId: prev.id,
+        tituloAtual: curr.title,
+        novoTitulo: prev.title,
+        novaData: prev.date,
+        novoHorario: prev.time || '19:00',
+        novaDuracaoMin: prev.durationMin,
+        prioridade: prev.priority,
+      });
+    }
+  }
+  if (edits.length > 0) {
+    ops.push({
+      tipo: 'editar_missoes',
+      motivo: 'Restaurar horários/detalhes anteriores das missões',
+      edicoesMissoes: edits,
+    });
+  }
+
+  return ops;
+}
+
 export function inferNotificationSymbolForMission(title: string): string {
   const norm = normalizeKey(title);
   if (/\b(dormir|sono|descans|deitar|relax\w*)\b/.test(norm)) return '☾';
