@@ -38,7 +38,7 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
 }
 
 describe('Tier 1 — Area 1: Capacitor 8 & Android Project / Branding (F01, F02, F09, F10)', () => {
-  it('T1-A1-01: package.json declares v1.0.0, META slug, Capacitor 8 stack, @grpc/grpc-js CVE override & required scripts', () => {
+  it('T1-A1-01: package.json declares v2.0.0, META slug, Capacitor 8 stack, @grpc/grpc-js CVE override & required scripts', () => {
     const pkg = readRepoJson<{
       name?: string;
       version?: string;
@@ -48,7 +48,7 @@ describe('Tier 1 — Area 1: Capacitor 8 & Android Project / Branding (F01, F02,
       overrides?: Record<string, string>;
     }>('package.json');
 
-    assert.equal(pkg.version, '1.0.0', 'package.json version must be 1.0.0');
+    assert.equal(pkg.version, '2.0.0', 'package.json version must be 2.0.0');
     assert.ok(
       typeof pkg.name === 'string' && pkg.name !== 'react-example' && /meta/i.test(pkg.name),
       `package.json name must be a META slug (got "${String(pkg.name)}")`,
@@ -107,10 +107,10 @@ describe('Tier 1 — Area 1: Capacitor 8 & Android Project / Branding (F01, F02,
     );
   });
 
-  it('T1-A1-02: src/constants/release.ts exports META_APP_VERSION === "1.0.0" matching package.json', async () => {
+  it('T1-A1-02: src/constants/release.ts exports META_APP_VERSION === "2.0.0" matching package.json', async () => {
     const pkg = readRepoJson<{ version?: string }>('package.json');
     const mod = await loadDynamicModule('src/constants/release.ts', true);
-    assert.equal(mod.META_APP_VERSION, '1.0.0', 'META_APP_VERSION must be "1.0.0"');
+    assert.equal(mod.META_APP_VERSION, '2.0.0', 'META_APP_VERSION must be "2.0.0"');
     assert.equal(
       mod.META_APP_VERSION,
       pkg.version,
@@ -118,7 +118,7 @@ describe('Tier 1 — Area 1: Capacitor 8 & Android Project / Branding (F01, F02,
     );
   });
 
-  it('T1-A1-03: capacitor.config.ts, android/app/build.gradle, SDK targets & Gradle wrapper >= 8.13 align with META v1.0.0', async () => {
+  it('T1-A1-03: capacitor.config.ts, android/app/build.gradle, SDK targets & Gradle wrapper >= 8.13 align with META v2.0.0', async () => {
     const capMod = await loadDynamicModule('capacitor.config.ts', true);
     const capCfg = asRecord(capMod.default ?? capMod.config, 'capacitor.config.ts default export');
     assert.equal(capCfg.appId, 'app.metafoco.android');
@@ -134,8 +134,8 @@ describe('Tier 1 — Area 1: Capacitor 8 & Android Project / Branding (F01, F02,
 
     const appGradle = readRepoFile('android/app/build.gradle');
     assert.match(appGradle, /applicationId\s+["']app\.metafoco\.android["']/);
-    assert.match(appGradle, /versionCode\s+1\b/);
-    assert.match(appGradle, /versionName\s+["']1\.0\.0["']/);
+    assert.match(appGradle, /versionCode\s+2\b/);
+    assert.match(appGradle, /versionName\s+["']2\.0\.0["']/);
     assert.match(appGradle, /kotlin(?:\.android|-android)/i, 'Kotlin Android plugin must be applied');
     assert.match(appGradle, /signingConfigs\s*\{[\s\S]*release\s*\{/, 'Release signingConfig block required');
     assert.match(
@@ -783,7 +783,7 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
     }
   });
 
-  it('T1-A4-04: live ephemeral server.ts serves public /api/health v1.0.0, CORS OPTIONS 204 & 3 auth headers', async () => {
+  it('T1-A4-04: live ephemeral server.ts serves public /api/health v2.0.0, CORS OPTIONS 204 & 3 auth headers', async () => {
     // Open mode first
     const openSrv = await startV1Server({
       env: { META_API_KEY: '', API_SECRET_KEY: '' },
@@ -796,7 +796,7 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
       assert.equal(typeof health.aiConfigured, 'boolean');
       assert.equal(health.authRequired, false);
       assert.equal(typeof health.googleOAuthConfigured, 'boolean');
-      assert.equal(health.version, '1.0.0');
+      assert.equal(health.version, '2.0.0');
 
       const openWa = await fetch(`${openSrv.baseUrl}/api/whatsapp/status`);
       assert.equal(openWa.status, 200, 'Open mode must remain backward-compatible without auth header');
@@ -815,7 +815,7 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
       const health = (await healthRes.json()) as Record<string, unknown>;
       assert.equal(health.ok, true);
       assert.equal(health.authRequired, true);
-      assert.equal(health.version, '1.0.0');
+      assert.equal(health.version, '2.0.0');
 
       const preflight = await fetch(`${lockedSrv.baseUrl}/api/ai/chat`, {
         method: 'OPTIONS',
@@ -1543,7 +1543,7 @@ describe('Tier 1 — Area 7: Complete META GitHub Actions Suite & Verification S
     });
   });
 
-  it('T1-A7-05: scripts/scan-secrets.mjs passes on clean repo (+ --dist) and scripts/release-check.mjs confirms 1.0.0', () => {
+  it('T1-A7-05: scripts/scan-secrets.mjs passes on clean repo (+ --dist) and scripts/release-check.mjs confirms v2.0.0', () => {
     const scanAbs = repoPath('scripts/scan-secrets.mjs');
     assert.ok(fs.existsSync(scanAbs), 'scripts/scan-secrets.mjs must exist');
 
@@ -1563,10 +1563,10 @@ describe('Tier 1 — Area 7: Complete META GitHub Actions Suite & Verification S
     assert.ok(fs.existsSync(releaseCheckAbs), 'scripts/release-check.mjs must exist');
     const relRes = runSubprocess(process.execPath, [releaseCheckAbs], { timeoutMs: 30_000 });
     assert.equal(relRes.status, 0, `release-check.mjs failed:\n${relRes.stderr}\n${relRes.stdout}`);
-    assert.match(`${relRes.stdout}\n${relRes.stderr}`, /1\.0\.0/);
+    assert.match(`${relRes.stdout}\n${relRes.stderr}`, /2\.0\.0/);
   });
 
-  it('T1-A7-06: check-model-prices.mjs, shell scripts (bash -n), tests/security/*.test.ts & README.md v1.0.0 pass', async () => {
+  it('T1-A7-06: check-model-prices.mjs, shell scripts (bash -n), tests/security/*.test.ts & README.md v2.0.0 pass', async () => {
     const priceScript = repoPath('scripts/check-model-prices.mjs');
     assert.ok(fs.existsSync(priceScript), 'scripts/check-model-prices.mjs must exist');
 
@@ -1616,7 +1616,7 @@ describe('Tier 1 — Area 7: Complete META GitHub Actions Suite & Verification S
     assert.equal(secRun.status, 0, `tests/security/*.test.ts failed:\n${secRun.stderr}\n${secRun.stdout}`);
 
     const readme = readRepoFile('README.md');
-    assert.match(readme, /v1\.0\.0/, 'README.md must document v1.0.0');
+    assert.match(readme, /v2\.0\.0/, 'README.md must document v2.0.0');
     assert.match(readme, /app\.metafoco\.android|Capacitor/i, 'README.md must describe native Android app');
   });
 });

@@ -20,8 +20,8 @@ function readJson(relativePath) {
 }
 
 const pkg = readJson('package.json');
-if (pkg?.version !== '1.0.0') {
-  failures.push('package.json deve declarar version 1.0.0');
+if (!/^\d+\.\d+\.\d+$/.test(String(pkg?.version || ''))) {
+  failures.push('package.json deve declarar uma versão SemVer válida');
 }
 
 exists('capacitor.config.ts');

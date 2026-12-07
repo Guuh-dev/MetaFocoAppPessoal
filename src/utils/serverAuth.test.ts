@@ -183,7 +183,7 @@ test('CORS middleware runs before auth middleware, auth enforces timing-safe key
       assert.equal(healthJson.ok, true);
       assert.equal(healthJson.authRequired, true);
       assert.equal(healthJson.googleOAuthConfigured, false);
-      assert.equal(healthJson.version, '1.0.0');
+      assert.equal(healthJson.version, '2.0.0');
 
       // 4. Protected routes return 401 + WWW-Authenticate without auth (and ignore query param apiKey)
       const unauthRes = await fetch(`${baseUrl}/api/whatsapp/status?apiKey=super-secret-meta-key`);

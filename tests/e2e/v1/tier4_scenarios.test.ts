@@ -299,7 +299,7 @@ describe('Tier 4 — End-to-End User & Production Scenarios (5 full lifecycles)'
       const health = (await healthRes.json()) as Record<string, unknown>;
       assert.equal(health.ok, true);
       assert.equal(health.authRequired, true);
-      assert.equal(health.version, '1.0.0');
+      assert.equal(health.version, '2.0.0');
 
       const denied = await fetch(`${srv.baseUrl}/api/whatsapp/status`);
       assert.equal(denied.status, 401);

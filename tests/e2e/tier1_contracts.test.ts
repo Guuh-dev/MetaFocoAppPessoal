@@ -905,3 +905,22 @@ test('T1-59: Google Calendar compound actions execute deletes before creates', (
   assert.ok(createIndex > deleteIndex, 'Calendar deletes must execute before creates');
 });
 
+test('T1-60: Android v2.0.0 release workflow publishes a signed APK from tag or main dispatch', () => {
+  const releaseWorkflow = readRepoFile('.github/workflows/release.yml');
+  assert.ok(/tags:\s*\n\s+- ["']v\*["']/.test(releaseWorkflow), 'Release workflow must run on version tags');
+  assert.ok(/workflow_dispatch:/.test(releaseWorkflow), 'Release workflow must support manual dispatch');
+  assert.ok(/refs\/heads\/main/.test(releaseWorkflow), 'Manual release workflow must be restricted to main');
+  assert.ok(/npm run build:prod/.test(releaseWorkflow), 'Release must build production web assets');
+  assert.ok(/npx cap sync android/.test(releaseWorkflow), 'Release must sync production assets into Android');
+  assert.ok(/:app:assembleRelease/.test(releaseWorkflow), 'Release must assemble a native release APK');
+  assert.ok(/ANDROID_KEYSTORE_BASE64/.test(releaseWorkflow), 'Release must require signing credentials');
+  assert.ok(/META-\$\{RELEASE_TAG\}\.apk/.test(releaseWorkflow), 'APK must have the versioned download filename');
+  assert.ok(/gh release create/.test(releaseWorkflow) && /gh release upload/.test(releaseWorkflow));
+
+  const otaWorkflow = readRepoFile('.github/workflows/ota-production.yml');
+  assert.ok(/refs\/heads\/main/.test(otaWorkflow), 'Production OTA publishing must remain gated on main');
+  assert.ok(/ota-manifest\.json/.test(otaWorkflow), 'Production OTA publishing must retain its manifest');
+  const renderWorkflow = readRepoFile('.github/workflows/render-deploy.yml');
+  assert.ok(/RENDER_DEPLOY_HOOK_URL/.test(renderWorkflow), 'Automatic Render deploy hook must remain configured');
+});
+

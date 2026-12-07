@@ -296,7 +296,7 @@ test('testServerConnection succeeds on open backend (authRequired: false) with s
         aiConfigured: true,
         authRequired: false,
         googleOAuthConfigured: false,
-        version: '1.0.0',
+        version: META_APP_VERSION,
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
@@ -311,7 +311,7 @@ test('testServerConnection succeeds on open backend (authRequired: false) with s
     assert.equal(res.authRequired, false);
     assert.equal(res.aiConfigured, true);
     assert.equal(res.googleOAuthConfigured, false);
-    assert.equal(res.version, '1.0.0');
+    assert.equal(res.version, META_APP_VERSION);
   });
 });
 
@@ -326,7 +326,7 @@ test('testServerConnection reports authenticated: false (401) when authRequired:
           aiConfigured: true,
           authRequired: true,
           googleOAuthConfigured: true,
-          version: '1.0.0',
+          version: META_APP_VERSION,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -363,7 +363,7 @@ test('testServerConnection succeeds (authenticated: true) when authRequired: tru
           aiConfigured: true,
           authRequired: true,
           googleOAuthConfigured: true,
-          version: '1.0.0',
+          version: META_APP_VERSION,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -548,8 +548,8 @@ test('requestOrionChat fails loudly on native without URL or when backend return
   );
 });
 
-test('src/constants/release.ts contract constants match v1.0.0 release invariants', () => {
-  assert.equal(META_APP_VERSION, '1.0.0');
+test('src/constants/release.ts contract constants match v2.0.0 native release invariants', () => {
+  assert.equal(META_APP_VERSION, '2.0.0');
   assert.equal(META_APP_ID, 'app.metafoco.android');
   assert.equal(META_APP_NAME, 'META');
   assert.equal(META_DEEP_LINK_SCHEME, 'metafoco');

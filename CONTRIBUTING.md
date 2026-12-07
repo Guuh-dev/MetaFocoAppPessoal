@@ -20,6 +20,7 @@ All repository artifacts—Issues, branch names, commit messages, PR titles/desc
 
 ## Deploy & OTA Rules
 
-- **Web changes (`src/`):** Increment `META_WEB_VERSION` in `src/constants/release.ts` (keep `META_APP_VERSION = '1.0.0'` unchanged) and publish to `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`).
+- **Web changes (`src/`):** Increment `META_WEB_VERSION` in `src/constants/release.ts` (keep the current `META_APP_VERSION` unchanged for web-only OTA changes) and publish to `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`).
+- **Native Android release:** update `package.json`, `META_APP_VERSION`, Android `versionName`, and increment `versionCode` together; publish the signed APK through `.github/workflows/release.yml` from a version tag on `main` or manual dispatch on `main`.
 - **Backend changes (`server.ts`, `serverIntegrations.ts`):** Triggered automatically on Render when `RENDER_DEPLOY_HOOK_URL` is set in GitHub Actions Secrets (or via manual Render deploy).
 - **Native changes (`android/`):** Requires a native APK build via `android-build.yml` or `release.yml`.

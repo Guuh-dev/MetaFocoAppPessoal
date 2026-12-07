@@ -364,7 +364,7 @@ async function fetchOtaManifestOnce(
         throw fallbackErr;
       }
       throw new Error(
-        'Configure a URL HTTPS do seu servidor Render em "Servidor META" acima e toque em "Salvar e testar conexão" (ou baixe o APK v1.0.0 atualizado no GitHub Releases).',
+        'Configure a URL HTTPS do seu servidor Render em "Servidor META" acima e toque em "Salvar e testar conexão" (ou baixe o APK v2.0.0 atualizado no GitHub Releases).',
       );
     }
     throw proxyError ||
