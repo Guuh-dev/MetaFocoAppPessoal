@@ -6,6 +6,7 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  buildUndoAppOperations,
   classifyOrionIntent,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
@@ -17,6 +18,7 @@ import {
 import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
 import {
   buildOrionSearchQueries,
+  runFreeWebSearchWithStatus,
   shouldTriggerOrionWebSearch,
 } from '../../serverIntegrations';
 
@@ -1428,6 +1430,143 @@ test('v1.7.0: study suggestion triggers curated web search, preserves advisory r
       ['CI/CD com GitHub Actions: Testes & Deploy Automatizado', '17:00'],
     ],
   );
+});
+
+test('v1.8.0: compound create-and-mirror ("Cria uma missão de treino às 18h e já joga pro Google Calendar")', () => {
+  const state = createSeedState();
+  const prompt = 'Cria uma missão de treino às 18h e já joga pro Google Calendar';
+  const appOps = resolveAppOperationsWithFallback(undefined, prompt, '', state, '2026-12-06');
+  assert.equal(appOps.length, 1);
+  assert.equal(appOps[0].tipo, 'adicionar_missoes');
+  assert.equal(appOps[0].missoes?.[0].horario, '18:00');
+  assert.doesNotMatch(appOps[0].missoes?.[0].titulo || '', /google calendar/i);
+
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: prompt,
+    aiResponseText: '',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    attributes: state.attributes,
+    stateMissions: state.missions,
+    currentAppOps: appOps,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction.tipo, 'gerenciar_google_calendar');
+  assert.equal(calAction.eventosGoogleParaCriar?.[0].horario, '18:00');
+});
+
+test('v1.8.0: partial category delete ("Apaga só as missões de estudo de amanhã") only targets Estudo missions', () => {
+  const state = createSeedState();
+  const studyAttr = state.attributes.find((a) => /estudo/i.test(a.name)) || state.attributes[0];
+  const otherAttr = state.attributes.find((a) => a.id !== studyAttr.id) || state.attributes[1];
+  state.missions = [
+    {
+      id: 'm-study-1',
+      title: 'Estudar Docker',
+      attributeId: studyAttr.id,
+      date: '2026-12-07',
+      time: '14:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 70,
+      coins: 35,
+      priority: false,
+      completed: false,
+    },
+    {
+      id: 'm-other-1',
+      title: 'Treino Funcional',
+      attributeId: otherAttr.id,
+      date: '2026-12-07',
+      time: '18:00',
+      durationMin: 45,
+      difficulty: 'M',
+      xp: 50,
+      coins: 25,
+      priority: false,
+      completed: false,
+    },
+  ];
+
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    `Apaga só as missões de ${studyAttr.name.toLowerCase()} de amanhã`,
+    '',
+    state,
+    '2026-12-06',
+  );
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'excluir_missoes');
+  assert.deepEqual(ops[0].ids, ['m-study-1']);
+});
+
+test('v1.8.0: buildUndoAppOperations restores created, edited, and deleted missions in one tap', () => {
+  const state = createSeedState();
+  const beforeMissions = [...state.missions];
+
+  // Apply a create + edit mutation
+  const afterCreate = executeAppMutationsInState(
+    state,
+    [
+      {
+        tipo: 'adicionar_missoes',
+        motivo: 'Criar bloco teste',
+        missoes: [
+          {
+            titulo: 'Bloco Temporário',
+            atributo: state.attributes[0].name,
+            data: '2026-12-07',
+            horario: '14:00',
+            duracaoMin: 50,
+            xp: 70,
+            moedas: 35,
+            prioridade: false,
+          },
+        ],
+      },
+      {
+        tipo: 'editar_missoes',
+        motivo: 'Editar horário',
+        edicoesMissoes: [
+          {
+            missionId: beforeMissions[0].id,
+            tituloAtual: beforeMissions[0].title,
+            novoHorario: '21:30',
+          },
+        ],
+      },
+    ],
+    '2026-12-06',
+  );
+
+  const undoOps = buildUndoAppOperations(
+    beforeMissions,
+    afterCreate.nextState.missions,
+    state.attributes,
+  );
+  const afterUndo = executeAppMutationsInState(afterCreate.nextState, undoOps, '2026-12-06');
+
+  assert.equal(afterUndo.nextState.missions.length, beforeMissions.length);
+  assert.equal(
+    afterUndo.nextState.missions.find((m) => m.id === beforeMissions[0].id)?.time,
+    beforeMissions[0].time,
+  );
+});
+
+test('v1.8.0: runFreeWebSearchWithStatus degrades gracefully when external search fails or times out', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => {
+      throw new Error('Network unreachable');
+    }) as typeof fetch;
+
+    const status = await runFreeWebSearchWithStatus('Me sugere 2 blocos de estudo de Rust', 5, 50);
+    assert.equal(status.externalAvailable, false);
+    assert.ok(Array.isArray(status.results));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });
 
 

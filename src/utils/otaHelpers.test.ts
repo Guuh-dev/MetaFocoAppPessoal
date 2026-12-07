@@ -293,9 +293,61 @@ describe('otaHelpers & otaService unit tests', () => {
       }) as typeof fetch;
 
       await assert.rejects(
-        () => fetchOtaManifest('production', 50),
+        () => fetchOtaManifest('production', 50, 0),
         /Proxy OTA retornou HTTP 404|Not found/i,
       );
+    } finally {
+      if (prevCapacitor === undefined) delete g.Capacitor;
+      else g.Capacitor = prevCapacitor;
+      if (prevLocalStorage === undefined) delete g.localStorage;
+      else g.localStorage = prevLocalStorage;
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('fetchOtaManifest retries once with short backoff on transient 503/network error and succeeds', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevCapacitor = g.Capacitor;
+    const prevLocalStorage = g.localStorage;
+    const prevFetch = globalThis.fetch;
+
+    const validManifest = {
+      schemaVersion: 1,
+      channel: 'production',
+      appVersion: '1.8.0',
+      minNativeVersion: '1.0.0',
+      bundleId: 'v1.8.0-20261206-abc1234',
+      assetName: 'meta-ota-production-v1.8.0-abc1234.zip',
+      downloadUrl:
+        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.8.0-abc1234.zip',
+      sha256: 'd'.repeat(64),
+    };
+
+    try {
+      g.localStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      delete g.Capacitor;
+      let attempts = 0;
+      globalThis.fetch = (async () => {
+        attempts += 1;
+        if (attempts <= 2) {
+          return new Response(JSON.stringify({ error: 'Service Unavailable 503' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify(validManifest), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const manifest = await fetchOtaManifest('production', 200, 15);
+      assert.equal(manifest.bundleId, validManifest.bundleId);
+      assert.ok(attempts >= 3);
     } finally {
       if (prevCapacitor === undefined) delete g.Capacitor;
       else g.Capacitor = prevCapacitor;
