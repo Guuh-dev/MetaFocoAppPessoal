@@ -1394,11 +1394,14 @@ export default function App() {
     showToast('Horários livres atualizados pelo Orion');
   };
 
-  const handleApplyOrionAppMutations = (operations: AppMutationOperation[]): AppMutationResult => {
+  const handleApplyOrionAppMutations = (
+    operations: AppMutationOperation[],
+    options?: { suppressToast?: boolean },
+  ): AppMutationResult => {
     const preview = executeAppMutationsInState(state, operations, todayStr);
     if (preview.changedCount > 0 || preview.traceSteps.length > 0) {
       setState((prev) => executeAppMutationsInState(prev, operations, todayStr).nextState);
-      if (preview.summaryLines.length > 0) {
+      if (preview.summaryLines.length > 0 && !options?.suppressToast) {
         showToast(
           preview.summaryLines.length === 1
             ? `Orion: ${preview.summaryLines[0]}`

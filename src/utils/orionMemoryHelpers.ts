@@ -1112,6 +1112,23 @@ export function resolveCalendarActionWithFallback(params: {
           resolveCalendarDateMention(msg.content, todayStr),
       )
       .find((date): date is string => Boolean(date));
+  const dayCleanupOperation = currentAppOps.find(
+    (operation) =>
+      ['limpar_missoes', 'excluir_missoes', 'limpar_tudo_rotina'].includes(operation.tipo) &&
+      (operation.escopo === 'hoje' || operation.escopo === 'data'),
+  );
+  const compoundCleanupDate = dayCleanupOperation
+    ? dayCleanupOperation.data ||
+      requestedTargetDate ||
+      (dayCleanupOperation.escopo === 'hoje' ? todayStr : undefined)
+    : undefined;
+  const isCompoundDayCleanup = Boolean(
+    compoundCleanupDate &&
+      currentAppOps.some(
+        (operation) =>
+          operation.tipo === 'adicionar_missoes' && (operation.missoes?.length || 0) > 0,
+      ),
+  );
 
   // Promote explicit Google Calendar arrays even if the model left `rawAction.tipo === 'nenhuma'`
   const rawHasDirectCalendarOps = Boolean(
@@ -1126,7 +1143,7 @@ export function resolveCalendarActionWithFallback(params: {
 
   if (
     rawAction &&
-    !isUniversalBulkDelete &&
+    (!isUniversalBulkDelete || isCompoundDayCleanup) &&
     (rawAction.tipo !== 'nenhuma' || rawHasDirectCalendarOps)
   ) {
     if (rawAction.tipo === 'gerenciar_google_calendar' || rawHasDirectCalendarOps) {
@@ -1147,7 +1164,15 @@ export function resolveCalendarActionWithFallback(params: {
       }
 
       const isPureDeleteOrDedup = (isDeleteIntent || isDeduplicateIntent) && !isReplaceIntent;
-      if (!(isPureDeleteOrDedup && !hasDeletes && !hasEdits && normalizedCreate.length > 0)) {
+      if (
+        !(
+          isPureDeleteOrDedup &&
+          !isCompoundDayCleanup &&
+          !hasDeletes &&
+          !hasEdits &&
+          normalizedCreate.length > 0
+        )
+      ) {
         if (normalizedCreate.length > 0 || hasEdits || hasDeletes) {
           const attached = attachCalendarIdsToMutations(
             {
@@ -1160,13 +1185,34 @@ export function resolveCalendarActionWithFallback(params: {
             },
             calendarEvents,
           );
+          const compoundCleanupDeletes: GoogleCalendarDeleteItem[] = isCompoundDayCleanup
+            ? calendarEvents
+                .filter(
+                  (event) =>
+                    event.date === compoundCleanupDate && isCalendarEventEditable(event),
+                )
+                .map((event) => ({
+                  googleEventId: event.id,
+                  calendarId: event.calendarId,
+                  accountEmail: event.accountEmail,
+                  titulo: event.summary,
+                  data: event.date,
+                  horario: event.allDay ? 'Dia todo' : event.startTime,
+                  motivo: `Limpeza de eventos do dia (${compoundCleanupDate}) solicitada pelo usuário`,
+                }))
+            : [];
+          const deleteById = new Map(
+            [...(attached.eventosGoogleParaExcluir || []), ...compoundCleanupDeletes].map(
+              (item) => [item.googleEventId, item],
+            ),
+          );
+          let finalDeletes = Array.from(deleteById.values());
           const reconciled = reconcileCalendarCreatesWithExisting({
             creates: attached.eventosGoogleParaCriar || [],
             existingEdits: attached.eventosGoogleParaEditar || [],
-            existingDeletes: attached.eventosGoogleParaExcluir || [],
+            existingDeletes: finalDeletes,
             calendarEvents,
           });
-          let finalDeletes = attached.eventosGoogleParaExcluir || [];
           if (isReplaceIntent && reconciled.creates.length > 0 && finalDeletes.length === 0) {
             const targetDates = new Set(reconciled.creates.map((c) => c.data));
             const dupsOnDates = Array.from(targetDates).flatMap((d) =>

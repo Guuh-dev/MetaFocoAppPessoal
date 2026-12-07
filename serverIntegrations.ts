@@ -650,7 +650,7 @@ export interface WebSearchRunStatus {
   timedOut: boolean;
 }
 
-export const ORION_WEB_SEARCH_TIMEOUT_MS = 3_000;
+export const ORION_WEB_SEARCH_TIMEOUT_MS = 1_500;
 export const ORION_WEB_SEARCH_CACHE_TTL_MS = 15 * 60 * 1_000;
 const ORION_WEB_SEARCH_CACHE_MAX_ENTRIES = 100;
 const orionWebSearchCache = new Map<
@@ -664,6 +664,17 @@ export function clearOrionWebSearchCache(): void {
 
 function cloneWebSearchStatus(status: WebSearchRunStatus): WebSearchRunStatus {
   return { ...status, results: status.results.map((result) => ({ ...result })) };
+}
+
+function cacheWebSearchStatus(cacheKey: string, status: WebSearchRunStatus): void {
+  if (orionWebSearchCache.size >= ORION_WEB_SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = orionWebSearchCache.keys().next().value;
+    if (oldestKey) orionWebSearchCache.delete(oldestKey);
+  }
+  orionWebSearchCache.set(cacheKey, {
+    expiresAt: Date.now() + ORION_WEB_SEARCH_CACHE_TTL_MS,
+    status: cloneWebSearchStatus(status),
+  });
 }
 
 export async function runFreeWebSearchWithStatus(
@@ -692,6 +703,16 @@ export async function runFreeWebSearchWithStatus(
     if (ref.pattern.test(query) || ref.pattern.test(cleanQuery)) {
       pushUnique({ title: ref.title, url: ref.url, snippet: ref.snippet });
     }
+  }
+
+  if (results.length > 0) {
+    const status: WebSearchRunStatus = {
+      results: results.slice(0, limit),
+      externalAvailable: false,
+      timedOut: false,
+    };
+    cacheWebSearchStatus(cacheKey, status);
+    return status;
   }
 
   const budgetMs = Math.max(1, Math.min(ORION_WEB_SEARCH_TIMEOUT_MS, timeoutMs));
@@ -810,14 +831,7 @@ export async function runFreeWebSearchWithStatus(
       timedOut: didTimeout,
     };
     if (!didTimeout && externalAvailable) {
-      if (orionWebSearchCache.size >= ORION_WEB_SEARCH_CACHE_MAX_ENTRIES) {
-        const oldestKey = orionWebSearchCache.keys().next().value;
-        if (oldestKey) orionWebSearchCache.delete(oldestKey);
-      }
-      orionWebSearchCache.set(cacheKey, {
-        expiresAt: Date.now() + ORION_WEB_SEARCH_CACHE_TTL_MS,
-        status: cloneWebSearchStatus(status),
-      });
+      cacheWebSearchStatus(cacheKey, status);
     }
     return status;
   } catch {
