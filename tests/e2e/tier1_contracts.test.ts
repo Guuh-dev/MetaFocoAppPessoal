@@ -853,3 +853,55 @@ test('T1-56: OrionPermissionModal uses AnimatePresence mode="wait", step progres
   );
 });
 
+test('T1-57: Orion web-search trace uses the same clean query passed to the backend search', () => {
+  const serverSrc = readRepoFile('server.ts');
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  assert.ok(
+    /const webSearchQuery = webSearchTriggered[\s\S]*?buildOrionSearchQueries\(lastUserText\)/.test(
+      serverSrc,
+    ),
+    'server.ts must derive the clean query from the original user prompt',
+  );
+  assert.ok(
+    /runFreeWebSearchWithStatus\(webSearchQuery,\s*8\)/.test(serverSrc),
+    'The backend search must receive the clean query',
+  );
+  assert.ok(
+    /pesquisaWebRealizada:\s*webSearchQuery/.test(serverSrc),
+    'The API must return the actual clean query for the search trace label',
+  );
+  assert.ok(
+    /const qLabel = response\.pesquisaWebRealizada/.test(chatSrc),
+    'ChatView must render the query returned by the backend in its web-search trace',
+  );
+});
+
+test('T1-58: intermediate app action toast is suppressed before the next permission sheet', () => {
+  const appSrc = readRepoFile('src/App.tsx');
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  const modalSrc = readRepoFile('src/components/OrionPermissionModal.tsx');
+  assert.ok(
+    /onApplyOrionAppMutations\(operations,\s*\{\s*suppressToast:\s*hasFollowUpPermission,\s*\}\)/.test(
+      chatSrc,
+    ),
+    'Approving an App META stage must suppress its toast when another permission stage follows',
+  );
+  assert.ok(
+    /preview\.summaryLines\.length > 0 && !options\?\.suppressToast/.test(appSrc),
+    'App.tsx must honor the suppression flag for intermediate action feedback',
+  );
+  assert.ok(
+    /className="fixed inset-0 z-50/.test(modalSrc) &&
+      /className="fixed bottom-24 .*z-\[60\]/.test(appSrc),
+    'The normal toast position and permission modal layering must remain unchanged',
+  );
+});
+
+test('T1-59: Google Calendar compound actions execute deletes before creates', () => {
+  const appSrc = readRepoFile('src/App.tsx');
+  const deleteIndex = appSrc.indexOf('for (const item of deleteList)');
+  const createIndex = appSrc.indexOf('for (const item of createList)');
+  assert.ok(deleteIndex >= 0, 'Calendar action handler must include the delete loop');
+  assert.ok(createIndex > deleteIndex, 'Calendar deletes must execute before creates');
+});
+

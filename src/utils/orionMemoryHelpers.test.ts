@@ -319,6 +319,183 @@ test('resolveCalendarActionWithFallback strips Google birthday/fromGmail read-on
   assert.equal(resolved.eventosGoogleParaExcluir?.[0].googleEventId, 'evt-normal-1');
 });
 
+test('v2.0.0: same-day META cleanup queues Calendar deletes before replacement creates', () => {
+  const today = '2026-12-07';
+  const events: GoogleCalendarEvent[] = [
+    {
+      id: 'evt-old-19',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: 'Bloco anterior',
+      date: today,
+      startTime: '19:00',
+      endTime: '20:00',
+      allDay: false,
+      fromMeta: true,
+    },
+    {
+      id: 'evt-old-20',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: 'GitHub Focus antigo',
+      date: today,
+      startTime: '20:00',
+      endTime: '21:00',
+      allDay: false,
+      fromMeta: true,
+    },
+    {
+      id: 'evt-tomorrow',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: true,
+      summary: 'Não remover',
+      date: '2026-12-08',
+      startTime: '20:00',
+      endTime: '21:00',
+      allDay: false,
+      fromMeta: false,
+    },
+    {
+      id: 'evt-readonly',
+      calendarId: 'primary',
+      calendarName: 'Principal',
+      calendarPrimary: true,
+      canEdit: false,
+      eventType: 'birthday',
+      summary: 'Aniversário',
+      date: today,
+      allDay: true,
+      fromMeta: false,
+    },
+  ];
+  const action = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'GitHub Focus novo',
+          data: today,
+          horario: '20:00',
+          duracaoMin: 50,
+        },
+        {
+          titulo: 'Lembrete de hidratação',
+          data: today,
+          horario: '21:00',
+          duracaoMin: 5,
+        },
+      ],
+    },
+    userPrompt:
+      'Limpa o que sobrou de hoje, cria um bloco de foco no GitHub às 20h com notificação e coloca 1 lembrete de hidratação pra noite',
+    aiResponseText: '',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: events,
+    currentAppOps: [
+      { tipo: 'limpar_missoes', escopo: 'hoje' },
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'GitHub Focus novo',
+            atributo: 'Trabalho',
+            data: today,
+            horario: '20:00',
+            duracaoMin: 50,
+            xp: 70,
+            moedas: 35,
+          },
+          {
+            titulo: 'Lembrete de hidratação',
+            atributo: 'Saúde',
+            data: today,
+            horario: '21:00',
+            duracaoMin: 5,
+            xp: 10,
+            moedas: 5,
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(action);
+  assert.deepEqual(
+    action.eventosGoogleParaExcluir?.map((event) => event.googleEventId),
+    ['evt-old-19', 'evt-old-20'],
+  );
+  assert.deepEqual(
+    action.eventosGoogleParaCriar?.map((event) => event.titulo),
+    ['GitHub Focus novo', 'Lembrete de hidratação'],
+  );
+  assert.equal(action.eventosGoogleParaEditar?.length || 0, 0);
+});
+
+test('v2.0.0: compound Calendar-wide cleanup keeps the requested creates in the same action', () => {
+  const today = '2026-12-07';
+  const action = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'GitHub Focus',
+          data: today,
+          horario: '20:00',
+          duracaoMin: 50,
+        },
+      ],
+    },
+    userPrompt: 'Limpa tudo de hoje no Google Calendar e cria um bloco de foco às 20h',
+    aiResponseText: '',
+    todayStr: today,
+    googleConnected: true,
+    calendarEvents: [
+      {
+        id: 'evt-old',
+        calendarId: 'primary',
+        calendarName: 'Principal',
+        calendarPrimary: true,
+        canEdit: true,
+        summary: 'Bloco anterior',
+        date: today,
+        startTime: '20:00',
+        endTime: '21:00',
+        allDay: false,
+        fromMeta: true,
+      },
+    ],
+    currentAppOps: [
+      { tipo: 'limpar_missoes', escopo: 'hoje' },
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'GitHub Focus',
+            atributo: 'Trabalho',
+            data: today,
+            horario: '20:00',
+            duracaoMin: 50,
+            xp: 70,
+            moedas: 35,
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(action);
+  assert.deepEqual(action.eventosGoogleParaExcluir?.map((event) => event.googleEventId), ['evt-old']);
+  assert.deepEqual(action.eventosGoogleParaCriar?.map((event) => event.titulo), ['GitHub Focus']);
+  assert.equal(action.eventosGoogleParaEditar?.length || 0, 0);
+});
+
 test('resolveCalendarActionWithFallback mirrors currentAppOps missions into Google Calendar create popup and preserves calendarId', () => {
   const resolved = resolveCalendarActionWithFallback({
     rawAction: { tipo: 'nenhuma' },

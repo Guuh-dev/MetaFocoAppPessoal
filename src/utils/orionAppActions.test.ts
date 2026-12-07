@@ -28,6 +28,7 @@ import {
   clearOrionWebSearchCache,
   buildOrionSearchQueries,
   ORION_WEB_SEARCH_CACHE_TTL_MS,
+  ORION_WEB_SEARCH_TIMEOUT_MS,
   runFreeWebSearchWithStatus,
   shouldTriggerOrionWebSearch,
 } from '../../serverIntegrations';
@@ -1448,6 +1449,7 @@ test('v2.0.0: technical search query strips planning chatter and preserves Postg
     'Me monta um plano de 2 blocos pra amanhã de manhã estudando otimização de queries SQL e índices no Postgres',
   );
   assert.ok(query);
+  assert.equal(query, 'otimizacao queries SQL indices PostgreSQL');
   assert.match(query, /PostgreSQL/i);
   assert.match(query, /otimiza[cç][aã]o/i);
   assert.match(query, /queries SQL/i);
@@ -1482,19 +1484,48 @@ test('v2.0.0: web search runs providers in parallel and caches successful result
   }) as typeof fetch;
 
   try {
-    const first = await runFreeWebSearchWithStatus('PostgreSQL índices SQL', 5);
+    const first = await runFreeWebSearchWithStatus('Rust Tokio async SQLx', 5);
     assert.equal(fetchCount, 3);
     assert.equal(maximumConcurrentRequests, 3);
     assert.equal(first.externalAvailable, true);
     assert.ok(first.results.length > 0);
 
-    const second = await runFreeWebSearchWithStatus('PostgreSQL índices SQL', 5);
+    const second = await runFreeWebSearchWithStatus('Rust Tokio async SQLx', 5);
     assert.equal(fetchCount, 3);
     assert.deepEqual(second, first);
     assert.equal(ORION_WEB_SEARCH_CACHE_TTL_MS, 15 * 60 * 1_000);
   } finally {
     clearOrionWebSearchCache();
     globalThis.fetch = previousFetch;
+  }
+});
+
+test('v2.0.0: official documentation fast path returns the clean technical query without external latency', async () => {
+  const previousFetch = globalThis.fetch;
+  clearOrionWebSearchCache();
+  let fetchCount = 0;
+  globalThis.fetch = (() => {
+    fetchCount += 1;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+
+  try {
+    const startedAt = Date.now();
+    const status = await runFreeWebSearchWithStatus(
+      'Me monta um plano de 2 blocos pra amanhã de manhã estudando otimização de queries SQL e índices no Postgres',
+      8,
+    );
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.ok(elapsedMs < 1_500);
+    assert.equal(ORION_WEB_SEARCH_TIMEOUT_MS, 1_500);
+    assert.equal(fetchCount, 0);
+    assert.equal(status.externalAvailable, false);
+    assert.equal(status.timedOut, false);
+    assert.ok(status.results.some((result) => result.url === 'https://www.postgresql.org/docs/current/'));
+  } finally {
+    globalThis.fetch = previousFetch;
+    clearOrionWebSearchCache();
   }
 });
 
@@ -1514,7 +1545,7 @@ test('v2.0.0: web search aborts all providers at its latency budget', async () =
 
   try {
     const startedAt = Date.now();
-    const status = await runFreeWebSearchWithStatus('PostgreSQL slow query', 5, 25);
+    const status = await runFreeWebSearchWithStatus('Rust slow query optimization', 5, 25);
     assert.equal(status.timedOut, true);
     assert.ok(Date.now() - startedAt < 500);
   } finally {

@@ -12,6 +12,7 @@ import {
   disconnectWhatsAppSocket,
   getWhatsAppMessages,
   getWhatsAppStatus,
+  buildOrionSearchQueries,
   runFreeWebSearch,
   runFreeWebSearchWithStatus,
   sendWhatsAppText,
@@ -2181,11 +2182,15 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .find((m: { role: string; content: string }) => m.role === 'user');
     const lastUserText = String(lastUserMessage?.content || '');
     const webSearchTriggered = shouldTriggerOrionWebSearch(lastUserText, preferredMode);
+    const webSearchQuery = webSearchTriggered
+      ? buildOrionSearchQueries(lastUserText)[0] || lastUserText.trim()
+      : '';
     const webSearchStatus = webSearchTriggered
-      ? await runFreeWebSearchWithStatus(lastUserText, 8)
+      ? await runFreeWebSearchWithStatus(webSearchQuery, 8)
       : { results: [], externalAvailable: true, timedOut: false };
     const webResults = webSearchStatus.results;
-    const webSearchUnavailable = webSearchTriggered && !webSearchStatus.externalAvailable;
+    const webSearchUnavailable =
+      webSearchTriggered && webResults.length === 0 && !webSearchStatus.externalAvailable;
 
     const gmailText =
       gmailConnected && Array.isArray(gmailMessages) && gmailMessages.length > 0
@@ -3297,9 +3302,7 @@ Responda como Orion à última mensagem de ${userName}.`;
           return webResults.length > 0
             ? {
                 ...parsedRecord,
-                pesquisaWebRealizada:
-                  (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
-                  lastUserText.slice(0, 80),
+                pesquisaWebRealizada: webSearchQuery,
                 webSearchResults: webResults,
                 ...(webSearchUnavailable ? { webSearchUnavailable: true } : {}),
               }

@@ -130,7 +130,10 @@ interface ChatViewProps {
     options?: { syncToGoogleCalendar?: boolean },
   ) => void;
   onApplyFreeWindows: (windows: FreeWindow[]) => void;
-  onApplyOrionAppMutations: (operations: AppMutationOperation[]) => AppMutationResult;
+  onApplyOrionAppMutations: (
+    operations: AppMutationOperation[],
+    options?: { suppressToast?: boolean },
+  ) => AppMutationResult;
   onExportSuggestedICS: (missions: SuggestedMission[]) => void;
   onExecuteGoogleCalendarAction: (action: ChatActionPayload) => Promise<void>;
   onConnectGoogleCalendarFromChat: () => Promise<GoogleCalendarEvent[]>;
@@ -735,7 +738,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setExecutingPermission(true);
       setPermissionError(null);
       try {
-        const res = onApplyOrionAppMutations(operations);
+        const queuedCalendarAction = stagedMessage?.acao;
+        const queuedCalendarDescriptor =
+          googleCalendarConnected &&
+          queuedCalendarAction &&
+          (queuedCalendarAction.tipo === 'gerenciar_google_calendar' ||
+            (queuedCalendarAction.tipo === 'adicionar_missoes' &&
+              queuedCalendarAction.adicionarAoCalendario))
+            ? buildCalendarPermissionDescriptor(queuedCalendarAction)
+            : null;
+        const queuedGmailAction =
+          googleCalendarConnected && !gmailAuthNeeded ? stagedMessage?.acaoGmail : undefined;
+        const queuedWhatsAppAction = whatsappConnected ? stagedMessage?.acaoWhatsApp : undefined;
+        const hasFollowUpPermission = Boolean(
+          (queuedCalendarDescriptor &&
+            !(alwaysAllowCalendarWrites && queuedCalendarDescriptor.canAlwaysAllow)) ||
+            (queuedGmailAction && queuedGmailAction.tipo !== 'nenhuma') ||
+            (queuedWhatsAppAction && queuedWhatsAppAction.tipo === 'enviar_mensagem'),
+        );
+        const res = onApplyOrionAppMutations(operations, {
+          suppressToast: hasFollowUpPermission,
+        });
         if (enableAlwaysAllow) {
           onEnableAlwaysAllowAppEdits();
         }
