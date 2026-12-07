@@ -2174,14 +2174,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 !whatsappConnected &&
                 /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(lastUserText);
 
+              const liveIsWebResearch =
+                loading &&
+                (classifyOrionIntent(lastUserText) === 'ADVISORY_SUGGESTION' ||
+                  /\b(pesquis\w*|busqu\w*|procur\w*|estud\w*|roteir\w*|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|roadmap)\b/i.test(
+                    lastUserText,
+                  ));
+
               return (
                 <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
                   <OrionTraceBar
                     label={
                       pendingPermission?.kind === 'app' && pendingPermission.stagedMessage
                         ? 'Aguardando sua permissão para continuar...'
-                        : liveTraceSteps[liveStepIndex]?.title ||
-                          'Analisando ferramentas e rotina do META...'
+                        : liveIsWebResearch
+                          ? 'Pesquisando fontes na web...'
+                          : liveTraceSteps[liveStepIndex]?.title ||
+                            'Analisando ferramentas e rotina do META...'
                     }
                     isRunning={true}
                     onOpenSummary={() =>
