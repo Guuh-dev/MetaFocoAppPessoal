@@ -32,7 +32,12 @@ import {
   removePhantomAppActionLines,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
-import { isBulkDeleteIntent, resolveOrionDateScope } from './orionIntentHelpers';
+import {
+  decomposeOrionSubIntents,
+  isBulkDeleteIntent,
+  resolveOrionDateScope,
+  verifyOrionIntentCoverage,
+} from './orionIntentHelpers';
 
 const DIFFICULTY_DEFAULTS = {
   P: { xp: 25, coins: 15 },
@@ -2734,6 +2739,138 @@ function resolveAnaphoricMissionOperations(
  * Normalizes LLM-produced `operacoesApp` AND applies deterministic fallbacks ONLY for
  * explicit structured payloads, anaphoric follow-ups, or delete/dedupe/replace/symbol intents.
  */
+function parseTimeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+function pickNonConflictingHydrationSlots(
+  dateIso: string,
+  occupiedTimes: string[],
+  count = 3,
+): string[] {
+  const candidates = ['10:30', '13:30', '16:30', '19:30', '21:00', '11:30', '18:00'];
+  const occupiedMins = occupiedTimes
+    .filter((t) => /^\d{2}:\d{2}$/.test(t))
+    .map(parseTimeToMinutes);
+  const chosen: string[] = [];
+  for (const slot of candidates) {
+    if (chosen.length >= count) break;
+    const slotMin = parseTimeToMinutes(slot);
+    const hasConflict = occupiedMins.some((occ) => Math.abs(occ - slotMin) < 45);
+    if (!hasConflict) {
+      chosen.push(slot);
+      occupiedMins.push(slotMin);
+    }
+  }
+  return chosen.length > 0 ? chosen : ['11:00', '16:30', '19:30'].slice(0, count);
+}
+
+function synthesizeMissingMultiIntentCreates(
+  userPrompt: string,
+  state: AppState,
+  todayStr: string,
+  existingOps: AppMutationOperation[],
+): AppMutationOperation[] {
+  const intents = decomposeOrionSubIntents(userPrompt, todayStr);
+  if (intents.length === 0) return [];
+  const coverage = verifyOrionIntentCoverage({
+    intents,
+    operacoesApp: existingOps,
+    hasOverdueMissionsInState: state.missions.some((m) => !m.completed && m.date < todayStr),
+  });
+  if (coverage.missing.length === 0) return [];
+
+  const defaultLead = state.profile.missionReminderLeadMinutes ?? 10;
+  const memoryDurationMatch = (state.orionMemories || [])
+    .map((mem) => mem.content.match(/\b(\d{2,3})\s*min(?:utos?)?\b/i))
+    .find((m) => Boolean(m));
+  const preferredFocusDuration = memoryDurationMatch
+    ? Math.max(15, Math.min(240, Number(memoryDurationMatch[1])))
+    : 50;
+
+  const synthesizedMissions: SuggestedMission[] = [];
+
+  for (const missingIntent of coverage.missing) {
+    if (missingIntent.kind === 'create_focus_mission_with_notification' && missingIntent.timeHint) {
+      const targetDate = missingIntent.dateHint || todayStr;
+      const focusSubjectMatch = userPrompt.match(
+        /\b(?:focar|foco|estudar|trabalhar)\s+(?:no|na|em|sobre)?\s*([A-Za-zÀ-ÿ0-9#+./ -]{2,48}?)(?=\s+(?:[àa]s?|pras?|para|com|e\s+|no\s+app|hoje|amanh[aã])|[.,!?]|$)/i,
+      );
+      const rawSubject = focusSubjectMatch?.[1]?.trim();
+      const focusTitle = rawSubject
+        ? cleanMissionTitle(`Foco em ${rawSubject}`)
+        : /github/i.test(userPrompt)
+          ? 'Foco no GitHub'
+          : 'Bloco de Foco Profundo';
+      const attrName =
+        state.attributes.find((a) =>
+          /\b(projet|negoci|estud|dev|trabalh)\w*/i.test(normalizeKey(a.name)),
+        )?.name ||
+        state.attributes[0]?.name ||
+        'Geral';
+      const diff = preferredFocusDuration <= 20 ? 'P' : preferredFocusDuration <= 40 ? 'M' : 'G';
+      const cfg = DIFFICULTY_DEFAULTS[diff];
+      synthesizedMissions.push({
+        titulo: focusTitle,
+        atributo: attrName,
+        data: targetDate,
+        horario: missingIntent.timeHint,
+        duracaoMin: preferredFocusDuration,
+        xp: cfg.xp,
+        moedas: cfg.coins,
+        prioridade: true,
+        lembrete: Boolean(missingIntent.wantsNotification),
+        notificationEnabled: Boolean(missingIntent.wantsNotification),
+        notificationSymbol: inferNotificationSymbolForMission(focusTitle),
+        notificationLeadMinutes: defaultLead,
+      });
+    } else if (missingIntent.kind === 'create_hydration_reminders') {
+      const targetDate = missingIntent.dateHint || todayStr;
+      const occupiedTimes = [
+        ...state.missions.filter((m) => m.date === targetDate && m.time).map((m) => m.time!),
+        ...existingOps
+          .filter((op) => op.tipo === 'adicionar_missoes')
+          .flatMap((op) => op.missoes || [])
+          .filter((m) => m.data === targetDate && m.horario)
+          .map((m) => m.horario),
+        ...synthesizedMissions.filter((m) => m.data === targetDate).map((m) => m.horario),
+      ];
+      const slots = pickNonConflictingHydrationSlots(targetDate, occupiedTimes, 3);
+      const healthAttr =
+        state.attributes.find((a) => /\b(saude|bem|corpo|fisic)\w*/i.test(normalizeKey(a.name)))
+          ?.name ||
+        state.attributes[0]?.name ||
+        'Saúde';
+      for (const slot of slots) {
+        synthesizedMissions.push({
+          titulo: `Hidratação (${slot})`,
+          atributo: healthAttr,
+          data: targetDate,
+          horario: slot,
+          duracaoMin: 15,
+          xp: DIFFICULTY_DEFAULTS.P.xp,
+          moedas: DIFFICULTY_DEFAULTS.P.coins,
+          prioridade: false,
+          lembrete: true,
+          notificationEnabled: true,
+          notificationSymbol: '🔥',
+          notificationLeadMinutes: 0,
+        });
+      }
+    }
+  }
+
+  if (synthesizedMissions.length === 0) return [];
+  return [
+    {
+      tipo: 'adicionar_missoes',
+      motivo: 'Criar blocos e lembretes solicitados no chat',
+      missoes: normalizeSuggestedMissionList(synthesizedMissions, state.attributes, todayStr),
+    },
+  ];
+}
+
 export function resolveAppOperationsWithFallback(
   rawOps: AppMutationOperation[] | undefined,
   userPrompt: string,
@@ -2771,23 +2908,27 @@ export function resolveAppOperationsWithFallback(
         op.tipo === 'excluir_missoes' ||
         (op.tipo === 'limpar_missoes' && op.escopo === 'atrasadas'),
     );
+    const baseOps: AppMutationOperation[] = [];
     if (overdueMissions.length > 0 && !hasOverdueOpInNormalized) {
-      const overdueDeleteOp: AppMutationOperation = {
+      baseOps.push({
         tipo: 'excluir_missoes',
         ids: overdueMissions.map((mission) => mission.id),
         titulos: overdueMissions.map((mission) => mission.title),
         motivo: 'Excluir rotinas atrasadas',
-      };
-      const companionOps = normalized.filter((op) =>
-        Boolean(buildAppPermissionDescriptor([op], state, todayStr)),
-      );
-      return [overdueDeleteOp, ...companionOps];
+      });
     }
-    if (hasOverdueOpInNormalized) {
-      return normalized.filter((op) =>
-        Boolean(buildAppPermissionDescriptor([op], state, todayStr)),
-      );
-    }
+    const companionOps = normalized.filter((op) =>
+      Boolean(buildAppPermissionDescriptor([op], state, todayStr)),
+    );
+    const combined = [...baseOps, ...companionOps];
+    const missingCreates = synthesizeMissingMultiIntentCreates(
+      userPrompt,
+      state,
+      todayStr,
+      combined,
+    );
+    const finalOps = [...combined, ...missingCreates];
+    if (finalOps.length > 0) return finalOps;
   }
 
   if (
@@ -3003,7 +3144,13 @@ export function resolveAppOperationsWithFallback(
             return [...clearOps, ...actionableNormalized];
           }
         }
-        return actionableNormalized;
+        const missingCreates = synthesizeMissingMultiIntentCreates(
+          userPrompt,
+          state,
+          todayStr,
+          actionableNormalized,
+        );
+        return [...actionableNormalized, ...missingCreates];
       }
     }
   }
@@ -3625,6 +3772,11 @@ export function resolveAppOperationsWithFallback(
         }
       }
     }
+  }
+
+  if (!isPureCalendarRequest) {
+    const synthesized = synthesizeMissingMultiIntentCreates(userPrompt, state, todayStr, []);
+    if (synthesized.length > 0) return synthesized;
   }
 
   return [];
