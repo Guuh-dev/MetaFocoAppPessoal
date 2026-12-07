@@ -3261,7 +3261,18 @@ export async function startServer() {
   }
 
   const server = app.listen(port, '0.0.0.0', () => {
+    const diagnostics = {
+      version: META_APP_VERSION,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      port,
+      geminiConfigured: Boolean(getGeminiClient(process.env)),
+      apiKeyProtected: Boolean(getConfiguredApiKey(process.env)),
+      googleOAuthConfigured: getGoogleOAuthConfig(process.env).configured,
+      webSearchEnabled: true,
+      whatsappEnabled: true,
+    };
     console.log(`META server listening on http://0.0.0.0:${port}`);
+    console.log(`[META startup diagnostics] ${JSON.stringify(diagnostics)}`);
   });
 
   let shuttingDown = false;
