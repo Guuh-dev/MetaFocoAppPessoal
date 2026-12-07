@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-07 (`META_WEB_VERSION = 1.9.1` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.0.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -46,6 +46,10 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **v1.9.1 (`2026-12-07` — Theme Persistence, Multi-Intent Overdue, Canonical Date Guard & Scroll Button):**
   - **Tema & Sidebar:** `resolveToggledThemeVariant` preserva a variante escura/clara escolhida (`Carvão & Terracota` ↔ `Terracota & Areia`) e `ChatSidebarDrawer` exibe o estado real (`Modo escuro` / `Modo claro` + badge `Ativo`).
   - **Orion & Scroll:** exclusão de atrasadas (`date < today && !completed`) combinada a planejamento sem overwrite falso no Truth Contract; `enforceCanonicalTodayDateInProse` impede alucinação de data em `"hoje"`; botão `↓` vinculado ao container rolável real (`> 180px`).
+- **v2.0.0 (`2026-12-07` — Orion Core v3, Floating Scroll Fix & Smooth Permission Modal Transitions):**
+  - **Orion Core v3 (Agentic Multi-Intent Engine):** decomposição explícita de sub-intenções (`decomposeOrionSubIntents`), verificador de cobertura (`verifyOrionIntentCoverage`), loop silencioso de reparo de 1 passagem no backend (`server.ts`), síntese paralela determinística no cliente (`synthesizeMissingMultiIntentCreates`: exclusão de atrasadas + bloco de foco com notificação/símbolo + hidratação sem conflito) e Contrato de Verdade granular baseado no ledger (`ledgerOperations`).
+  - **Chat Scroll-to-Bottom Fix:** botão `↓` movido para posicionamento puramente flutuante (`absolute bottom-full`, 0px de barra sólida) com `forceScrollToBottomNow` (`scrollIntoView` + fallback direto de `scrollTop` para Android WebView).
+  - **OrionPermissionModal Smooth Transitions:** transições sequenciais com `AnimatePresence mode="wait"` mantendo o backdrop estável, curvas `[0.22, 1, 0.36, 1]` e indicador de progresso (`Etapa X de Y`) para filas com múltiplos pop-ups.
 
 ## 3. Estado do repositório
 
@@ -53,7 +57,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** (ou **Rebase and Merge** quando solicitado para preservar commits atômicos) em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
 - **Deploy Automático Render:** configure o secret `RENDER_DEPLOY_HOOK_URL` em **Settings → Secrets and variables → Actions** para que `.github/workflows/render-deploy.yml` dispare o deploy do backend automaticamente ao alterar `server.ts` ou `serverIntegrations.ts` na `main`.
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.9.1'` em `src/constants/release.ts`.
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '2.0.0'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |

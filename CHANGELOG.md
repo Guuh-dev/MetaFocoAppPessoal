@@ -2,6 +2,15 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.0.0] - 2026-12-07
+### Added
+- **Orion Core v3 (Agentic Multi-Intent Engine):** Explicit sub-intent decomposition (`decomposeOrionSubIntents`), coverage verification (`verifyOrionIntentCoverage`), a 1-pass silent reflection repair loop in `server.ts`, parallel client fallback synthesis (`synthesizeMissingMultiIntentCreates`) for simultaneous overdue deletions + focus blocks with notifications + conflict-free hydration reminders, and granular ledger-grounded Truth Contract verification (`ledgerOperations`).
+- **Smooth Sequential Permission Modal Transitions:** Added `AnimatePresence mode="wait"` card transitions on a stable backdrop with cubic-bezier `[0.22, 1, 0.36, 1]` easing and a subtle `Etapa X de Y` progress bar in `OrionPermissionModal` for multi-connector permission queues.
+
+### Fixed
+- **Floating Chat Scroll-to-Bottom Button:** Moved the `↓` button to purely floating `absolute bottom-full` positioning (0px layout bar height, no clipping of chat chips) and added `forceScrollToBottomNow` with `scrollIntoView` + direct `scrollTop` fallback for reliable Android WebView scrolling.
+- **Backend Bulk-Delete Preservation:** Fixed `server.ts` bulk-delete post-processing so non-delete operations (`adicionar_missoes`, `editar_missoes`) are preserved alongside `excluir_missoes` in multi-intent turns.
+
 ## [1.9.1] - 2026-12-07
 ### Fixed
 - **Theme Persistence & Sidebar Label:** Preserved preferred dark (`claude` / `obsidian`) and light (`terracotta` / `sage`) variants when toggling mode (`resolveToggledThemeVariant`), and fixed inverted `"Modo claro"` + `Ativo` badge in `ChatSidebarDrawer`.
