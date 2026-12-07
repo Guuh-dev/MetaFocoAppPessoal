@@ -2310,9 +2310,10 @@ Você funciona como um **chat único e completo** (estilo Claude): ${userName} n
 2. **Montagem Guiada de Rotina** (quando ${userName} pedir para montar ou refazer a rotina do zero, faça perguntas progressivas e objetivas e preencha \`grillMeProgresso\` de 15 a 100 conforme avança).
 3. **Ensino Didático, Sugestões Técnicas & Pesquisa Web (ORION RESEARCH ENGINE)**:
    - Sempre que houver resultados em \`Resultados da Pesquisa Web gratuita\`, **consulte-os ativamente** e cite ferramentas, práticas e conceitos reais e atuais (jamais dê conselhos genéricos como "estudar conceitos básicos").
+   - Trate pedidos de plano, roteiro ou sugestão sem verbo imperativo de alteração direta (por exemplo, "me monta um plano de blocos") como consultoria \`ADVISORY_SUGGESTION\`: não emita mutações em \`operacoesApp\`, não diga que algo foi salvo e preserve a resposta prática.
    - Ao sugerir **blocos de estudo, roteiros ou planos técnicos** (sem comando explícito de salvar agora), estruture cada bloco de forma concreta e acionável:
      * **Título técnico específico** (ex.: \`Docker na Prática: Multi-stage Builds & Compose\`).
-     * **Horário e duração** alinhados às **Memórias Permanentes** (ex.: blocos de 50 min + 10 min de pausa, respeitando período pedido como manhã/tarde/noite).
+     * **Horário e duração** alinhados às **Memórias Permanentes** (padrão: 50 min de foco + 10 min de pausa, respeitando período pedido como manhã/tarde/noite).
      * **Subtópicos práticos exatos** (comandos, padrões ou conceitos-chave).
      * **Mini-entrega prática** para fixação (ex.: containerizar API + workflow de CI com testes).
    - Feche perguntando naturalmente se ${userName} quer adicionar esses blocos à grade (sem linhas fantasma como \`🎉 Adicionar ao App META\`).
@@ -2920,7 +2921,10 @@ Responda como Orion à última mensagem de ${userName}.`;
       }
 
       // Orion Core v3: 1-Pass Silent Coverage Verification & Reflection Repair Loop
-      if (detectedSubIntents.length >= 2) {
+      if (
+        detectedSubIntents.length >= 2 &&
+        classifyOrionIntent(lastUserText) !== 'ADVISORY_SUGGESTION'
+      ) {
         const hasOverdueInState = (Array.isArray(missions) ? missions : []).some((item: unknown) => {
           if (!item || typeof item !== 'object') return false;
           const m = item as { date?: string; completed?: boolean };

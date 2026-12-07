@@ -47,10 +47,10 @@ import {
 import {
   type OtaManifest,
   applyOtaUpdate,
-  compareOtaSemver,
   fetchOtaManifest,
   formatOtaErrorMessage,
   getOtaCurrentState,
+  isOtaUpdateAvailable,
   rollbackOta,
 } from '../services/otaService';
 import { AnimatePresence, motion } from 'motion/react';
@@ -399,16 +399,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         // Ignore storage quota errors
       }
       setOtaManifest(manifest);
-      const isSameWebVersion =
-        !otaActiveBundleId && compareOtaSemver(manifest.appVersion, META_WEB_VERSION) === 0;
-      const isAlreadyInstalled = Boolean(
-        (otaActiveBundleId && manifest.bundleId === otaActiveBundleId) || isSameWebVersion,
+      const hasUpdate = isOtaUpdateAvailable(
+        manifest,
+        otaActiveBundleId,
+        META_WEB_VERSION,
       );
       setOtaStatus({
         ok: true,
-        message: isAlreadyInstalled
-          ? `Você já está na versão mais recente (v${manifest.appVersion} · ${manifest.bundleId}).`
-          : `Atualização OTA encontrada: ${manifest.bundleId} (v${manifest.appVersion}).`,
+        message: hasUpdate
+          ? `Atualização OTA encontrada: ${manifest.bundleId} (v${manifest.appVersion}).`
+          : `Você já está na versão mais recente (v${manifest.appVersion} · ${manifest.bundleId}).`,
       });
     } catch (err) {
       setOtaManifest(null);
