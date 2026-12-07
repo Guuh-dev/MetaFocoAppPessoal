@@ -2997,8 +2997,17 @@ export function resolveAppOperationsWithFallback(
         state.attributes.find((candidate) => normPrompt.includes(normalizeKey(candidate.name)))?.name ||
         state.attributes[0]?.name ||
         'Geral';
+      const memoryDurationMatch = (state.orionMemories || [])
+        .map((mem) => mem.content.match(/\b(\d{2,3})\s*min(?:utos?)?\b/i))
+        .find((m) => Boolean(m));
+      const preferredDefaultDuration = memoryDurationMatch
+        ? Math.max(15, Math.min(240, Number(memoryDurationMatch[1])))
+        : 50;
       const durationMatch = userPrompt.match(/\b(\d{1,3})\s*(?:min(?:utos?)?)\b/i);
-      const duration = Math.max(15, Math.min(240, Number(durationMatch?.[1] || 45)));
+      const duration = Math.max(
+        15,
+        Math.min(240, Number(durationMatch?.[1] || preferredDefaultDuration)),
+      );
       const mission = {
         titulo: title,
         atributo: attribute,
