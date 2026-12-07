@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { Capacitor } from '@capacitor/core';
 import { motion, useReducedMotion } from 'motion/react';
 import {
+  ArrowDown,
   ArrowUp,
   BookOpen,
   Brain,
@@ -409,6 +410,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const isPinnedToBottomRef = useRef(true);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const consumedPromptKeyRef = useRef<string | null>(null);
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
@@ -538,12 +540,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const updatePinnedState = () => {
       if (!scrollRoot) {
         const doc = document.scrollingElement || document.documentElement;
-        isPinnedToBottomRef.current =
-          doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 2;
+        const atBottom = doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 24;
+        isPinnedToBottomRef.current = doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 2;
+        setShowScrollToBottom(!atBottom);
         return;
       }
+      const atBottom = scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 32;
       isPinnedToBottomRef.current =
         scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 8;
+      setShowScrollToBottom(!atBottom);
     };
 
     const root = scrollRoot;
@@ -2357,6 +2362,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }`}
         style={{ backgroundColor: 'var(--bg-app)' }}
       >
+        {showScrollToBottom && messages.length > 0 && (
+          <div className="flex justify-center mb-2 pointer-events-none">
+            <button
+              type="button"
+              aria-label="Voltar para o fim da conversa"
+              onClick={() => {
+                isPinnedToBottomRef.current = true;
+                setShowScrollToBottom(false);
+                scrollToBottom('smooth');
+              }}
+              className="pointer-events-auto w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-transform active:scale-95"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ArrowDown size={16} />
+            </button>
+          </div>
+        )}
+
         {showQuickMenu && (
           <div
             className="mb-2 rounded-[20px] p-2 border flex flex-wrap gap-1.5 shadow-md"
