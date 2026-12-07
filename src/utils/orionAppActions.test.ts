@@ -6,12 +6,19 @@ import {
   buildAppPermissionDescriptor,
   buildAppReadSummary,
   buildLiveThinkingSteps,
+  classifyOrionIntent,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
+  extractSuggestedMissionsFromReply,
   findDuplicateMissions,
   resolveAppOperationsWithFallback,
   upsertMissionsIdempotent,
 } from './orionAppActions';
+import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
+import {
+  buildOrionSearchQueries,
+  shouldTriggerOrionWebSearch,
+} from '../../serverIntegrations';
 
 test('limpar_missoes removes all current missions and produces accurate trace steps', () => {
   const initial = createSeedState();
@@ -1284,6 +1291,143 @@ test('enforceOrionResponseTruthContract replaces server no-action placeholder wh
   });
   assert.doesNotMatch(queuedCalReply, /Ainda não consegui validar/i);
   assert.match(queuedCalReply, /Google Calendar.*pop-up/i);
+});
+
+test('v1.7.0: study suggestion triggers curated web search, preserves advisory reply, and completes 4-turn Docker & CI/CD cycle', () => {
+  const promptTurn1 = 'Me sugere 2 blocos de estudo de Docker e CI/CD pra amanhã de tarde';
+
+  // 1. Web Search trigger & technical query extraction
+  assert.equal(shouldTriggerOrionWebSearch(promptTurn1), true);
+  assert.equal(shouldTriggerOrionWebSearch('Exclua tudo de amanhã'), false);
+  const queries = buildOrionSearchQueries(promptTurn1);
+  assert.ok(queries[0].toLowerCase().includes('docker'));
+
+  // 2. Advisory intent classification & Truth Contract preservation (no overwrite)
+  const intent1 = classifyOrionIntent(promptTurn1);
+  assert.equal(intent1, 'ADVISORY_SUGGESTION');
+  const rawAdvisoryReply = [
+    'Montei duas sugestões de blocos práticos para amanhã à tarde:',
+    '- 14:00 - Docker na Prática: Multi-stage Builds & Compose (50 min)',
+    '- 15:00 - CI/CD com GitHub Actions: Testes & Deploy Automatizado (50 min)',
+    'Quer que eu adicione esses dois blocos à sua grade?',
+  ].join('\n');
+
+  const truthReply1 = enforceOrionResponseTruthContract({
+    rawResponseText: rawAdvisoryReply,
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: intent1,
+  });
+  assert.doesNotMatch(truthReply1, /Ainda não consegui validar/i);
+  assert.match(truthReply1, /Docker na Prática/);
+  assert.match(truthReply1, /CI\/CD com GitHub Actions/);
+
+  // 3. Structured extraction -> Turn 2: "Cria os dois pra mim"
+  const state = createSeedState();
+  state.missions = [];
+  const suggestedItems = extractSuggestedMissionsFromReply(
+    truthReply1,
+    state.attributes,
+    '2026-12-06',
+    undefined,
+    promptTurn1,
+  );
+  assert.equal(suggestedItems.length, 2);
+  assert.equal(suggestedItems[0].data, '2026-12-07');
+
+  const historyTurn2: ChatMessage[] = [
+    {
+      id: 'u1',
+      role: 'user',
+      content: promptTurn1,
+      createdAt: '2026-12-06T12:00:00Z',
+    },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: truthReply1,
+      createdAt: '2026-12-06T12:00:05Z',
+      lastSuggestedItems: suggestedItems,
+    },
+  ];
+  const createOps = resolveAppOperationsWithFallback(
+    undefined,
+    'Cria os dois pra mim',
+    '',
+    state,
+    '2026-12-06',
+    { conversationHistory: historyTurn2 },
+  );
+  assert.equal(createOps.length, 1);
+  assert.equal(createOps[0].tipo, 'adicionar_missoes');
+  assert.deepEqual(
+    createOps[0].missoes?.map((m) => [m.titulo, m.data]),
+    [
+      ['Docker na Prática: Multi-stage Builds & Compose', '2026-12-07'],
+      ['CI/CD com GitHub Actions: Testes & Deploy Automatizado', '2026-12-07'],
+    ],
+  );
+
+  const afterCreate = executeAppMutationsInState(state, createOps, '2026-12-06');
+  const createdMissions = afterCreate.nextState.missions.filter((m) => m.date === '2026-12-07');
+  assert.equal(createdMissions.length, 2);
+
+  // 4. Turn 3: "Muda os dois pras 16h e 17h" -> positional edit
+  const historyTurn3: ChatMessage[] = [
+    ...historyTurn2,
+    {
+      id: 'a2',
+      role: 'assistant',
+      content: 'Pronto! Criei os dois blocos.',
+      createdAt: '2026-12-06T12:01:00Z',
+      operacoesAppPropostas: createOps,
+      operacoesAppStatus: 'aplicado',
+      lastCreatedItems: createdMissions.map((m) => ({
+        missionId: m.id,
+        title: m.title,
+        date: m.date,
+        time: m.time,
+      })),
+    },
+  ];
+  const editOps = resolveAppOperationsWithFallback(
+    undefined,
+    'Muda os dois pras 16h e 17h',
+    '',
+    afterCreate.nextState,
+    '2026-12-06',
+    { conversationHistory: historyTurn3 },
+  );
+  assert.equal(editOps.length, 1);
+  assert.equal(editOps[0].tipo, 'editar_missoes');
+  assert.deepEqual(
+    editOps[0].edicoesMissoes?.map((e) => e.novoHorario),
+    ['16:00', '17:00'],
+  );
+
+  const afterEdit = executeAppMutationsInState(afterCreate.nextState, editOps, '2026-12-06');
+
+  // 5. Turn 4: "Joga os dois pro meu Google Calendar" -> mirrors 16:00 and 17:00
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: 'Joga os dois pro meu Google Calendar',
+    aiResponseText: '',
+    todayStr: '2026-12-06',
+    googleConnected: true,
+    attributes: afterEdit.nextState.attributes,
+    stateMissions: afterEdit.nextState.missions,
+    conversationHistory: historyTurn3,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction.tipo, 'gerenciar_google_calendar');
+  assert.deepEqual(
+    calAction.eventosGoogleParaCriar?.map((e) => [e.titulo, e.horario]),
+    [
+      ['Docker na Prática: Multi-stage Builds & Compose', '16:00'],
+      ['CI/CD com GitHub Actions: Testes & Deploy Automatizado', '17:00'],
+    ],
+  );
 });
 
 

@@ -14,11 +14,12 @@ import {
   getWhatsAppStatus,
   runFreeWebSearch,
   sendWhatsAppText,
-  shouldTriggerWebSearch,
+  shouldTriggerOrionWebSearch,
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
+import { classifyOrionIntent } from './src/utils/orionAppActions.ts';
 import {
   isBulkDeleteIntent,
   isUniversalCalendarDeleteIntent,
@@ -2120,8 +2121,8 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .reverse()
       .find((m: { role: string; content: string }) => m.role === 'user');
     const lastUserText = String(lastUserMessage?.content || '');
-    const webResults = shouldTriggerWebSearch(lastUserText, preferredMode)
-      ? await runFreeWebSearch(lastUserText, 10)
+    const webResults = shouldTriggerOrionWebSearch(lastUserText, preferredMode)
+      ? await runFreeWebSearch(lastUserText, 8)
       : [];
 
     const gmailText =
@@ -2243,7 +2244,14 @@ COMPORTAMENTO UNIFICADO (CHAT ÚNICO SEM MODOS):
 Você funciona como um **chat único e completo** (estilo Claude): ${userName} não precisa escolher nenhum modo. Identifique automaticamente pelo contexto da mensagem o que fazer:
 1. **Leitura, Diagnóstico e Reorganização do App META** (\`operacoesApp\`: ler tudo, reagendar após imprevistos, editar, criar ou excluir missões, hábitos, foco, atributos, loja, janelas livres e revisões).
 2. **Montagem Guiada de Rotina** (quando ${userName} pedir para montar ou refazer a rotina do zero, faça perguntas progressivas e objetivas e preencha \`grillMeProgresso\` de 15 a 100 conforme avança).
-3. **Ensino Didático, Dicas Práticas & Pesquisa Web** (explique matérias, conceitos ou dúvidas de trabalho/estudo com exemplos claros e use \`pesquisaWeb\` gratuita quando houver resultados abaixo).
+3. **Ensino Didático, Sugestões Técnicas & Pesquisa Web (ORION RESEARCH ENGINE)**:
+   - Sempre que houver resultados em \`Resultados da Pesquisa Web gratuita\`, **consulte-os ativamente** e cite ferramentas, práticas e conceitos reais e atuais (jamais dê conselhos genéricos como "estudar conceitos básicos").
+   - Ao sugerir **blocos de estudo, roteiros ou planos técnicos** (sem comando explícito de salvar agora), estruture cada bloco de forma concreta e acionável:
+     * **Título técnico específico** (ex.: \`Docker na Prática: Multi-stage Builds & Compose\`).
+     * **Horário e duração** alinhados às **Memórias Permanentes** (ex.: blocos de 50 min + 10 min de pausa, respeitando período pedido como manhã/tarde/noite).
+     * **Subtópicos práticos exatos** (comandos, padrões ou conceitos-chave).
+     * **Mini-entrega prática** para fixação (ex.: containerizar API + workflow de CI com testes).
+   - Feche perguntando naturalmente se ${userName} quer adicionar esses blocos à grade (sem linhas fantasma como \`🎉 Adicionar ao App META\`).
 4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
 Se o pedido for totalmente fora desses pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
 
@@ -3093,7 +3101,8 @@ Responda como Orion à última mensagem de ${userName}.`;
             /\b(missao|missoes|evento|eventos|agenda|rotina|habito|habitos|acao|alterac|remoc|exclus|criac|calendar|calendario|bloco|blocos)\b/.test(
               normalizedReply,
             );
-          if (!hasActionPayload && claimsAction) {
+          const orionIntent = classifyOrionIntent(lastUserText);
+          if (orionIntent === 'MUTATION_ACTION' && !hasActionPayload && claimsAction) {
             const scope = resolveOrionDateScope(lastUserText, todayDate);
             const calendarDeletes = action?.eventosGoogleParaExcluir;
             const calendarScopeVerified =

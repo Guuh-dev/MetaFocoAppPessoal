@@ -493,23 +493,133 @@ export function tryRestoreWhatsAppOnBoot(): void {
   }
 }
 
-export function shouldTriggerWebSearch(userText: string, mode?: string): boolean {
+const HIGH_AUTHORITY_DOMAINS = [
+  'docs.docker.com',
+  'docs.github.com',
+  'developer.mozilla.org',
+  'react.dev',
+  'postgresql.org',
+  'roadmap.sh',
+  'kubernetes.io',
+  'nodejs.org',
+  'typescriptlang.org',
+  'stackoverflow.com',
+  'en.wikipedia.org',
+  'pt.wikipedia.org',
+];
+
+const AUTHORITATIVE_TECH_REFERENCES: Array<{
+  pattern: RegExp;
+  title: string;
+  url: string;
+  snippet: string;
+}> = [
+  {
+    pattern: /\bdocker\b/i,
+    title: 'Docker Official Documentation — Containers, Dockerfile & Compose',
+    url: 'https://docs.docker.com/get-started/',
+    snippet: 'Guias oficiais de imagens, multi-stage builds, Docker Compose, volumes, redes e boas práticas de produção.',
+  },
+  {
+    pattern: /\b(ci\/?cd|github\s*actions|pipeline|deploy\s*automatizado)\b/i,
+    title: 'GitHub Actions Documentation — CI/CD Workflows & Automation',
+    url: 'https://docs.github.com/en/actions',
+    snippet: 'Documentação oficial para workflows de CI/CD, testes automatizados, cache de dependências, secrets e deploy contínuo.',
+  },
+  {
+    pattern: /\b(api|rest|restful|oauth2?|jwt|http)\b/i,
+    title: 'MDN Web Docs — HTTP & REST API Guides',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP',
+    snippet: 'Referência oficial sobre verbos HTTP, status codes, headers, CORS, autenticação e segurança em APIs.',
+  },
+  {
+    pattern: /\b(sql|postgres|postgresql|banco\s+de\s+dados)\b/i,
+    title: 'PostgreSQL Official Documentation — Queries, Indexes & Modeling',
+    url: 'https://www.postgresql.org/docs/current/',
+    snippet: 'Documentação oficial sobre modelagem relacional, índices, EXPLAIN ANALYZE e otimização de consultas SQL.',
+  },
+  {
+    pattern: /\b(react|hooks|frontend)\b/i,
+    title: 'React Official Documentation',
+    url: 'https://react.dev/learn',
+    snippet: 'Documentação oficial do React com padrões modernos de componentes, hooks, estado e performance.',
+  },
+  {
+    pattern: /\b(typescript|ts)\b/i,
+    title: 'TypeScript Handbook — Official Docs',
+    url: 'https://www.typescriptlang.org/docs/handbook/intro.html',
+    snippet: 'Guia oficial de tipagem estática, generics, narrowing e boas práticas em TypeScript.',
+  },
+  {
+    pattern: /\b(kubernetes|k8s)\b/i,
+    title: 'Kubernetes Official Documentation',
+    url: 'https://kubernetes.io/docs/home/',
+    snippet: 'Referência oficial para pods, deployments, services, ingress e orquestração de containers.',
+  },
+  {
+    pattern: /\b(roadmap|trilha|carreira|plano\s+de\s+estudo)\b/i,
+    title: 'roadmap.sh — Developer Roadmaps & Study Paths',
+    url: 'https://roadmap.sh/',
+    snippet: 'Trilhas atualizadas de engenharia de software, backend, frontend, DevOps e arquitetura.',
+  },
+];
+
+export function buildOrionSearchQueries(userText: string): string[] {
+  const clean = (userText || '').trim();
+  if (!clean) return [];
+
+  const stripped = clean
+    .replace(
+      /\b(?:me\s+)?(?:sugere|sugira|recomenda|recomende|monta|monte|cria|crie|faz|faca|quero)\s+(?:um|uma|uns|umas|\d+)?\s*(?:blocos?\s+de\s+estudos?|roteiro\s+de\s+estudos?|plano\s+de\s+estudos?|trilha|dicas?|ideias?)?\s*(?:de|sobre|para)?\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:pra|para)\s+(?:hoje|amanha|amanhã|depois\s+de\s+amanha|depois\s+de\s+amanhã|esta\s+semana|essa\s+semana)\b/gi,
+      ' ',
+    )
+    .replace(/\b(?:de\s+manha|de\s+manhã|de\s+tarde|a\s+tarde|à\s+tarde|de\s+noite|a\s+noite|à\s+noite|por\s+favor)\b/gi, ' ')
+    .replace(/\b(?:no\s+app|no\s+meta)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const coreTopic = stripped.length >= 3 ? stripped : clean;
+  const queries = [coreTopic];
+  if (coreTopic !== clean && clean.length <= 90) {
+    queries.push(clean);
+  }
+  return Array.from(new Set(queries)).slice(0, 2);
+}
+
+export function shouldTriggerOrionWebSearch(userText: string, mode?: string): boolean {
   const clean = (userText || '').trim();
   if (!clean) return false;
   if (
-    /\b(google\s*calendar|calend[aá]rio|gmail|e-?mail|whatsapp|\bwpp\b|\bzap\b|miss[aã]o|miss[oõ]es|h[aá]bito)\b/i.test(
+    /\b(google\s*calendar|calend[aá]rio|gmail|e-?mail|whatsapp|\bwpp\b|\bzap\b)\b/i.test(
       clean,
     )
   ) {
     return false;
   }
+  // Pure personal routine CRUD commands without advisory/study/research intent should not search the web
+  const isPureRoutineCrud =
+    /\b(exclua|excluir|apague|apagar|limpe|limpar|remova|remover|deduplique|muda\s+os|cria\s+os|conclui\s+as|marca\s+como)\b/i.test(
+      clean,
+    ) &&
+    !/\b(suger\w*|sugest\w*|pesquis\w*|busqu\w*|estud\w*|roteir\w*|boas\s+praticas|melhores\s+praticas|como\s+funciona)\b/i.test(
+      clean,
+    );
+  if (isPureRoutineCrud) {
+    return false;
+  }
   if (mode === 'professor') {
     return clean.length >= 12;
   }
-  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem [eé]|o que [eé]|como funciona|quando foi|vers[aã]o mais recente|expliqu\w*|ensin\w*|estud\w*|resumo sobre|diferen[cç]a entre|tutorial|2025|2026)\b/i.test(
+  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem\s+[eé]|o\s+que\s+[eé]|como\s+funciona|quando\s+foi|vers[aã]o\s+mais\s+recente|expliqu\w*|ensin\w*|estud\w*|resumo\s+sobre|diferen[cç]a\s+entre|tutorial|suger\w*|sugest\w*|recomen\w*|roteir\w*|roadmap|trilha|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|arquitetura|stack|compara\w*|documenta[cç][aã]o|ferramenta\w*|docker|ci\/?cd|kubernetes|api|sql|react|typescript|node|python|devops|cloud|2025|2026)\b/i.test(
     clean,
   );
 }
+
+export const shouldTriggerWebSearch = shouldTriggerOrionWebSearch;
 
 function stripHtmlTags(raw: string): string {
   return raw
@@ -523,14 +633,39 @@ function stripHtmlTags(raw: string): string {
     .trim();
 }
 
+function getDomainAuthorityScore(url: string): number {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    const idx = HIGH_AUTHORITY_DOMAINS.findIndex(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+    );
+    return idx >= 0 ? HIGH_AUTHORITY_DOMAINS.length - idx + 10 : 1;
+  } catch {
+    return 0;
+  }
+}
+
 export async function runFreeWebSearch(
   query: string,
-  maxResults = 5,
+  maxResults = 6,
 ): Promise<WebSearchResult[]> {
-  const cleanQuery = query.trim();
+  const queries = buildOrionSearchQueries(query);
+  const cleanQuery = queries[0] || query.trim();
   if (!cleanQuery) return [];
   const limit = Math.max(1, Math.min(10, maxResults));
   const results: WebSearchResult[] = [];
+  const pushUnique = (item: WebSearchResult) => {
+    if (!item.url || !item.title) return;
+    if (results.some((r) => r.url === item.url)) return;
+    results.push(item);
+  };
+
+  // Seed with matching official authoritative documentation references
+  for (const ref of AUTHORITATIVE_TECH_REFERENCES) {
+    if (ref.pattern.test(query) || ref.pattern.test(cleanQuery)) {
+      pushUnique({ title: ref.title, url: ref.url, snippet: ref.snippet });
+    }
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
@@ -556,7 +691,7 @@ export async function runFreeWebSearch(
       } | null;
 
       if (ddg?.AbstractText && ddg?.AbstractURL) {
-        results.push({
+        pushUnique({
           title: ddg.Heading || cleanQuery,
           url: ddg.AbstractURL,
           snippet: ddg.AbstractText.slice(0, 260),
@@ -564,18 +699,18 @@ export async function runFreeWebSearch(
       }
 
       for (const topic of ddg?.RelatedTopics || []) {
-        if (results.length >= limit) break;
+        if (results.length >= limit + 4) break;
         if (topic.FirstURL && topic.Text) {
-          results.push({
+          pushUnique({
             title: topic.Text.split(' - ')[0]?.slice(0, 90) || cleanQuery,
             url: topic.FirstURL,
             snippet: topic.Text.slice(0, 240),
           });
         } else if (Array.isArray(topic.Topics)) {
           for (const sub of topic.Topics) {
-            if (results.length >= limit) break;
+            if (results.length >= limit + 4) break;
             if (sub.FirstURL && sub.Text) {
-              results.push({
+              pushUnique({
                 title: sub.Text.split(' - ')[0]?.slice(0, 90) || cleanQuery,
                 url: sub.FirstURL,
                 snippet: sub.Text.slice(0, 240),
@@ -586,24 +721,32 @@ export async function runFreeWebSearch(
       }
     }
 
-    // 2. Fallback: Portuguese Wikipedia OpenSearch / Query API when DDG has sparse PT-BR results
+    // 2. English & Portuguese Wikipedia APIs for rich conceptual summaries
     if (results.length < limit) {
-      const wikiUrl = `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`;
-      const wikiRes = await fetch(wikiUrl, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'METAFocoApp/1.0 (https://metafocoapppessoal.onrender.com)' },
-      }).catch(() => null);
-
-      if (wikiRes?.ok) {
+      const wikiEndpoints = [
+        `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
+      ];
+      const wikiResponses = await Promise.all(
+        wikiEndpoints.map((url) =>
+          fetch(url, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'METAFocoApp/1.0 (https://metafocoapppessoal.onrender.com)' },
+          }).catch(() => null),
+        ),
+      );
+      for (let wIdx = 0; wIdx < wikiResponses.length; wIdx++) {
+        const wikiRes = wikiResponses[wIdx];
+        if (!wikiRes?.ok) continue;
+        const lang = wIdx === 0 ? 'pt' : 'en';
         const wikiJson = (await wikiRes.json().catch(() => null)) as {
-          query?: { search?: Array<{ title?: string; snippet?: string; pageid?: number }> };
+          query?: { search?: Array<{ title?: string; snippet?: string }> };
         } | null;
         for (const entry of wikiJson?.query?.search || []) {
-          if (results.length >= limit) break;
+          if (results.length >= limit + 4) break;
           if (!entry.title) continue;
-          const url = `https://pt.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/\s+/g, '_'))}`;
-          if (results.some((r) => r.url === url)) continue;
-          results.push({
+          const url = `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/\s+/g, '_'))}`;
+          pushUnique({
             title: entry.title,
             url,
             snippet: stripHtmlTags(entry.snippet || '').slice(0, 240) || entry.title,
@@ -617,6 +760,8 @@ export async function runFreeWebSearch(
     clearTimeout(timeout);
   }
 
-  return results.slice(0, limit);
+  return results
+    .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
+    .slice(0, limit);
 }
 
