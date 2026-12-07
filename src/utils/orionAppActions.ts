@@ -2789,7 +2789,7 @@ function synthesizeMissingMultiIntentCreates(
     ? Math.max(15, Math.min(240, Number(memoryDurationMatch[1])))
     : 50;
 
-  const synthesizedMissions: SuggestedMission[] = [];
+  const synthesizedMissions: NonNullable<AppMutationOperation['missoes']> = [];
 
   for (const missingIntent of coverage.missing) {
     if (missingIntent.kind === 'create_focus_mission_with_notification' && missingIntent.timeHint) {
@@ -2820,7 +2820,6 @@ function synthesizeMissingMultiIntentCreates(
         xp: cfg.xp,
         moedas: cfg.coins,
         prioridade: true,
-        lembrete: Boolean(missingIntent.wantsNotification),
         notificationEnabled: Boolean(missingIntent.wantsNotification),
         notificationSymbol: inferNotificationSymbolForMission(focusTitle),
         notificationLeadMinutes: defaultLead,
@@ -2852,7 +2851,6 @@ function synthesizeMissingMultiIntentCreates(
           xp: DIFFICULTY_DEFAULTS.P.xp,
           moedas: DIFFICULTY_DEFAULTS.P.coins,
           prioridade: false,
-          lembrete: true,
           notificationEnabled: true,
           notificationSymbol: '🔥',
           notificationLeadMinutes: 0,
@@ -3925,6 +3923,7 @@ export function enforceOrionResponseTruthContract(params: {
   hasConnectCard: boolean;
   noActionResponse?: string;
   intent?: OrionIntent;
+  ledgerOperations?: readonly AppMutationOperation[];
 }): string {
   const {
     rawResponseText,
@@ -3933,6 +3932,7 @@ export function enforceOrionResponseTruthContract(params: {
     hasConnectCard,
     noActionResponse,
     intent = 'MUTATION_ACTION',
+    ledgerOperations,
   } = params;
 
   const raw = removePhantomAppActionLines(rawResponseText);
@@ -3948,6 +3948,89 @@ export function enforceOrionResponseTruthContract(params: {
         '',
       )
       .trim();
+
+  const buildLedgerGroundedFallback = (): string => {
+    const parts: string[] = [];
+    if (ledgerOperations && ledgerOperations.length > 0) {
+      const deletedCount = ledgerOperations.reduce(
+        (sum, op) =>
+          sum +
+          (op.tipo === 'excluir_missoes'
+            ? op.ids?.length ?? 0
+            : op.tipo === 'excluir_habitos'
+              ? op.ids?.length ?? 0
+              : 0),
+        0,
+      );
+      const createdMissionTitles = ledgerOperations.flatMap((op) =>
+        op.tipo === 'adicionar_missoes' ? (op.missoes || []).map((m) => m.titulo) : [],
+      );
+      const createdHabitTitles = ledgerOperations.flatMap((op) =>
+        op.tipo === 'adicionar_habitos' ? (op.habitos || []).map((h) => h.titulo) : [],
+      );
+      if (deletedCount > 0) {
+        parts.push(
+          `remover ${deletedCount} ${deletedCount === 1 ? 'item' : 'itens'} no App META`,
+        );
+      }
+      if (createdMissionTitles.length > 0) {
+        parts.push(
+          `criar ${createdMissionTitles.length} ${createdMissionTitles.length === 1 ? 'missão' : 'missões'} (${createdMissionTitles.slice(0, 4).join(', ')})`,
+        );
+      }
+      if (createdHabitTitles.length > 0) {
+        parts.push(
+          `criar ${createdHabitTitles.length} ${createdHabitTitles.length === 1 ? 'hábito' : 'hábitos'} (${createdHabitTitles.slice(0, 3).join(', ')})`,
+        );
+      }
+    }
+
+    if (hasAppliedActions && !hasAnyQueuedModal) {
+      return `Pronto! Apliquei no seu App META: ${appliedActions.join(' · ')}.`;
+    }
+    if (parts.length > 0) {
+      return `Preparei apenas as ações validadas no App META: ${parts.join(' e ')}. Confirme no pop-up para aplicar.`;
+    }
+    if (hasPendingCalendarPopup && !hasPendingAppPopup) {
+      return 'Preparei a solicitação do Google Calendar. Confirme no pop-up para aplicar.';
+    }
+    return 'Preparei apenas as alterações validadas. Confirme no pop-up para aplicar.';
+  };
+
+  const hasUngroundedPartialLedgerClaim = (text: string): boolean => {
+    if (!ledgerOperations) return false;
+    const norm = normalizeKey(text);
+    const hasLedgerCreate = ledgerOperations.some(
+      (op) =>
+        (op.tipo === 'adicionar_missoes' && (op.missoes?.length ?? 0) > 0) ||
+        (op.tipo === 'adicionar_habitos' && (op.habitos?.length ?? 0) > 0),
+    );
+    const hasLedgerDelete = ledgerOperations.some(
+      (op) =>
+        (op.tipo === 'excluir_missoes' && (op.ids?.length ?? 0) > 0) ||
+        (op.tipo === 'excluir_habitos' && (op.ids?.length ?? 0) > 0),
+    );
+
+    const claimsConcreteCreation =
+      /\b(criei|adicionei|agendei|coloquei|inseri|cadastrei|configurei|ja\s+criei|ja\s+adicionei|ja\s+agendei)\b/.test(
+        norm,
+      ) &&
+      /\b(foco|hidratac|lembret|missao|missoes|bloco|blocos|habito|habitos|notificac|rotina)\b/.test(
+        norm,
+      );
+    if (claimsConcreteCreation && !hasLedgerCreate && !hasPendingCalendarPopup) {
+      return true;
+    }
+
+    const claimsConcreteDeletion =
+      /\b(exclui|apaguei|removi|limpei|ja\s+exclui|ja\s+removi)\b/.test(norm) &&
+      /\b(atrasad|rotina|missao|missoes|habito|habitos|bloco|blocos)\b/.test(norm);
+    if (claimsConcreteDeletion && !hasLedgerDelete && !hasPendingCalendarPopup) {
+      return true;
+    }
+
+    return false;
+  };
 
   if (!raw) {
     return hasAppliedActions
@@ -3995,6 +4078,9 @@ export function enforceOrionResponseTruthContract(params: {
 
   // Case 1: Non-destructive App META operations were applied immediately (no popup needed for App META)
   if (hasAppliedActions && !hasAnyQueuedModal) {
+    if (hasUngroundedPartialLedgerClaim(raw)) {
+      return buildLedgerGroundedFallback();
+    }
     const cleaned = cleanFalsePopupClaims(raw);
     if (cleaned.length > 0) return cleaned;
     return appliedActions.length > 0
@@ -4026,6 +4112,10 @@ export function enforceOrionResponseTruthContract(params: {
     }
 
     return withoutPopupMentions || raw;
+  }
+
+  if (hasUngroundedPartialLedgerClaim(raw)) {
+    return buildLedgerGroundedFallback();
   }
 
   return raw;
