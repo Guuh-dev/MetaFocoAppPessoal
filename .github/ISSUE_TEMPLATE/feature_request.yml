@@ -1,0 +1,30 @@
+name: Feature Request
+description: Propose a new feature or enhancement for META or Orion
+title: "feat(<scope>): "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Orion AI & Chat
+        - Routine, Focus & RPG
+        - Google Calendar / Gmail / WhatsApp
+        - DevOps / OTA / Android
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Describe the problem to solve and the desired behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete checks or contracts required for completion.
+    validations:
+      required: false
