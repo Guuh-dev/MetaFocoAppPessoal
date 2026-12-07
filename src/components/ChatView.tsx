@@ -412,6 +412,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const isPinnedToBottomRef = useRef(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const sendingLockRef = useRef(false);
   const consumedPromptKeyRef = useRef<string | null>(null);
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     if (!isPinnedToBottomRef.current) return;
@@ -1072,7 +1073,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     },
   ) => {
     const text = (textOverride ?? input).trim();
-    if (!text || loading) return;
+    if (!text || loading || sendingLockRef.current) return;
+    sendingLockRef.current = true;
 
     const targetMode: ChatMode = 'geral';
     const isGoogleConnectedNow =
@@ -1718,6 +1720,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       );
       setTraceSheetState((prev) => (prev.isRunning ? { ...prev, open: false, isRunning: false } : prev));
     } finally {
+      sendingLockRef.current = false;
       setLoading(false);
     }
   };
@@ -2481,14 +2484,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
               const isFinePointer =
                 typeof window !== 'undefined' &&
                 window.matchMedia?.('(pointer: fine)').matches;
+              const isShortcutSubmit = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
               if (
-                e.key === 'Enter' &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing &&
-                isFinePointer
+                ((e.key === 'Enter' && !e.shiftKey && isFinePointer) || isShortcutSubmit) &&
+                !e.nativeEvent.isComposing
               ) {
                 e.preventDefault();
                 void sendMessage();
+                if (isFinePointer) {
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }
               }
             }}
             placeholder="Perguntar ao Orion..."
