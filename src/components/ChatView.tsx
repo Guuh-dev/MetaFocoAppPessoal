@@ -51,6 +51,7 @@ import {
 import {
   parseInlineMarkdownTokens,
   parseMarkdownMessageBlocks,
+  shouldShowScrollToBottomButton,
 } from '../utils/textHelpers';
 import {
   type AppMutationResult,
@@ -415,36 +416,51 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingLockRef = useRef(false);
   const consumedPromptKeyRef = useRef<string | null>(null);
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
-    if (!isPinnedToBottomRef.current) return;
-    const scrollAtLayoutEnd = () => {
+  const findRealScrollRoot = useCallback((): HTMLElement | null => {
+    let candidate: HTMLElement | null = chatRootRef.current;
+    while (candidate && candidate !== document.body && candidate !== document.documentElement) {
+      const { overflowY } = window.getComputedStyle(candidate);
+      const isScrollableStyle =
+        overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+      if (isScrollableStyle && candidate.scrollHeight > candidate.clientHeight + 4) {
+        return candidate;
+      }
+      candidate = candidate.parentElement;
+    }
+    return null;
+  }, []);
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
       if (!isPinnedToBottomRef.current) return;
-      let scrollRoot: HTMLElement | null = chatRootRef.current;
-      while (scrollRoot && scrollRoot !== document.body) {
-        const { overflowY } = window.getComputedStyle(scrollRoot);
-        if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-          scrollRoot.scrollTop = scrollRoot.scrollHeight;
+      const scrollAtLayoutEnd = () => {
+        if (!isPinnedToBottomRef.current) return;
+        const scrollRoot = findRealScrollRoot();
+        if (scrollRoot) {
           if (behavior === 'smooth') {
             scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior });
+          } else {
+            scrollRoot.scrollTop = scrollRoot.scrollHeight;
           }
           return;
         }
-        scrollRoot = scrollRoot.parentElement;
-      }
 
-      const documentScroller = document.scrollingElement || document.documentElement;
-      documentScroller.scrollTop = documentScroller.scrollHeight;
-      if (behavior === 'smooth') {
-        window.scrollTo({ top: documentScroller.scrollHeight, behavior });
-      }
-    };
+        const documentScroller = document.scrollingElement || document.documentElement;
+        if (behavior === 'smooth') {
+          window.scrollTo({ top: documentScroller.scrollHeight, behavior });
+        } else {
+          documentScroller.scrollTop = documentScroller.scrollHeight;
+        }
+      };
 
-    window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(scrollAtLayoutEnd);
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(scrollAtLayoutEnd);
+        });
       });
-    });
-  }, []);
+    },
+    [findRealScrollRoot],
+  );
 
   useEffect(() => {
     void fetchWhatsAppStatus()
@@ -530,46 +546,42 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [messages.length, loading, activeThread.id, scrollToBottom]);
 
   useEffect(() => {
-    let scrollRoot: HTMLElement | null = chatRootRef.current;
-    while (scrollRoot && scrollRoot !== document.body) {
-      const { overflowY } = window.getComputedStyle(scrollRoot);
-      if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-        break;
-      }
-      scrollRoot = scrollRoot.parentElement;
-    }
-
     const updatePinnedState = () => {
+      const scrollRoot = findRealScrollRoot();
       if (!scrollRoot) {
         const doc = document.scrollingElement || document.documentElement;
-        const atBottom = doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 24;
-        isPinnedToBottomRef.current = doc.scrollHeight - doc.scrollTop - doc.clientHeight <= 2;
-        setShowScrollToBottom(!atBottom);
+        const distanceFromBottom = doc.scrollHeight - doc.scrollTop - doc.clientHeight;
+        isPinnedToBottomRef.current = distanceFromBottom <= 16;
+        setShowScrollToBottom(shouldShowScrollToBottomButton(distanceFromBottom));
         return;
       }
-      const atBottom = scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 32;
-      isPinnedToBottomRef.current =
-        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight <= 8;
-      setShowScrollToBottom(!atBottom);
+      const distanceFromBottom =
+        scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight;
+      isPinnedToBottomRef.current = distanceFromBottom <= 16;
+      setShowScrollToBottom(shouldShowScrollToBottomButton(distanceFromBottom));
     };
 
-    const root = scrollRoot;
+    const root = findRealScrollRoot();
     if (root) root.addEventListener('scroll', updatePinnedState, { passive: true });
-    else window.addEventListener('scroll', updatePinnedState, { passive: true });
+    window.addEventListener('scroll', updatePinnedState, { passive: true });
+    updatePinnedState();
 
     const observer =
       typeof ResizeObserver === 'undefined'
         ? null
-        : new ResizeObserver(() => scrollToBottom('auto'));
+        : new ResizeObserver(() => {
+            scrollToBottom('auto');
+            updatePinnedState();
+          });
     [chatRootRef.current, chatContentRef.current, messageListRef.current].forEach((element) => {
       if (element) observer?.observe(element);
     });
     return () => {
       observer?.disconnect();
       if (root) root.removeEventListener('scroll', updatePinnedState);
-      else window.removeEventListener('scroll', updatePinnedState);
+      window.removeEventListener('scroll', updatePinnedState);
     };
-  }, [activeThread.id, scrollToBottom]);
+  }, [activeThread.id, findRealScrollRoot, scrollToBottom]);
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
@@ -2370,7 +2382,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         style={{ backgroundColor: 'var(--bg-app)' }}
       >
         {showScrollToBottom && messages.length > 0 && (
-          <div className="flex justify-center mb-2 pointer-events-none">
+          <div className="relative z-30 flex justify-center mb-2 pointer-events-none">
             <button
               type="button"
               aria-label="Voltar para o fim da conversa"
