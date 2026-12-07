@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.7.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-06 (`META_WEB_VERSION = 1.8.0` / `META_APP_VERSION = 1.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -35,13 +35,18 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **v1.7.0 (`2026-12-06` — Orion Research Engine & Advisory Intent Separation):**
   - Separação de intenção em 3 modos (`ADVISORY_SUGGESTION`, `READ_QUERY`, `MUTATION_ACTION`) via `classifyOrionIntent` no cliente e servidor, impedindo que respostas de consultoria/estudo sejam sobrescritas pelo Contrato de Verdade e extraindo `lastSuggestedItems` estruturados (`extractSuggestedMissionsFromReply`) para criação anafórica imediata.
   - Pesquisa web reativada e curada (`shouldTriggerOrionWebSearch`, `buildOrionSearchQueries`, fontes oficiais + DDG + Wikipedia PT/EN) com treinamento pedagógico no system prompt de `server.ts`.
+- **v1.8.0 (`2026-12-06` — DevOps Automation, Orion UX Polish, OTA Hardening & Edge-Case Resilience):**
+  - **DevOps & Governança:** `.github/workflows/render-deploy.yml` dispara o deploy automático no Render quando `RENDER_DEPLOY_HOOK_URL` está configurado nos GitHub Secrets (com aviso não bloqueante se ausente); adicionados `.github/PULL_REQUEST_TEMPLATE.md` e `.github/ISSUE_TEMPLATE/{bug_report,feature_request,config}.yml`.
+  - **OTA & Chat UX:** `fetchOtaManifest` faz 1 retry com backoff curto (1.5s) para falhas transitórias; `ProfileSettingsModal` exibe o horário da última verificação OTA (`meta_ota_last_check_v1`) e botão **"Forçar verificação agora"**; `ChatView` mostra `"Pesquisando fontes na web..."` durante turnos de pesquisa e botão **"Desfazer"** em 1 toque (`buildUndoAppOperations`) nos cards aplicados do META.
+  - **Resiliência:** comandos compostos criar+espelhar, exclusão parcial por atributo (`"Apaga só as missões de estudo de amanhã"`) e fallback offline/timeout gracioso em `runFreeWebSearchWithStatus` (`webSearchUnavailable`).
 
 ## 3. Estado do repositório
 
 - Branch padrão de integração: **`main`**. Não trabalhe diretamente nela.
-- **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
+- **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** (ou **Rebase and Merge** quando solicitado para preservar commits atômicos) em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
-- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.7.0'` em `src/constants/release.ts`.
+- **Deploy Automático Render:** configure o secret `RENDER_DEPLOY_HOOK_URL` em **Settings → Secrets and variables → Actions** para que `.github/workflows/render-deploy.yml` dispare o deploy do backend automaticamente ao alterar `server.ts` ou `serverIntegrations.ts` na `main`.
+- Versões atuais: `package.json` `version = "1.0.0"`, `META_APP_VERSION = '1.0.0'` (nunca alterar em OTA web), `META_WEB_VERSION = '1.8.0'` em `src/constants/release.ts`.
 
 ### Arquivos principais
 | Área | Arquivos |
