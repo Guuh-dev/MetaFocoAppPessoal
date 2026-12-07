@@ -322,21 +322,26 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     setServerTestStatus(null);
 
     try {
+      const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const probe = await testServerConnection({
         backendUrl: saved.backendUrl,
         apiKey: saved.apiKey,
       });
+      const elapsedMs = Math.max(
+        1,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt),
+      );
       if (probe.ok) {
         const verTag = probe.version ? `v${probe.version}` : 'online';
         if (!probe.aiConfigured) {
           setServerTestStatus({
             ok: false,
-            message: `Servidor conectado (${verTag}), mas GEMINI_API_KEY não está configurada no Render. Adicione GEMINI_API_KEY nas Environment Variables e redeploye para ativar a Orion IA.`,
+            message: `Conectado • ${elapsedMs}ms (${verTag}), mas GEMINI_API_KEY não está configurada no Render. Adicione GEMINI_API_KEY nas Environment Variables e redeploye para ativar a Orion IA.`,
           });
         } else {
           setServerTestStatus({
             ok: true,
-            message: `Conexão validada em /api/health (${verTag} · Orion IA ativo).`,
+            message: `Conectado • ${elapsedMs}ms (${verTag} · Orion IA ativo).`,
           });
         }
       } else {
