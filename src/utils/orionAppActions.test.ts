@@ -8,6 +8,7 @@ import {
   buildLiveThinkingSteps,
   buildUndoAppOperations,
   classifyOrionIntent,
+  cleanMissionTitle,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
   extractSuggestedMissionsFromReply,
@@ -1567,6 +1568,34 @@ test('v1.8.0: runFreeWebSearchWithStatus degrades gracefully when external searc
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('v1.9.0: cleanMissionTitle capitalizes extracted titles and fallback duration uses 50-min focus preference', () => {
+  assert.equal(cleanMissionTitle('  treino funcional  '), 'Treino funcional');
+  assert.equal(cleanMissionTitle('revisar docker.'), 'Revisar docker');
+
+  const state = createSeedState();
+  state.orionMemories = [
+    {
+      id: 'mem-focus-50',
+      content: 'Prefere blocos de 50 minutos de foco com 10 de pausa',
+      category: 'preferencia',
+      source: 'usuario',
+      createdAt: '2026-12-06T10:00:00Z',
+      updatedAt: '2026-12-06T10:00:00Z',
+    },
+  ];
+  const ops = resolveAppOperationsWithFallback(
+    undefined,
+    'Cria uma missão de treino às 18h',
+    '',
+    state,
+    '2026-12-06',
+  );
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'adicionar_missoes');
+  assert.equal(ops[0].missoes?.[0].titulo, 'Treino');
+  assert.equal(ops[0].missoes?.[0].duracaoMin, 50);
 });
 
 
