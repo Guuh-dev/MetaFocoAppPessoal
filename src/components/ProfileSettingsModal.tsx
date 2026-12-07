@@ -47,6 +47,7 @@ import {
 import {
   type OtaManifest,
   applyOtaUpdate,
+  compareOtaSemver,
   fetchOtaManifest,
   formatOtaErrorMessage,
   getOtaCurrentState,
@@ -358,17 +359,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   };
 
   const handleCheckOtaUpdate = async () => {
+    if (otaBusy) return;
     setOtaBusy(true);
     setOtaStatus(null);
     try {
       const manifest = await fetchOtaManifest(otaChannel);
       setOtaManifest(manifest);
-      const isAlreadyInstalled =
-        otaActiveBundleId && manifest.bundleId === otaActiveBundleId;
+      const isSameWebVersion =
+        !otaActiveBundleId && compareOtaSemver(manifest.appVersion, META_WEB_VERSION) === 0;
+      const isAlreadyInstalled = Boolean(
+        (otaActiveBundleId && manifest.bundleId === otaActiveBundleId) || isSameWebVersion,
+      );
       setOtaStatus({
         ok: true,
         message: isAlreadyInstalled
-          ? `Bundle ${manifest.bundleId} já está ativo neste aparelho.`
+          ? `Você já está na versão mais recente (v${manifest.appVersion} · ${manifest.bundleId}).`
           : `Atualização OTA encontrada: ${manifest.bundleId} (v${manifest.appVersion}).`,
       });
     } catch (err) {
