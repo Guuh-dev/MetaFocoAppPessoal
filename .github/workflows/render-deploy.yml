@@ -1,0 +1,30 @@
+name: META Render Backend Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'server.ts'
+      - 'serverIntegrations.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - 'Dockerfile'
+      - 'render.yaml'
+  workflow_dispatch:
+
+jobs:
+  trigger-render-deploy:
+    name: Trigger Render Deploy Hook
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render Deploy Hook if configured
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "${RENDER_DEPLOY_HOOK_URL:-}" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL secret is not configured. Skipping automatic Render deploy; please trigger a manual deploy in Render."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Render deploy hook triggered successfully."
