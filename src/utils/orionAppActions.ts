@@ -122,8 +122,8 @@ function resolveDateMention(text: string, todayStr: string): string | undefined 
   return undefined;
 }
 
-function cleanMissionTitle(rawTitle: string): string {
-  return (stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle)
+export function cleanMissionTitle(rawTitle: string): string {
+  const cleaned = (stripMarkdownAndLeadingEmojis(rawTitle) || rawTitle)
     .replace(
       /\s*\((?=[^)]*(?:\b\d{1,3}\s*min(?:utos?)?\b|\batributo\s*:|\+?\s*\d+\s*xp\b|\+?\s*\d+\s*moedas?\b))[^)]*(?:\)|$)\s*$/i,
       '',
@@ -135,6 +135,8 @@ function cleanMissionTitle(rawTitle: string): string {
     .replace(/\s+/g, ' ')
     .replace(/^[,.\s:;-]+|[,.\s:;-]+$/g, '')
     .trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toLocaleUpperCase('pt-BR') + cleaned.slice(1);
 }
 
 function makeEntityId(prefix: string, idx: number): string {
