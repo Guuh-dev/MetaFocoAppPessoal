@@ -1550,6 +1550,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           hasConnectCard: hasAnyConnectCard,
           noActionResponse,
           intent: orionIntent,
+          ledgerOperations: proposedAppOps,
         }),
         todayStr,
       );
