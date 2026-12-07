@@ -809,3 +809,40 @@ test('T1-54: Regression — onboardingHelpers.test.ts exists and rank/level calc
   assert.equal(lvl.level, 3);
   assert.equal(getRankSummary(lvl.level).current.name, 'Bronze');
 });
+
+test('T1-55: ChatView scroll-to-bottom button is purely floating (absolute bottom-full) with Android scrollIntoView fallback', () => {
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  assert.ok(
+    /absolute bottom-full left-1\/2 -translate-x-1\/2/.test(chatSrc),
+    'Scroll-to-bottom button wrapper must use absolute bottom-full positioning so it never creates a layout bar',
+  );
+  assert.ok(
+    /forceScrollToBottomNow/.test(chatSrc) && /scrollIntoView\(\{\s*behavior:\s*'smooth',\s*block:\s*'end'\s*\}\)/.test(chatSrc),
+    'Scroll-to-bottom click handler must include forceScrollToBottomNow with scrollIntoView fallback for Android WebView',
+  );
+  assert.ok(
+    !/backdrop-blur/.test(chatSrc),
+    'ChatView must never use backdrop-blur',
+  );
+});
+
+test('T1-56: OrionPermissionModal uses AnimatePresence mode="wait", step progress indicator, smooth easing, and no backdrop-blur', () => {
+  const modalSrc = readRepoFile('src/components/OrionPermissionModal.tsx');
+  assert.ok(
+    /<AnimatePresence\s+mode="wait"/.test(modalSrc),
+    'OrionPermissionModal must animate sequential queue transitions via AnimatePresence mode="wait"',
+  );
+  assert.ok(
+    /Etapa \{queueStep\} de \{queueTotal\}/.test(modalSrc),
+    'OrionPermissionModal must render Etapa X de Y indicator when queueTotal > 1',
+  );
+  assert.ok(
+    /\[0\.22,\s*1,\s*0\.36,\s*1\]/.test(modalSrc),
+    'OrionPermissionModal must use smooth cubic-bezier easing [0.22, 1, 0.36, 1]',
+  );
+  assert.ok(
+    !/backdrop-blur/.test(modalSrc),
+    'OrionPermissionModal must never use backdrop-blur',
+  );
+});
+
