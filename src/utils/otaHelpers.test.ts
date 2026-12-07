@@ -7,6 +7,7 @@ import {
   compareOtaSemver,
   fetchOtaManifest,
   formatOtaErrorMessage,
+  isOtaUpdateAvailable,
   isMinNativeVersionSatisfied,
   isValidOtaManifest,
   parseSemverTuple,
@@ -26,6 +27,20 @@ describe('otaHelpers & otaService unit tests', () => {
     assert.equal(isMinNativeVersionSatisfied('1.0.0', '1.0.0'), true);
     assert.equal(isMinNativeVersionSatisfied('1.0.0', '1.2.0'), true);
     assert.equal(isMinNativeVersionSatisfied('2.0.0', '1.0.0'), false);
+  });
+
+  it('uses the active bundle identity to detect same-version OTA refreshes', () => {
+    const manifest = { appVersion: '2.0.0', bundleId: 'v2.0.0-revision-b' };
+    assert.equal(isOtaUpdateAvailable(manifest, 'v2.0.0-revision-a', '2.0.0'), true);
+    assert.equal(isOtaUpdateAvailable(manifest, 'v2.0.0-revision-b', '2.0.0'), false);
+    assert.equal(isOtaUpdateAvailable(manifest, null, '2.0.0'), true);
+
+    assert.equal(
+      isOtaUpdateAvailable({ appVersion: '2.0.0' }, null, '2.0.0'),
+      false,
+      'legacy semver-only state retains the prior same-version behavior',
+    );
+    assert.equal(isOtaUpdateAvailable({ appVersion: '2.0.1' }, null, '2.0.0'), true);
   });
 
   it('validates schemaVersion 1 OTA manifests and rejects invalid fields or high minNativeVersion', () => {

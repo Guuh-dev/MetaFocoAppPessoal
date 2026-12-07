@@ -49,8 +49,10 @@ import {
   sanitizeQuickReplies,
 } from '../utils/orionMemoryHelpers';
 import {
+  forceScrollElementToBottom,
   parseInlineMarkdownTokens,
   parseMarkdownMessageBlocks,
+  scrollElementToBottom,
   shouldShowScrollToBottomButton,
 } from '../utils/textHelpers';
 import {
@@ -415,7 +417,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const chatContentRef = useRef<HTMLDivElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
   const isPinnedToBottomRef = useRef(true);
+  const isScrollingToBottomRef = useRef(false);
+  const userScrollIntentRef = useRef(false);
+  const userScrollDirectionRef = useRef<'up' | 'down' | null>(null);
+  const lastScrollTopRef = useRef<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingLockRef = useRef(false);
@@ -427,34 +434,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const isScrollableStyle =
         overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
       if (isScrollableStyle && candidate.scrollHeight > candidate.clientHeight + 4) {
+        scrollContainerRef.current = candidate;
         return candidate;
       }
       candidate = candidate.parentElement;
     }
+    scrollContainerRef.current = null;
     return null;
   }, []);
+  const getScrollTarget = useCallback((): HTMLElement => {
+    const root = findRealScrollRoot();
+    scrollContainerRef.current =
+      root || (document.scrollingElement || document.documentElement) as HTMLElement;
+    return scrollContainerRef.current;
+  }, [findRealScrollRoot]);
 
   const scrollToBottom = useCallback(
     (behavior: ScrollBehavior = 'smooth') => {
       if (!isPinnedToBottomRef.current) return;
       const scrollAtLayoutEnd = () => {
         if (!isPinnedToBottomRef.current) return;
-        const scrollRoot = findRealScrollRoot();
-        if (scrollRoot) {
-          if (behavior === 'smooth') {
-            scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior });
-          } else {
-            scrollRoot.scrollTop = scrollRoot.scrollHeight;
-          }
-          return;
-        }
-
-        const documentScroller = document.scrollingElement || document.documentElement;
-        if (behavior === 'smooth') {
-          window.scrollTo({ top: documentScroller.scrollHeight, behavior });
-        } else {
-          documentScroller.scrollTop = documentScroller.scrollHeight;
-        }
+        scrollElementToBottom(getScrollTarget(), behavior);
       };
 
       window.requestAnimationFrame(() => {
@@ -463,40 +463,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       });
     },
-    [findRealScrollRoot],
+    [getScrollTarget],
   );
 
   const forceScrollToBottomNow = useCallback(() => {
     isPinnedToBottomRef.current = true;
+    userScrollIntentRef.current = false;
+    userScrollDirectionRef.current = null;
+    isScrollingToBottomRef.current = true;
     setShowScrollToBottom(false);
 
-    const scrollRoot = findRealScrollRoot();
-    if (scrollRoot) {
-      scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior: 'smooth' });
-    } else {
-      const documentScroller = document.scrollingElement || document.documentElement;
-      window.scrollTo({ top: documentScroller.scrollHeight, behavior: 'smooth' });
-    }
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-
-    window.setTimeout(() => {
-      if (!isPinnedToBottomRef.current) return;
-      const activeRoot = findRealScrollRoot();
-      if (activeRoot) {
-        const remaining =
-          activeRoot.scrollHeight - activeRoot.scrollTop - activeRoot.clientHeight;
-        if (remaining > 24) {
-          activeRoot.scrollTop = activeRoot.scrollHeight;
-        }
-        return;
-      }
-      const doc = document.scrollingElement || document.documentElement;
-      const remaining = doc.scrollHeight - doc.scrollTop - doc.clientHeight;
-      if (remaining > 24) {
-        doc.scrollTop = doc.scrollHeight;
-      }
-    }, 180);
-  }, [findRealScrollRoot]);
+    forceScrollElementToBottom(
+      getScrollTarget,
+      (callback) => window.requestAnimationFrame(callback),
+      () => {
+        isScrollingToBottomRef.current = false;
+        isPinnedToBottomRef.current = true;
+        userScrollIntentRef.current = false;
+        userScrollDirectionRef.current = null;
+        setShowScrollToBottom(false);
+      },
+    );
+  }, [getScrollTarget]);
 
   useEffect(() => {
     void fetchWhatsAppStatus()
@@ -582,24 +570,67 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [messages.length, loading, activeThread.id, scrollToBottom]);
 
   useEffect(() => {
+    let observedScrollRoot: HTMLElement | null = null;
     const updatePinnedState = () => {
-      const scrollRoot = findRealScrollRoot();
-      if (!scrollRoot) {
-        const doc = document.scrollingElement || document.documentElement;
-        const distanceFromBottom = doc.scrollHeight - doc.scrollTop - doc.clientHeight;
-        isPinnedToBottomRef.current = distanceFromBottom <= 16;
-        setShowScrollToBottom(shouldShowScrollToBottomButton(distanceFromBottom));
-        return;
+      const scrollRoot = getScrollTarget();
+      if (scrollRoot !== observedScrollRoot) {
+        observedScrollRoot?.removeEventListener('scroll', updatePinnedState);
+        observedScrollRoot = scrollRoot;
+        observedScrollRoot.addEventListener('scroll', updatePinnedState, { passive: true });
+        lastScrollTopRef.current = scrollRoot.scrollTop;
       }
+      const previousScrollTop = lastScrollTopRef.current;
+      if (userScrollIntentRef.current && previousScrollTop !== null) {
+        if (scrollRoot.scrollTop < previousScrollTop) userScrollDirectionRef.current = 'up';
+        else if (scrollRoot.scrollTop > previousScrollTop) userScrollDirectionRef.current = 'down';
+      }
+      lastScrollTopRef.current = scrollRoot.scrollTop;
       const distanceFromBottom =
         scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight;
       isPinnedToBottomRef.current = distanceFromBottom <= 16;
-      setShowScrollToBottom(shouldShowScrollToBottomButton(distanceFromBottom));
+      if (isScrollingToBottomRef.current) {
+        if (isPinnedToBottomRef.current) isScrollingToBottomRef.current = false;
+        setShowScrollToBottom(false);
+        return;
+      }
+      if (isPinnedToBottomRef.current) {
+        userScrollIntentRef.current = false;
+        userScrollDirectionRef.current = null;
+      }
+      setShowScrollToBottom(
+        userScrollIntentRef.current &&
+          userScrollDirectionRef.current === 'up' &&
+          shouldShowScrollToBottomButton(distanceFromBottom),
+      );
     };
 
-    const root = findRealScrollRoot();
-    if (root) root.addEventListener('scroll', updatePinnedState, { passive: true });
+    const markUserScrollIntent = (event: WheelEvent | TouchEvent) => {
+      userScrollIntentRef.current = true;
+      if (typeof WheelEvent !== 'undefined' && event instanceof WheelEvent) {
+        userScrollDirectionRef.current = event.deltaY < 0 ? 'up' : 'down';
+      }
+    };
+    const markKeyboardScrollIntent = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) {
+        userScrollIntentRef.current = true;
+        userScrollDirectionRef.current =
+          ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ? 'up' : 'down';
+      }
+    };
+
     window.addEventListener('scroll', updatePinnedState, { passive: true });
+    document.addEventListener('scroll', updatePinnedState, { passive: true, capture: true });
+    document.addEventListener('wheel', markUserScrollIntent, { passive: true });
+    document.addEventListener('touchmove', markUserScrollIntent, { passive: true });
+    document.addEventListener('keydown', markKeyboardScrollIntent);
     updatePinnedState();
 
     const observer =
@@ -614,10 +645,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
     });
     return () => {
       observer?.disconnect();
-      if (root) root.removeEventListener('scroll', updatePinnedState);
+      observedScrollRoot?.removeEventListener('scroll', updatePinnedState);
       window.removeEventListener('scroll', updatePinnedState);
+      document.removeEventListener('scroll', updatePinnedState, true);
+      document.removeEventListener('wheel', markUserScrollIntent);
+      document.removeEventListener('touchmove', markUserScrollIntent);
+      document.removeEventListener('keydown', markKeyboardScrollIntent);
     };
-  }, [activeThread.id, findRealScrollRoot, scrollToBottom]);
+  }, [activeThread.id, getScrollTarget, scrollToBottom]);
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
@@ -2071,9 +2106,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
             {messages.map((msg, msgIdx) => {
               const isUser = msg.role === 'user';
               const isLastAssistant = !isUser && msgIdx === messages.length - 1;
+              const hasCompoundDeleteUpdate =
+                Array.isArray(msg.operacoesAppPropostas) &&
+                msg.operacoesAppPropostas.some((op) =>
+                  ['limpar_missoes', 'excluir_missoes', 'deduplicar_missoes'].includes(op.tipo),
+                ) &&
+                msg.operacoesAppPropostas.some((op) =>
+                  ['adicionar_missoes', 'editar_missoes'].includes(op.tipo),
+                );
+              const descriptorState = Array.isArray(msg.missionsUndoSnapshot)
+                ? { ...state, missions: msg.missionsUndoSnapshot }
+                : state;
               const appDescriptor =
                 Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0
-                  ? buildAppPermissionDescriptor(msg.operacoesAppPropostas, state, todayStr)
+                  ? buildAppPermissionDescriptor(
+                      msg.operacoesAppPropostas,
+                      descriptorState,
+                      todayStr,
+                    )
                   : null;
 
               return (
@@ -2162,7 +2212,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           msg.operacoesAppStatus === 'desfeito') && (
                           <OrionInlineActionCard
                             title={
-                              appDescriptor?.isDestructive
+                              msg.operacoesAppStatus === 'aplicado' && hasCompoundDeleteUpdate
+                                ? 'App META · Rotina atualizada'
+                                : appDescriptor?.isDestructive
                                 ? 'App META · Excluir itens'
                                 : msg.operacoesAppStatus === 'desfeito'
                                   ? 'App META · Ação desfeita'

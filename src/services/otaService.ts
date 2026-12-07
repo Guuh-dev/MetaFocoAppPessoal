@@ -98,6 +98,19 @@ export function compareOtaSemver(a: string, b: string): number | null {
   return tupleA[2] - tupleB[2];
 }
 
+export function isOtaUpdateAvailable(
+  manifest: Pick<OtaManifest, 'appVersion'> & { bundleId?: string | null },
+  currentBundleId: string | null,
+  currentWebVersion: string,
+): boolean {
+  const versionComparison = compareOtaSemver(manifest.appVersion, currentWebVersion);
+  if (versionComparison !== null && versionComparison < 0) return false;
+  if (manifest.bundleId) {
+    return currentBundleId !== manifest.bundleId;
+  }
+  return versionComparison !== null && versionComparison > 0;
+}
+
 export function isMinNativeVersionSatisfied(
   minNativeVersion: string,
   currentNativeVersion: string = META_APP_VERSION,

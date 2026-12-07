@@ -10,6 +10,10 @@ All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPe
 ### Fixed
 - **Floating Chat Scroll-to-Bottom Button:** Moved the `↓` button to purely floating `absolute bottom-full` positioning (0px layout bar height, no clipping of chat chips) and added `forceScrollToBottomNow` with `scrollIntoView` + direct `scrollTop` fallback for reliable Android WebView scrolling.
 - **Backend Bulk-Delete Preservation:** Fixed `server.ts` bulk-delete post-processing so non-delete operations (`adicionar_missoes`, `editar_missoes`) are preserved alongside `excluir_missoes` in multi-intent turns.
+- **Orion Research & Advisory Stability:** Cleaned conversational noise from technical search queries, parallelized DDG/Wikipedia requests under a 3s abort budget, and added a 15-minute in-memory result cache. Advisory plans now bypass reflection repairs and remain intact through the Truth Contract.
+- **Compound Mission Operations:** Applied deletions against the pre-turn state before creates/edits, suppressed empty-delete noise from compound summaries, and kept action-card details and Google Calendar mirrors aligned with the actual operation results.
+- **One-Tap Chat Scrolling:** Unified the measured and scrolled container, forced an absolute-bottom correction across animation frames, and only resurfaced the floating button after intentional upward scrolling beyond 180px.
+- **Same-Version OTA Refreshes:** Detect OTA updates by active `bundleId` as well as semver, allowing rebuilt bundles to install while `META_WEB_VERSION` remains `2.0.0`; older semver-only comparisons retain their fallback.
 
 ## [1.9.1] - 2026-12-07
 ### Fixed

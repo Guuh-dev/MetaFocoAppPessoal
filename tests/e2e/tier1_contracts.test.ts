@@ -810,15 +810,22 @@ test('T1-54: Regression — onboardingHelpers.test.ts exists and rank/level calc
   assert.equal(getRankSummary(lvl.level).current.name, 'Bronze');
 });
 
-test('T1-55: ChatView scroll-to-bottom button is purely floating (absolute bottom-full) with Android scrollIntoView fallback', () => {
+test('T1-55: ChatView scroll-to-bottom button is floating and forces the shared scroll root to absolute bottom', () => {
   const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  const scrollHelpers = readRepoFile('src/utils/textHelpers.ts');
   assert.ok(
     /absolute bottom-full left-1\/2 -translate-x-1\/2/.test(chatSrc),
     'Scroll-to-bottom button wrapper must use absolute bottom-full positioning so it never creates a layout bar',
   );
   assert.ok(
-    /forceScrollToBottomNow/.test(chatSrc) && /scrollIntoView\(\{\s*behavior:\s*'smooth',\s*block:\s*'end'\s*\}\)/.test(chatSrc),
-    'Scroll-to-bottom click handler must include forceScrollToBottomNow with scrollIntoView fallback for Android WebView',
+    /forceScrollElementToBottom\([\s\S]*?getScrollTarget,[\s\S]*?window\.requestAnimationFrame/.test(chatSrc) &&
+      /onClick=\{forceScrollToBottomNow\}/.test(chatSrc),
+    'One click must use the shared scroll target and requestAnimationFrame correction',
+  );
+  assert.ok(
+    /scrollElementToBottom\(element, 'auto'\)/.test(scrollHelpers) &&
+      /element\.scrollHeight - element\.scrollTop - element\.clientHeight/.test(scrollHelpers),
+    'Scroll correction must reach the measured absolute end, including content padding',
   );
   assert.ok(
     !/backdrop-blur/.test(chatSrc),

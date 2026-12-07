@@ -188,6 +188,46 @@ export function parseMarkdownMessageBlocks(content: string): MarkdownMessageBloc
 
 export const SCROLL_TO_BOTTOM_THRESHOLD_PX = 180;
 
+export interface ScrollTarget {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+  scrollTo(options: ScrollToOptions): void;
+}
+
+export function scrollElementToBottom(
+  element: ScrollTarget,
+  behavior: ScrollBehavior = 'auto',
+): void {
+  const top = Math.max(0, element.scrollHeight - element.clientHeight);
+  if (behavior === 'smooth') {
+    element.scrollTo({ top, behavior });
+  } else {
+    element.scrollTop = top;
+  }
+}
+
+export function forceScrollElementToBottom(
+  getElement: () => ScrollTarget,
+  requestFrame: (callback: FrameRequestCallback) => number,
+  onReachedBottom?: () => void,
+): void {
+  scrollElementToBottom(getElement(), 'smooth');
+  const ensureBottom = (framesRemaining: number) => {
+    requestFrame(() => {
+      const element = getElement();
+      scrollElementToBottom(element, 'auto');
+      const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (distanceFromBottom <= 16) {
+        onReachedBottom?.();
+      } else if (framesRemaining > 0) {
+        ensureBottom(framesRemaining - 1);
+      }
+    });
+  };
+  ensureBottom(3);
+}
+
 export function shouldShowScrollToBottomButton(
   distanceFromBottom: number,
   thresholdPx: number = SCROLL_TO_BOTTOM_THRESHOLD_PX,

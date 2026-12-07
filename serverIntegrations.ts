@@ -568,26 +568,25 @@ export function buildOrionSearchQueries(userText: string): string[] {
   const clean = (userText || '').trim();
   if (!clean) return [];
 
-  const stripped = clean
-    .replace(
-      /\b(?:me\s+)?(?:sugere|sugira|recomenda|recomende|monta|monte|cria|crie|faz|faca|quero)\s+(?:um|uma|uns|umas|\d+)?\s*(?:blocos?\s+de\s+estudos?|roteiro\s+de\s+estudos?|plano\s+de\s+estudos?|trilha|dicas?|ideias?)?\s*(?:de|sobre|para)?\b/gi,
-      ' ',
-    )
+  const searchText = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  const stripped = searchText
+    .replace(/^\s*(?:por favor\s+)?(?:me\s+)?(?:sugere|sugira|recomenda|recomende|monta|monte|cria|crie|faz|faca|quero)\b/gi, ' ')
+    .replace(/\b(?:plano|roteiro|trilha|blocos?\s+de\s+estudo|dicas?|ideias?)\b/gi, ' ')
+    .replace(/\b(?:um|uma|uns|umas|\d+)\s+blocos?\b/gi, ' ')
     .replace(
       /\b(?:pra|para)\s+(?:hoje|amanha|amanhã|depois\s+de\s+amanha|depois\s+de\s+amanhã|esta\s+semana|essa\s+semana)\b/gi,
       ' ',
     )
     .replace(/\b(?:de\s+manha|de\s+manhã|de\s+tarde|a\s+tarde|à\s+tarde|de\s+noite|a\s+noite|à\s+noite|por\s+favor)\b/gi, ' ')
+    .replace(/\b(?:estudando|estudar|estude|aprendendo|aprender)\b/gi, ' ')
     .replace(/\b(?:no\s+app|no\s+meta)\b/gi, ' ')
+    .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|e|o|a|os|as|um|uma|uns|umas)\b/gi, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/\bpostgres\b/gi, 'PostgreSQL');
 
-  const coreTopic = stripped.length >= 3 ? stripped : clean;
-  const queries = [coreTopic];
-  if (coreTopic !== clean && clean.length <= 90) {
-    queries.push(clean);
-  }
-  return Array.from(new Set(queries)).slice(0, 2);
+  const coreTopic = stripped.length >= 3 ? stripped : searchText;
+  return [coreTopic];
 }
 
 export function shouldTriggerOrionWebSearch(userText: string, mode?: string): boolean {
@@ -651,15 +650,36 @@ export interface WebSearchRunStatus {
   timedOut: boolean;
 }
 
+export const ORION_WEB_SEARCH_TIMEOUT_MS = 3_000;
+export const ORION_WEB_SEARCH_CACHE_TTL_MS = 15 * 60 * 1_000;
+const ORION_WEB_SEARCH_CACHE_MAX_ENTRIES = 100;
+const orionWebSearchCache = new Map<
+  string,
+  { expiresAt: number; status: WebSearchRunStatus }
+>();
+
+export function clearOrionWebSearchCache(): void {
+  orionWebSearchCache.clear();
+}
+
+function cloneWebSearchStatus(status: WebSearchRunStatus): WebSearchRunStatus {
+  return { ...status, results: status.results.map((result) => ({ ...result })) };
+}
+
 export async function runFreeWebSearchWithStatus(
   query: string,
   maxResults = 6,
-  timeoutMs = 5000,
+  timeoutMs = ORION_WEB_SEARCH_TIMEOUT_MS,
 ): Promise<WebSearchRunStatus> {
   const queries = buildOrionSearchQueries(query);
   const cleanQuery = queries[0] || query.trim();
   if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false };
   const limit = Math.max(1, Math.min(10, maxResults));
+  const cacheKey = `${cleanQuery.toLocaleLowerCase()}|${limit}`;
+  const cached = orionWebSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cloneWebSearchStatus(cached.status);
+  if (cached) orionWebSearchCache.delete(cacheKey);
+
   const results: WebSearchResult[] = [];
   const pushUnique = (item: WebSearchResult) => {
     if (!item.url || !item.title) return;
@@ -674,25 +694,54 @@ export async function runFreeWebSearchWithStatus(
     }
   }
 
-  let anyExternalOk = false;
-  let didTimeout = false;
+  const budgetMs = Math.max(1, Math.min(ORION_WEB_SEARCH_TIMEOUT_MS, timeoutMs));
   const controller = new AbortController();
-  const timeout = setTimeout(() => {
-    didTimeout = true;
-    controller.abort();
-  }, timeoutMs);
+  let didTimeout = false;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    // 1. DuckDuckGo Instant Answer JSON API (free, no key required)
     const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`;
-    const ddgRes = await fetch(ddgUrl, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    }).catch(() => null);
+    const wikiUrls = [
+      `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
+    ];
+    const externalRequests = [
+      fetch(ddgUrl, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }).then(async (response) => ({
+        ok: response.ok,
+        data: response.ok ? await response.json() : null,
+      })),
+      ...wikiUrls.map((url) =>
+        fetch(url, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'METAFocoApp/1.0 (https://metafocoapppessoal.onrender.com)' },
+        }).then(async (response) => ({
+          ok: response.ok,
+          data: response.ok ? await response.json() : null,
+        })),
+      ),
+    ];
+    const timeoutResult = new Promise<null>((resolve) => {
+      timeout = setTimeout(() => {
+        didTimeout = true;
+        controller.abort();
+        resolve(null);
+      }, budgetMs);
+    });
+    const settledResults = await Promise.race([
+      Promise.allSettled(externalRequests),
+      timeoutResult,
+    ]);
+    const settled = settledResults || [];
+    const externalAvailable = settled.some(
+      (result) => result.status === 'fulfilled' && result.value.ok,
+    );
 
-    if (ddgRes?.ok) {
-      anyExternalOk = true;
-      const ddg = (await ddgRes.json().catch(() => null)) as {
+    const ddgResult = settled[0];
+    if (ddgResult?.status === 'fulfilled' && ddgResult.value.ok) {
+      const ddg = ddgResult.value.data as {
         Heading?: string;
         AbstractText?: string;
         AbstractURL?: string;
@@ -734,53 +783,54 @@ export async function runFreeWebSearchWithStatus(
       }
     }
 
-    // 2. English & Portuguese Wikipedia APIs for rich conceptual summaries
-    if (results.length < limit && !didTimeout) {
-      const wikiEndpoints = [
-        `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
-        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
-      ];
-      const wikiResponses = await Promise.all(
-        wikiEndpoints.map((url) =>
-          fetch(url, {
-            signal: controller.signal,
-            headers: { 'User-Agent': 'METAFocoApp/1.0 (https://metafocoapppessoal.onrender.com)' },
-          }).catch(() => null),
-        ),
-      );
-      for (let wIdx = 0; wIdx < wikiResponses.length; wIdx++) {
-        const wikiRes = wikiResponses[wIdx];
-        if (!wikiRes?.ok) continue;
-        anyExternalOk = true;
-        const lang = wIdx === 0 ? 'pt' : 'en';
-        const wikiJson = (await wikiRes.json().catch(() => null)) as {
-          query?: { search?: Array<{ title?: string; snippet?: string }> };
-        } | null;
-        for (const entry of wikiJson?.query?.search || []) {
-          if (results.length >= limit + 4) break;
-          if (!entry.title) continue;
-          const url = `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/\s+/g, '_'))}`;
-          pushUnique({
-            title: entry.title,
-            url,
-            snippet: stripHtmlTags(entry.snippet || '').slice(0, 240) || entry.title,
-          });
-        }
+    for (let wIdx = 0; wIdx < 2; wIdx++) {
+      const wikiResult = settled[wIdx + 1];
+      if (wikiResult?.status !== 'fulfilled' || !wikiResult.value.ok) continue;
+      const lang = wIdx === 0 ? 'pt' : 'en';
+      const wikiJson = wikiResult.value.data as {
+        query?: { search?: Array<{ title?: string; snippet?: string }> };
+      } | null;
+      for (const entry of wikiJson?.query?.search || []) {
+        if (results.length >= limit + 4) break;
+        if (!entry.title) continue;
+        const url = `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/\s+/g, '_'))}`;
+        pushUnique({
+          title: entry.title,
+          url,
+          snippet: stripHtmlTags(entry.snippet || '').slice(0, 240) || entry.title,
+        });
       }
     }
-  } catch {
-    // Non-fatal: web search is best-effort enrichment
-  } finally {
-    clearTimeout(timeout);
-  }
 
-  return {
-    results: results
-      .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
-      .slice(0, limit),
-    externalAvailable: anyExternalOk,
-    timedOut: didTimeout,
-  };
+    const status: WebSearchRunStatus = {
+      results: results
+        .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
+        .slice(0, limit),
+      externalAvailable,
+      timedOut: didTimeout,
+    };
+    if (!didTimeout && externalAvailable) {
+      if (orionWebSearchCache.size >= ORION_WEB_SEARCH_CACHE_MAX_ENTRIES) {
+        const oldestKey = orionWebSearchCache.keys().next().value;
+        if (oldestKey) orionWebSearchCache.delete(oldestKey);
+      }
+      orionWebSearchCache.set(cacheKey, {
+        expiresAt: Date.now() + ORION_WEB_SEARCH_CACHE_TTL_MS,
+        status: cloneWebSearchStatus(status),
+      });
+    }
+    return status;
+  } catch {
+    return {
+      results: results
+        .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
+        .slice(0, limit),
+      externalAvailable: false,
+      timedOut: didTimeout,
+    };
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
 }
 
 export async function runFreeWebSearch(

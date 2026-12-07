@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { ChatMessage } from '../types/meta';
+import type { AppMutationOperation, ChatMessage } from '../types/meta';
 import { createSeedState } from './seedData';
 import {
   buildAppPermissionDescriptor,
@@ -18,11 +18,16 @@ import {
   upsertMissionsIdempotent,
 } from './orionAppActions';
 import { resolveToggledThemeVariant } from './themeHelpers';
-import { shouldShowScrollToBottomButton } from './textHelpers';
+import {
+  forceScrollElementToBottom,
+  shouldShowScrollToBottomButton,
+} from './textHelpers';
 import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
 import { decomposeOrionSubIntents, verifyOrionIntentCoverage } from './orionIntentHelpers';
 import {
+  clearOrionWebSearchCache,
   buildOrionSearchQueries,
+  ORION_WEB_SEARCH_CACHE_TTL_MS,
   runFreeWebSearchWithStatus,
   shouldTriggerOrionWebSearch,
 } from '../../serverIntegrations';
@@ -1326,6 +1331,7 @@ test('v1.7.0: study suggestion triggers curated web search, preserves advisory r
     hasConnectCard: false,
     intent: intent1,
   });
+
   assert.doesNotMatch(truthReply1, /Ainda não consegui validar/i);
   assert.match(truthReply1, /Docker na Prática/);
   assert.match(truthReply1, /CI\/CD com GitHub Actions/);
@@ -1434,6 +1440,239 @@ test('v1.7.0: study suggestion triggers curated web search, preserves advisory r
       ['Docker na Prática: Multi-stage Builds & Compose', '16:00'],
       ['CI/CD com GitHub Actions: Testes & Deploy Automatizado', '17:00'],
     ],
+  );
+});
+
+test('v2.0.0: technical search query strips planning chatter and preserves PostgreSQL terms', () => {
+  const [query] = buildOrionSearchQueries(
+    'Me monta um plano de 2 blocos pra amanhã de manhã estudando otimização de queries SQL e índices no Postgres',
+  );
+  assert.ok(query);
+  assert.match(query, /PostgreSQL/i);
+  assert.match(query, /otimiza[cç][aã]o/i);
+  assert.match(query, /queries SQL/i);
+  assert.match(query, /[ií]ndices/i);
+  assert.doesNotMatch(query, /plano|2 blocos|amanh[ãa]|manh[ãa]|estudando/i);
+});
+
+test('v2.0.0: web search runs providers in parallel and caches successful results for 15 minutes', async () => {
+  const previousFetch = globalThis.fetch;
+  clearOrionWebSearchCache();
+  let fetchCount = 0;
+  let activeRequests = 0;
+  let maximumConcurrentRequests = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCount += 1;
+    activeRequests += 1;
+    maximumConcurrentRequests = Math.max(maximumConcurrentRequests, activeRequests);
+    const url = String(input);
+    const payload = url.includes('duckduckgo')
+      ? {
+          Heading: 'PostgreSQL',
+          AbstractText: 'Query planning',
+          AbstractURL: 'https://www.postgresql.org/docs/current/',
+        }
+      : { query: { search: [{ title: 'PostgreSQL indexes', snippet: 'Index guide' }] } };
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    activeRequests -= 1;
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const first = await runFreeWebSearchWithStatus('PostgreSQL índices SQL', 5);
+    assert.equal(fetchCount, 3);
+    assert.equal(maximumConcurrentRequests, 3);
+    assert.equal(first.externalAvailable, true);
+    assert.ok(first.results.length > 0);
+
+    const second = await runFreeWebSearchWithStatus('PostgreSQL índices SQL', 5);
+    assert.equal(fetchCount, 3);
+    assert.deepEqual(second, first);
+    assert.equal(ORION_WEB_SEARCH_CACHE_TTL_MS, 15 * 60 * 1_000);
+  } finally {
+    clearOrionWebSearchCache();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('v2.0.0: web search aborts all providers at its latency budget', async () => {
+  const previousFetch = globalThis.fetch;
+  clearOrionWebSearchCache();
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      const rejectOnAbort = () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      };
+      if (init?.signal?.aborted) rejectOnAbort();
+      else init?.signal?.addEventListener('abort', rejectOnAbort, { once: true });
+    })) as typeof fetch;
+
+  try {
+    const startedAt = Date.now();
+    const status = await runFreeWebSearchWithStatus('PostgreSQL slow query', 5, 25);
+    assert.equal(status.timedOut, true);
+    assert.ok(Date.now() - startedAt < 500);
+  } finally {
+    globalThis.fetch = previousFetch;
+    clearOrionWebSearchCache();
+  }
+});
+
+test('v2.0.0: PostgreSQL planning request stays advisory through the Truth Contract', () => {
+  const prompt =
+    'Me monta um plano de 2 blocos pra amanhã de manhã estudando otimização de queries SQL e índices no Postgres';
+  const intent = classifyOrionIntent(prompt);
+  assert.equal(intent, 'ADVISORY_SUGGESTION');
+  const accidentalMutation = resolveAppOperationsWithFallback(
+    [
+      {
+        tipo: 'adicionar_missoes',
+        missoes: [
+          {
+            titulo: 'Plano PostgreSQL',
+            atributo: 'Estudo',
+            data: '2026-12-08',
+            horario: '08:00',
+            duracaoMin: 50,
+            xp: 70,
+            moedas: 35,
+          },
+        ],
+      },
+    ],
+    prompt,
+    '',
+    createSeedState(),
+    '2026-12-07',
+  );
+  assert.deepEqual(accidentalMutation, []);
+
+  const response = [
+    '### Plano prático para amanhã de manhã',
+    '- 08:00 — Otimização de queries PostgreSQL: use EXPLAIN ANALYZE para localizar gargalos (50 min).',
+    '- 09:00 — Índices e consultas SQL: compare planos antes e depois de criar um índice (50 min).',
+    'Faça uma pausa de 10 minutos entre os blocos. Quer que eu adicione esse plano à sua grade?',
+  ].join('\n');
+  const truthChecked = enforceOrionResponseTruthContract({
+    rawResponseText: response,
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent,
+    ledgerOperations: [],
+  });
+  assert.equal(truthChecked, response);
+  assert.doesNotMatch(truthChecked, /Ainda não consegui validar uma ação concreta/i);
+  assert.match(truthChecked, /10 minutos/);
+  assert.match(truthChecked, /Quer que eu adicione/);
+});
+
+test('v2.0.0: empty-day delete runs before three creates and preserves Calendar mirroring', () => {
+  const today = '2026-12-07';
+  const state = createSeedState(new Date(`${today}T12:00:00Z`));
+  state.missions = [];
+  const operations: AppMutationOperation[] = [
+    {
+      tipo: 'adicionar_missoes',
+      missoes: [
+        { titulo: 'EXPLAIN ANALYZE', atributo: 'Estudo', data: today, horario: '08:00', duracaoMin: 50, xp: 70, moedas: 35 },
+        { titulo: 'Índices PostgreSQL', atributo: 'Estudo', data: today, horario: '09:00', duracaoMin: 50, xp: 70, moedas: 35 },
+        { titulo: 'Prática de SQL', atributo: 'Estudo', data: today, horario: '10:00', duracaoMin: 50, xp: 70, moedas: 35 },
+      ],
+    },
+    { tipo: 'limpar_missoes', escopo: 'data', data: today, motivo: 'Substituir a grade do dia' },
+  ];
+
+  const result = executeAppMutationsInState(state, operations, today);
+  assert.deepEqual(
+    result.nextState.missions.map((mission) => mission.title),
+    ['EXPLAIN ANALYZE', 'Índices PostgreSQL', 'Prática de SQL'],
+  );
+  assert.equal(result.summaryLines.length, 1);
+  assert.match(result.summaryLines[0], /Criou 3 missões/);
+  assert.equal(result.traceSteps.length, 1);
+
+  const descriptor = buildAppPermissionDescriptor(operations, state, today);
+  assert.ok(descriptor);
+  const deletion = descriptor.details.find((detail) => detail.isDelete);
+  assert.ok(deletion);
+  assert.match(deletion.title, /\(0\)/);
+  assert.doesNotMatch(deletion.subtitle || '', /EXPLAIN ANALYZE|Índices PostgreSQL|Prática de SQL/);
+  assert.ok(
+    descriptor.details
+      .filter((detail) => !detail.isDelete)
+      .every((detail) => !/Já existe \(atualizar\)/.test(detail.subtitle || '')),
+  );
+
+  const mirrorAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: 'Substitua a grade de hoje e espelhe no Google Calendar',
+    aiResponseText: '',
+    todayStr: today,
+    googleConnected: true,
+    stateMissions: state.missions,
+    attributes: state.attributes,
+    currentAppOps: operations,
+  });
+  assert.equal(mirrorAction?.eventosGoogleParaCriar?.length, 3);
+  assert.deepEqual(
+    mirrorAction?.eventosGoogleParaCriar?.map((event) => event.horario),
+    ['08:00', '09:00', '10:00'],
+  );
+
+  const truthfulReply = enforceOrionResponseTruthContract({
+    rawResponseText: 'Excluí a rotina vazia e criei 3 missões novas.',
+    appliedActions: result.summaryLines,
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: 'MUTATION_ACTION',
+    ledgerOperations: operations,
+  });
+  assert.doesNotMatch(truthfulReply, /Excluí a rotina vazia/i);
+  assert.match(truthfulReply, /Criou 3 missões/);
+});
+
+test('v2.0.0: one scroll-to-bottom action reaches the absolute content end', () => {
+  const target = {
+    scrollHeight: 2_400,
+    clientHeight: 700,
+    scrollTop: 200,
+    scrollTo({ top }: ScrollToOptions) {
+      this.scrollTop = top || 0;
+    },
+  };
+  assert.equal(
+    shouldShowScrollToBottomButton(
+      target.scrollHeight - target.scrollTop - target.clientHeight,
+    ),
+    true,
+  );
+
+  const pendingFrames: FrameRequestCallback[] = [];
+  let arrived = false;
+  forceScrollElementToBottom(
+    () => target,
+    (callback) => {
+      pendingFrames.push(callback);
+      return pendingFrames.length;
+    },
+    () => {
+      arrived = true;
+    },
+  );
+  pendingFrames.shift()?.(0);
+  assert.equal(arrived, true);
+  assert.equal(target.scrollTop, 1_700);
+  assert.equal(
+    shouldShowScrollToBottomButton(
+      target.scrollHeight - target.scrollTop - target.clientHeight,
+    ),
+    false,
   );
 });
 

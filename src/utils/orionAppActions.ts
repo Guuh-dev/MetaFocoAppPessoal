@@ -414,8 +414,33 @@ export function executeAppMutationsInState(
   const traceSteps: OrionTraceStep[] = [];
   const summaryLines: string[] = [];
   let changedCount = 0;
+  const deleteTypes = new Set([
+    'limpar_tudo_rotina',
+    'limpar_missoes',
+    'deduplicar_missoes',
+    'excluir_missoes',
+    'limpar_habitos',
+    'excluir_habitos',
+    'excluir_atributos',
+    'excluir_recompensas',
+    'limpar_recompensas',
+    'limpar_foco',
+    'limpar_revisoes',
+  ]);
+  const orderedOperations = operations
+    .map((operation, index) => ({ operation, index }))
+    .sort(
+      (a, b) =>
+        Number(!deleteTypes.has(a.operation?.tipo || '')) -
+          Number(!deleteTypes.has(b.operation?.tipo || '')) ||
+        a.index - b.index,
+    )
+    .map(({ operation }) => operation);
+  const hasOtherMutation = operations.some(
+    (operation) => operation && !deleteTypes.has(operation.tipo),
+  );
 
-  operations.forEach((op, opIdx) => {
+  orderedOperations.forEach((op, opIdx) => {
     if (!op || typeof op.tipo !== 'string') return;
     const stepId = `op-${opIdx}-${op.tipo}`;
 
@@ -437,6 +462,7 @@ export function executeAppMutationsInState(
           aiDeviationDismissedDate: todayStr,
         };
         const total = removedMissions + removedHabits + removedFocus;
+        if (total === 0 && hasOtherMutation) break;
         changedCount += Math.max(total, 1);
         const title =
           total > 0
@@ -493,6 +519,7 @@ export function executeAppMutationsInState(
           removed.length > 0
             ? `Removeu ${removed.length} ${removed.length === 1 ? 'missão' : 'missões'} (${labelMap[escopo] || escopo})`
             : `Nenhuma missão encontrada em ${labelMap[escopo] || escopo}`;
+        if (removed.length === 0 && hasOtherMutation) break;
         summaryLines.push(title);
         traceSteps.push({
           id: stepId,
@@ -526,6 +553,7 @@ export function executeAppMutationsInState(
           duplicates.length > 0
             ? `Removeu ${duplicates.length} ${duplicates.length === 1 ? 'missão duplicada' : 'missões duplicadas'} (mantendo 1 cópia de cada)`
             : 'Nenhuma missão duplicada encontrada';
+        if (duplicates.length === 0 && hasOtherMutation) break;
         summaryLines.push(title);
         traceSteps.push({
           id: stepId,
@@ -567,6 +595,7 @@ export function executeAppMutationsInState(
           removed.length > 0
             ? `Excluiu ${removed.length} ${removed.length === 1 ? 'missão' : 'missões'}`
             : 'Nenhuma missão correspondente encontrada para excluir';
+        if (removed.length === 0 && hasOtherMutation) break;
         summaryLines.push(title);
         traceSteps.push({
           id: stepId,
@@ -2880,6 +2909,8 @@ export function resolveAppOperationsWithFallback(
     conversationHistory?: ChatMessage[];
   },
 ): AppMutationOperation[] {
+  if (classifyOrionIntent(userPrompt) === 'ADVISORY_SUGGESTION') return [];
+
   const normalized: AppMutationOperation[] = [];
   if (Array.isArray(rawOps)) {
     rawOps.forEach((op) => {
@@ -3792,7 +3823,7 @@ export function classifyOrionIntent(userText: string): OrionIntent {
     );
 
   const hasAdvisorySignal =
-    /\b(suger\w*|sugest\w*|recomen\w*|ideia\w*|roteir\w*|plano\s+de\s+estudo|trilha|explic\w*|ensin\w*|como\s+funciona|diferenc\w*\s+entre|melhores\s+praticas|boas\s+praticas|o\s+que\s+(?:e|sao|estudar)|compar\w*|resumo\s+sobre|dica\w*|aprofund\w*|roadmap)\b/.test(
+    /\b(suger\w*|sugest\w*|recomen\w*|ideia\w*|roteir\w*|plano\b|planej\w*|trilha|explic\w*|ensin\w*|como\s+funciona|diferenc\w*\s+entre|melhores\s+praticas|boas\s+praticas|o\s+que\s+(?:e|sao|estudar)|compar\w*|resumo\s+sobre|dica\w*|aprofund\w*|roadmap)\b/.test(
       norm,
     );
 
@@ -4008,7 +4039,15 @@ export function enforceOrionResponseTruthContract(params: {
     const hasLedgerDelete = ledgerOperations.some(
       (op) =>
         (op.tipo === 'excluir_missoes' && (op.ids?.length ?? 0) > 0) ||
-        (op.tipo === 'excluir_habitos' && (op.ids?.length ?? 0) > 0),
+        (op.tipo === 'excluir_habitos' && (op.ids?.length ?? 0) > 0) ||
+        [
+          'limpar_missoes',
+          'limpar_tudo_rotina',
+          'limpar_habitos',
+          'limpar_recompensas',
+          'limpar_foco',
+          'limpar_revisoes',
+        ].includes(op.tipo),
     );
 
     const claimsConcreteCreation =
@@ -4025,7 +4064,16 @@ export function enforceOrionResponseTruthContract(params: {
     const claimsConcreteDeletion =
       /\b(exclui|apaguei|removi|limpei|ja\s+exclui|ja\s+removi)\b/.test(norm) &&
       /\b(atrasad|rotina|missao|missoes|habito|habitos|bloco|blocos)\b/.test(norm);
-    if (claimsConcreteDeletion && !hasLedgerDelete && !hasPendingCalendarPopup) {
+    const hasAppliedDelete = appliedActions.some(
+      (action) =>
+        typeof action === 'string' &&
+        /\b(removeu|excluiu|limpou)\s+\d+\b/.test(normalizeKey(action)),
+    );
+    if (
+      claimsConcreteDeletion &&
+      (!hasLedgerDelete || (hasAppliedActions && !hasAppliedDelete)) &&
+      !hasPendingCalendarPopup
+    ) {
       return true;
     }
 
