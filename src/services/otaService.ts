@@ -199,7 +199,38 @@ function isSameBackendOrigin(targetUrl: string, backendUrl: string): boolean {
   }
 }
 
+export const OTA_RETRY_BACKOFF_MS = 1_500;
+
+function isTransientOtaFetchError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (!msg) return true;
+  if (/404|incompatível|inválido|exige atualizar|requer nova versão|Configure a URL/i.test(msg)) {
+    return false;
+  }
+  return /tempo esgotado|timeout|network|failed to fetch|fetch|50[0-4]|503|502|504|econn/i.test(msg);
+}
+
 export async function fetchOtaManifest(
+  channel?: OtaChannel,
+  timeoutMs: number = OTA_FETCH_TIMEOUT_MS,
+  retryBackoffMs: number = OTA_RETRY_BACKOFF_MS,
+): Promise<OtaManifest> {
+  try {
+    return await fetchOtaManifestOnce(channel, timeoutMs);
+  } catch (firstErr) {
+    if (!isTransientOtaFetchError(firstErr) || retryBackoffMs < 0) {
+      throw firstErr;
+    }
+    if (retryBackoffMs > 0) {
+      await new Promise<void>((resolve) => {
+        globalThis.setTimeout(resolve, retryBackoffMs);
+      });
+    }
+    return await fetchOtaManifestOnce(channel, timeoutMs);
+  }
+}
+
+async function fetchOtaManifestOnce(
   channel?: OtaChannel,
   timeoutMs: number = OTA_FETCH_TIMEOUT_MS,
 ): Promise<OtaManifest> {
