@@ -645,13 +645,20 @@ function getDomainAuthorityScore(url: string): number {
   }
 }
 
-export async function runFreeWebSearch(
+export interface WebSearchRunStatus {
+  results: WebSearchResult[];
+  externalAvailable: boolean;
+  timedOut: boolean;
+}
+
+export async function runFreeWebSearchWithStatus(
   query: string,
   maxResults = 6,
-): Promise<WebSearchResult[]> {
+  timeoutMs = 5000,
+): Promise<WebSearchRunStatus> {
   const queries = buildOrionSearchQueries(query);
   const cleanQuery = queries[0] || query.trim();
-  if (!cleanQuery) return [];
+  if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false };
   const limit = Math.max(1, Math.min(10, maxResults));
   const results: WebSearchResult[] = [];
   const pushUnique = (item: WebSearchResult) => {
@@ -667,8 +674,13 @@ export async function runFreeWebSearch(
     }
   }
 
+  let anyExternalOk = false;
+  let didTimeout = false;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const timeout = setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
     // 1. DuckDuckGo Instant Answer JSON API (free, no key required)
@@ -679,6 +691,7 @@ export async function runFreeWebSearch(
     }).catch(() => null);
 
     if (ddgRes?.ok) {
+      anyExternalOk = true;
       const ddg = (await ddgRes.json().catch(() => null)) as {
         Heading?: string;
         AbstractText?: string;
@@ -722,7 +735,7 @@ export async function runFreeWebSearch(
     }
 
     // 2. English & Portuguese Wikipedia APIs for rich conceptual summaries
-    if (results.length < limit) {
+    if (results.length < limit && !didTimeout) {
       const wikiEndpoints = [
         `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
         `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&srlimit=${limit}&format=json&utf8=1`,
@@ -738,6 +751,7 @@ export async function runFreeWebSearch(
       for (let wIdx = 0; wIdx < wikiResponses.length; wIdx++) {
         const wikiRes = wikiResponses[wIdx];
         if (!wikiRes?.ok) continue;
+        anyExternalOk = true;
         const lang = wIdx === 0 ? 'pt' : 'en';
         const wikiJson = (await wikiRes.json().catch(() => null)) as {
           query?: { search?: Array<{ title?: string; snippet?: string }> };
@@ -760,8 +774,20 @@ export async function runFreeWebSearch(
     clearTimeout(timeout);
   }
 
-  return results
-    .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
-    .slice(0, limit);
+  return {
+    results: results
+      .sort((a, b) => getDomainAuthorityScore(b.url) - getDomainAuthorityScore(a.url))
+      .slice(0, limit),
+    externalAvailable: anyExternalOk,
+    timedOut: didTimeout,
+  };
+}
+
+export async function runFreeWebSearch(
+  query: string,
+  maxResults = 6,
+): Promise<WebSearchResult[]> {
+  const { results } = await runFreeWebSearchWithStatus(query, maxResults);
+  return results;
 }
 

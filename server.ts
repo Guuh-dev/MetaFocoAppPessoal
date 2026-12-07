@@ -13,6 +13,7 @@ import {
   getWhatsAppMessages,
   getWhatsAppStatus,
   runFreeWebSearch,
+  runFreeWebSearchWithStatus,
   sendWhatsAppText,
   shouldTriggerOrionWebSearch,
   tryRestoreWhatsAppOnBoot,
@@ -2121,9 +2122,12 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .reverse()
       .find((m: { role: string; content: string }) => m.role === 'user');
     const lastUserText = String(lastUserMessage?.content || '');
-    const webResults = shouldTriggerOrionWebSearch(lastUserText, preferredMode)
-      ? await runFreeWebSearch(lastUserText, 8)
-      : [];
+    const webSearchTriggered = shouldTriggerOrionWebSearch(lastUserText, preferredMode);
+    const webSearchStatus = webSearchTriggered
+      ? await runFreeWebSearchWithStatus(lastUserText, 8)
+      : { results: [], externalAvailable: true, timedOut: false };
+    const webResults = webSearchStatus.results;
+    const webSearchUnavailable = webSearchTriggered && !webSearchStatus.externalAvailable;
 
     const gmailText =
       gmailConnected && Array.isArray(gmailMessages) && gmailMessages.length > 0
@@ -2161,7 +2165,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         ? webResults
             .map((r, i) => `${i + 1}. ${r.title} (${r.url})\n   ${r.snippet}`)
             .join('\n')
-        : 'Nenhuma pesquisa web executada neste turno.';
+        : webSearchUnavailable
+          ? 'Pesquisa web externa indisponível no momento (offline/timeout). Responda com conhecimento técnico consolidado sem inventar URLs.'
+          : 'Nenhuma pesquisa web executada neste turno.';
 
     const systemInstruction = `Você é **Orion**, o mentor pessoal de disciplina, estudos, agenda e operador direto do app META para ${userName} (sempre em Português do Brasil, tom humano, inteligente, direto e acolhedor).
 
@@ -3129,8 +3135,15 @@ Responda como Orion à última mensagem de ${userName}.`;
                   (parsed as { pesquisaWebRealizada?: string }).pesquisaWebRealizada ||
                   lastUserText.slice(0, 80),
                 webSearchResults: webResults,
+                ...(webSearchUnavailable ? { webSearchUnavailable: true } : {}),
               }
-            : parsedRecord;
+            : webSearchUnavailable
+              ? {
+                  ...parsedRecord,
+                  pesquisaWebRealizada: 'Pesquisa externa indisponível (modo offline)',
+                  webSearchUnavailable: true,
+                }
+              : parsedRecord;
         })();
       res.json(responsePayload);
     } catch (err) {
