@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCalendarPermissionDescriptor,
+  buildCalendarReverseDeleteAction,
   buildConversationTurnSummary,
   deriveChatTitle,
   extractImplicitUserMemories,
@@ -1156,6 +1157,83 @@ test('resolveCalendarActionWithFallback mirrors updated stateMissions times (16:
       ['Autenticação em APIs: OAuth2 & JWT', '17:00', 50],
     ],
   );
+});
+
+test('v1.9.0: buildCalendarReverseDeleteAction queues Calendar reverse-delete when undoing mirrored Orion cards', () => {
+  const msg: ChatMessage = {
+    id: 'msg-mirrored',
+    role: 'assistant',
+    content: 'Criei e espelhei no Calendar.',
+    createdAt: '2026-12-06T12:00:00Z',
+    acao: {
+      tipo: 'gerenciar_google_calendar',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Treino',
+          data: '2026-12-07',
+          horario: '18:00',
+          duracaoMin: 50,
+          colorId: '10',
+          descricao: '',
+          lembreteMinutos: 15,
+        },
+      ],
+      aplicado: true,
+      recusado: false,
+    },
+  };
+
+  const reverseAction = buildCalendarReverseDeleteAction({
+    message: msg,
+    previousMissions: [],
+    currentMissions: [
+      {
+        id: 'm-treino',
+        title: 'Treino',
+        attributeId: 'attr-health',
+        date: '2026-12-07',
+        time: '18:00',
+        durationMin: 50,
+        difficulty: 'G',
+        xp: 70,
+        coins: 35,
+        priority: false,
+        completed: false,
+        googleEventId: 'g-ev-1',
+      },
+    ],
+    calendarEvents: [
+      {
+        id: 'g-ev-1',
+        calendarId: 'primary',
+        accountEmail: 'user@example.com',
+        summary: 'Treino',
+        date: '2026-12-07',
+        startTime: '18:00',
+        endTime: '18:50',
+        allDay: false,
+        canEdit: true,
+      },
+      {
+        id: 'g-bday',
+        calendarId: 'addressbook',
+        summary: 'Birthday',
+        date: '2026-12-07',
+        startTime: '00:00',
+        endTime: '23:59',
+        allDay: true,
+        canEdit: false,
+        eventType: 'birthday',
+      },
+    ],
+  });
+
+  assert.ok(reverseAction);
+  assert.equal(reverseAction.tipo, 'gerenciar_google_calendar');
+  assert.equal(reverseAction.eventosGoogleParaExcluir?.length, 1);
+  assert.equal(reverseAction.eventosGoogleParaExcluir?.[0].googleEventId, 'g-ev-1');
+  assert.equal(reverseAction.eventosGoogleParaExcluir?.[0].calendarId, 'primary');
 });
 
 
