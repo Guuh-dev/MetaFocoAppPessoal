@@ -1603,3 +1603,76 @@ export function resolveCalendarActionWithFallback(params: {
 
   return undefined;
 }
+
+export function buildCalendarReverseDeleteAction(params: {
+  message: ChatMessage;
+  previousMissions: readonly Mission[];
+  currentMissions: readonly Mission[];
+  calendarEvents: readonly GoogleCalendarEvent[];
+}): ChatActionPayload | null {
+  const { message, previousMissions, currentMissions, calendarEvents } = params;
+  const prevIds = new Set(previousMissions.map((m) => m.id));
+  const newlyCreated = currentMissions.filter((m) => !prevIds.has(m.id));
+  const createdEventIds = new Set(
+    newlyCreated.map((m) => m.googleEventId).filter((id): id is string => Boolean(id)),
+  );
+  const mirroredCreates = message.acao?.eventosGoogleParaCriar || [];
+  const hasMirroredFlag = Boolean(
+    message.acao?.aplicado &&
+      (message.acao.tipo === 'gerenciar_google_calendar' || message.acao.adicionarAoCalendario),
+  );
+
+  if (createdEventIds.size === 0 && !hasMirroredFlag) {
+    return null;
+  }
+
+  const matchedEvents = calendarEvents.filter((ev) => {
+    if (ev.canEdit === false || ev.eventType === 'birthday' || ev.eventType === 'fromGmail') {
+      return false;
+    }
+    if (createdEventIds.has(ev.id)) return true;
+    const evKey = buildScheduleDedupKey({
+      date: ev.date,
+      title: ev.summary,
+      startTime: ev.startTime,
+      allDay: ev.allDay,
+    });
+    return (
+      mirroredCreates.some(
+        (c) =>
+          buildScheduleDedupKey({
+            date: c.data,
+            title: c.titulo,
+            startTime: c.horario,
+          }) === evKey,
+      ) ||
+      newlyCreated.some(
+        (m) =>
+          buildScheduleDedupKey({
+            date: m.date,
+            title: m.title,
+            startTime: m.time || '19:00',
+          }) === evKey,
+      )
+    );
+  });
+
+  if (matchedEvents.length === 0) return null;
+
+  return {
+    tipo: 'gerenciar_google_calendar',
+    tituloCard: 'Desfazer espelhamento no Google Calendar',
+    adicionarAoCalendario: true,
+    eventosGoogleParaExcluir: matchedEvents.map((ev) => ({
+      googleEventId: ev.id,
+      calendarId: ev.calendarId,
+      accountEmail: ev.accountEmail,
+      titulo: ev.summary,
+      data: ev.date,
+      horario: ev.allDay ? 'Dia todo' : ev.startTime,
+      motivo: 'Desfazer criação espelhada pelo Orion',
+    })),
+    aplicado: false,
+    recusado: false,
+  };
+}
