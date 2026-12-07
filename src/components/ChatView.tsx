@@ -42,6 +42,7 @@ import {
 } from '../utils/orionIntentHelpers';
 import {
   buildCalendarPermissionDescriptor,
+  buildCalendarReverseDeleteAction,
   extractImplicitUserMemories,
   resolveCalendarActionWithFallback,
   sanitizeQuickReplies,
@@ -2076,13 +2077,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     if (undoOps.length > 0) {
                                       onApplyOrionAppMutations(undoOps);
                                     }
+                                    const reverseCalAction = buildCalendarReverseDeleteAction({
+                                      message: msg,
+                                      previousMissions: msg.missionsUndoSnapshot!,
+                                      currentMissions: state.missions,
+                                      calendarEvents: googleEvents,
+                                    });
+                                    if (reverseCalAction && googleCalendarConnected) {
+                                      openPermissionPopup(msg.id, reverseCalAction);
+                                    }
+                                    const undoSummary = reverseCalAction
+                                      ? 'Ação desfeita no App META. Confirme no pop-up para remover também do Google Calendar.'
+                                      : msg.acao?.aplicado
+                                        ? 'Ação desfeita no App META. Remova o evento externo no Google Calendar se necessário.'
+                                        : 'Ação desfeita pelo usuário.';
                                     onUpdateActiveThreadMessages((prev) =>
                                       prev.map((m) =>
                                         m.id === msg.id
                                           ? {
                                               ...m,
                                               operacoesAppStatus: 'desfeito',
-                                              resumoExecucaoApp: ['Ação desfeita pelo usuário.'],
+                                              resumoExecucaoApp: [undoSummary],
                                             }
                                           : m,
                                       ),
