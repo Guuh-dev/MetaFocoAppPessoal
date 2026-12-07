@@ -1419,6 +1419,17 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
+      res.status(413).json({ error: 'Payload excede o limite máximo de 1MB.' });
+      return;
+    }
+    if (err instanceof SyntaxError) {
+      res.status(400).json({ error: 'JSON inválido no corpo da requisição.' });
+      return;
+    }
+    next(err);
+  });
 
   app.use('/api', (req, res, next) => {
     const startedNs = process.hrtime.bigint();
@@ -1631,12 +1642,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.post('/api/auth/google/refresh', googleOAuthBridge.handleRefresh);
 
   app.post('/api/ai/plan', async (req, res) => {
-    const ai = getGeminiClient(env);
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'A Gemini API ainda não está ativada neste ambiente. Configure a variável GEMINI_API_KEY no painel Settings > Secrets para gerar planos automáticos — enquanto isso, você pode criar e organizar missões normalmente.',
-      });
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Corpo da requisição inválido.' });
       return;
     }
 
@@ -1654,10 +1661,19 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       userProfession,
       userPrimaryGoal,
       weeklyReviewReminderEnabled,
-    } = req.body ?? {};
+    } = req.body;
 
-    if (!mode || typeof todayDate !== 'string') {
-      res.status(400).json({ error: 'Dados insuficientes para gerar o plano.' });
+    if (typeof mode !== 'string' || !mode.trim() || typeof todayDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(todayDate)) {
+      res.status(400).json({ error: 'Dados insuficientes ou inválidos para gerar o plano (mode e todayDate YYYY-MM-DD são obrigatórios).' });
+      return;
+    }
+
+    const ai = getGeminiClient(env);
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'A Gemini API ainda não está ativada neste ambiente. Configure a variável GEMINI_API_KEY no painel Settings > Secrets para gerar planos automáticos — enquanto isso, você pode criar e organizar missões normalmente.',
+      });
       return;
     }
 
@@ -1854,12 +1870,8 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
   });
 
   app.post('/api/ai/chat', async (req, res) => {
-    const ai = getGeminiClient(env);
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'A Gemini API ainda não está ativada neste ambiente. Configure GEMINI_API_KEY no painel Settings > Secrets para conversar com o Orion.',
-      });
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Corpo da requisição inválido.' });
       return;
     }
 
@@ -1890,7 +1902,29 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       userProfession,
       userPrimaryGoal,
       weeklyReviewReminderEnabled,
-    } = req.body ?? {};
+    } = req.body;
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+      res.status(400).json({ error: 'Envie ao menos uma mensagem válida em "messages".' });
+      return;
+    }
+    if (messages.length > 80) {
+      res.status(400).json({ error: 'Histórico de mensagens excede o limite de 80 turnos por requisição.' });
+      return;
+    }
+    if (typeof todayDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(todayDate)) {
+      res.status(400).json({ error: 'Campo "todayDate" deve estar no formato YYYY-MM-DD.' });
+      return;
+    }
+
+    const ai = getGeminiClient(env);
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'A Gemini API ainda não está ativada neste ambiente. Configure GEMINI_API_KEY no painel Settings > Secrets para conversar com o Orion.',
+      });
+      return;
+    }
 
     if (!Array.isArray(messages) || messages.length === 0 || typeof todayDate !== 'string') {
       res.status(400).json({ error: 'Envie uma mensagem para o Orion.' });
