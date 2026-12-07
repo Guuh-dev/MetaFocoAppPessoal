@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report a bug or regression in META (Web, Android, or Orion backend)
+title: "fix(<scope>): "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / Area
+      options:
+        - Android App (Capacitor / Native)
+        - Web App (PWA / Vite)
+        - Orion AI / Backend (Render)
+        - OTA Updates
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact prompt or user steps that triggered the issue.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: App / Web Version
+      placeholder: "e.g., Native v1.0.0 · Web v1.8.0"
