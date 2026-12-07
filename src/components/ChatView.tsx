@@ -404,6 +404,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
     | null
   >(null);
+  const [permissionQueueMeta, setPermissionQueueMeta] = useState<{
+    step: number;
+    total: number;
+  } | null>(null);
   const [executingPermission, setExecutingPermission] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
 
@@ -637,14 +641,36 @@ export const ChatView: React.FC<ChatViewProps> = ({
     );
   };
 
+  const advancePermissionQueueStep = () => {
+    setPermissionQueueMeta((prev) =>
+      prev && prev.total > 1
+        ? { step: Math.min(prev.total, prev.step + 1), total: prev.total }
+        : prev,
+    );
+  };
+
+  const clearPendingPermission = () => {
+    setPendingPermission(null);
+    setPermissionQueueMeta(null);
+  };
+
   const openPermissionPopup = (
     messageId: string,
     action: ChatActionPayload,
     initialError: string | null = null,
     followUpGmail?: GmailActionPayload,
     followUpWhatsApp?: WhatsAppActionPayload,
+    advanceQueue = false,
   ) => {
     setPermissionError(initialError);
+    if (advanceQueue) {
+      advancePermissionQueueStep();
+    } else {
+      const followUpCount =
+        (followUpGmail && followUpGmail.tipo !== 'nenhuma' ? 1 : 0) +
+        (followUpWhatsApp && followUpWhatsApp.tipo === 'enviar_mensagem' ? 1 : 0);
+      setPermissionQueueMeta({ step: 1, total: 1 + followUpCount });
+    }
     setPendingPermission({
       kind: 'calendar',
       messageId,
@@ -659,8 +685,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     operations: AppMutationOperation[],
     stagedMessage?: ChatMessage,
     resolvedMode?: ChatMode,
+    queueTotal = 1,
   ) => {
     setPermissionError(null);
+    setPermissionQueueMeta({ step: 1, total: Math.max(1, queueTotal) });
     setPendingPermission({ kind: 'app', messageId, operations, stagedMessage, resolvedMode });
   };
 
@@ -755,6 +783,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     calErrMsg,
                     queuedGmail,
                     queuedWhatsApp,
+                    true,
                   );
                   return;
                 }
@@ -765,6 +794,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   null,
                   queuedGmail,
                   queuedWhatsApp,
+                  true,
                 );
                 return;
               }
@@ -776,6 +806,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           }
 
           if (queuedGmail && queuedGmail.tipo !== 'nenhuma') {
+            advancePermissionQueueStep();
             setPendingPermission({
               kind: 'gmail',
               messageId: committedMsg.id,
@@ -785,6 +816,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             return;
           }
           if (queuedWhatsApp && queuedWhatsApp.tipo === 'enviar_mensagem') {
+            advancePermissionQueueStep();
             setPendingPermission({
               kind: 'whatsapp',
               messageId: committedMsg.id,
@@ -808,7 +840,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }),
           );
         }
-        setPendingPermission(null);
+        clearPendingPermission();
       } catch (err) {
         setPermissionError(
           err instanceof Error
@@ -870,6 +902,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ),
         );
         if (followUpWhatsApp && followUpWhatsApp.tipo === 'enviar_mensagem' && whatsappConnected) {
+          advancePermissionQueueStep();
           setPendingPermission({
             kind: 'whatsapp',
             messageId,
@@ -877,7 +910,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           });
           return;
         }
-        setPendingPermission(null);
+        clearPendingPermission();
       } catch (err) {
         setPermissionError(
           err instanceof Error ? err.message : 'Não foi possível concluir esta ação no Gmail.',
@@ -904,7 +937,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               : m,
           ),
         );
-        setPendingPermission(null);
+        clearPendingPermission();
       } catch (err) {
         setPermissionError(
           err instanceof Error ? err.message : 'Não foi possível enviar a mensagem no WhatsApp.',
@@ -925,6 +958,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
       markActionState(messageId, { aplicado: true, recusado: false });
       if (followUpGmail && followUpGmail.tipo !== 'nenhuma' && googleCalendarConnected && !gmailAuthNeeded) {
+        advancePermissionQueueStep();
         setPendingPermission({
           kind: 'gmail',
           messageId,
@@ -934,6 +968,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         return;
       }
       if (followUpWhatsApp && followUpWhatsApp.tipo === 'enviar_mensagem' && whatsappConnected) {
+        advancePermissionQueueStep();
         setPendingPermission({
           kind: 'whatsapp',
           messageId,
@@ -941,7 +976,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
         return;
       }
-      setPendingPermission(null);
+      clearPendingPermission();
     } catch (err) {
       setPermissionError(
         err instanceof Error
@@ -998,11 +1033,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 null,
                 queuedGmail,
                 queuedWhatsApp,
+                true,
               );
               return;
             }
           }
           if (queuedGmail && queuedGmail.tipo !== 'nenhuma') {
+            advancePermissionQueueStep();
             setPendingPermission({
               kind: 'gmail',
               messageId: declinedMsg.id,
@@ -1012,6 +1049,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             return;
           }
           if (queuedWhatsApp && queuedWhatsApp.tipo === 'enviar_mensagem') {
+            advancePermissionQueueStep();
             setPendingPermission({
               kind: 'whatsapp',
               messageId: declinedMsg.id,
@@ -1062,7 +1100,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
     }
     setPermissionError(null);
-    setPendingPermission(null);
+    clearPendingPermission();
   };
 
   const handleInlineGoogleCalendarConnect = async (
@@ -1673,13 +1711,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       // Claude-exact flow: pause the assistant's final message behind the permission popup
       // so the popup appears immediately when the AI detects a delete/edit tool call!
-      if (appPermDescriptor && !shouldAutoApplyAppOps) {
+      const calendarNeedsPrompt = Boolean(
+        calendarDescriptor &&
+          validAction &&
+          !(
+            isGoogleConnectedNow &&
+            alwaysAllowCalendarWrites &&
+            calendarDescriptor.canAlwaysAllow
+          ),
+      );
+      const gmailNeedsPrompt = Boolean(validGmailAction && isGmailConnectedNow);
+      const whatsappNeedsPrompt = Boolean(validWhatsAppAction && isWhatsAppConnectedNow);
+      const appNeedsPrompt = Boolean(appPermDescriptor && !shouldAutoApplyAppOps);
+      const plannedQueueTotal =
+        (appNeedsPrompt ? 1 : 0) +
+        (calendarNeedsPrompt ? 1 : 0) +
+        (gmailNeedsPrompt ? 1 : 0) +
+        (whatsappNeedsPrompt ? 1 : 0);
+
+      if (appNeedsPrompt) {
         setTraceSheetState((prev) =>
           prev.open && prev.isRunning
             ? { open: true, steps: finalTraceSteps, isRunning: false }
             : prev,
         );
-        openAppPermissionPopup(assistantMsg.id, proposedAppOps, assistantMsg, resolvedMode);
+        openAppPermissionPopup(
+          assistantMsg.id,
+          proposedAppOps,
+          assistantMsg,
+          resolvedMode,
+          plannedQueueTotal,
+        );
       } else {
         onUpdateActiveThreadMessages(
           (prev) => [...prev, assistantMsg].slice(-60),
@@ -1708,6 +1770,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               markActionState(assistantMsg.id, { aplicado: true });
               if (validGmailAction && isGmailConnectedNow) {
                 setPermissionError(null);
+                setPermissionQueueMeta({
+                  step: 1,
+                  total: 1 + (whatsappNeedsPrompt ? 1 : 0),
+                });
                 setPendingPermission({
                   kind: 'gmail',
                   messageId: assistantMsg.id,
@@ -1716,6 +1782,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 });
               } else if (validWhatsAppAction && isWhatsAppConnectedNow) {
                 setPermissionError(null);
+                setPermissionQueueMeta({ step: 1, total: 1 });
                 setPendingPermission({
                   kind: 'whatsapp',
                   messageId: assistantMsg.id,
@@ -1746,6 +1813,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
           }
         } else if (validGmailAction && isGmailConnectedNow) {
           setPermissionError(null);
+          setPermissionQueueMeta({
+            step: 1,
+            total: 1 + (whatsappNeedsPrompt ? 1 : 0),
+          });
           setPendingPermission({
             kind: 'gmail',
             messageId: assistantMsg.id,
@@ -1754,6 +1825,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           });
         } else if (validWhatsAppAction && isWhatsAppConnectedNow) {
           setPermissionError(null);
+          setPermissionQueueMeta({ step: 1, total: 1 });
           setPendingPermission({
             kind: 'whatsapp',
             messageId: assistantMsg.id,
@@ -2638,6 +2710,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
         isDarkMode={isDarkMode}
         executing={executingPermission}
         errorMessage={permissionError}
+        queueStep={permissionQueueMeta?.step}
+        queueTotal={permissionQueueMeta?.total}
+        stepKey={
+          pendingPermission
+            ? `${pendingPermission.kind}-${pendingPermission.messageId}-${permissionQueueMeta?.step ?? 1}`
+            : undefined
+        }
         onAllowOnce={() => void executeApprovedPermission(false)}
         onAlwaysAllow={() => void executeApprovedPermission(true)}
         onDecline={handleDeclinePermission}
