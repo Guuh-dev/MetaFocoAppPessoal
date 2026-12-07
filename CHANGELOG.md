@@ -2,6 +2,13 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [1.9.1] - 2026-12-07
+### Fixed
+- **Theme Persistence & Sidebar Label:** Preserved preferred dark (`claude` / `obsidian`) and light (`terracotta` / `sage`) variants when toggling mode (`resolveToggledThemeVariant`), and fixed inverted `"Modo claro"` + `Ativo` badge in `ChatSidebarDrawer`.
+- **Overdue Multi-Intent & Truth Contract:** Resolved overdue mission deletions (`date < today && !completed`) alongside planning operations without false Truth Contract overwrites.
+- **Canonical Date Guard:** Reinforced `todayDate` (`DD/MM/YYYY`) in `server.ts` and added `enforceCanonicalTodayDateInProse` to prevent hallucinated dates for `"hoje"`.
+- **Chat Scroll-to-Bottom Button:** Bound scroll listener to the real scrollable container (`findRealScrollRoot`) and displayed `↓` above the composer when `distanceFromBottom > 180px`.
+
 ## [1.9.0] - 2026-12-06
 ### Added
 - **Google Calendar Reverse-Delete on Undo:** Undoing a mirrored Orion routine card queues a Calendar reverse-delete confirmation modal (`buildCalendarReverseDeleteAction`).
