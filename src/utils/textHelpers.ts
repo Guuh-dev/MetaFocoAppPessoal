@@ -186,3 +186,12 @@ export function parseMarkdownMessageBlocks(content: string): MarkdownMessageBloc
   });
 }
 
+export const SCROLL_TO_BOTTOM_THRESHOLD_PX = 180;
+
+export function shouldShowScrollToBottomButton(
+  distanceFromBottom: number,
+  thresholdPx: number = SCROLL_TO_BOTTOM_THRESHOLD_PX,
+): boolean {
+  return Number.isFinite(distanceFromBottom) && distanceFromBottom > thresholdPx;
+}
+
