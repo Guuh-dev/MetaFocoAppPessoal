@@ -2756,7 +2756,40 @@ export function resolveAppOperationsWithFallback(
   const bulkDateScope = resolveOrionDateScope(userPrompt, todayStr);
   const isCalendarOnlyBulkRequest =
     /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(normPrompt) &&
-    !/\b(missoes|objetivos|tarefas|habitos)\b/.test(normPrompt);
+    !/\b(missoes|objetivos|tarefas|habitos|rotinas?)\b/.test(normPrompt);
+
+  const wantsOverdueDelete =
+    /\b(atrasad[oa]s?|vencid[oa]s?)\b/.test(normPrompt) &&
+    /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*)\b/.test(normPrompt) &&
+    !isCalendarOnlyBulkRequest;
+  if (wantsOverdueDelete) {
+    const overdueMissions = state.missions.filter(
+      (mission) => !mission.completed && mission.date < todayStr,
+    );
+    const hasOverdueOpInNormalized = normalized.some(
+      (op) =>
+        op.tipo === 'excluir_missoes' ||
+        (op.tipo === 'limpar_missoes' && op.escopo === 'atrasadas'),
+    );
+    if (overdueMissions.length > 0 && !hasOverdueOpInNormalized) {
+      const overdueDeleteOp: AppMutationOperation = {
+        tipo: 'excluir_missoes',
+        ids: overdueMissions.map((mission) => mission.id),
+        titulos: overdueMissions.map((mission) => mission.title),
+        motivo: 'Excluir rotinas atrasadas',
+      };
+      const companionOps = normalized.filter((op) =>
+        Boolean(buildAppPermissionDescriptor([op], state, todayStr)),
+      );
+      return [overdueDeleteOp, ...companionOps];
+    }
+    if (hasOverdueOpInNormalized) {
+      return normalized.filter((op) =>
+        Boolean(buildAppPermissionDescriptor([op], state, todayStr)),
+      );
+    }
+  }
+
   if (
     isBulkDeleteIntent(userPrompt) &&
     (bulkDateScope?.kind === 'date' || bulkDateScope?.kind === 'range') &&
@@ -3828,6 +3861,11 @@ export function enforceOrionResponseTruthContract(params: {
       /\b(missao|missoes|evento|eventos|agenda|rotina|habito|habitos|acao|alterac|remoc|exclus|criac|calendar|calendario|bloco|blocos)\b/.test(
         normText,
       );
+    const hasStructuredPlan =
+      extractSuggestedMissionsFromReply(raw, [], new Date().toISOString().slice(0, 10)).length > 0;
+    if (hasStructuredPlan) {
+      return withoutPopupMentions || raw;
+    }
     if (hasFalseMutationClaim || raw !== withoutPopupMentions) {
       return noActionResponse ||
         (hasConnectCard
