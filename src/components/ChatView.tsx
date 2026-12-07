@@ -462,6 +462,38 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [findRealScrollRoot],
   );
 
+  const forceScrollToBottomNow = useCallback(() => {
+    isPinnedToBottomRef.current = true;
+    setShowScrollToBottom(false);
+
+    const scrollRoot = findRealScrollRoot();
+    if (scrollRoot) {
+      scrollRoot.scrollTo({ top: scrollRoot.scrollHeight, behavior: 'smooth' });
+    } else {
+      const documentScroller = document.scrollingElement || document.documentElement;
+      window.scrollTo({ top: documentScroller.scrollHeight, behavior: 'smooth' });
+    }
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+
+    window.setTimeout(() => {
+      if (!isPinnedToBottomRef.current) return;
+      const activeRoot = findRealScrollRoot();
+      if (activeRoot) {
+        const remaining =
+          activeRoot.scrollHeight - activeRoot.scrollTop - activeRoot.clientHeight;
+        if (remaining > 24) {
+          activeRoot.scrollTop = activeRoot.scrollHeight;
+        }
+        return;
+      }
+      const doc = document.scrollingElement || document.documentElement;
+      const remaining = doc.scrollHeight - doc.scrollTop - doc.clientHeight;
+      if (remaining > 24) {
+        doc.scrollTop = doc.scrollHeight;
+      }
+    }, 180);
+  }, [findRealScrollRoot]);
+
   useEffect(() => {
     void fetchWhatsAppStatus()
       .then((s) => {
@@ -2382,17 +2414,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }`}
         style={{ backgroundColor: 'var(--bg-app)' }}
       >
-        {showScrollToBottom && messages.length > 0 && (
-          <div className="relative z-30 flex justify-center mb-2 pointer-events-none">
+        {messages.length > 0 && (
+          <div
+            className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 z-30 pointer-events-none transition-all duration-200 ${
+              showScrollToBottom
+                ? 'opacity-100 translate-y-0'
+                : 'opacity-0 translate-y-2'
+            }`}
+            aria-hidden={!showScrollToBottom}
+          >
             <button
               type="button"
               aria-label="Voltar para o fim da conversa"
-              onClick={() => {
-                isPinnedToBottomRef.current = true;
-                setShowScrollToBottom(false);
-                scrollToBottom('smooth');
-              }}
-              className="pointer-events-auto w-9 h-9 rounded-full border shadow-md flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
+              tabIndex={showScrollToBottom ? 0 : -1}
+              onClick={forceScrollToBottomNow}
+              className={`${
+                showScrollToBottom ? 'pointer-events-auto' : 'pointer-events-none'
+              } w-9 h-9 rounded-full border shadow-lg flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2`}
               style={{
                 backgroundColor: 'var(--bg-card)',
                 borderColor: 'var(--border-strong)',
