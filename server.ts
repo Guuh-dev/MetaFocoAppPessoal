@@ -54,7 +54,17 @@ const PORT = Number(process.env.PORT || 3000);
 const PRIMARY_MODEL = 'gemini-3.6-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_THINKING_MODEL = 'gemini-4-hydrogen';
-const PER_ATTEMPT_TIMEOUT_MS = 16_000;
+const FAST_ATTEMPT_TIMEOUT_MS = 14_000;
+const THINKING_ATTEMPT_TIMEOUT_MS = 24_000;
+
+function sanitizeErrorForLog(raw: string): string {
+  return String(raw || '')
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z\-_]{20,}\b/g, '[REDACTED_KEY]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 320);
+}
 
 export type OrionModelRoute = 'fast' | 'thinking';
 
@@ -349,18 +359,18 @@ export function resolveOrionModelCandidates(
   }> =
     route === 'thinking'
       ? [
-          { model: thinkingModel, thinkingLevel: ThinkingLevel.MEDIUM, delayMs: 250 },
+          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
           { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
-          { model: 'gemini-2.5-pro', thinkingBudget: 2048, delayMs: 250 },
+          { model: 'gemini-2.5-pro', thinkingBudget: 1024, delayMs: 250 },
           { model: 'gemini-2.5-flash', thinkingBudget: 512, delayMs: 250 },
           { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ]
       : [
-          { model: fastModel, thinkingBudget: 0, delayMs: 200 },
+          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: 'gemini-2.5-flash', thinkingBudget: 0, delayMs: 200 },
-          { model: FALLBACK_MODEL, thinkingBudget: 0, delayMs: 250 },
-          { model: 'gemini-3.1-flash-lite', thinkingBudget: 0, delayMs: 250 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
           { model: thinkingModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ];
 
@@ -384,6 +394,8 @@ export async function generateStructuredJsonWithTelemetry<T>(
   options?: { route?: OrionModelRoute; apiKey?: string },
 ): Promise<{ data: T; telemetry: OrionModelExecutionMeta }> {
   const route = options?.route ?? 'fast';
+  const attemptTimeoutMs =
+    route === 'thinking' ? THINKING_ATTEMPT_TIMEOUT_MS : FAST_ATTEMPT_TIMEOUT_MS;
   const startedAt = Date.now();
   const availableModels = await resolveAvailableGeminiModels(
     options?.apiKey || process.env.GEMINI_API_KEY,
@@ -424,7 +436,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
             ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         }),
-        PER_ATTEMPT_TIMEOUT_MS,
+        attemptTimeoutMs,
       );
       return {
         data: parseJsonSafely<T>(response.text ?? ''),
@@ -439,16 +451,32 @@ export async function generateStructuredJsonWithTelemetry<T>(
     } catch (err) {
       lastError = err;
       const raw = err instanceof Error ? err.message : String(err);
-      // If thinkingConfig itself is rejected by an endpoint/model, retry once without thinkingConfig
-      if (/thinking/i.test(raw) && !isAuthError(raw)) {
+      const safeRaw = sanitizeErrorForLog(raw);
+      console.warn(`[META AI attempt failed] route=${route} model=${model} err=${safeRaw}`);
+
+      // If thinkingConfig, schema complexity, or malformed/empty JSON failed, retry once cleanly
+      // on the same model without thinkingConfig and without rigid responseSchema (JSON mode only).
+      const shouldRetryRelaxedJson =
+        !isAuthError(raw) &&
+        !isQuotaError(raw) &&
+        (/thinking|schema|nesting|invalid_argument|\b400\b|INVALID_JSON_RESPONSE|EMPTY_MODEL_RESPONSE/i.test(
+          raw,
+        ));
+      if (shouldRetryRelaxedJson) {
         try {
+          const relaxedConfig = { ...(request.config || {}) } as Record<string, unknown>;
+          delete relaxedConfig.thinkingConfig;
+          delete relaxedConfig.responseSchema;
           const fallbackResponse = await withTimeout(
             ai.models.generateContent({
               ...request,
               model,
-              config: { ...request.config },
+              config: {
+                ...relaxedConfig,
+                responseMimeType: 'application/json',
+              },
             }),
-            PER_ATTEMPT_TIMEOUT_MS,
+            attemptTimeoutMs,
           );
           return {
             data: parseJsonSafely<T>(fallbackResponse.text ?? ''),
@@ -456,23 +484,29 @@ export async function generateStructuredJsonWithTelemetry<T>(
               modelUsed: model,
               route,
               fallbackUsed: idx > 0 || Boolean(skippedPrimary),
-              fallbackReason: `${model} sem thinkingConfig`,
+              fallbackReason: `${model} json relaxado`,
               latencyMs: Date.now() - startedAt,
             },
           };
         } catch (innerErr) {
           lastError = innerErr;
+          const innerSafe = sanitizeErrorForLog(
+            innerErr instanceof Error ? innerErr.message : String(innerErr),
+          );
+          console.warn(
+            `[META AI relaxed retry failed] route=${route} model=${model} err=${innerSafe}`,
+          );
         }
       }
-      fallbackReason = `${model}: ${raw.slice(0, 60)}`;
+      fallbackReason = `${model}: ${safeRaw.slice(0, 60)}`;
       if (isQuotaError(raw)) {
         recordQuotaCooldown(model, raw);
       } else if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
-        modelCooldownUntil.set(model, Date.now() + 120_000);
+        modelCooldownUntil.set(model, Date.now() + 30_000);
       }
       const isLast = idx === attempts.length - 1;
       if (isLast || isAuthError(raw)) {
-        console.error(`[META AI erro final (${model})]:`, raw);
+        console.error(`[META AI erro final] route=${route} model=${model} err=${safeRaw}`);
         throw err;
       }
       if (delayMs > 0) {
@@ -3897,6 +3931,10 @@ Responda como Orion à última mensagem de ${userName}.`;
       res.json(responsePayload);
     } catch (err) {
       const { status, message } = formatGeminiError(err);
+      const rawDiag = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+      console.error(
+        `[META /api/ai/chat error] status=${status} route=${selectedRoute} intent=${preCallIntent} raw=${rawDiag}`,
+      );
       res.status(status).json({ error: message });
     }
   });
