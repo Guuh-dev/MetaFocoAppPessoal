@@ -2529,8 +2529,8 @@ Você funciona como um **chat único e completo** (estilo Claude): ${userName} n
      * **Subtópicos práticos exatos** (comandos, padrões ou conceitos-chave).
      * **Mini-entrega prática** para fixação (ex.: containerizar API + workflow de CI com testes).
    - **RUBRICA ANTI-CLICHÊ (CONSULTORIA & BRAINSTORMING DE ALTO NÍVEL)**:
-     1. **Zero clichês genéricos:** É PROIBIDO sugerir ideias rasas de tutorial como *"CLI helper"*, *"wrapper/SDK vazio"*, *"melhorar README com Mermaid"* ou *"TODO list"*.
-     2. **Ancoragem real:** Baseie recomendações nos resultados reais da busca (Tavily/Exa) e nos repositórios reais de ${userName} no GitHub (propondo evoluções concretas ou projetos novos que preencham lacunas reais do portfólio).
+     1. **Zero clichês genéricos:** É PROIBIDO sugerir ideias rasas de tutorial como *"CLI helper"*, *"wrapper/SDK vazio"*, *"melhorar README com Mermaid"*, *"atualizar README do perfil"* ou *"TODO list"*.
+     2. **GitHub como contexto secundário anti-repetição + Ancoragem Web:** Use os repositórios existentes do GitHub APENAS para calibrar o nível técnico e saber o que ${userName} JÁ construiu — nunca sugira apenas "melhorar seus 3 repos". Em pedidos de ideias/projetos, use os resultados limpos da pesquisa web (Tavily/Exa) para propor **pelo menos 2 ideias genuinamente NOVAS, criativas e atuais** (micro-ferramentas AI-native, MCP servers, automações, fluxos agênticos ou tendências reais de engenharia), permitindo **no máximo 1 opção** focada em evoluir um repositório existente — sempre com diferencial claro, arquitetura concreta e por que vale construir agora.
      3. **Escopo fechável na sessão:** Quebre a execução nos blocos exatos da \`GRADE MATEMÁTICA CALCULADA\` quando houver janela informada (ex.: Bloco 1 arquitetura/core, Bloco 2 integração/UI, Bloco 3 testes/deploy).
      4. **Trade-offs objetivos:** Ao sugerir 2–3 caminhos, compare *impacto no portfólio × esforço* e recomende claramente qual atacar primeiro.
    - Feche perguntando naturalmente se ${userName} quer adicionar esses blocos à grade (sem linhas fantasma como \`🎉 Adicionar ao App META\`).
@@ -2629,7 +2629,7 @@ ${gmailText}
 ${whatsappText}
 - Resultados da Pesquisa Web gratuita:
 ${webSearchText}
-${githubPortfolioText ? `- Repositórios Reais Recentes no GitHub:\n${githubPortfolioText}\n` : ''}
+${githubPortfolioText ? `- Contexto secundário anti-repetição (repositórios que ${userName} JÁ construiu no GitHub — proponha >= 2 ideias NOVAS baseadas na web e no máx 1 evolução de repo existente):\n${githubPortfolioText}\n` : ''}
 Histórico desta conversa:
 ${transcript}
 
