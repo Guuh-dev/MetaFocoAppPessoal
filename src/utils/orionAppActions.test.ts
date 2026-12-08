@@ -2267,23 +2267,23 @@ test('v2.1.0: 2-tier model router defaults thinking route to gemini-4-hydrogen w
 
   const thinkingChain = resolveOrionModelCandidates('thinking');
   assert.equal(thinkingChain[0].model, 'gemini-4-hydrogen');
-  assert.equal(thinkingChain[1].model, 'gemini-3.6-flash');
-  assert.equal(thinkingChain[2].model, 'gemini-2.5-pro');
-  assert.ok(thinkingChain.some((c) => c.model === 'gemini-2.5-flash'));
+  assert.equal(thinkingChain[1].model, 'gemini-3.5-flash');
+  assert.equal(thinkingChain[2].model, 'gemini-3.6-flash');
+  assert.ok(thinkingChain.some((c) => c.model === 'gemini-3.8-flash'));
 
   const fastChain = resolveOrionModelCandidates('fast');
   assert.equal(fastChain[0].model, 'gemini-3.6-flash');
   assert.equal(fastChain[0].thinkingLevel, 'MINIMAL');
-  assert.equal(fastChain[1].model, 'gemini-2.5-flash');
-  assert.equal(fastChain[1].thinkingBudget, 0);
+  assert.equal(fastChain[1].model, 'gemini-3.5-flash');
+  assert.equal(fastChain[1].thinkingLevel, 'LOW');
 
-  // Dynamic validation against real available /v1beta/models skips nonexistent preview IDs
+  // Dynamic validation against real available /v1beta/models skips unavailable models
   const validatedThinking = resolveOrionModelCandidates(
     'thinking',
-    new Set(['gemini-2.5-pro', 'gemini-2.5-flash']),
+    new Set(['gemini-3.5-flash', 'gemini-3.5-flash-lite']),
   );
-  assert.equal(validatedThinking[0].model, 'gemini-2.5-pro');
-  assert.equal(validatedThinking[1].model, 'gemini-2.5-flash');
+  assert.equal(validatedThinking[0].model, 'gemini-3.5-flash');
+  assert.equal(validatedThinking[1].model, 'gemini-3.5-flash-lite');
 });
 
 test('v2.1.0: 3-layer memory classifies semantic, episodic, and procedural layers with backward compatibility', () => {
@@ -2886,6 +2886,177 @@ test('v2.1.0 hotfix: 2-turn pipe-delimited LocalRAG-Mini proposal -> confirmatio
   );
   assert.equal(calAction?.eventosGoogleParaCriar?.[0].data, '2026-12-08');
   assert.equal(calAction?.eventosGoogleParaCriar?.[0].horario, '01:45');
+});
+
+test('v2.1.0 hotfix: Truth Contract seals parenthetical "(Aplicada no META e sincronizada com o Google Calendar)"', () => {
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText:
+      '### Grade da Madrugada (Aplicada no META e sincronizada com o Google Calendar)\n- 01:45 – 02:35 | Foco GitHub: LocalRAG-Mini',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: 'ADVISORY_SUGGESTION',
+  });
+  assert.doesNotMatch(reply, /aplicada no meta/i);
+  assert.doesNotMatch(reply, /sincronizada com o google calendar/i);
+  assert.match(reply, /\(Proposta para o META\)/);
+});
+
+test('v2.1.0 hotfix: POST /api/ai/chat Turn 2 with proposedBlocks in history returns HTTP 200 and clean telemetry', async () => {
+  const { createServer } = await import('node:http');
+  const { createMetaApp } = await import('../../server');
+  const prevFetch = globalThis.fetch;
+  const realFetch = prevFetch;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (url.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+      return new Response(
+        JSON.stringify({
+          models: [
+            { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('generativelanguage.googleapis.com') && url.includes(':generateContent')) {
+      // Simulate primary 503 high demand -> immediate failover to gemini-3.5-flash
+      if (url.includes('gemini-3.6-flash')) {
+        return new Response(
+          JSON.stringify({
+            error: { code: 503, message: 'This model is currently experiencing high demand.', status: 'UNAVAILABLE' },
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      pensamentoCurto: 'Criei os 3 blocos propostos da madrugada e preparei o bloco de foco no Google Calendar.',
+                      resposta: 'Pronto! Criei os blocos da madrugada no META e preparei o foco no Google Calendar.',
+                      modoAtual: 'geral',
+                      operacoesApp: [
+                        {
+                          tipo: 'adicionar_missoes',
+                          motivo: 'Criar blocos propostos da madrugada',
+                          missoes: [
+                            {
+                              titulo: 'Foco GitHub: Arquitetura e Core de LocalRAG-Mini',
+                              atributo: 'Projetos',
+                              data: '2026-12-08',
+                              horario: '01:45',
+                              duracaoMin: 50,
+                              xp: 70,
+                              moedas: 40,
+                              prioridade: true,
+                            },
+                          ],
+                        },
+                      ],
+                      acao: {
+                        tipo: 'gerenciar_google_calendar',
+                        tituloCard: 'Espelhar foco no Google Calendar',
+                        adicionarAoCalendario: true,
+                        eventosGoogleParaCriar: [
+                          {
+                            titulo: 'Foco GitHub: Arquitetura e Core de LocalRAG-Mini',
+                            data: '2026-12-08',
+                            horario: '01:45',
+                            duracaoMin: 50,
+                          },
+                        ],
+                      },
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+
+  const app = await createMetaApp({
+    env: { ...process.env, GEMINI_API_KEY: 'test-gemini-key-for-unit', NODE_ENV: 'production' },
+    enableViteDev: false,
+  });
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(4398, '127.0.0.1', resolve));
+
+  try {
+    const res = await realFetch('http://127.0.0.1:4398/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        preferredMode: 'geral',
+        userName: 'Gustavo',
+        todayDate: '2026-12-08',
+        currentTime: '00:16',
+        googleConnected: true,
+        gmailConnected: false,
+        attributes: [
+          { id: 'a1', name: 'Projetos' },
+          { id: 'a2', name: 'Saúde' },
+        ],
+        missions: [],
+        habits: [],
+        calendarEvents: [],
+        memories: [],
+        messages: [
+          {
+            role: 'assistant',
+            content: '⚡ Grade de Blocos da Madrugada (Proposta para o META)',
+            context: {
+              proposedBlocks: [
+                {
+                  title: 'Foco GitHub: Arquitetura e Core de LocalRAG-Mini',
+                  date: '2026-12-08',
+                  startTime: '01:45',
+                  durationMinutes: 50,
+                  category: 'Projetos',
+                  isFocus: true,
+                },
+              ],
+            },
+          },
+          {
+            role: 'user',
+            content: 'Curti a opção 1. Cria esses blocos da madrugada pra mim e joga só os de foco pro Google Calendar',
+          },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      orionTelemetry?: { modelUsed: string; fallbackUsed: boolean; fallbackReason?: string };
+      operacoesApp?: unknown[];
+      acao?: { tipo?: string };
+    };
+    assert.equal(body.orionTelemetry?.modelUsed, 'gemini-3.5-flash');
+    assert.equal(body.orionTelemetry?.fallbackUsed, true);
+    assert.match(body.orionTelemetry?.fallbackReason || '', /503 high demand/i);
+    assert.equal(Array.isArray(body.operacoesApp) && body.operacoesApp.length, 1);
+    assert.equal(body.acao?.tipo, 'gerenciar_google_calendar');
+  } finally {
+    globalThis.fetch = prevFetch;
+    server.close();
+  }
 });
 
 
