@@ -188,6 +188,7 @@ export async function requestOrionChat(params: {
     | 'operacoesAppStatus'
     | 'resumoExecucaoApp'
     | 'acao'
+    | 'proposedBlocks'
     | 'lastSuggestedItems'
     | 'lastCreatedItems'
     | 'lastTargetDate'
@@ -234,6 +235,7 @@ export async function requestOrionChat(params: {
       role: m.role,
       content: buildConversationTurnSummary(m),
       context: {
+        proposedBlocks: m.proposedBlocks?.slice(0, 12),
         lastSuggestedItems: m.lastSuggestedItems?.slice(0, 6),
         lastCreatedItems: m.lastCreatedItems?.slice(0, 6),
         lastTargetDate: m.lastTargetDate,

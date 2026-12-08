@@ -11,6 +11,7 @@ import type {
   Mission,
   MissionEditItem,
   OrionTraceStep,
+  ProposedBlock,
   Reward,
   SuggestedMission,
   SundayReview,
@@ -2690,6 +2691,26 @@ function resolveAnaphoricMissionOperations(
     let operations: AppMutationOperation[] = [];
     if (
       msg.operacoesAppStatus !== 'aplicado' &&
+      Array.isArray(msg.proposedBlocks) &&
+      msg.proposedBlocks.length > 0
+    ) {
+      const convertedBlocks = proposedBlocksToSuggestedMissions(
+        msg.proposedBlocks,
+        attributes,
+        todayStr,
+      );
+      if (convertedBlocks.length > 0) {
+        return [
+          {
+            tipo: 'adicionar_missoes',
+            motivo: 'Criar blocos propostos na última resposta',
+            missoes: convertedBlocks,
+          },
+        ];
+      }
+    }
+    if (
+      msg.operacoesAppStatus !== 'aplicado' &&
       Array.isArray(msg.lastSuggestedItems) &&
       msg.lastSuggestedItems.length > 0
     ) {
@@ -2738,7 +2759,10 @@ function resolveAnaphoricMissionOperations(
       if (targetDate) {
         missionOperations.forEach((op) => {
           if (op.tipo === 'adicionar_missoes') {
-            op.missoes = op.missoes?.map((mission) => ({ ...mission, data: targetDate }));
+            op.missoes = op.missoes?.map((mission) => ({
+              ...mission,
+              data: /^\d{4}-\d{2}-\d{2}$/.test(mission.data || '') ? mission.data : targetDate,
+            }));
           }
         });
       }
@@ -3843,6 +3867,49 @@ export function classifyOrionIntent(userText: string): OrionIntent {
   return 'MUTATION_ACTION';
 }
 
+export function proposedBlocksToSuggestedMissions(
+  blocks: readonly ProposedBlock[] | undefined,
+  attributes: Attribute[],
+  todayStr: string,
+): SuggestedMission[] {
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const existingAttrNames = new Map(
+    attributes.map((a) => [normalizeKey(a.name), a.name]),
+  );
+  return blocks
+    .filter((b) => Boolean(b?.title?.trim()) && /^\d{2}:\d{2}$/.test(b?.startTime || ''))
+    .map((block) => {
+      const title = cleanMissionTitle(block.title) || block.title.trim();
+      const duracaoMin = Math.max(5, Math.min(240, Math.round(block.durationMinutes || 50)));
+      const diff = duracaoMin <= 20 ? 'P' : duracaoMin <= 40 ? 'M' : 'G';
+      const cfg = DIFFICULTY_DEFAULTS[diff];
+      const matchedAttr =
+        existingAttrNames.get(normalizeKey(block.category || '')) ||
+        inferAttributeNameFromText(`${title} ${block.category || ''}`, attributes);
+      const hasNotif =
+        typeof block.notificationMinutes === 'number' && block.notificationMinutes >= 0;
+      return {
+        titulo: title,
+        atributo: matchedAttr,
+        data: /^\d{4}-\d{2}-\d{2}$/.test(block.date || '') ? block.date : todayStr,
+        horario: block.startTime,
+        duracaoMin,
+        xp: cfg.xp,
+        moedas: cfg.coins,
+        prioridade: Boolean(block.isFocus),
+        ...(hasNotif
+          ? {
+              notificationSymbol: '🔔',
+              notificationMinutes: block.notificationMinutes,
+            }
+          : {}),
+      };
+    });
+}
+
+const NON_MISSION_HEADING_RE =
+  /\b(sugestoes\s+reais|impacto\s*[x×]\s*esforco|por\s+que\b|grade\s+da\s+madrugada|proposta\s+de\s+grade|proximos\s+passos|atualizar\s+o\s+readme|melhorar\s+o\s+readme|evoluir\s+o\b|opcao\s*\d|opcoes\s+para|fontes\s+consultadas|resumo\s+do\s+plano)\b/i;
+
 export function extractSuggestedMissionsFromReply(
   replyText: string,
   attributes: Attribute[],
@@ -3886,12 +3953,13 @@ export function extractSuggestedMissionsFromReply(
     const rawContent = headingOrBullet[1].trim();
     if (!rawContent || rawContent.endsWith(':') || rawContent.endsWith('?')) continue;
 
-    // Skip sub-bullets like "- Subtópicos:" or "- Prática:"
+    // Skip sub-bullets like "- Subtópicos:" or "- Prática:" and prose/analysis headings
     const normHead = normalizeKey(rawContent);
     if (
       /^(subtopicos?|pratica|entrega|mini-?entrega|objetivo|horario|duracao|pausa|fonte|fontes|referencia|observac)/.test(
         normHead,
-      )
+      ) ||
+      NON_MISSION_HEADING_RE.test(normHead)
     ) {
       continue;
     }
@@ -3911,7 +3979,8 @@ export function extractSuggestedMissionsFromReply(
       !titleCandidate ||
       titleCandidate.length < 5 ||
       titleCandidate.length > 110 ||
-      METADATA_ONLY_TITLE_RE.test(normalizeKey(titleCandidate))
+      METADATA_ONLY_TITLE_RE.test(normalizeKey(titleCandidate)) ||
+      NON_MISSION_HEADING_RE.test(normalizeKey(titleCandidate))
     ) {
       continue;
     }
@@ -4108,9 +4177,10 @@ export function enforceOrionResponseTruthContract(params: {
   const sealPhantomCardClaims = (text: string): string => {
     if (!text) return text;
     const phantomSentenceRe =
-      /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?)[^.\n!?]*[.!?]?/gi;
+      /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+|suas\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?|\bj[aá]\s+(?:organizei|apliquei|criei|agendei|salvei)\b[^.\n!?]*?\bno\s+(?:app\s+)?meta\b|\bapliquei\s+na\s+sua\s+grade\b)[^.\n!?]*[.!?]?/gi;
 
     const cleaned = text
+      .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
       .replace(phantomSentenceRe, '')
       .replace(/\n{3,}/g, '\n\n')
       .replace(/[ \t]{2,}/g, ' ')
