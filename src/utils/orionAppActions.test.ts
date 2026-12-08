@@ -43,6 +43,7 @@ import {
   shouldTriggerOrionWebSearch,
 } from '../../serverIntegrations';
 import {
+  generateStructuredJsonWithTelemetry,
   resolveOrionModelCandidates,
   selectOrionModelRoute,
 } from '../../server';
@@ -2272,8 +2273,9 @@ test('v2.1.0: 2-tier model router defaults thinking route to gemini-4-hydrogen w
 
   const fastChain = resolveOrionModelCandidates('fast');
   assert.equal(fastChain[0].model, 'gemini-3.6-flash');
-  assert.equal(fastChain[0].thinkingBudget, 0);
-  assert.ok(fastChain.some((c) => c.model === 'gemini-2.5-flash'));
+  assert.equal(fastChain[0].thinkingLevel, 'MINIMAL');
+  assert.equal(fastChain[1].model, 'gemini-2.5-flash');
+  assert.equal(fastChain[1].thinkingBudget, 0);
 
   // Dynamic validation against real available /v1beta/models skips nonexistent preview IDs
   const validatedThinking = resolveOrionModelCandidates(
@@ -2767,6 +2769,123 @@ test('v2.1.0: Truth Contract strips passive-voice "Todas as missões já foram a
     sanitizeUnbalancedMarkdownBold('Texto **normal** intacto.'),
     'Texto **normal** intacto.',
   );
+});
+
+test('v2.1.0 hotfix: generateStructuredJsonWithTelemetry recovers via relaxed JSON retry on schema/thinking rejection', async () => {
+  let calls = 0;
+  const seenConfigs: Array<Record<string, unknown>> = [];
+  const fakeAi = {
+    models: {
+      generateContent: async (req: { model: string; config?: Record<string, unknown> }) => {
+        calls += 1;
+        seenConfigs.push({ ...(req.config || {}) });
+        if (calls === 1) {
+          throw new Error('400 INVALID_ARGUMENT: responseSchema nesting depth exceeded');
+        }
+        return {
+          text: JSON.stringify({
+            resposta: 'Blocos criados com sucesso.',
+            modoAtual: 'geral',
+          }),
+        };
+      },
+    },
+  } as unknown as Parameters<typeof generateStructuredJsonWithTelemetry>[0];
+
+  const { data, telemetry } = await generateStructuredJsonWithTelemetry<{
+    resposta: string;
+    modoAtual: string;
+  }>(
+    fakeAi,
+    {
+      contents: 'Curti a opção 1. Cria esses blocos da madrugada pra mim',
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: { type: 'OBJECT' } as unknown as never,
+      },
+    },
+    { route: 'fast', apiKey: '' },
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(data.resposta, 'Blocos criados com sucesso.');
+  assert.equal(telemetry.modelUsed, 'gemini-3.6-flash');
+  assert.equal(telemetry.fallbackUsed, false);
+  assert.match(telemetry.fallbackReason || '', /json relaxado/i);
+  assert.equal('responseSchema' in seenConfigs[1], false);
+  assert.equal('thinkingConfig' in seenConfigs[1], false);
+});
+
+test('v2.1.0 hotfix: 2-turn pipe-delimited LocalRAG-Mini proposal -> confirmation creates concrete missions and mirrors ONLY focus block to Calendar', () => {
+  const state = createSeedState(new Date('2026-12-08T00:15:00Z'));
+  const turn1Reply = [
+    '⚡ Grade de Blocos da Madrugada (Proposta para o META)',
+    '- 01:45 – 02:35 | 🎯 Foco GitHub: Arquitetura e Core de `LocalRAG-Mini` (Categoria: Projetos)',
+    '- 02:35 – 02:45 | 💧 Pausa: Hidratação & Cuidados Pessoais (Categoria: Saúde)',
+    '- 02:45 – 03:00 | 🌙 Fechamento, Hidratação e Preparo para Dormir (Categoria: Saúde)',
+    '',
+    'Quer que eu adicione esse plano como missões na sua grade?',
+  ].join('\n');
+
+  const extracted = extractProposedBlocksFromScheduleProse({
+    replyText: turn1Reply,
+    todayDate: '2026-12-08',
+    currentTime: '00:15',
+    userPrompt: 'Quero agir bastante no GitHub',
+  });
+  assert.equal(extracted.length, 3);
+  assert.equal(extracted[0].title, 'Foco GitHub: Arquitetura e Core de LocalRAG-Mini');
+  assert.equal(extracted[0].category, 'Projetos');
+  assert.equal(extracted[0].isFocus, true);
+  assert.equal(extracted[0].date, '2026-12-08');
+  assert.equal(extracted[1].category, 'Saúde');
+  assert.equal(extracted[1].isFocus, false);
+  assert.equal(extracted[2].category, 'Saúde');
+  assert.equal(extracted[2].isFocus, false);
+
+  const priorAssistantMsg: ChatMessage = {
+    id: 'a-localrag',
+    role: 'assistant',
+    content: turn1Reply,
+    createdAt: '2026-12-08T00:15:00Z',
+    proposedBlocks: extracted,
+  };
+  const confirmPrompt =
+    'Curti a opção 1. Cria esses blocos da madrugada pra mim e joga só os de foco pro Google Calendar';
+  const appOps = resolveAppOperationsWithFallback(
+    undefined,
+    confirmPrompt,
+    '',
+    state,
+    '2026-12-08',
+    { conversationHistory: [priorAssistantMsg], currentTime: '00:16' },
+  );
+  assert.equal(appOps.length, 1);
+  assert.equal(appOps[0].tipo, 'adicionar_missoes');
+  assert.equal(appOps[0].missoes?.length, 3);
+  assert.equal(appOps[0].missoes?.[0].titulo, 'Foco GitHub: Arquitetura e Core de LocalRAG-Mini');
+  assert.equal(appOps[0].missoes?.[0].atributo, 'Projetos');
+
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: confirmPrompt,
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: '2026-12-08',
+    currentAppOps: appOps,
+    conversationHistory: [priorAssistantMsg],
+    calendarEvents: [],
+    stateMissions: state.missions,
+    attributes: state.attributes,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction?.eventosGoogleParaCriar?.length, 1);
+  assert.equal(
+    calAction?.eventosGoogleParaCriar?.[0].titulo,
+    'Foco GitHub: Arquitetura e Core de LocalRAG-Mini',
+  );
+  assert.equal(calAction?.eventosGoogleParaCriar?.[0].data, '2026-12-08');
+  assert.equal(calAction?.eventosGoogleParaCriar?.[0].horario, '01:45');
 });
 
 
