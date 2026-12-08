@@ -235,3 +235,42 @@ export function shouldShowScrollToBottomButton(
   return Number.isFinite(distanceFromBottom) && distanceFromBottom > thresholdPx;
 }
 
+/**
+ * Matches sentences that falsely claim missions/alerts were already applied or added
+ * to the META app (both active first-person and passive voice) when 0 mutations ran.
+ */
+export const PHANTOM_APPLIED_IN_META_SENTENCE_RE =
+  /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|lembretes?\s+e\s+s[ií]mbolos?\s+ativados?|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+|suas\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?|\bj[aá]\s+(?:organizei|apliquei|criei|agendei|salvei)\b[^.\n!?]*?\bno\s+(?:app\s+)?meta\b|\bapliquei\s+na\s+sua\s+grade\b|(?:todas\s+as\s+)?miss[oõ]es\s+(?:j[aá]\s+)?foram\s+(?:adicionadas|criadas|aplicadas|salvas|agendadas|organizadas|ativadas)\b|\bj[aá]\s+foram\s+(?:adicionad|criad|aplicad|salv|agendad|ativad)[ao]s\s+(?:no|ao)\s+(?:seu\s+)?(?:app\s+)?meta\b)[^.\n!?]*[.!?]?/gi;
+
+/**
+ * Safely closes or strips unbalanced `**` bold markers on each line so truncated
+ * JSON/LLM outputs never leak raw `**` tokens into rendered chat bubbles.
+ */
+export function sanitizeUnbalancedMarkdownBold(text: string): string {
+  if (!text || !text.includes('**')) return text;
+  let inFence = false;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      const matches = line.match(/\*\*/g);
+      if (!matches || matches.length % 2 === 0) return line;
+      const lastIdx = line.lastIndexOf('**');
+      const before = line.slice(0, lastIdx);
+      const after = line.slice(lastIdx + 2);
+      if (!after.trim()) {
+        return before.trimEnd();
+      }
+      const trailingPunctMatch = after.match(/^(.*?)([.!?:;,]+)\s*$/);
+      if (trailingPunctMatch && trailingPunctMatch[1].trim()) {
+        return `${before}**${trailingPunctMatch[1].trimEnd()}**${trailingPunctMatch[2]}`;
+      }
+      return `${before}**${after.trimEnd()}**`;
+    })
+    .join('\n');
+}
+

@@ -22,7 +22,11 @@ import {
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
-import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
+import {
+  PHANTOM_APPLIED_IN_META_SENTENCE_RE,
+  removePhantomAppActionLines,
+  sanitizeUnbalancedMarkdownBold,
+} from './src/utils/textHelpers.ts';
 import {
   classifyOrionIntent,
   enforceCanonicalTodayDateInProse,
@@ -3793,23 +3797,35 @@ Responda como Orion à última mensagem de ${userName}.`;
           }
 
           const normalizedReply = normalizeServerText(String(parsedRecord.resposta || ''));
-          if (!hasActionPayload && typeof parsedRecord.resposta === 'string') {
-            const sealed = parsedRecord.resposta
-              .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
+          if (!hasActionPayload && typeof parsedRecord.pensamentoCurto === 'string') {
+            parsedRecord.pensamentoCurto = parsedRecord.pensamentoCurto
               .replace(
-                /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+|suas\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?|\bj[aá]\s+(?:organizei|apliquei|criei|agendei|salvei)\b[^.\n!?]*?\bno\s+(?:app\s+)?meta\b|\bapliquei\s+na\s+sua\s+grade\b)[^.\n!?]*[.!?]?/gi,
-                '',
+                /\b(e\s+)?(?:organizei|apliquei|criei|adicionei|salvei)\s+(?:a\s+|sua\s+)?(madrugada|rotina|grade|miss[oõ]es)([^.!?]*?)\bno\s+(?:app\s+)?meta\b/gi,
+                '$1montei uma proposta para $2$3',
               )
-              .replace(/\n{3,}/g, '\n\n')
-              .replace(/[ \t]{2,}/g, ' ')
+              .replace(/\s+/g, ' ')
               .trim();
-            if (sealed !== parsedRecord.resposta.trim()) {
+          }
+          if (!hasActionPayload && typeof parsedRecord.resposta === 'string') {
+            const sealed = sanitizeUnbalancedMarkdownBold(
+              parsedRecord.resposta
+                .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
+                .replace(PHANTOM_APPLIED_IN_META_SENTENCE_RE, '')
+                .replace(/\n{3,}/g, '\n\n')
+                .replace(/[ \t]{2,}/g, ' ')
+                .trim(),
+            );
+            if (sealed !== sanitizeUnbalancedMarkdownBold(parsedRecord.resposta.trim())) {
               parsedRecord.resposta = !sealed
                 ? 'Montei a sugestão acima. Quer que eu adicione esse plano como missões na sua grade?'
                 : /\?\s*$/.test(sealed)
                   ? sealed
                   : `${sealed}\n\nQuer que eu adicione esse plano como missões na sua grade?`;
+            } else {
+              parsedRecord.resposta = sealed;
             }
+          } else if (typeof parsedRecord.resposta === 'string') {
+            parsedRecord.resposta = sanitizeUnbalancedMarkdownBold(parsedRecord.resposta);
           }
           const claimsAction =
             /\b(preparei|preparamos|montei|organizei|exclui|apaguei|limpei|removi|criei|adicionei|atualizei|reagendei|conclui|sincronizei)\b/.test(
