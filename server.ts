@@ -30,6 +30,7 @@ import {
 import {
   classifyOrionIntent,
   enforceCanonicalTodayDateInProse,
+  extractChosenOptionTitleFromReply,
   extractProposedBlocksFromScheduleProse,
   isGenericPlaceholderBlockTitle,
   isMissionOverdueAtTime,
@@ -44,8 +45,19 @@ import {
   resolveOrionDateScope,
   verifyOrionIntentCoverage,
 } from './src/utils/orionIntentHelpers.ts';
+import {
+  adaptOrionLoopOutputToChatResponse,
+  runOrionAgentLoop,
+} from './server/orion/agentLoop.ts';
+import { OrionCapacityError } from './server/orion/circuitBreaker.ts';
 import { ExecutionLedger } from './server/orion/executionLedger.ts';
+import { stageStructuredProposal } from './server/orion/planStore.ts';
 import { buildRenderReceipt } from './server/orion/receipts.ts';
+import { buildTemporalAnchor } from './server/orion/timeEngine.ts';
+import type {
+  OrionCalendarEventSnapshot,
+  OrionMetaItemSnapshot,
+} from './server/orion/types.ts';
 import {
   buildAvailableTimeSlots,
   formatTimeSlotPlanForPrompt,
@@ -2221,6 +2233,223 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     if (!Array.isArray(messages) || messages.length === 0 || typeof todayDate !== 'string') {
       res.status(400).json({ error: 'Envie uma mensagem para o Orion.' });
       return;
+    }
+
+    const orionEngineMode = String(
+      env.ORION_ENGINE || process.env.ORION_ENGINE || 'v2',
+    )
+      .trim()
+      .toLowerCase();
+
+    if (orionEngineMode !== 'legacy') {
+      const lastUserMsgForV2 = [...messages]
+        .reverse()
+        .find((m: { role: string; content: string }) => m.role === 'user');
+      const lastUserPromptV2 = String(lastUserMsgForV2?.content || '').trim();
+      const cleanTimeV2 =
+        typeof currentTime === 'string' && /^\d{2}:\d{2}$/.test(currentTime.trim())
+          ? currentTime.trim()
+          : '12:00';
+      const referenceNowIsoV2 = `${todayDate}T${cleanTimeV2}:00-03:00`;
+      const v2Anchor = buildTemporalAnchor(referenceNowIsoV2, 'America/Sao_Paulo');
+      const conversationIdV2 =
+        typeof req.body.conversationId === 'string' && req.body.conversationId.trim()
+          ? req.body.conversationId.trim()
+          : undefined;
+
+      const v2MetaItems: OrionMetaItemSnapshot[] = [
+        ...(Array.isArray(missions) ? missions : [])
+          .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+          .map((m, idx) => ({
+            id: typeof m.id === 'string' && m.id ? m.id : `m-${idx + 1}`,
+            kind: 'mission' as const,
+            title: String(m.title || 'Missão'),
+            category:
+              typeof m.attribute === 'string' && m.attribute ? m.attribute : 'Foco',
+            priority: (m.priority === true ? 'high' : 'medium') as 'high' | 'medium',
+            date: typeof m.date === 'string' ? m.date : todayDate,
+            scheduledTime: typeof m.time === 'string' ? m.time : undefined,
+            durationMinutes: typeof m.durationMin === 'number' ? m.durationMin : 50,
+            completed: Boolean(m.completed),
+            isHabit: false,
+            notes: typeof m.notes === 'string' ? m.notes : undefined,
+          })),
+        ...(Array.isArray(habits) ? habits : [])
+          .filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === 'object')
+          .map((h, idx) => ({
+            id: typeof h.id === 'string' && h.id ? h.id : `h-${idx + 1}`,
+            kind: 'habit' as const,
+            title: String(h.title || 'Hábito'),
+            category:
+              typeof h.attribute === 'string' && h.attribute ? h.attribute : 'Saúde',
+            priority: 'medium' as const,
+            date: todayDate,
+            completed: Boolean(h.doneToday),
+            isHabit: true,
+          })),
+      ];
+
+      const v2CalendarEvents: OrionCalendarEventSnapshot[] = (
+        Array.isArray(calendarEvents) ? calendarEvents : []
+      )
+        .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object')
+        .map((e, idx) => {
+          const evDate =
+            typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+              ? e.date
+              : todayDate;
+          const evStart =
+            typeof e.startTime === 'string' && /^\d{2}:\d{2}$/.test(e.startTime)
+              ? e.startTime
+              : '09:00';
+          const evEnd =
+            typeof e.endTime === 'string' && /^\d{2}:\d{2}$/.test(e.endTime)
+              ? e.endTime
+              : '10:00';
+          return {
+            id: typeof e.id === 'string' && e.id ? e.id : `cal-${idx + 1}`,
+            summary: String(e.summary || 'Evento'),
+            description:
+              typeof e.description === 'string' ? e.description : undefined,
+            date: evDate,
+            startTime: evStart,
+            endTime: evEnd,
+            startIso: `${evDate}T${evStart}:00-03:00`,
+            endIso: `${evDate}T${evEnd}:00-03:00`,
+            isAllDay: Boolean(e.allDay),
+            calendarId:
+              typeof e.calendarId === 'string' ? e.calendarId : 'primary',
+            accountEmail:
+              typeof e.accountEmail === 'string' ? e.accountEmail : undefined,
+            canEdit: e.canEdit !== false,
+            eventType:
+              typeof e.eventType === 'string' ? e.eventType : 'default',
+          };
+        });
+
+      let reconstructedProposal = undefined;
+      const priorAssistantMsg = [...messages.slice(0, -1)]
+        .reverse()
+        .find((m: { role?: string }) => m?.role === 'assistant') as
+        | {
+            content?: string;
+            context?: { proposedBlocks?: Array<Record<string, unknown>> };
+          }
+        | undefined;
+      if (priorAssistantMsg) {
+        const ctxBlocks = Array.isArray(priorAssistantMsg.context?.proposedBlocks)
+          ? priorAssistantMsg.context!.proposedBlocks!
+          : [];
+        const proseBlocks =
+          ctxBlocks.length === 0 && typeof priorAssistantMsg.content === 'string'
+            ? extractProposedBlocksFromScheduleProse({
+                replyText: priorAssistantMsg.content,
+                todayDate,
+                currentTime: cleanTimeV2,
+                userPrompt: lastUserPromptV2,
+              })
+            : [];
+        const rawBlocks = (ctxBlocks.length > 0 ? ctxBlocks : proseBlocks)
+          .filter((b) => Boolean(b) && typeof b === 'object')
+          .map((b) => ({
+            title: String(b.title || 'Sessão de Foco'),
+            date: typeof b.date === 'string' ? b.date : todayDate,
+            startTime:
+              typeof b.startTime === 'string' ? b.startTime : cleanTimeV2,
+            durationMinutes:
+              typeof b.durationMinutes === 'number' ? b.durationMinutes : 50,
+            category:
+              typeof b.category === 'string' ? b.category : 'Projetos',
+            isFocus: b.isFocus !== false,
+          }));
+        const prunedBlocks = pruneProposedBlocksForCleanHome(
+          rawBlocks,
+          lastUserPromptV2,
+        );
+        if (prunedBlocks.length > 0) {
+          const chosenTitle =
+            extractChosenOptionTitleFromReply(
+              String(priorAssistantMsg.content || ''),
+              lastUserPromptV2,
+            ) || prunedBlocks[0].title;
+          reconstructedProposal = stageStructuredProposal({
+            conversationId: conversationIdV2,
+            topic: chosenTitle,
+            recommendedOptionIndex: 1,
+            options: [
+              {
+                optionIndex: 1,
+                canonicalTitle: chosenTitle,
+                summary: String(
+                  priorAssistantMsg.content || chosenTitle,
+                ).slice(0, 160),
+                proposedBlocks: prunedBlocks.map((b) => ({
+                  title: b.title,
+                  canonicalTitle: b.title,
+                  category: b.category,
+                  priority: 'high' as const,
+                  date: b.date,
+                  startTime: b.startTime,
+                  durationMinutes: b.durationMinutes,
+                  isBreak: !b.isFocus,
+                })),
+              },
+            ],
+            anchor: v2Anchor,
+            existingHabits: v2MetaItems.filter((i) => i.isHabit),
+          });
+        }
+      }
+
+      const startedAt = Date.now();
+      try {
+        const loopOutput = await runOrionAgentLoop({
+          conversationId: conversationIdV2,
+          userPrompt: lastUserPromptV2,
+          conversationHistory: messages
+            .slice(0, -1)
+            .filter(
+              (m: { role?: string; content?: string }) =>
+                m && typeof m.content === 'string',
+            )
+            .map((m: { role: string; content: string }) => ({
+              role: (m.role === 'assistant' ? 'assistant' : 'user') as
+                | 'user'
+                | 'assistant',
+              content: String(m.content || ''),
+            })),
+          referenceNow: referenceNowIsoV2,
+          timezone: 'America/Sao_Paulo',
+          metaItems: v2MetaItems,
+          calendarEvents: v2CalendarEvents,
+          activeProposal: reconstructedProposal,
+          apiKey:
+            env.GEMINI_API_KEY?.trim() ||
+            process.env.GEMINI_API_KEY?.trim() ||
+            '',
+        });
+
+        const v2Response = adaptOrionLoopOutputToChatResponse({
+          loopOutput,
+          preferredMode,
+          todayDate,
+          currentTime: cleanTimeV2,
+          googleConnected: Boolean(googleConnected),
+          userPrompt: lastUserPromptV2,
+          latencyMs: Math.max(1, Date.now() - startedAt),
+        });
+
+        res.json(v2Response);
+        return;
+      } catch (err) {
+        if (err instanceof OrionCapacityError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        const { status, message } = formatGeminiError(err);
+        res.status(status).json({ error: message });
+        return;
+      }
     }
 
     const appSummaryText = appSummary
