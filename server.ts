@@ -32,6 +32,10 @@ import {
   resolveOrionDateScope,
   verifyOrionIntentCoverage,
 } from './src/utils/orionIntentHelpers.ts';
+import {
+  buildAvailableTimeSlots,
+  formatTimeSlotPlanForPrompt,
+} from './src/utils/timeSlotSolver.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2422,11 +2426,46 @@ REGRAS DE FORMATO:
         ? detectedSubIntents.map((i, idx) => `${idx + 1}. [${i.kind}] ${i.detail}`).join('\n')
         : 'Nenhuma sub-intenção estruturada pré-detectada (conversa/consulta livre).';
 
+    const timeSlotSolution = buildAvailableTimeSlots({
+      userText: lastUserText,
+      todayDate,
+      currentTime,
+      existingMissions: (Array.isArray(missions) ? missions : []).map((item: unknown) => {
+        const m = (item && typeof item === 'object' ? item : {}) as {
+          date?: string;
+          time?: string;
+          durationMin?: number;
+          title?: string;
+        };
+        return {
+          date: m.date || todayDate,
+          startTime: m.time,
+          durationMin: m.durationMin,
+          title: m.title,
+        };
+      }),
+      calendarEvents: (Array.isArray(calendarEvents) ? calendarEvents : []).map((item: unknown) => {
+        const e = (item && typeof item === 'object' ? item : {}) as {
+          date?: string;
+          startTime?: string;
+          endTime?: string;
+          summary?: string;
+        };
+        return {
+          date: e.date || todayDate,
+          startTime: e.startTime,
+          endTime: e.endTime,
+          title: e.summary,
+        };
+      }),
+    });
+    const timeSlotPlanText = formatTimeSlotPlanForPrompt(timeSlotSolution);
+
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje (CANÔNICA — sempre use esta data exata ao citar "hoje"): ${todayDate} (${todayDate.split('-').reverse().join('/')}) | Hora local: ${currentTime || 'agora'}
 - Sub-intenções detectadas neste turno (CUBRA TODAS em paralelo no mesmo JSON quando aplicável):
 ${subIntentsText}
-- Chat unificado Orion (comandos aceitos: app META, rotina, estudos, Google Calendar, Gmail, WhatsApp e pesquisa web)
+${timeSlotPlanText ? `${timeSlotPlanText}\n` : ''}- Chat unificado Orion (comandos aceitos: app META, rotina, estudos, Google Calendar, Gmail, WhatsApp e pesquisa web)
 ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atuação / Profissão: ${userProfession.trim()}\n` : ''}${typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim() ? `- Meta principal de 30 dias: "${userPrimaryGoal.trim()}"\n` : ''}${typeof weeklyReviewReminderEnabled === 'boolean' ? `- Lembrete de revisão dominical: ${weeklyReviewReminderEnabled ? 'ativo' : 'desativado'}\n` : ''}- Google Calendar conectado agora: ${googleConnected ? 'SIM' : 'NÃO'}
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
 - WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
@@ -2465,6 +2504,7 @@ Responda como Orion à última mensagem de ${userName}.`;
       userText: lastUserText,
       mode: preferredMode,
       webSearchTriggered,
+      hasTimeWindow: timeSlotSolution.detected,
     });
 
     try {
