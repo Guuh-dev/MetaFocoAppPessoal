@@ -1620,6 +1620,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       }
 
+      if (response.orionTelemetry) {
+        const t = response.orionTelemetry;
+        const modeLabel = t.route === 'thinking' ? 'Thinking' : 'Fast';
+        const fallbackSuffix = t.fallbackUsed ? ' · fallback' : '';
+        finalTraceSteps.push({
+          id: `telemetry-${Date.now().toString(36)}`,
+          kind: 'thought',
+          title: `Modelo: ${t.modelUsed} (${modeLabel}${fallbackSuffix}) · ${t.latencyMs}ms`,
+          detail: `Busca: ${t.searchProvider}${t.fallbackReason ? ` · Motivo fallback: ${t.fallbackReason}` : ''}`,
+          status: 'done',
+        });
+      }
+
       const hasPendingAppPopup = Boolean(appPermDescriptor && !shouldAutoApplyAppOps);
       const hasAppliedAppOps = Boolean(
         shouldAutoApplyAppOps && appMutationResult.changedCount > 0,

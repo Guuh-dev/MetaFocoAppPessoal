@@ -543,6 +543,15 @@ export interface ChatMessage {
   lastTargetPlatform?: 'meta' | 'google_calendar' | 'gmail' | 'whatsapp';
 }
 
+export interface OrionTelemetry {
+  modelUsed: string;
+  route: 'fast' | 'thinking';
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  latencyMs: number;
+  searchProvider: string;
+}
+
 export interface AIChatResponse {
   resposta: string;
   modoAtual: ChatMode;
@@ -559,4 +568,5 @@ export interface AIChatResponse {
   pesquisaWebRealizada?: string;
   webSearchResults?: WebSearchResultItem[];
   memoriasParaSalvar?: { content: string; category: MemoryCategory }[];
+  orionTelemetry?: OrionTelemetry;
 }
