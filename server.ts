@@ -3407,6 +3407,23 @@ Responda como Orion à última mensagem de ${userName}.`;
               );
             });
           const normalizedReply = normalizeServerText(String(parsedRecord.resposta || ''));
+          if (!hasActionPayload && typeof parsedRecord.resposta === 'string') {
+            const sealed = parsedRecord.resposta
+              .replace(
+                /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?)[^.\n!?]*[.!?]?/gi,
+                '',
+              )
+              .replace(/\n{3,}/g, '\n\n')
+              .replace(/[ \t]{2,}/g, ' ')
+              .trim();
+            if (sealed !== parsedRecord.resposta.trim()) {
+              parsedRecord.resposta = !sealed
+                ? 'Montei a sugestão acima. Quer que eu adicione esse plano como missões na sua grade?'
+                : /\?\s*$/.test(sealed)
+                  ? sealed
+                  : `${sealed}\n\nQuer que eu adicione esse plano como missões na sua grade?`;
+            }
+          }
           const claimsAction =
             /\b(preparei|preparamos|montei|organizei|exclui|apaguei|limpei|removi|criei|adicionei|atualizei|reagendei|conclui|sincronizei)\b/.test(
               normalizedReply,
