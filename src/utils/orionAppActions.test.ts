@@ -12,9 +12,11 @@ import {
   enforceCanonicalTodayDateInProse,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
+  extractChosenOptionTitleFromReply,
   extractProposedBlocksFromScheduleProse,
   extractSuggestedMissionsFromReply,
   findDuplicateMissions,
+  injectChosenOptionTitleIntoBlocks,
   resolveAppOperationsWithFallback,
   upsertMissionsIdempotent,
 } from './orionAppActions';
@@ -2267,9 +2269,10 @@ test('v2.1.0: 2-tier model router defaults thinking route to gemini-4-hydrogen w
 
   const thinkingChain = resolveOrionModelCandidates('thinking');
   assert.equal(thinkingChain[0].model, 'gemini-4-hydrogen');
-  assert.equal(thinkingChain[1].model, 'gemini-3.5-flash');
-  assert.equal(thinkingChain[2].model, 'gemini-3.6-flash');
-  assert.ok(thinkingChain.some((c) => c.model === 'gemini-3.8-flash'));
+  assert.equal(thinkingChain[1].model, 'gemini-3.6-flash');
+  assert.equal(thinkingChain[2].model, 'gemini-3.5-flash');
+  assert.equal(thinkingChain[3].model, 'gemini-3.8-flash');
+  assert.equal(thinkingChain[4].model, 'gemini-3.5-flash-lite');
 
   const fastChain = resolveOrionModelCandidates('fast');
   assert.equal(fastChain[0].model, 'gemini-3.6-flash');
@@ -3058,6 +3061,213 @@ test('v2.1.0 hotfix: POST /api/ai/chat Turn 2 with proposedBlocks in history ret
     server.close();
   }
 });
+
+test('v2.1.0: past/overdue bulk deletes remove date < todayIso missions in META and queue editable past Calendar events', () => {
+  const state = createSeedState(new Date('2026-12-08T12:00:00Z'));
+  const todayIso = '2026-12-08';
+  state.missions = [
+    {
+      id: 'm-past-1',
+      title: 'Bloco atrasado 1',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-07',
+      time: '23:10',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: true,
+    },
+    {
+      id: 'm-past-2',
+      title: 'Hidratação ontem (concluída)',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-07',
+      time: '22:00',
+      durationMin: 15,
+      difficulty: 'P',
+      xp: 10,
+      coins: 5,
+      completed: true,
+      priority: false,
+    },
+    {
+      id: 'm-today-1',
+      title: 'Missão de hoje',
+      attributeId: state.attributes[0].id,
+      date: todayIso,
+      time: '14:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: false,
+    },
+  ];
+
+  const pastDaysOps = resolveAppOperationsWithFallback(
+    [],
+    'Pode excluir os dos dias passados também',
+    '',
+    state,
+    todayIso,
+  );
+  assert.equal(pastDaysOps.length, 1);
+  assert.equal(pastDaysOps[0].tipo, 'excluir_missoes');
+  assert.deepEqual(pastDaysOps[0].ids, ['m-past-1', 'm-past-2']);
+
+  const overdueOnlyOps = resolveAppOperationsWithFallback(
+    [],
+    'Limpa todas as missões atrasadas do app META',
+    '',
+    state,
+    todayIso,
+  );
+  assert.equal(overdueOnlyOps.length, 1);
+  assert.equal(overdueOnlyOps[0].tipo, 'excluir_missoes');
+  assert.deepEqual(overdueOnlyOps[0].ids, ['m-past-1']);
+
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: 'Pode excluir os dos dias passados também',
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: todayIso,
+    currentAppOps: pastDaysOps,
+    calendarEvents: [
+      {
+        id: 'cal-past-1',
+        summary: 'Foco Ontem',
+        date: '2026-12-07',
+        startTime: '23:10',
+        endTime: '00:00',
+        calendarId: 'primary',
+        canEdit: true,
+      },
+      {
+        id: 'cal-today-1',
+        summary: 'Foco Hoje',
+        date: todayIso,
+        startTime: '14:00',
+        endTime: '14:50',
+        calendarId: 'primary',
+        canEdit: true,
+      },
+    ],
+  });
+  assert.ok(calAction, 'Expected Calendar delete confirmation action for past days');
+  assert.equal(calAction.tipo, 'gerenciar_google_calendar');
+  assert.deepEqual(
+    (calAction.eventosGoogleParaExcluir || []).map((e) => e.googleEventId),
+    ['cal-past-1'],
+  );
+});
+
+test('v2.1.0: chosen option title replaces generic project placeholders in proposedBlocks for BOTH META and mirrored Calendar events', () => {
+  const state = createSeedState(new Date('2026-12-08T00:50:00Z'));
+  const todayIso = '2026-12-08';
+
+  const priorReply = [
+    '### Sugestões reais para seu portfólio GitHub',
+    '1. **Local-First RAG & Search CLI**: Ferramenta CLI em TypeScript com índice vetorial local e zero nuvem.',
+    '2. **Capacitor OTA Diff Inspector**: CLI de auditoria de bundles web.',
+    '',
+    '### ⚡ Grade de Blocos da Madrugada (Proposta para o META)',
+    '- 00:55–01:45 — Foco: Arquitetura & Core do Novo Projeto',
+    '- 01:45–01:55 — Pausa & Hidratação',
+    '- 01:55–02:45 — Foco: Implementação MVP & Testes do Novo Projeto',
+  ].join('\n');
+
+  const userConfirm =
+    'Curti a opção 1. Cria esses blocos da madrugada pra mim e joga só os de foco pro Google Calendar';
+
+  assert.equal(
+    extractChosenOptionTitleFromReply(priorReply, userConfirm),
+    'Local-First RAG & Search CLI',
+  );
+
+  const blocks = [
+    {
+      title: 'Foco: Arquitetura & Core do Novo Projeto',
+      date: todayIso,
+      startTime: '00:55',
+      durationMinutes: 50,
+      category: 'Projetos',
+      isFocus: true,
+      notificationMinutes: 10,
+    },
+    {
+      title: 'Pausa & Hidratação',
+      date: todayIso,
+      startTime: '01:45',
+      durationMinutes: 10,
+      category: 'Saúde',
+      isFocus: false,
+      notificationMinutes: 0,
+    },
+    {
+      title: 'Foco: Implementação MVP & Testes do Novo Projeto',
+      date: todayIso,
+      startTime: '01:55',
+      durationMinutes: 50,
+      category: 'Projetos',
+      isFocus: true,
+      notificationMinutes: 10,
+    },
+  ];
+
+  const injected = injectChosenOptionTitleIntoBlocks(blocks, 'Local-First RAG & Search CLI');
+  assert.equal(injected[0].title, 'Foco: Arquitetura & Core — Local-First RAG & Search CLI');
+  assert.equal(injected[1].title, 'Pausa & Hidratação');
+  assert.equal(
+    injected[2].title,
+    'Foco: Implementação MVP & Testes — Local-First RAG & Search CLI',
+  );
+
+  const history: ChatMessage[] = [
+    {
+      id: 'a-opt-1',
+      role: 'assistant',
+      content: priorReply,
+      createdAt: '2026-12-08T00:50:00Z',
+      proposedBlocks: blocks,
+    },
+  ];
+
+  const appOps = resolveAppOperationsWithFallback([], userConfirm, '', state, todayIso, {
+    conversationHistory: history,
+    currentTime: '00:51',
+  });
+  assert.equal(appOps.length, 1);
+  assert.equal(appOps[0].tipo, 'adicionar_missoes');
+  const createdTitles = (appOps[0].missoes || []).map((m) => m.titulo);
+  assert.ok(createdTitles.includes('Foco: Arquitetura & Core — Local-First RAG & Search CLI'));
+  assert.ok(createdTitles.includes('Pausa & Hidratação'));
+  assert.ok(
+    createdTitles.includes('Foco: Implementação MVP & Testes — Local-First RAG & Search CLI'),
+  );
+  assert.ok(createdTitles.every((t) => !/do Novo Projeto/i.test(t)));
+
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: userConfirm,
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: todayIso,
+    currentAppOps: appOps,
+    conversationHistory: history,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction.tipo, 'gerenciar_google_calendar');
+  const calTitles = (calAction.eventosGoogleParaCriar || []).map((e) => e.titulo);
+  assert.deepEqual(calTitles, [
+    'Foco: Arquitetura & Core — Local-First RAG & Search CLI',
+    'Foco: Implementação MVP & Testes — Local-First RAG & Search CLI',
+  ]);
+});
+
 
 
 

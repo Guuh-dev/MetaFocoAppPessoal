@@ -43,10 +43,6 @@ export function resolveOrionDateScope(text: string, todayStr: string): OrionDate
   const normalized = normalizeIntentText(text);
   const [year, month, day] = todayStr.split('-').map(Number);
 
-  if (isPastOrOverdueScopePrompt(text)) {
-    return { kind: 'range', startDate: '1970-01-01', endDate: addDays(todayStr, -1) };
-  }
-
   if (/\b(?:proxima\s+)?semana\b/.test(normalized)) {
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
     const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
@@ -98,6 +94,10 @@ export function resolveOrionDateScope(text: string, todayStr: string): OrionDate
     if (offset === 0 || weekdayMatch[1]) offset += 7;
     const date = addDays(todayStr, offset);
     return { kind: 'date', startDate: date, endDate: date };
+  }
+
+  if (isPastOrOverdueScopePrompt(text)) {
+    return { kind: 'range', startDate: '1970-01-01', endDate: addDays(todayStr, -1) };
   }
 
   if (/\b(tudo|todos|todas|inteir[oa]s?|complet[oa]s?|geral)\b/.test(normalized)) {
