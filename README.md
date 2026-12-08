@@ -1,19 +1,40 @@
-# META — Rotina, Disciplina & RPG Pessoal
+<div align="center">
+  <img src="public/icon.svg" alt="META Logo" width="76" height="76" />
+  <h1>META — Rotina, Disciplina &amp; RPG Pessoal</h1>
+  <p>
+    <strong>Transforme objetivos reais em semanas executáveis — sem recomeçar do zero e com o assistente agêntico Orion Core v3.</strong>
+  </p>
 
-> **Transforme objetivos reais em semanas executáveis — sem recomeçar do zero e com apoio do assistente Orion.**
+  <p>
+    <a href="https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/Release-v2.0.0-D97757?style=for-the-badge&logo=android&logoColor=white" alt="Release v2.0.0" /></a>
+    <img src="https://img.shields.io/badge/Orion%20Core-v3%20Agentic-1B6B52?style=for-the-badge&logo=google-gemini&logoColor=white" alt="Orion Core v3" />
+    <img src="https://img.shields.io/badge/Capacitor%208-Android%20Kotlin-141413?style=for-the-badge&logo=capacitor&logoColor=5EEAD4" alt="Capacitor 8" />
+    <img src="https://img.shields.io/badge/OTA-GitHub%20Releases-111312?style=for-the-badge&logo=github&logoColor=white" alt="OTA Self-Hosted" />
+  </p>
 
-[![React](https://img.shields.io/badge/React-19-1B6B52?style=flat-square&logo=react&logoColor=5EEAD4)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-111312?style=flat-square&logo=typescript&logoColor=5EEAD4)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-8.3-111312?style=flat-square&logo=vite&logoColor=5EEAD4)](https://vite.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-111312?style=flat-square&logo=tailwindcss&logoColor=5EEAD4)](https://tailwindcss.com/)
-[![Motion](https://img.shields.io/badge/Motion-12-111312?style=flat-square&logo=framer&logoColor=5EEAD4)](https://motion.dev/)
-[![Gemini API](https://img.shields.io/badge/Gemini%203.6-Orion%20IA-1B6B52?style=flat-square&logo=google-gemini&logoColor=white)](https://ai.google.dev/)
-[![Firebase](https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-111312?style=flat-square&logo=firebase&logoColor=F5C065)](https://firebase.google.com/)
-[![WhatsApp](https://img.shields.io/badge/WhatsApp-Baileys%20QR%20%2F%20C%C3%B3digo-111312?style=flat-square&logo=whatsapp&logoColor=5EEAD4)](https://github.com/WhiskeySockets/Baileys)
-[![PWA](https://img.shields.io/badge/PWA-Offline--First-1B6B52?style=flat-square&logo=pwa&logoColor=white)](https://web.dev/progressive-web-apps/)
-[![Android APK](https://img.shields.io/badge/Android-v2.0.0-1B6B52?style=flat-square&logo=android&logoColor=white)](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0)
+  <p>
+    <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-1B6B52?style=flat-square&logo=react&logoColor=5EEAD4" alt="React 19" /></a>
+    <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-111312?style=flat-square&logo=typescript&logoColor=5EEAD4" alt="TypeScript 5.8" /></a>
+    <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-8-111312?style=flat-square&logo=vite&logoColor=5EEAD4" alt="Vite 8" /></a>
+    <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind%20CSS-4-111312?style=flat-square&logo=tailwindcss&logoColor=5EEAD4" alt="Tailwind CSS 4" /></a>
+    <a href="https://motion.dev/"><img src="https://img.shields.io/badge/Motion-12-111312?style=flat-square&logo=framer&logoColor=5EEAD4" alt="Motion 12" /></a>
+    <a href="https://firebase.google.com/"><img src="https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-111312?style=flat-square&logo=firebase&logoColor=F5C065" alt="Firebase" /></a>
+    <a href="https://github.com/WhiskeySockets/Baileys"><img src="https://img.shields.io/badge/WhatsApp-Baileys%20QR%20%2F%20C%C3%B3digo-111312?style=flat-square&logo=whatsapp&logoColor=5EEAD4" alt="WhatsApp" /></a>
+    <a href="https://web.dev/progressive-web-apps/"><img src="https://img.shields.io/badge/PWA-Offline--First-1B6B52?style=flat-square&logo=pwa&logoColor=white" alt="PWA" /></a>
+  </p>
 
-O **META** é um Progressive Web App (*mobile-first*) de produtividade e RPG pessoal criado para resolver o maior gargalo da rotina moderna: planos irreais que quebram no primeiro imprevisto e fazem você abandonar tudo na quarta-feira. Aqui, suas missões só entram nas suas **janelas livres reais**, cada execução gera **XP, moedas e evolução de Rank**, e a IA **Orion** ajusta sua agenda sem culpa quando o dia muda.
+  <p>
+    <a href="#preview-visual">Preview Visual</a> •
+    <a href="#orion-core-v3--ecossistema-ag%C3%AAntico">Orion Core v3</a> •
+    <a href="#vers%C3%A3o-android--download">Android APK &amp; OTA</a> •
+    <a href="#arquitetura--fluxo-de-dados">Arquitetura</a> •
+    <a href="#como-rodar-localmente-e-publicar">Como Rodar</a>
+  </p>
+</div>
+
+---
+
+O **META** é um aplicativo pessoal de rotina, foco e gamificação (*mobile-first*, Android nativo via Capacitor 8 + PWA offline-first) criado para resolver o maior gargalo da produtividade moderna: planos irreais que quebram no primeiro imprevisto e fazem você abandonar tudo na quarta-feira. Aqui, suas missões entram apenas nas suas **janelas livres reais**, cada execução gera **XP, moedas e evolução de Rank**, e a IA **Orion Core v3** orquestra múltiplas ações na sua agenda sem culpa quando o dia muda.
 
 ---
 
@@ -22,100 +43,113 @@ O **META** é um Progressive Web App (*mobile-first*) de produtividade e RPG pes
 <div align="center">
   <img src="docs/screenshots/meta-profissoes-loop.gif" alt="Animação metamórfica contínua de boas-vindas do META" width="248" />
   <br />
-  <sub><em>Transição contínua entre áreas profissionais no Menu de Início do META (60 FPS no app)</em></sub>
+  <sub><em>Ilustração vetorial metamórfica contínua no Menu de Início do META (60 FPS no app)</em></sub>
 </div>
 
-| Boas-vindas Metamórfico | Profissões & Sugestões | Home · Modo Obsidiana |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/onboarding-welcome.png" alt="Boas-vindas do META com ilustração animada" width="240" /> | <img src="docs/screenshots/onboarding-professions.png" alt="Etapa de Profissões com 21 áreas e mini-sugestões" width="240" /> | <img src="docs/screenshots/home-dark.png" alt="Painel Home no tema escuro Obsidiana" width="240" /> |
+<br />
 
-| Home · Modo Sálvia & Creme | Orion IA · Grill-Me & Ferramentas | RPG & Loja de Recompensas |
+| Home · Carvão &amp; Terracota (`v2.0.0`) | Orion Core v3 · Chat &amp; Ações | Agenda · Semana &amp; Mês |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/home-light.png" alt="Painel Home no tema claro Sálvia e Creme" width="240" /> | <img src="docs/screenshots/orion-chat.png" alt="Chat com o Orion e sugestões da profissão" width="240" /> | <img src="docs/screenshots/rpg-shop.png" alt="Sistema de Ranks, Atributos e Loja" width="240" /> |
+| <img src="docs/screenshots/home-claude-dark.png" alt="Painel Home no tema Carvão e Terracota" width="240" /> | <img src="docs/screenshots/orion-chat.png" alt="Chat Orion Core v3 com resumo de ações aplicadas" width="240" /> | <img src="docs/screenshots/week-calendar.png" alt="Calendário mensal e diário na aba Semana" width="240" /> |
+
+| Home · Obsidiana &amp; Esmeralda | Home · Sálvia &amp; Creme | RPG · Ranks &amp; Loja |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-dark.png" alt="Painel Home no tema Obsidiana e Esmeralda" width="240" /> | <img src="docs/screenshots/home-light.png" alt="Painel Home no tema claro Sálvia e Creme" width="240" /> | <img src="docs/screenshots/rpg-shop.png" alt="Sistema de 6 Ranks, Atributos e Loja de Recompensas" width="240" /> |
+
+| Boas-vindas Metamórfico | 21 Profissões &amp; 63 Sugestões |
+| :---: | :---: |
+| <img src="docs/screenshots/onboarding-welcome.png" alt="Boas-vindas do META com ilustração animada" width="240" /> | <img src="docs/screenshots/onboarding-professions.png" alt="Etapa de Profissões com 21 áreas e mini-sugestões" width="240" /> |
 
 ---
 
-## Versão Android & Download
+## Versão Android &amp; Download
 
-A versão nativa **META Android v2.0.0** reúne o Orion Core v3, pesquisa técnica mais rápida, ações compostas sincronizadas com Google Calendar, rolagem confiável no mobile e atualizações OTA identificadas por `bundleId`.
+A versão nativa **META Android `v2.0.0`** (`app.metafoco.android`) reúne o **Orion Core v3**, pesquisa técnica rápida com cache, ações compostas sincronizadas com Google Calendar, rolagem mobile em 1 toque, notificações nativas, widget Kotlin na tela inicial e atualizações **OTA** sem Play Store.
 
-- **APK oficial:** [Baixar META-v2.0.0.apk no GitHub Releases](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0)
-- **Versão web/OTA:** `2.0.0` (atualizações nativas e web são versionadas separadamente).
-- **Instalação:** baixe o APK em um aparelho Android e permita a instalação para este aplicativo de origem quando solicitado.
+- **APK Oficial:** [Baixar `META-v2.0.0.apk` no GitHub Releases](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0)
+- **Versão Nativa &amp; Web/OTA:** `2.0.0` (`versionCode = 2`), com verificação estrita por `SHA-256` e `bundleId`.
+- **Instalação:** baixe o APK em um aparelho Android e permita a instalação para a fonte quando solicitado.
 
-Guia de build, assinatura, publicação e OTA: [`docs/ANDROID_2.0.0.md`](docs/ANDROID_2.0.0.md).
+Guia completo de build, assinatura, widget Kotlin e OTA: [`docs/ANDROID_2.0.0.md`](docs/ANDROID_2.0.0.md).
 
 ---
 
 ## A Filosofia Anti-Recomeço do Zero
 
-1. **Planejamento dentro da sua janela real:** Você define exatamente quais dias e horários estão livres (`Janelas Livres`). O app nunca lota sua agenda além do que cabe na sua vida.
-2. **Desvios não apagam seu progresso:** Se uma missão atrasou ou o dia fugiu do controle, o alerta em tempo real oferece um ajuste automático via IA em vez de punir sua ofensiva do zero.
-3. **Dopamina ligada à execução real:** Cada bloco concluído e hábito marcado evolui seus atributos (`Negócio`, `Estudo`, `Saúde`, `Projetos`) e rende moedas para trocar por **lazer sem culpa** na Loja.
+1. **Planejamento dentro da sua janela real:** Você define quais dias e horários estão livres (`Janelas Livres`). O app nunca lota sua agenda além do que cabe na sua vida.
+2. **Desvios não apagam seu progresso:** Se uma missão atrasou ou o dia fugiu do controle, o Orion limpa atrasadas e reorganiza o restante em 1 comando, sem punir sua ofensiva do zero.
+3. **Dopamina ligada à execução real:** Cada missão concluída e hábito marcado evolui seus atributos (`Negócio`, `Estudo`, `Saúde`, `Projetos`) e rende moedas para trocar por **lazer sem culpa** na Loja.
 
 ---
 
-## Funcionalidades Principais
+## Orion Core v3 &amp; Ecossistema Agêntico
 
-### Menu de Início Editorial (6 Etapas) & 21 Profissões
-- **Ilustrações vetoriais metamórficas (`WelcomeMorphIllustration`):** Traços orgânicos desenhados ao vivo + constelações em verde-esmeralda que alternam entre mundos profissionais (*Negócios, Software/Código, Produto & Design, Dados & Finanças, Estudo & Pesquisa, Saúde & Operações*) na tela inicial e se adaptam à área escolhida.
-- **Seletor com 21 Profissões e 63 Mini-Sugestões:** Copiado e adaptado para o ecossistema META com prompts acionáveis (`Grill-Me`, `Mini Professor`, `Geral`) ou opção de assunto próprio.
-- **Recuperação imediata:** Restauração por backup JSON local ou conexão com conta Google antes mesmo de iniciar um novo perfil.
+- **Motor Multi-Intenção (`decomposeOrionSubIntents` + `verifyOrionIntentCoverage`):** Quebra pedidos compostos (ex.: *excluir atrasadas + criar bloco de foco às 14:45 com notificação + hidratação sem conflito + espelhar no Google Calendar*) em sub-intenções paralelas e executa reparo silencioso quando necessário.
+- **Contrato de Verdade Baseado no Ledger:** Separa `ADVISORY_SUGGESTION`, `READ_QUERY` e `MUTATION_ACTION`; planos de estudo/consultoria nunca são sobrescritos por falso positivo, e mutações são auditadas contra o ledger real antes de responder.
+- **Pesquisa Web Curada &amp; Rápida:** Limpeza determinística de ruído conversacional na query, *fast path* imediato de documentações oficiais, busca paralela com teto de `1.5s` e cache em memória de 15 min, exibindo fontes e favicons no modal **Resumo**.
+- **Permissões Seguras Estilo Claude (`OrionPermissionModal`):** Ações não destrutivas no META aplicam imediatamente com card **Desfazer** em 1 toque; exclusões e escritas externas (Google Calendar, Gmail, WhatsApp) passam por *bottom-sheet* sequencial com indicador `Etapa X de Y` e transições suaves.
+- **Integrações Gratuitas (Zero Custo Extra):**
+  - **Google Calendar:** CRUD completo com **11 cores oficiais** (`colorId`), limpeza + espelhamento composto e OAuth nativo PKCE / GIS.
+  - **Gmail (`gmail.modify` + `gmail.send`):** Leitura resumida e envio/organização com confirmação explícita.
+  - **WhatsApp (`@whiskeysockets/baileys`):** Pareamento via **Código de 8 dígitos** ou **QR Code**.
 
-### As 5 Abas do App
-| Aba | O que faz |
+---
+
+## As 5 Abas &amp; Temas Dinâmicos
+
+| Aba | O que entrega |
 | :--- | :--- |
-| **Home** | Anel semanal animado em SVG, missões do dia e atrasadas, banner discreto da meta de 30 dias, hábitos com *streak*, pílulas rápidas (`+ Missão`, `IA Planejar`, `Foco`, `Loja`) e feedback visual flutuante (`+XP · +moedas`). |
-| **Chat (Orion IA)** | Mentor pessoal com 4 modos (**Mentor Geral**, **Grill-Me de Rotina**, **Mini Professor**, **Gestor de Agenda**), memória permanente sincronizada no Firestore, histórico de conversas, barras de pensamento clicáveis e *bottom-sheet* de permissões estilo Claude. |
-| **RPG & Loja** | Evolução em **6 Ranks heráldicos** (*Bronze → Prata → Ouro → Platina → Diamante → Mestre*), barras de XP fluidas por atributo, banner de Level-Up/Rank-Up e Loja para resgatar recompensas reais com moedas. |
-| **Semana** | Calendário semanal com comparação entre blocos do META, eventos importados do Google Calendar, janelas livres e exportação `.ics` offline para qualquer aplicativo de agenda. |
-| **Insights & Domingo** | Painel analítico com constância, distribuição por atributo e fluxo guiado de **Revisão de Domingo** (com lembrete semanal configurável). |
+| **Home** | Anel semanal animado em SVG, missões do dia e atrasadas, banner de meta de 30 dias, hábitos com *streak*, pílulas rápidas (`+ Missão`, `IA Planejar`, `Foco`, `Loja`) e feedback flutuante (`+XP · +moedas`). |
+| **Chat (Orion IA)** | 4 modos (**Mentor Geral**, **Grill-Me**, **Mini Professor**, **Gestor de Agenda**), memória permanente sincronizada no Firestore, trace clicável, card **Desfazer** com reversão no Calendar e seta `↓` flutuante em 1 toque. |
+| **RPG &amp; Loja** | **6 Ranks heráldicos** (*Bronze → Prata → Ouro → Platina → Diamante → Mestre*), barras de XP por atributo, banner de Level-Up/Rank-Up e Loja de recompensas reais. |
+| **Semana** | Visualização semanal e mensal comparando blocos do META, eventos do Google Calendar, janelas livres e exportação `.ics` offline. |
+| **Insights &amp; Domingo** | Constância semanal, distribuição por atributo e fluxo guiado de **Revisão de Domingo**. |
 
-### Ecossistema de Integrações Gratuitas (Zero Custo Inicial)
-Todas as integrações rodam em infraestrutura própria sem assinaturas pagas extras:
-- **Google Calendar:** Leitura, criação, edição e exclusão com confirmação explícita e suporte às **11 cores oficiais** (`colorId`), além de fallback direto via Google Identity Services (`GIS`).
-- **Gmail (`gmail.modify` + `gmail.send`):** Leitura resumida da caixa de entrada e rascunho/envio com autorização em *bottom-sheet*.
-- **WhatsApp (`@whiskeysockets/baileys`):** Conexão dupla adaptada para desktop e celular — **Código de pareamento de 8 dígitos** (ideal para conectar usando o próprio celular) ou **QR Code**.
-- **Pesquisa Web Estendida:** Busca em tempo real via backend + *drill-down* clicável no modal **Resumo** exibindo os sites e favicons consultados pelo Orion.
-
-### Temas & Motion Design a 60fps
-- **Sistema de Temas Dinâmico:** `Automático (Sistema)` (sincroniza em tempo real com `prefers-color-scheme`, adotando o escuro **Obsidiana** `#111312` + `#5EEAD4` como padrão), **Obsidiana**, **Sálvia & Creme** (`#FAF8F5` + `#1B6B52`) e **Terracota** (`#FAF4EC` + `#B84A2C`), com boot *anti-FOUC* antes da montagem do React.
-- **Animações leves (`motion/react` v12):** Indicador deslizante na navegação inferior (`layoutId`), traços SVG com `pathLength`, molas táteis em modais e suporte integral a `prefers-reduced-motion`.
+- **4 Paletas com Boot Anti-FOUC:** `Automático (Sistema)`, **Carvão &amp; Terracota** (`#141413` + `#D97757`), **Obsidiana &amp; Esmeralda** (`#111312` + `#5EEAD4`), **Sálvia &amp; Creme** (`#FAF8F5` + `#1B6B52`) e **Terracota &amp; Areia** (`#FAF4EC` + `#B84A2C`), preservando separadamente sua variante escura e clara preferida ao alternar de modo.
 
 ---
 
-## Stack Tecnológica & Estrutura de Pastas
+## Arquitetura &amp; Fluxo de Dados
 
-- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS 4, `motion/react` v12, `lucide-react`
-- **Backend / BFF:** Node.js 22, Express 4 (`tsx`), `@google/genai` (Gemini `gemini-3.6-flash` + fallback `gemini-3.5-flash-lite` com cooldown inteligente de `503`), `@whiskeysockets/baileys` + `qrcode`
-- **Dados & Cloud:** `localStorage` offline-first + Service Worker (`vite-plugin-pwa`), Firebase Auth & Cloud Firestore
-- **Qualidade:** Node test runner (`src/utils/*.test.ts` + `tests/e2e/tier1_contracts.test.ts`) e Playwright Chromium (`tests/e2e/test_tier2_dom.py`)
+```mermaid
+flowchart LR
+  UI["React 19 + Motion 12<br/>Capacitor 8 Android + Kotlin Widget/OTA"] -->|"REST /api/* + X-META-API-Key"| BFF["Express BFF (server.ts)<br/>Orion Core v3 + Ledger Verifier"]
+  BFF -->|"Chat / Plan / 1-Pass Repair"| Gemini["Gemini API<br/>(Flash + Lite Fallback)"]
+  BFF -->|"Busca Paralela 1.5s + Cache 15m"| Web["Docs Oficiais + DDG + Wikipedia"]
+  BFF -->|"OAuth PKCE / Baileys"| Ext["Google Calendar · Gmail · WhatsApp"]
+  UI <-->|"Sync Offline-First"| Cloud["localStorage + Firebase Auth/Firestore"]
+  UI -->|"Check SHA-256 + bundleId"| OTA["GitHub Releases (ota-production)"]
+```
+
+### Stack Tecnológica &amp; Estrutura de Pastas
+
+- **Frontend:** React 19, TypeScript 5.8, Vite 8, Tailwind CSS 4, `motion/react` v12, `lucide-react`
+- **Mobile Nativo:** Capacitor 8 (Android Kotlin: `MetaWidgetProvider`, `MetaNativePlugin`, `MetaOtaPlugin`, `OtaBootGuard`)
+- **Backend / BFF:** Node.js 22, Express 4 (`tsx` / `esbuild`), `@google/genai`, `@whiskeysockets/baileys` + `qrcode`
+- **Dados &amp; Cloud:** `localStorage` offline-first, Firebase Auth &amp; Cloud Firestore
+- **Qualidade &amp; Segurança:** TypeScript estrito, ESLint (`firestore.rules`), testes unitários/segurança/contratos (`node --test`), Playwright Chromium (`tests/e2e/test_tier2_dom.py`) e scanner de segredos/bundle
 
 ```text
 MetaFocoAppPessoal/
-├── docs/screenshots/              # Capturas reais do app (dark, light, onboarding, chat, RPG)
+├── android/                       # Projeto Android nativo (Capacitor 8 + Kotlin Widget/OTA)
+├── docs/
+│   ├── screenshots/               # Capturas mobile reais da v2.0.0
+│   ├── ANDROID_2.0.0.md           # Guia de build, assinatura e OTA Android
+│   └── CONTEXT_V1.md              # Contexto técnico e contratos arquiteturais
 ├── public/                        # Ícones SVG/PNG e assets do PWA
-├── skills/                        # Documentação operacional para ações do Orion (Calendar & Integrations)
+├── scripts/                       # Scripts de OTA, release-check, segurança e verificação
+├── skills/                        # Skills operacionais do Orion (Calendar & Integrations)
 ├── src/
-│   ├── components/
-│   │   ├── WelcomeMorphIllustration.tsx  # Ilustrações vetoriais metamórficas por profissão
-│   │   ├── OnboardingFlow.tsx            # Menu de Início em 6 etapas
-│   │   ├── ProfessionSelector.tsx        # Dropdown das 21 profissões + 63 mini-sugestões
-│   │   ├── HomeView.tsx                  # Dashboard, anel semanal e bursts de XP/moedas
-│   │   ├── ChatView.tsx                  # Orion IA, Grill-Me, memória e integrações
-│   │   ├── RpgShopView.tsx               # 6 Ranks, atributos e Loja de Recompensas
-│   │   ├── WeekView.tsx & InsightsView.tsx
-│   │   ├── BottomNav.tsx & MotionPrimitives.tsx
-│   │   └── ...modais (Permission, Calendar, WhatsApp, Profile, Focus, AIPlanner)
-│   ├── services/                  # Clientes Gemini, Firebase, Google Calendar, Gmail e WhatsApp
-│   ├── utils/                     # Motor RPG, catálogo de profissões, temas, ações do Orion e testes
-│   ├── types/meta.ts              # Contratos de tipos TypeScript
-│   ├── App.tsx & index.css
-├── tests/e2e/                     # Suítes E2E Tier 1 (Node) e Tier 2 (Playwright)
-├── server.ts                      # Servidor Express + orquestração Gemini & ferramentas do Orion
-├── serverIntegrations.ts          # Endpoints gratuitos de Web Search, Gmail e WhatsApp (Baileys)
-├── index.html                     # Script síncrono anti-FOUC e fontes editoriais (Fraunces + Plus Jakarta Sans)
-└── vite.config.ts                 # Configuração Vite + Workbox PWA
+│   ├── components/                # UI (Home, Chat, RPG, Semana, Insights, Modais, Motion)
+│   ├── constants/                 # Versões (release.ts) e canais OTA
+│   ├── services/                  # Gemini, Firebase, Google Calendar, Gmail, WhatsApp, OTA, Nativo
+│   ├── utils/                     # Motor RPG, Orion Core v3 (intent/actions/memory), temas e testes
+│   └── types/meta.ts              # Contratos de tipos TypeScript
+├── tests/
+│   ├── e2e/                       # Suítes Tier 1 (contratos), Tier 2 (Playwright) e v1/OTA
+│   └── security/                  # Testes de hardening, auth, CORS e Firestore rules
+├── server.ts                      # Servidor Express + orquestração Gemini & Orion Core v3
+└── serverIntegrations.ts          # Web Search curado com cache, Gmail e WhatsApp (Baileys)
 ```
 
 ---
@@ -127,8 +161,7 @@ MetaFocoAppPessoal/
 git clone https://github.com/Guuh-dev/MetaFocoAppPessoal.git
 cd MetaFocoAppPessoal
 
-# Recomendado (ou npm install --legacy-peer-deps)
-bun install
+bun install --frozen-lockfile
 ```
 
 ### 2. Configuração do `.env`
@@ -143,69 +176,41 @@ APP_URL="http://localhost:3000"
 # Modo desenvolvimento (Express + Vite HMR na porta 3000)
 npm run dev
 
-# Build de produção + servidor Express estático + PWA
-npm run build
-NODE_ENV=production npx tsx server.ts
+# Build de produção (web + server.mjs)
+npm run build:prod
+NODE_ENV=production node server.mjs
 ```
 
-### 4. Validação & Testes
+### 4. Validação Completa &amp; Testes
 ```bash
-npm run lint                                    # Verificação estrita TypeScript
-npx tsx --test src/utils/*.test.ts              # Testes unitários do motor RPG & helpers
-npx tsx --test tests/e2e/tier1_contracts.test.ts # 54 contratos de tema, onboarding e IA
-PYTHONPATH=. python3 -m unittest tests/e2e/test_tier2_dom.py # 50 testes DOM reais em mobile
+npm run lint                                    # TypeScript estrito (tsc --noEmit)
+npm run lint:rules                              # ESLint nas regras do Firestore
+npm run test:unit                               # Suíte unitária (Orion, RPG, OTA, Auth, Tema)
+npm run test:security                           # Hardening de API, CORS, OAuth e segredos
+npm run test:contracts                          # Contratos Tier 1 (UI, Orion, Onboarding)
+npm run verify                                  # Scan de segredos + release-check
 ```
 
-### 5. Instalação no Celular (PWA) e Deploy
-- **PWA no Android / iOS:** Acesse a URL em produção pelo Chrome (Android) ou Safari (iOS) e toque em **"Instalar aplicativo"** / **"Adicionar à Tela de Início"**. O manifest já está configurado com `display: standalone`, fundo escuro `#111312` e cache offline Workbox.
-- **Deploy:** Compatível com qualquer runtime Node.js 22 (Cloud Run, Railway, Render) executando `npm run build` seguido de `NODE_ENV=production npx tsx server.ts`, além de suporte a deploy estático + serverless. *(Obs.: a sessão persistente do WhatsApp via Baileys requer disco persistente caso rode fora de servidor local/VM).*
+### 5. Instalação no Celular (APK / PWA) &amp; Deploy
+- **Android Nativo:** Instale [`META-v2.0.0.apk`](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0) e receba atualizações web futuras direto pelo app em **Perfil → Verificar atualização OTA**.
+- **PWA:** Acesse a URL em produção pelo Chrome (Android) ou Safari (iOS) e toque em **"Adicionar à Tela de Início"**.
+- **Deploy Backend (Render / Node 22):** Compatível com Docker (`Dockerfile`) ou Node 22 nativo via `npm run build:prod && NODE_ENV=production node server.mjs` (deploy automático configurado em `.github/workflows/render-deploy.yml`).
 
 ---
 
-## Histórico de Versões (Changelog)
+## Histórico de Versões (Changelog Completo em [`CHANGELOG.md`](CHANGELOG.md))
 
-### `v2.0.0` — APK Android nativo e Orion Core v3 (`2026-12-07`)
-- **APK nativo para download:** publicação automatizada em GitHub Releases com bundle web de produção sincronizado ao Android, artefato `META-v2.0.0.apk` e release notes consolidadas.
-- **Orion Core v3:** decomposição de múltiplas intenções, execução composta com resumo real e proteção contra alegações de ações não aplicadas.
-- **Pesquisa técnica mais rápida:** query limpa compartilhada entre busca e trace, curadoria imediata de documentação oficial, limite externo de 1,5 s e cache de 15 minutos.
-- **Google Calendar composto:** limpeza diária remove os eventos editáveis anteriores antes de criar a nova agenda; etapas de permissão preservam os controles sem sobreposição de toast.
-- **UX mobile e OTA:** rolagem ao fundo em um toque; atualização OTA da mesma versão web via `bundleId`.
-- Guia de build e publicação Android: [`docs/ANDROID_2.0.0.md`](docs/ANDROID_2.0.0.md).
-- Versões sincronizadas para o APK: `META_APP_VERSION = 2.0.0`, `META_WEB_VERSION = 2.0.0`; [download oficial](https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/tag/v2.0.0).
+### `v2.0.0` — APK Android Nativo &amp; Orion Core v3 (`2026-12-07`)
+- **APK nativo oficial (`META-v2.0.0.apk`):** versão sincronizada para `2.0.0` (`versionCode = 2`), release assinada no GitHub Releases e OTA baseline por `bundleId`.
+- **Orion Core v3:** decomposição multi-intenção (`decomposeOrionSubIntents`), verificador de cobertura, loop silencioso de reparo de 1 passagem, execução composta `delete + create` com resumo limpo e Truth Contract baseado no ledger.
+- **Pesquisa técnica rápida:** limpeza de ruído na query, *fast path* para docs oficiais, teto paralelo de `1.5s` e cache de 15 min.
+- **UX Mobile &amp; Motion:** transições sequenciais suaves (`AnimatePresence mode="wait"` + `Etapa X de Y`) no `OrionPermissionModal`, supressão de toasts intermediários em filas e seta flutuante `↓` em 1 toque.
 
-### `v1.0.0` — Fundação do app Android nativo (`2026-12-04`)
-- **App Android Nativo (`app.metafoco.android` · Capacitor 8):** Empacotamento nativo Android (`compileSdk 35`, `targetSdk 35`, `minSdk 24`) com splash escuro `#111312`, `StatusBar` sincronizada aos 4 temas, botão Voltar nativo e deep links `metafoco://home`, `metafoco://focus`, `metafoco://insights` e `app.metafoco.android://auth/callback`.
-- **Widget Nativo Android em Kotlin (`MetaWidgetProvider` + `MetaNativePlugin`):** Widget 4x2 redimensionável para a tela inicial do Android exibindo progresso semanal, nível/rank, ofensiva, top 3 missões priorizadas (atrasadas primeiro), indicador de Modo Foco ativo e botão rápido **Iniciar Foco**.
-- **Notificações Nativas & Timer de Foco Wall-Clock:** Canais nativos `meta_missions_channel`, `meta_focus_channel` e `meta_weekly_channel` via `@capacitor/local-notifications`, lembrete de **Revisão de Domingo às 18:00**, e timer do Modo Foco baseado em `endAtMs` real imune à suspensão do WebView.
-- **Atualizações OTA Self-Hosted (`MetaOtaPlugin` + `otaService.ts`):** Sistema de atualização Over-The-Air gratuito via GitHub Releases (`ota-preview` e `ota-production`) com verificação `SHA-256`, trava anti-path-traversal (`ZipSlip`), validação de `minNativeVersion` e rollback automático anti-crash em loop.
-- **Backend Standalone, OAuth Nativo PKCE & Segurança Hardened:** Autenticação opcional por `META_API_KEY` (`X-Meta-Api-Key`), CORS dinâmico para origens Capacitor (`capacitor://localhost`, `https://localhost`), fluxo OAuth Google nativo com PKCE S256 + handoff single-use de 120s, exportação nativa `.ics`/`.json` via `FileProvider` e CI/CD completo com 9 workflows no GitHub Actions.
-### `v0.7.0` — Animações 60fps, Ilustrações Metamórficas & README Pro (`2026-12-03`)
-- Adicionado componente `WelcomeMorphIllustration` com **6 cenas vetoriais desenhadas ao vivo** representando as áreas de atuação (*Negócios, Código/Engenharia, Produto & Design, Dados & Finanças, Estudo & Pesquisa, Saúde & Operações*), tanto no Boas-Vindas quanto sincronizado em tempo real na etapa de Profissões.
-- Aprimoradas as transições entre etapas do onboarding, molas táteis dos modais (`stiffness: 320, damping: 30`), troca de abas a 60fps e respeito integral a `prefers-reduced-motion`.
-- Implementadas **micro-animações de dopamina**: anel semanal SVG fluido na `Home`, check com bounce tátil + pílula flutuante (`+XP · +moedas`), barras de XP animadas no RPG, confirmação animada de resgate na Loja, estrela viva do Orion no Chat e banner discreto de **Nível / Rank alcançado**.
-- Criada galeria de capturas reais em `docs/screenshots/` e documentação completa em pt-BR.
+### `v1.5.0` – `v1.9.1` — Evolução Orion Core v2, Pesquisa Curada &amp; Hardening (`2026-12-06` – `2026-12-07`)
+- Separação `ADVISORY_SUGGESTION` vs. `READ_QUERY` vs. `MUTATION_ACTION`, desfazer em 1 toque com reversão no Google Calendar, persistência separada de tema escuro/claro, headers `X-Request-Id`/`X-Response-Time-Ms` e documentação de segurança.
 
-### `v0.6.0` — Menu de Início em 6 Etapas, Tema do Sistema & 21 Profissões (`2026-12-03` · `1589472`)
-- Criado o fluxo editorial **Menu de Início** em 6 etapas (*Boas-vindas, Nome, Profissões, Atributos RPG, Janela Real e Aparência + Meta de 30 dias*).
-- Catálogo completo com **21 áreas profissionais** e **63 mini-sugestões acionáveis** integradas ao Orion, plus recuperação por conta Google / JSON.
-- Motor de tema `system` sincronizado ao sistema operacional em tempo real, mantendo o tema escuro **Obsidiana** como padrão e script anti-FOUC no `index.html`.
-- Card de boas-vindas na `Home` para transformar a meta de 30 dias nas missões da semana em 1 toque.
+### `v1.0.0` — Fundação Android Nativo, Widget Kotlin &amp; OTA (`2026-12-04`)
+- Empacotamento Capacitor 8, widget 4x2 em Kotlin (`MetaWidgetProvider`), notificações nativas, timer de foco wall-clock e OTA self-hosted com rollback automático.
 
-### `v0.5.0` — Web Search com Fontes, WhatsApp Mobile (Código 8 Dígitos) & Gemini 3.6 (`2026-12-03` · `72f687c`, `e18771b`)
-- Pesquisa web estendida no painel **Resumo** do Orion com lista clicável de sites consultados e favicons.
-- Login duplo no WhatsApp (`WhatsAppConnectModal`): escolha entre **Código de pareamento de 8 dígitos** (prático para usuários no próprio celular) ou **QR Code**.
-- Atualização dos modelos de IA em `server.ts` para `gemini-3.6-flash` (primário) e `gemini-3.5-flash-lite` (fallback) com cooldown automático em erros `503`.
-
-### `v0.4.0` — Integrações Gratuitas: Web Search, Gmail & WhatsApp (`2026-12-03` · `2f6433a`)
-- Adicionado `serverIntegrations.ts` com endpoints gratuitos para busca DuckDuckGo, leitura/modificação/envio no Gmail e ponte WhatsApp via Baileys, além de documentação em `skills/integrations/skill.md`.
-
-### `v0.3.0` — Google Calendar CRUD Completo, 11 Cores & GIS OAuth (`2026-12-03` · `8214b3b`, `d503553`)
-- Suporte completo do Orion para criar, editar, colorir (`colorId` de 1 a 11) e excluir eventos no Google Calendar mediante permissão explícita.
-- Adicionado fallback automático com Google Identity Services (`GIS`) para resolver erros de login em iframe (`auth/internal-error`).
-
-### `v0.2.0` — UX Estilo Claude para Ferramentas & Permissões do Orion (`2026-12-03` · `88d11d6`, `b02c83d`, `4e1ae02`)
-- Barra de atividade viva (`OrionTraceBar`), mini-cards inline de ação abaixo do trace e modal de permissões redesenhado como *bottom-sheet* rolável (`max-h-[75dvh]`).
-- Remoção de desfoque (`backdrop-blur`) em overlays para visual limpo e padronização dos rótulos de tema escuro.
-
-### `v0.1.0` — Fundação META (`2026-12-02` · `5781f4f`, `9480795`)
-- Estrutura base das 5 abas (`Home`, `Chat`, `RPG`, `Semana`, `Insights`), motor de XP/moedas e 6 Ranks, Modo Foco com registro de distrações, Revisão de Domingo, exportação `.ics`, backup JSON e suporte offline-first via PWA.
+### `v0.1.0` – `v0.7.0` — Fundação Web, Onboarding Metamórfico &amp; Integrações (`2026-12-02` – `2026-12-03`)
+- As 5 abas, 6 Ranks, 21 profissões com ilustrações SVG metamórficas, Google Calendar CRUD, Gmail e WhatsApp via Baileys.
