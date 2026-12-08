@@ -361,8 +361,8 @@ export function resolveOrionModelCandidates(
     route === 'thinking'
       ? [
           { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
           { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
           { model: 'gemini-3.8-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
           { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
