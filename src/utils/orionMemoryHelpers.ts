@@ -11,6 +11,7 @@ import type {
   MemoryLayer,
   Mission,
   OrionMemory,
+  ProposedBlock,
   SuggestedMission,
 } from '../types/meta';
 import { addDaysISO } from './metaEngine';
@@ -407,6 +408,7 @@ export function buildConversationTurnSummary(
     | 'operacoesAppStatus'
     | 'resumoExecucaoApp'
     | 'acao'
+    | 'proposedBlocks'
     | 'lastSuggestedItems'
     | 'lastCreatedItems'
     | 'lastTargetDate'
@@ -465,6 +467,7 @@ export function buildConversationTurnSummary(
   }
 
   if (
+    msg.proposedBlocks?.length ||
     msg.lastSuggestedItems?.length ||
     msg.lastCreatedItems?.length ||
     msg.lastTargetDate ||
@@ -472,6 +475,7 @@ export function buildConversationTurnSummary(
   ) {
     summaryParts.push(
       `Contexto estruturado: ${JSON.stringify({
+        proposedBlocks: msg.proposedBlocks?.slice(0, 8) || [],
         lastSuggestedItems: msg.lastSuggestedItems?.slice(0, 6) || [],
         lastCreatedItems: msg.lastCreatedItems?.slice(0, 6) || [],
         lastTargetDate: msg.lastTargetDate,
@@ -1213,16 +1217,50 @@ export function resolveCalendarActionWithFallback(params: {
           rawAction.eventosGoogleParaExcluir.length > 0)),
   );
 
+  const focusOnlyMirror =
+    /\b(os\s+de\s+foco|s[oó]\s+(?:os\s+)?(?:blocos?\s+de\s+)?foco|apenas\s+(?:os\s+)?(?:blocos?\s+de\s+)?foco|somente\s+(?:os\s+)?(?:blocos?\s+de\s+)?foco)\b/i.test(
+      normUser,
+    );
+  const recentProposedBlocks: ProposedBlock[] = (() => {
+    for (let i = conversationHistory.length - 1; i >= Math.max(0, conversationHistory.length - 6); i--) {
+      const msg = conversationHistory[i];
+      if (msg.role === 'assistant' && Array.isArray(msg.proposedBlocks) && msg.proposedBlocks.length > 0) {
+        return msg.proposedBlocks;
+      }
+    }
+    return [];
+  })();
+  const isFocusMirrorCandidate = (item: {
+    titulo: string;
+    atributo?: string;
+    data?: string;
+    horario?: string;
+  }): boolean => {
+    const normTitle = normalizeTextKey(item.titulo);
+    const matchedBlock = recentProposedBlocks.find(
+      (b) =>
+        normalizeTextKey(b.title) === normTitle ||
+        (item.horario && b.startTime === item.horario && (!item.data || b.date === item.data)),
+    );
+    if (matchedBlock) return matchedBlock.isFocus;
+    return !/\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|descanso|alongamento|respir\w*|lembrete\s+de\s+(?:agua|hidrat\w*|pele))\b/i.test(
+      normalizeTextKey(`${item.titulo} ${item.atributo || ''}`),
+    );
+  };
+
   if (
     rawAction &&
     (!isUniversalBulkDelete || isCompoundDayCleanup) &&
     (rawAction.tipo !== 'nenhuma' || rawHasDirectCalendarOps)
   ) {
     if (rawAction.tipo === 'gerenciar_google_calendar' || rawHasDirectCalendarOps) {
-      const normalizedCreate = normalizeCreateCalendarItems(
+      const normalizedCreateRaw = normalizeCreateCalendarItems(
         rawAction.eventosGoogleParaCriar,
         todayStr,
       );
+      const normalizedCreate = focusOnlyMirror
+        ? normalizedCreateRaw.filter((item) => isFocusMirrorCandidate(item))
+        : normalizedCreateRaw;
       const hasEdits =
         Array.isArray(rawAction.eventosGoogleParaEditar) &&
         rawAction.eventosGoogleParaEditar.length > 0;
@@ -1442,6 +1480,9 @@ export function resolveCalendarActionWithFallback(params: {
     if (requestedTargetDate) {
       missionCandidates = missionCandidates.filter((mission) => mission.data === requestedTargetDate);
     }
+    if (focusOnlyMirror) {
+      missionCandidates = missionCandidates.filter((mission) => isFocusMirrorCandidate(mission));
+    }
     if (/\b(dois|duas|2)\b/.test(normUser)) {
       missionCandidates = missionCandidates.slice(0, 2);
     }
@@ -1510,8 +1551,11 @@ export function resolveCalendarActionWithFallback(params: {
   if (!asksCalendarWrite) return undefined;
 
   // 1. If currentAppOps created META missions AND user asked to write to Calendar, mirror/reconcile them
-  if (currentAddMissions.length > 0) {
-    const mappedCreates: GoogleCalendarCreateItem[] = currentAddMissions.map((m) => ({
+  const filteredCurrentAddMissions = focusOnlyMirror
+    ? currentAddMissions.filter((m) => isFocusMirrorCandidate(m))
+    : currentAddMissions;
+  if (filteredCurrentAddMissions.length > 0) {
+    const mappedCreates: GoogleCalendarCreateItem[] = filteredCurrentAddMissions.map((m) => ({
       titulo: m.titulo,
       data: m.data || todayStr,
       horario: m.horario || '19:00',
@@ -1547,12 +1591,22 @@ export function resolveCalendarActionWithFallback(params: {
   if (asksToMirrorAppSchedule && stateMissions.length > 0) {
     const targetDate = requestedTargetDate || todayStr;
     const todayMissions = stateMissions.filter((m) => m.date === targetDate && !m.completed);
-    const sourceMissions =
+    const baseSourceMissions =
       todayMissions.length > 0
         ? todayMissions
         : stateMissions.filter((m) => m.date === targetDate);
+    const attrMap = new Map(attributes.map((a) => [a.id, a.name]));
+    const sourceMissions = focusOnlyMirror
+      ? baseSourceMissions.filter((m) =>
+          isFocusMirrorCandidate({
+            titulo: m.title,
+            atributo: attrMap.get(m.attributeId) || 'META',
+            data: m.date,
+            horario: m.time,
+          }),
+        )
+      : baseSourceMissions;
     if (sourceMissions.length > 0) {
-      const attrMap = new Map(attributes.map((a) => [a.id, a.name]));
       const mappedCreates: GoogleCalendarCreateItem[] = sourceMissions.map((m) => {
         const attrName = attrMap.get(m.attributeId) || 'META';
         return {
@@ -1606,8 +1660,12 @@ export function resolveCalendarActionWithFallback(params: {
             },
             calendarEvents,
           );
+          const rawCreates = attached.eventosGoogleParaCriar || [];
+          const filteredCreates = focusOnlyMirror
+            ? rawCreates.filter((item) => isFocusMirrorCandidate(item))
+            : rawCreates;
           const reconciled = reconcileCalendarCreatesWithExisting({
-            creates: attached.eventosGoogleParaCriar || [],
+            creates: filteredCreates,
             existingEdits: attached.eventosGoogleParaEditar || [],
             existingDeletes: attached.eventosGoogleParaExcluir || [],
             calendarEvents,
@@ -1626,13 +1684,50 @@ export function resolveCalendarActionWithFallback(params: {
         }
       }
 
+      if (Array.isArray(msg.proposedBlocks) && msg.proposedBlocks.length > 0) {
+        const selectedBlocks = focusOnlyMirror
+          ? msg.proposedBlocks.filter((b) => b.isFocus)
+          : msg.proposedBlocks;
+        if (selectedBlocks.length > 0) {
+          const mappedCreates: GoogleCalendarCreateItem[] = selectedBlocks.map((b) => ({
+            titulo: b.title,
+            data: /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : todayStr,
+            horario: b.startTime,
+            duracaoMin: b.durationMinutes || 50,
+            colorId: inferGoogleColorIdFromText(`${b.category} ${b.title}`),
+            descricao: `Atributo: ${b.category}`,
+            lembreteMinutos: b.notificationMinutes ?? 15,
+          }));
+          const reconciled = reconcileCalendarCreatesWithExisting({
+            creates: mappedCreates,
+            existingEdits: [],
+            existingDeletes: [],
+            calendarEvents,
+          });
+          if (reconciled.creates.length > 0 || reconciled.edits.length > 0) {
+            return {
+              tipo: 'gerenciar_google_calendar',
+              tituloCard: 'Sincronizar blocos no Google Calendar',
+              adicionarAoCalendario: true,
+              eventosGoogleParaCriar: reconciled.creates,
+              ...(reconciled.edits.length > 0 ? { eventosGoogleParaEditar: reconciled.edits } : {}),
+              aplicado: false,
+              recusado: false,
+            };
+          }
+        }
+      }
+
       const appAddOp = msg.operacoesAppPropostas?.find((op) => op.tipo === 'adicionar_missoes');
-      const candidateMissions =
+      const rawCandidateMissions =
         appAddOp?.missoes?.length
           ? appAddOp.missoes
           : msg.acao?.tipo === 'adicionar_missoes' && msg.acao?.missoesParaAdicionar?.length && !msg.acao.aplicado
             ? msg.acao.missoesParaAdicionar
             : [];
+      const candidateMissions = focusOnlyMirror
+        ? rawCandidateMissions.filter((m) => isFocusMirrorCandidate(m))
+        : rawCandidateMissions;
 
       if (candidateMissions.length > 0) {
         const mappedCreates: GoogleCalendarCreateItem[] = candidateMissions.map((m) => ({

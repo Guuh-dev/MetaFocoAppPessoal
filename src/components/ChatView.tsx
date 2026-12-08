@@ -65,6 +65,7 @@ import {
   enforceCanonicalTodayDateInProse,
   enforceOrionResponseTruthContract,
   extractSuggestedMissionsFromReply,
+  proposedBlocksToSuggestedMissions,
   resolveAppOperationsWithFallback,
 } from '../utils/orionAppActions';
 import { getProfessionById } from '../utils/professionsData';
@@ -1706,15 +1707,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
         todayStr,
       );
 
-      const advisorySuggestedItems =
-        orionIntent === 'ADVISORY_SUGGESTION' && !hasAppliedAppOps
-          ? extractSuggestedMissionsFromReply(
-              cleanReplyText,
+      const structuredProposedMissions =
+        Array.isArray(response.proposedBlocks) && response.proposedBlocks.length > 0
+          ? proposedBlocksToSuggestedMissions(
+              response.proposedBlocks,
               state.attributes,
               todayStr,
-              undefined,
-              text,
             )
+          : [];
+      const advisorySuggestedItems =
+        orionIntent === 'ADVISORY_SUGGESTION' && !hasAppliedAppOps
+          ? structuredProposedMissions.length > 0
+            ? structuredProposedMissions
+            : extractSuggestedMissionsFromReply(
+                cleanReplyText,
+                state.attributes,
+                todayStr,
+                undefined,
+                text,
+              )
           : [];
       const lastSuggestedItems =
         proposedAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes ||
@@ -1784,6 +1795,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
             : 'pendente'
           : undefined,
         missionsUndoSnapshot: shouldAutoApplyAppOps ? state.missions : undefined,
+        proposedBlocks:
+          Array.isArray(response.proposedBlocks) && response.proposedBlocks.length > 0
+            ? response.proposedBlocks
+            : undefined,
         lastSuggestedItems,
         lastCreatedItems,
         lastTargetDate,

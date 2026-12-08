@@ -3114,6 +3114,24 @@ Responda como Orion à última mensagem de ${userName}.`;
                 },
                 required: ['tipo'],
               },
+              proposedBlocks: {
+                type: Type.ARRAY,
+                description:
+                  'Sempre que sugerir ou propor blocos de horário em um turno de planejamento/conselho (sem executar mutação imediata), preencha cada bloco proposto aqui com data exata YYYY-MM-DD, startTime HH:MM, durationMinutes, category e isFocus (true para blocos de foco/estudo/código, false para pausas/hidratação/skincare).',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    date: { type: Type.STRING },
+                    startTime: { type: Type.STRING },
+                    durationMinutes: { type: Type.INTEGER },
+                    category: { type: Type.STRING },
+                    isFocus: { type: Type.BOOLEAN },
+                    notificationMinutes: { type: Type.INTEGER },
+                  },
+                  required: ['title', 'date', 'startTime', 'durationMinutes', 'category', 'isFocus'],
+                },
+              },
             },
             required: ['resposta', 'modoAtual'],
           },
@@ -3521,11 +3539,93 @@ Responda como Orion à última mensagem de ${userName}.`;
                   (candidate.messageId || candidate.para || candidate.mensagem || candidate.corpo),
               );
             });
+          const normalizedProposedBlocks = Array.isArray(parsedRecord.proposedBlocks)
+            ? parsedRecord.proposedBlocks
+                .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+                .map((item) => {
+                  const title = cleanServerMissionTitle(item.title ?? item.titulo) || String(item.title || '').trim();
+                  const date =
+                    typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date.trim())
+                      ? item.date.trim()
+                      : todayDate;
+                  const startTime =
+                    typeof item.startTime === 'string' && /^\d{2}:\d{2}$/.test(item.startTime.trim())
+                      ? item.startTime.trim()
+                      : '';
+                  const durationMinutes = Number.isFinite(Number(item.durationMinutes))
+                    ? Math.max(5, Math.min(240, Math.round(Number(item.durationMinutes))))
+                    : 50;
+                  const category =
+                    typeof item.category === 'string' && item.category.trim()
+                      ? item.category.trim().slice(0, 40)
+                      : 'Estudos';
+                  const isFocus =
+                    typeof item.isFocus === 'boolean'
+                      ? item.isFocus
+                      : !/\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|descanso)\b/i.test(
+                          normalizeServerText(`${title} ${category}`),
+                        );
+                  const notificationMinutes = Number.isFinite(Number(item.notificationMinutes))
+                    ? Math.max(0, Math.min(120, Math.round(Number(item.notificationMinutes))))
+                    : undefined;
+                  return {
+                    title,
+                    date,
+                    startTime,
+                    durationMinutes,
+                    category,
+                    isFocus,
+                    ...(notificationMinutes !== undefined ? { notificationMinutes } : {}),
+                  };
+                })
+                .filter((item) => item.title.length >= 3 && item.startTime.length === 5)
+                .slice(0, 12)
+            : [];
+
+          if (
+            normalizedProposedBlocks.length === 0 &&
+            !hasActionPayload &&
+            timeSlotSolution.detected &&
+            timeSlotSolution.slots.length > 0
+          ) {
+            const wantsHydrationOrSkin = /\b(hidrat\w*|agua|pele|espinh\w*|skincare)\b/i.test(
+              normalizeServerText(lastUserText),
+            );
+            timeSlotSolution.slots.slice(0, 6).forEach((slot, idx) => {
+              normalizedProposedBlocks.push({
+                title: `Bloco de foco ${idx + 1}`,
+                date: slot.date,
+                startTime: slot.start,
+                durationMinutes: slot.durationMin,
+                category: 'Estudos',
+                isFocus: true,
+                notificationMinutes: 10,
+              });
+              if (wantsHydrationOrSkin && idx < timeSlotSolution.slots.length - 1) {
+                normalizedProposedBlocks.push({
+                  title: idx === 0 ? 'Pausa: hidratação + cuidado com a pele' : 'Pausa: hidratação rápida',
+                  date: slot.date,
+                  startTime: slot.end,
+                  durationMinutes: 10,
+                  category: 'Saúde',
+                  isFocus: false,
+                  notificationMinutes: 5,
+                });
+              }
+            });
+          }
+          if (normalizedProposedBlocks.length > 0) {
+            parsedRecord.proposedBlocks = normalizedProposedBlocks;
+          } else {
+            delete parsedRecord.proposedBlocks;
+          }
+
           const normalizedReply = normalizeServerText(String(parsedRecord.resposta || ''));
           if (!hasActionPayload && typeof parsedRecord.resposta === 'string') {
             const sealed = parsedRecord.resposta
+              .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
               .replace(
-                /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?)[^.\n!?]*[.!?]?/gi,
+                /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+|suas\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?|\bj[aá]\s+(?:organizei|apliquei|criei|agendei|salvei)\b[^.\n!?]*?\bno\s+(?:app\s+)?meta\b|\bapliquei\s+na\s+sua\s+grade\b)[^.\n!?]*[.!?]?/gi,
                 '',
               )
               .replace(/\n{3,}/g, '\n\n')

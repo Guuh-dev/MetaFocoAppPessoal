@@ -515,6 +515,16 @@ export interface WhatsAppActionPayload {
   recusado?: boolean;
 }
 
+export interface ProposedBlock {
+  title: string;
+  date: string;
+  startTime: string;
+  durationMinutes: number;
+  category: string;
+  isFocus: boolean;
+  notificationMinutes?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -537,6 +547,7 @@ export interface ChatMessage {
   operacoesAppPropostas?: AppMutationOperation[];
   operacoesAppStatus?: 'pendente' | 'aplicado' | 'recusado' | 'desfeito';
   missionsUndoSnapshot?: Mission[];
+  proposedBlocks?: ProposedBlock[];
   lastSuggestedItems?: SuggestedMission[];
   lastCreatedItems?: { missionId: string; title: string; date: string; time?: string }[];
   lastTargetDate?: string;
@@ -562,6 +573,7 @@ export interface AIChatResponse {
   acaoGmail?: Omit<GmailActionPayload, 'aplicado' | 'recusado'>;
   acaoWhatsApp?: Omit<WhatsAppActionPayload, 'aplicado' | 'recusado'>;
   operacoesApp?: AppMutationOperation[];
+  proposedBlocks?: ProposedBlock[];
   precisaConectarGoogleCalendar?: boolean;
   precisaConectarGmail?: boolean;
   precisaConectarWhatsApp?: boolean;
