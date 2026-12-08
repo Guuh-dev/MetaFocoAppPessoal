@@ -39,7 +39,18 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const PRIMARY_MODEL = 'gemini-3.6-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_THINKING_MODEL = 'gemini-4-hydrogen';
 const PER_ATTEMPT_TIMEOUT_MS = 16_000;
+
+export type OrionModelRoute = 'fast' | 'thinking';
+
+export function getOrionFastModel(): string {
+  return process.env.ORION_FAST_MODEL?.trim() || PRIMARY_MODEL;
+}
+
+export function getOrionThinkingModel(): string {
+  return process.env.ORION_THINKING_MODEL?.trim() || DEFAULT_THINKING_MODEL;
+}
 
 const modelCooldownUntil = new Map<string, number>();
 
@@ -236,16 +247,62 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
+export function selectOrionModelRoute(params: {
+  userText: string;
+  mode?: string;
+  webSearchTriggered?: boolean;
+  hasGitHubContext?: boolean;
+  hasTimeWindow?: boolean;
+}): OrionModelRoute {
+  const { userText, mode, webSearchTriggered, hasGitHubContext, hasTimeWindow } = params;
+  if (webSearchTriggered || hasGitHubContext || hasTimeWindow) return 'thinking';
+  if (mode === 'professor' || mode === 'grill_me') return 'thinking';
+  const intent = classifyOrionIntent(userText);
+  if (intent === 'ADVISORY_SUGGESTION') return 'thinking';
+  if (
+    /\b(brainstorm|arquitetura|trade-?off|estrategia|estratégia|ideia|ideias|recomenda|planeja\w*\s+minha\s+janela|roteiro)\b/i.test(
+      userText,
+    )
+  ) {
+    return 'thinking';
+  }
+  return 'fast';
+}
+
+export function resolveOrionModelCandidates(
+  route: OrionModelRoute = 'fast',
+): Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> {
+  const fastModel = getOrionFastModel();
+  const thinkingModel = getOrionThinkingModel();
+  const baseChain: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> =
+    route === 'thinking'
+      ? [
+          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
+          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
+        ]
+      : [
+          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 350 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 350 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
+          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+        ];
+
+  const seen = new Set<string>();
+  return baseChain.filter((entry) => {
+    if (seen.has(entry.model)) return false;
+    seen.add(entry.model);
+    return true;
+  });
+}
+
 async function generateStructuredJsonWithRetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  options?: { route?: OrionModelRoute },
 ): Promise<T> {
-  const candidates: { model: string; thinkingLevel: ThinkingLevel; delayMs: number }[] = [
-    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
-    { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 500 },
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
-  ];
+  const candidates = resolveOrionModelCandidates(options?.route ?? 'fast');
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
   const attempts = activeCandidates.length > 0 ? activeCandidates : candidates;
@@ -272,6 +329,22 @@ async function generateStructuredJsonWithRetry<T>(
     } catch (err) {
       lastError = err;
       const raw = err instanceof Error ? err.message : String(err);
+      // If thinkingConfig itself is rejected by an endpoint/model, retry once without thinkingConfig
+      if (/thinking/i.test(raw) && !isAuthError(raw)) {
+        try {
+          const fallbackResponse = await withTimeout(
+            ai.models.generateContent({
+              ...request,
+              model,
+              config: { ...request.config },
+            }),
+            PER_ATTEMPT_TIMEOUT_MS,
+          );
+          return parseJsonSafely<T>(fallbackResponse.text ?? '');
+        } catch (innerErr) {
+          lastError = innerErr;
+        }
+      }
       if (isQuotaError(raw)) {
         recordQuotaCooldown(model, raw);
       } else if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
@@ -2388,13 +2461,21 @@ ${transcript}
 
 Responda como Orion à última mensagem de ${userName}.`;
 
+    const selectedRoute = selectOrionModelRoute({
+      userText: lastUserText,
+      mode: preferredMode,
+      webSearchTriggered,
+    });
+
     try {
-      const parsed = await generateStructuredJsonWithRetry(ai, {
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
+      const parsed = await generateStructuredJsonWithRetry(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: {
             type: Type.OBJECT,
             properties: {
               resposta: {
@@ -2856,7 +2937,9 @@ Responda como Orion à última mensagem de ${userName}.`;
             required: ['resposta', 'modoAtual'],
           },
         },
-      });
+        },
+        { route: selectedRoute },
+      );
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
       const bulkDeleteScope = resolveOrionDateScope(lastUserText, todayDate);
