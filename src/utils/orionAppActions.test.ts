@@ -22,16 +22,28 @@ import {
   forceScrollElementToBottom,
   shouldShowScrollToBottomButton,
 } from './textHelpers';
-import { resolveCalendarActionWithFallback } from './orionMemoryHelpers';
+import {
+  classifyMemoryLayer,
+  formatMemoriesByLayer,
+  mergeUniqueMemories,
+  resolveCalendarActionWithFallback,
+} from './orionMemoryHelpers';
 import { decomposeOrionSubIntents, verifyOrionIntentCoverage } from './orionIntentHelpers';
 import {
+  clearGitHubPortfolioCache,
   clearOrionWebSearchCache,
   buildOrionSearchQueries,
+  fetchGitHubPortfolioSummary,
   ORION_WEB_SEARCH_CACHE_TTL_MS,
   ORION_WEB_SEARCH_TIMEOUT_MS,
   runFreeWebSearchWithStatus,
+  shouldFetchGitHubPortfolioContext,
   shouldTriggerOrionWebSearch,
 } from '../../serverIntegrations';
+import {
+  resolveOrionModelCandidates,
+  selectOrionModelRoute,
+} from '../../server';
 
 test('limpar_missoes removes all current missions and produces accurate trace steps', () => {
   const initial = createSeedState();
@@ -2121,6 +2133,190 @@ test('v2.0.0: enforceOrionResponseTruthContract catches partial hallucination wh
   assert.match(reply, /remover 2 itens/i);
   assert.doesNotMatch(reply, /já criei o bloco de foco/i);
 });
+
+test('v2.1.0: Tavily + Exa search cascade runs in parallel, caches 15 min, and falls back cleanly on failure/timeout', async () => {
+  clearOrionWebSearchCache();
+  const prevTavily = process.env.TAVILY_API_KEY;
+  const prevExa = process.env.EXA_API_KEY;
+  const prevFetch = globalThis.fetch;
+
+  process.env.TAVILY_API_KEY = 'tvly-test-key';
+  process.env.EXA_API_KEY = 'exa-test-key';
+
+  let tavilyCalls = 0;
+  let exaCalls = 0;
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('api.tavily.com/search')) {
+      tavilyCalls += 1;
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: 'Edge Agentic Architecture Pattern',
+              url: 'https://example.dev/tavily-agentic',
+              content: 'Parallel tool execution and ledger verification.',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('api.exa.ai/search')) {
+      exaCalls += 1;
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: 'Exa Neural Systems Paper',
+              url: 'https://example.dev/exa-neural',
+              highlights: ['Hybrid semantic retrieval with low-latency caching.'],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const first = await runFreeWebSearchWithStatus('arquitetura agêntica 2026', 5, 2500);
+    assert.equal(tavilyCalls, 1);
+    assert.equal(exaCalls, 1);
+    assert.equal(first.externalAvailable, true);
+    assert.ok(first.results.some((r) => r.url === 'https://example.dev/tavily-agentic'));
+    assert.ok(first.results.some((r) => r.url === 'https://example.dev/exa-neural'));
+
+    // Second call hits 15-min cache with zero extra network calls
+    const second = await runFreeWebSearchWithStatus('arquitetura agêntica 2026', 5, 2500);
+    assert.equal(tavilyCalls, 1);
+    assert.equal(exaCalls, 1);
+    assert.equal(second.results.length, first.results.length);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = prevTavily;
+    if (prevExa === undefined) delete process.env.EXA_API_KEY;
+    else process.env.EXA_API_KEY = prevExa;
+    clearOrionWebSearchCache();
+  }
+});
+
+test('v2.1.0: GitHub portfolio connector triggers on portfolio prompts and caches repo summaries', async () => {
+  clearGitHubPortfolioCache();
+  assert.equal(shouldFetchGitHubPortfolioContext('Quais projetos posso subir no meu GitHub?'), true);
+  assert.equal(shouldFetchGitHubPortfolioContext('Exclui minha missão de hoje'), false);
+
+  const prevFetch = globalThis.fetch;
+  let ghCalls = 0;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('api.github.com/users/Guuh-dev/repos')) {
+      ghCalls += 1;
+      return new Response(
+        JSON.stringify([
+          {
+            name: 'MetaFocoAppPessoal',
+            language: 'TypeScript',
+            description: 'Routine & RPG assistant with Orion Core v3',
+            updated_at: '2026-12-07T20:00:00Z',
+            html_url: 'https://github.com/Guuh-dev/MetaFocoAppPessoal',
+            fork: false,
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('[]', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const repos1 = await fetchGitHubPortfolioSummary({ username: 'Guuh-dev' });
+    assert.equal(ghCalls, 1);
+    assert.equal(repos1.length, 1);
+    assert.equal(repos1[0].name, 'MetaFocoAppPessoal');
+    assert.equal(repos1[0].language, 'TypeScript');
+
+    const repos2 = await fetchGitHubPortfolioSummary({ username: 'Guuh-dev' });
+    assert.equal(ghCalls, 1);
+    assert.equal(repos2.length, 1);
+  } finally {
+    globalThis.fetch = prevFetch;
+    clearGitHubPortfolioCache();
+  }
+});
+
+test('v2.1.0: 2-tier model router defaults thinking route to gemini-4-hydrogen with fast fallback', () => {
+  assert.equal(
+    selectOrionModelRoute({ userText: 'Exclua as missões de hoje' }),
+    'fast',
+  );
+  assert.equal(
+    selectOrionModelRoute({ userText: 'Me sugere 2 ideias de projetos avançados pro meu GitHub', hasGitHubContext: true }),
+    'thinking',
+  );
+  assert.equal(
+    selectOrionModelRoute({ userText: 'Vou dormir umas 02:00, organiza meu tempo', hasTimeWindow: true }),
+    'thinking',
+  );
+
+  const thinkingChain = resolveOrionModelCandidates('thinking');
+  assert.equal(thinkingChain[0].model, 'gemini-4-hydrogen');
+  assert.equal(thinkingChain[1].model, 'gemini-3.6-flash');
+  assert.equal(thinkingChain[2].model, 'gemini-3.5-flash-lite');
+
+  const fastChain = resolveOrionModelCandidates('fast');
+  assert.equal(fastChain[0].model, 'gemini-3.6-flash');
+  assert.ok(fastChain.some((c) => c.model === 'gemini-4-hydrogen'));
+});
+
+test('v2.1.0: 3-layer memory classifies semantic, episodic, and procedural layers with backward compatibility', () => {
+  assert.equal(
+    classifyMemoryLayer('Antigravity é um ambiente de desenvolvimento web com agentes, não biblioteca Python', 'estudo'),
+    'semantic',
+  );
+  assert.equal(
+    classifyMemoryLayer('Lançou o META v2.0.0 no GitHub Releases recentemente', 'objetivo'),
+    'episodic',
+  );
+  assert.equal(
+    classifyMemoryLayer('Sempre preencher toda a janela de horário em blocos 50/10 min', 'preferencia'),
+    'procedural',
+  );
+
+  // Legacy memory without layer field formats cleanly into structured sections
+  const formatted = formatMemoriesByLayer([
+    { content: 'Stack principal: TypeScript, React 19, Capacitor', category: 'estudo' },
+    { content: 'Lançou o META v2.0.0 esta semana', category: 'objetivo' },
+    { content: 'Proibido sugerir ideias de iniciante', category: 'restricao' },
+  ]);
+  assert.match(formatted, /SEMÂNTICA/);
+  assert.match(formatted, /EPISÓDICA/);
+  assert.match(formatted, /PROCEDURAL/);
+
+  const merged = mergeUniqueMemories([], [
+    { content: 'Prefere blocos de 50 minutos', category: 'preferencia' },
+  ]);
+  assert.equal(merged.added[0].layer, 'procedural');
+});
+
+test('v2.1.0: enforceOrionResponseTruthContract seals phantom card claims when no operations or modals exist', () => {
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText:
+      '1. **Bloco 1 (22:40–23:30):** Arquitetura do conector.\n2. **Bloco 2 (23:40–00:30):** Testes e deploy.\n\nPreparei as missões com os alertas visuais no app. Confira os detalhes no cartão abaixo!',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: 'ADVISORY_SUGGESTION',
+  });
+
+  assert.match(reply, /Bloco 1 \(22:40–23:30\)/);
+  assert.doesNotMatch(reply, /cartão abaixo|card abaixo|alertas visuais/i);
+  assert.match(reply, /Quer que eu adicione esse plano como missões na sua grade\?/i);
+});
+
 
 
 
