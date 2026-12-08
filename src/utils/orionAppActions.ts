@@ -4432,7 +4432,7 @@ export function enforceOrionResponseTruthContract(params: {
     if (!text) return text;
     const cleaned = sanitizeUnbalancedMarkdownBold(
       text
-        .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
+        .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta[^)]*\)/gi, '(Proposta para o META)')
         .replace(PHANTOM_APPLIED_IN_META_SENTENCE_RE, '')
         .replace(/\n{3,}/g, '\n\n')
         .replace(/[ \t]{2,}/g, ' ')

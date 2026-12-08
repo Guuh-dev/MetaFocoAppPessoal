@@ -364,6 +364,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [showQuickMenu, setShowQuickMenu] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
@@ -1236,6 +1237,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setInput('');
     setIsComposerExpanded(false);
     setError(null);
+    setErrorCode(null);
     setInlineCalendarError(null);
     setShowQuickMenu(false);
 
@@ -1627,12 +1629,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       if (response.orionTelemetry) {
         const t = response.orionTelemetry;
         const modeLabel = t.route === 'thinking' ? 'Thinking' : 'Fast';
-        const fallbackSuffix = t.fallbackUsed ? ' · fallback' : '';
+        const fallbackSuffix = t.fallbackUsed
+          ? ` · fallback${t.fallbackReason ? `: ${t.fallbackReason}` : ''}`
+          : '';
         finalTraceSteps.push({
           id: `telemetry-${Date.now().toString(36)}`,
           kind: 'thought',
           title: `Modelo: ${t.modelUsed} (${modeLabel}${fallbackSuffix}) · ${t.latencyMs}ms`,
-          detail: `Busca: ${t.searchProvider}${t.fallbackReason ? ` · Motivo fallback: ${t.fallbackReason}` : ''}`,
+          detail: `Busca: ${t.searchProvider}${t.fallbackReason ? ` · ${t.fallbackReason}` : ''}`,
           status: 'done',
         });
       }
@@ -1933,10 +1937,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }
       }
     } catch (err) {
+      const typedErr = err as (Error & { errorCode?: string; httpStatus?: number }) | undefined;
       setError(
         err instanceof Error
           ? err.message
           : 'O Orion oscilou neste instante. Tente enviar novamente.',
+      );
+      setErrorCode(
+        typedErr?.errorCode ||
+          (err instanceof Error && err.name ? `CLIENT_${err.name.toUpperCase()}` : 'UNKNOWN_ERROR'),
       );
       setTraceSheetState((prev) => (prev.isRunning ? { ...prev, open: false, isRunning: false } : prev));
     } finally {
@@ -1950,6 +1959,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setInput('');
     setIsComposerExpanded(false);
     setError(null);
+    setErrorCode(null);
     setShowQuickMenu(false);
   };
 
@@ -2566,6 +2576,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 }}
               >
                 <p>{error}</p>
+                {errorCode && (
+                  <p className="text-[11px] opacity-75 font-mono">
+                    Código: {errorCode}
+                  </p>
+                )}
                 {onOpenProfile &&
                   (isNativeApp ||
                     /servidor meta|render|gemini_api_key|api\/health|html/i.test(error)) && (
