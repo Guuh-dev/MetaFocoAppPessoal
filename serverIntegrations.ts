@@ -564,28 +564,75 @@ const AUTHORITATIVE_TECH_REFERENCES: Array<{
   },
 ];
 
+export const ORION_TAVILY_MIN_SCORE = 0.45;
+
+const OFF_TOPIC_RESULT_RE =
+  /\b(climatempo|previs[aã]o\s+do\s+tempo|homeopatia|farmac[eê]utico|odontolog\w*|implaorto|cl[ií]nica\s+dent|hor[oó]scopo|receita\s+de\s+bolo|previsao\s+tempo)\b/i;
+
+export function isSearchResultRelevant(
+  item: Pick<WebSearchResult, 'title' | 'url' | 'snippet'>,
+  query: string,
+): boolean {
+  const haystack = `${item.title} ${item.url} ${item.snippet}`;
+  if (OFF_TOPIC_RESULT_RE.test(haystack)) return false;
+
+  const queryTokens = (query || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !['2025', '2026', 'best', 'open', 'source', 'ideas', 'projects', 'workflow'].includes(t));
+
+  if (queryTokens.length === 0) return true;
+  const hayNorm = haystack
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return queryTokens.some((tok) => hayNorm.includes(tok));
+}
+
 export function buildOrionSearchQueries(userText: string): string[] {
   const clean = (userText || '').trim();
   if (!clean) return [];
 
   const searchText = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '');
   const stripped = searchText
-    .replace(/^\s*(?:por favor\s+)?(?:me\s+)?(?:sugere|sugira|recomenda|recomende|monta|monte|cria|crie|faz|faca|quero)\b/gi, ' ')
-    .replace(/\b(?:plano|roteiro|trilha|blocos?\s+de\s+estudo|dicas?|ideias?)\b/gi, ' ')
+    .replace(/\b(?:hoje|amanha|depois\s+de\s+amanha|esta\s+semana|essa\s+semana)\b/gi, ' ')
+    .replace(/\b(?:vou\s+)?(?:dormir|deitar|acordar)\b/gi, ' ')
+    .replace(/\b\d{1,2}\s*(?::\s*\d{2}|h(?:\s*\d{2})?)\b/gi, ' ')
+    .replace(/\b(?:madrugada|manha|tarde|noite|horario|horarios|pausa|pausas|rotina|agenda)\b/gi, ' ')
+    .replace(/\b(?:hidratacao|hidratar|agua|skincare|espinhas?|acne|cuidado\w*\s+(?:com\s+a\s+|pra\s+|para\s+)?pele|pele)\b/gi, ' ')
+    .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons)\b/gi, ' ')
+    .replace(/\b(?:me\s+)?(?:sugere|sugira|sugestoes?|recomenda\w*|monta|monte|cria|crie|faz|faca|quero|plano|roteiro|trilha|blocos?\s+de\s+estudo|dicas?|ideias?)\b/gi, ' ')
     .replace(/\b(?:um|uma|uns|umas|\d+)\s+blocos?\b/gi, ' ')
-    .replace(
-      /\b(?:pra|para)\s+(?:hoje|amanha|amanhã|depois\s+de\s+amanha|depois\s+de\s+amanhã|esta\s+semana|essa\s+semana)\b/gi,
-      ' ',
-    )
-    .replace(/\b(?:de\s+manha|de\s+manhã|de\s+tarde|a\s+tarde|à\s+tarde|de\s+noite|a\s+noite|à\s+noite|por\s+favor)\b/gi, ' ')
     .replace(/\b(?:estudando|estudar|estude|aprendendo|aprender)\b/gi, ' ')
     .replace(/\b(?:no\s+app|no\s+meta)\b/gi, ' ')
-    .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|e|o|a|os|as|um|uma|uns|umas)\b/gi, ' ')
+    .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|pro|pra|para|com|sem|em|por|que|e|o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|ja|me)\b/gi, ' ')
+    .replace(/[.,!?;:()]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\bpostgres\b/gi, 'PostgreSQL');
+    .replace(/\bpostgres\b/gi, 'PostgreSQL')
+    .replace(/\bantigravity\b/gi, 'Google Antigravity');
 
-  const coreTopic = stripped.length >= 3 ? stripped : searchText;
+  const normStripped = stripped.toLowerCase();
+  const hasAntigravity = /\bantigravity\b/.test(normStripped);
+  const hasGitHub = /\bgithub\b/.test(normStripped);
+
+  if (hasAntigravity && hasGitHub) {
+    return [
+      'Google Antigravity agentic coding workflow GitHub 2026',
+      'best open source AI agent projects GitHub 2026',
+    ];
+  }
+  if (hasGitHub && /\b(sugest\w*|ideia\w*|projeto\w*|portf[oó]lio)\b/i.test(clean)) {
+    return [
+      'best open source AI agent projects GitHub 2026',
+      stripped.split(' ').slice(0, 7).join(' '),
+    ].filter((q) => q.trim().length >= 3);
+  }
+
+  const conciseWords = stripped.split(' ').filter(Boolean).slice(0, 7).join(' ');
+  const coreTopic = conciseWords.length >= 3 ? conciseWords : searchText.slice(0, 60).trim();
   return [coreTopic];
 }
 
@@ -599,12 +646,12 @@ export function shouldTriggerOrionWebSearch(userText: string, mode?: string): bo
   ) {
     return false;
   }
-  // Pure personal routine CRUD commands without advisory/study/research intent should not search the web
+  // Pure personal routine CRUD commands without advisory/study/research intent should never search the web
   const isPureRoutineCrud =
-    /\b(exclua|excluir|apague|apagar|limpe|limpar|remova|remover|deduplique|muda\s+os|cria\s+os|conclui\s+as|marca\s+como)\b/i.test(
+    /\b(exclua|excluir|apague|apagar|limpe|limpar|remova|remover|deduplique|muda\w*|alter\w*|remarc\w*|reagend\w*|troc\w*|cria\s+(?:os|as|uma?|esse|esses)|conclui\w*|marca\s+como)\b/i.test(
       clean,
     ) &&
-    !/\b(suger\w*|sugest\w*|pesquis\w*|busqu\w*|estud\w*|roteir\w*|boas\s+praticas|melhores\s+praticas|como\s+funciona)\b/i.test(
+    !/\b(suger\w*|sugest\w*|pesquis\w*|busqu\w*|estud\w*|roteir\w*|boas\s+praticas|melhores\s+praticas|como\s+funciona|ideia\w*)\b/i.test(
       clean,
     );
   if (isPureRoutineCrud) {
@@ -613,7 +660,7 @@ export function shouldTriggerOrionWebSearch(userText: string, mode?: string): bo
   if (mode === 'professor') {
     return clean.length >= 12;
   }
-  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem\s+[eé]|o\s+que\s+[eé]|como\s+funciona|quando\s+foi|vers[aã]o\s+mais\s+recente|expliqu\w*|ensin\w*|estud\w*|resumo\s+sobre|diferen[cç]a\s+entre|tutorial|suger\w*|sugest\w*|recomen\w*|roteir\w*|roadmap|trilha|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|arquitetura|stack|compara\w*|documenta[cç][aã]o|ferramenta\w*|docker|ci\/?cd|kubernetes|api|sql|react|typescript|node|python|devops|cloud|2025|2026)\b/i.test(
+  return /\b(pesquis\w*|busqu\w*|procur\w*|google|internet|not[ií]cia|atualizad[oa]|pre[cç]o|cota[cç][aã]o|quem\s+[eé]|o\s+que\s+[eé]|como\s+funciona|quando\s+foi|vers[aã]o\s+mais\s+recente|expliqu\w*|ensin\w*|estud\w*|resumo\s+sobre|diferen[cç]a\s+entre|tutorial|suger\w*|sugest\w*|recomen\w*|roteir\w*|roadmap|trilha|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|arquitetura|stack|compara\w*|documenta[cç][aã]o|ferramenta\w*|docker|ci\/?cd|kubernetes|api|sql|react|typescript|node|python|devops|cloud|antigravity|2025|2026)\b/i.test(
     clean,
   );
 }
@@ -644,10 +691,20 @@ function getDomainAuthorityScore(url: string): number {
   }
 }
 
+export type WebSearchProviderTag =
+  | 'tavily'
+  | 'exa'
+  | 'tavily+exa'
+  | 'official_docs'
+  | 'ddg_wiki'
+  | 'cache'
+  | 'none';
+
 export interface WebSearchRunStatus {
   results: WebSearchResult[];
   externalAvailable: boolean;
   timedOut: boolean;
+  provider?: WebSearchProviderTag;
 }
 
 export const ORION_WEB_SEARCH_TIMEOUT_MS = 1_500;
@@ -699,16 +756,19 @@ async function runTavilySearch(
   });
   if (!response.ok) return { ok: false, results: [] };
   const payload = (await response.json()) as {
-    results?: Array<{ title?: string; url?: string; content?: string }>;
+    results?: Array<{ title?: string; url?: string; content?: string; score?: number }>;
   } | null;
   const items: WebSearchResult[] = [];
   for (const entry of payload?.results || []) {
     if (!entry?.url || !entry?.title) continue;
-    items.push({
+    if (typeof entry.score === 'number' && entry.score < ORION_TAVILY_MIN_SCORE) continue;
+    const candidate: WebSearchResult = {
       title: String(entry.title).trim().slice(0, 120),
       url: String(entry.url).trim(),
       snippet: String(entry.content || entry.title).replace(/\s+/g, ' ').trim().slice(0, 280),
-    });
+    };
+    if (!isSearchResultRelevant(candidate, query)) continue;
+    items.push(candidate);
   }
   return { ok: true, results: items };
 }
@@ -742,19 +802,23 @@ async function runExaSearch(
       url?: string;
       text?: string;
       highlights?: string[];
+      score?: number;
     }>;
   } | null;
   const items: WebSearchResult[] = [];
   for (const entry of payload?.results || []) {
     if (!entry?.url) continue;
+    if (typeof entry.score === 'number' && entry.score < ORION_TAVILY_MIN_SCORE) continue;
     const title = String(entry.title || entry.url).trim().slice(0, 120);
     const highlightText = Array.isArray(entry.highlights) ? entry.highlights.join(' ') : '';
     const snippetSource = highlightText || entry.text || title;
-    items.push({
+    const candidate: WebSearchResult = {
       title,
       url: String(entry.url).trim(),
       snippet: String(snippetSource).replace(/\s+/g, ' ').trim().slice(0, 280),
-    });
+    };
+    if (!isSearchResultRelevant(candidate, query)) continue;
+    items.push(candidate);
   }
   return { ok: true, results: items };
 }
@@ -766,15 +830,17 @@ export async function runFreeWebSearchWithStatus(
 ): Promise<WebSearchRunStatus> {
   const queries = buildOrionSearchQueries(query);
   const cleanQuery = queries[0] || query.trim();
-  if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false };
+  if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false, provider: 'none' };
   const limit = Math.max(1, Math.min(10, maxResults));
 
   const tavilyKey = process.env.TAVILY_API_KEY?.trim() || '';
   const exaKey = process.env.EXA_API_KEY?.trim() || '';
   const hasPremiumSearch = Boolean(tavilyKey || exaKey);
-  const cacheKey = `${cleanQuery.toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
+  const cacheKey = `${queries.join('||').toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
   const cached = orionWebSearchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cloneWebSearchStatus(cached.status);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...cloneWebSearchStatus(cached.status), provider: 'cache' };
+  }
   if (cached) orionWebSearchCache.delete(cacheKey);
 
   const results: WebSearchResult[] = [];
@@ -797,27 +863,46 @@ export async function runFreeWebSearchWithStatus(
       results: results.slice(0, limit),
       externalAvailable: false,
       timedOut: false,
+      provider: 'official_docs',
     };
     cacheWebSearchStatus(cacheKey, status);
     return status;
   }
 
-  // 1. Premium Search Cascade (Tavily + Exa in parallel, <= 2.5s budget)
+  // 1. Premium Search Cascade (Tavily + Exa in parallel across 1-2 clean queries, <= 2.5s budget)
   if (hasPremiumSearch) {
     const premiumBudgetMs = Math.max(
       1,
-      Math.min(ORION_PREMIUM_SEARCH_TIMEOUT_MS, timeoutMs > ORION_WEB_SEARCH_TIMEOUT_MS ? timeoutMs : ORION_PREMIUM_SEARCH_TIMEOUT_MS),
+      Math.min(
+        ORION_PREMIUM_SEARCH_TIMEOUT_MS,
+        timeoutMs > ORION_WEB_SEARCH_TIMEOUT_MS ? timeoutMs : ORION_PREMIUM_SEARCH_TIMEOUT_MS,
+      ),
     );
     const premiumController = new AbortController();
     let premiumTimer: ReturnType<typeof setTimeout> | undefined;
     let premiumTimedOut = false;
     try {
-      const premiumTasks: Array<Promise<{ ok: boolean; results: WebSearchResult[] }>> = [];
-      if (tavilyKey) {
-        premiumTasks.push(runTavilySearch(cleanQuery, limit, tavilyKey, premiumController.signal));
-      }
-      if (exaKey) {
-        premiumTasks.push(runExaSearch(cleanQuery, limit, exaKey, premiumController.signal));
+      const activeQueries = queries.slice(0, 2);
+      const premiumTasks: Array<
+        Promise<{ source: 'tavily' | 'exa'; ok: boolean; results: WebSearchResult[] }>
+      > = [];
+      for (const q of activeQueries) {
+        if (tavilyKey) {
+          premiumTasks.push(
+            runTavilySearch(q, limit, tavilyKey, premiumController.signal).then((res) => ({
+              source: 'tavily' as const,
+              ...res,
+            })),
+          );
+        }
+        if (exaKey) {
+          premiumTasks.push(
+            runExaSearch(q, limit, exaKey, premiumController.signal).then((res) => ({
+              source: 'exa' as const,
+              ...res,
+            })),
+          );
+        }
       }
       const timeoutPromise = new Promise<null>((resolve) => {
         premiumTimer = setTimeout(() => {
@@ -826,26 +911,29 @@ export async function runFreeWebSearchWithStatus(
           resolve(null);
         }, premiumBudgetMs);
       });
-      const settledPremium = (await Promise.race([
-        Promise.allSettled(premiumTasks),
-        timeoutPromise,
-      ])) || [];
+      const settledPremium =
+        (await Promise.race([Promise.allSettled(premiumTasks), timeoutPromise])) || [];
 
-      let anyPremiumOk = false;
+      let tavilyOk = false;
+      let exaOk = false;
       for (const entry of settledPremium) {
         if (entry.status === 'fulfilled' && entry.value.ok) {
-          anyPremiumOk = true;
+          if (entry.value.source === 'tavily') tavilyOk = true;
+          if (entry.value.source === 'exa') exaOk = true;
           for (const item of entry.value.results) {
             pushUnique(item);
           }
         }
       }
 
-      if (anyPremiumOk && results.length > 0) {
+      if ((tavilyOk || exaOk) && results.length > 0) {
+        const provider: WebSearchProviderTag =
+          tavilyOk && exaOk ? 'tavily+exa' : tavilyOk ? 'tavily' : 'exa';
         const status: WebSearchRunStatus = {
           results: results.slice(0, limit),
           externalAvailable: true,
           timedOut: premiumTimedOut,
+          provider,
         };
         cacheWebSearchStatus(cacheKey, status);
         return status;
@@ -857,12 +945,12 @@ export async function runFreeWebSearchWithStatus(
     }
 
     if (results.length > 0) {
-      const status: WebSearchRunStatus = {
+      return {
         results: results.slice(0, limit),
         externalAvailable: false,
         timedOut: premiumTimedOut,
+        provider: 'official_docs',
       };
-      return status;
     }
   }
 
@@ -981,6 +1069,7 @@ export async function runFreeWebSearchWithStatus(
         .slice(0, limit),
       externalAvailable,
       timedOut: didTimeout,
+      provider: externalAvailable ? 'ddg_wiki' : 'none',
     };
     if (!didTimeout && externalAvailable) {
       cacheWebSearchStatus(cacheKey, status);
@@ -993,6 +1082,7 @@ export async function runFreeWebSearchWithStatus(
         .slice(0, limit),
       externalAvailable: false,
       timedOut: didTimeout,
+      provider: 'none',
     };
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
@@ -1033,6 +1123,17 @@ export function clearGitHubPortfolioCache(): void {
 export function shouldFetchGitHubPortfolioContext(userText: string): boolean {
   const clean = (userText || '').trim();
   if (!clean) return false;
+  // Never hit GitHub API for simple routine edits/deletions (e.g., "Muda o horário do lembrete")
+  if (
+    /\b(muda\w*|alter\w*|remarc\w*|reagend\w*|exclui\w*|apag\w*|limp\w*|remov\w*|conclui\w*)\b/i.test(
+      clean,
+    ) &&
+    !/\b(sugest\w*|ideia\w*|pesquis\w*|portf[oó]lio|reposit[oó]rio|antigravity|upar|subir\s+c[oó]digo)\b/i.test(
+      clean,
+    )
+  ) {
+    return false;
+  }
   return /\b(github|portf[oó]lio|reposit[oó]rio|repos|projeto|projetos|commit|commits|antigravity|upar|subir\s+c[oó]digo|publicar\s+no\s+github)\b/i.test(
     clean,
   );
