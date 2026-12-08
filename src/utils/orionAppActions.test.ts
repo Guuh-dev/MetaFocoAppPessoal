@@ -12,6 +12,7 @@ import {
   enforceCanonicalTodayDateInProse,
   enforceOrionResponseTruthContract,
   executeAppMutationsInState,
+  extractProposedBlocksFromScheduleProse,
   extractSuggestedMissionsFromReply,
   findDuplicateMissions,
   resolveAppOperationsWithFallback,
@@ -20,6 +21,7 @@ import {
 import { resolveToggledThemeVariant } from './themeHelpers';
 import {
   forceScrollElementToBottom,
+  sanitizeUnbalancedMarkdownBold,
   shouldShowScrollToBottomButton,
 } from './textHelpers';
 import {
@@ -2608,6 +2610,163 @@ test('v2.1.0: late-night single-target hydration edit resolves 01:30 to tomorrow
     attributes: state.attributes,
   });
   assert.equal(calAction, undefined);
+});
+
+test('v2.1.0: tool-vs-topic separation turns "sugestões reais pro meu perfil usando o Antigravity" into product discovery queries (not IDE tutorial)', () => {
+  const prompt =
+    'Hoje vou dormir umas 02:30 e quero agir bastante no GitHub. Pesquisa e me dá sugestões reais pro meu perfil usando o Antigravity, e já organiza minha madrugada com hidratação e cuidado pra pele.';
+  const queries = buildOrionSearchQueries(prompt);
+  assert.ok(queries.length >= 1 && queries.length <= 2);
+  assert.match(queries[0], /high impact|micro-SaaS|developer tools|open source/i);
+  for (const q of queries) {
+    assert.doesNotMatch(q, /antigravity\s+agentic\s+coding\s+workflow|tutorial|dormir|02:30|pele|hidrat/i);
+  }
+});
+
+test('v2.1.0: confirmation extracts ALL concrete schedule blocks with Projetos/Saúde categories and never leaks "Bloco de foco 1" placeholders', () => {
+  const state = createSeedState(new Date('2026-12-07T12:00:00Z'));
+  const priorReply = [
+    '### Sugestões reais de produtos para seu GitHub',
+    '1. **TracePulse** — Observability lightweight para agentes LLM em TypeScript + SQLite',
+    '',
+    '### Sua Grade da Madrugada (Proposta para o META)',
+    '- 23:50 - 00:40 (50 min): Foco GitHub — Arquitetura e Core do TracePulse',
+    '- 00:40 - 00:50 (10 min): Pausa: Beber água + lavar o rosto / skincare leve',
+    '- 00:50 - 01:40 (50 min): Foco GitHub — Dashboard em tempo real + testes do TracePulse',
+    '- 01:40 - 01:50 (10 min): Pausa: Hidratação + alongamento rápido',
+    '- 01:50 - 02:30 (40 min): Encerramento, hidratação final, skincare noturno e preparo para dormir às 02:30',
+  ].join('\n');
+
+  const extracted = extractProposedBlocksFromScheduleProse({
+    replyText: priorReply,
+    todayDate: '2026-12-07',
+    currentTime: '23:44',
+    userPrompt: 'Quero agir bastante no GitHub',
+  });
+  assert.equal(extracted.length, 5);
+  assert.equal(extracted[0].date, '2026-12-07');
+  assert.equal(extracted[0].category, 'Projetos');
+  assert.equal(extracted[1].date, '2026-12-08');
+  assert.equal(extracted[1].startTime, '00:40');
+  assert.equal(extracted[1].category, 'Saúde');
+  assert.equal(extracted[2].date, '2026-12-08');
+  assert.equal(extracted[2].startTime, '00:50');
+  assert.equal(extracted[2].category, 'Projetos');
+
+  // Even if stored proposedBlocks had generic placeholders, anaphora must upgrade to all 5 concrete blocks
+  const priorAssistantMsg: ChatMessage = {
+    id: 'a-concrete',
+    role: 'assistant',
+    content: priorReply,
+    createdAt: '2026-12-07T23:45:00Z',
+    proposedBlocks: [
+      {
+        title: 'Bloco de foco 1',
+        date: '2026-12-07',
+        startTime: '23:50',
+        durationMinutes: 50,
+        category: 'Estudo',
+        isFocus: true,
+      },
+      {
+        title: 'Bloco de foco 2',
+        date: '2026-12-08',
+        startTime: '00:50',
+        durationMinutes: 50,
+        category: 'Estudo',
+        isFocus: true,
+      },
+    ],
+  };
+
+  const confirmPrompt =
+    'Curti a opção 1. Cria esses blocos da madrugada pra mim e joga só os de foco pro Google Calendar';
+  const appOps = resolveAppOperationsWithFallback(
+    undefined,
+    confirmPrompt,
+    '',
+    state,
+    '2026-12-07',
+    { conversationHistory: [priorAssistantMsg], currentTime: '23:46' },
+  );
+  assert.equal(appOps.length, 1);
+  assert.equal(appOps[0].tipo, 'adicionar_missoes');
+  assert.equal(appOps[0].missoes?.length, 5);
+  assert.ok(appOps[0].missoes?.every((m) => !/^bloco de foco \d+$/i.test(m.titulo)));
+  assert.match(appOps[0].missoes?.[0].titulo || '', /TracePulse/i);
+  assert.equal(appOps[0].missoes?.[0].atributo, 'Projetos');
+  assert.equal(appOps[0].missoes?.[1].data, '2026-12-08');
+  assert.equal(appOps[0].missoes?.[1].horario, '00:40');
+  assert.equal(appOps[0].missoes?.[2].data, '2026-12-08');
+  assert.equal(appOps[0].missoes?.[2].horario, '00:50');
+
+  // Google Calendar mirroring must preserve 2026-12-08 for the 00:50 focus block (NEVER regress to 2026-12-07)
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard: 'Espelhar foco',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Foco GitHub — Arquitetura e Core do TracePulse',
+          data: '2026-12-07',
+          horario: '23:50',
+          duracaoMin: 50,
+        },
+        {
+          titulo: 'Foco GitHub — Dashboard em tempo real + testes do TracePulse',
+          data: '2026-12-07', // Simulated stale LLM date
+          horario: '00:50',
+          duracaoMin: 50,
+        },
+      ],
+    },
+    userPrompt: confirmPrompt,
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: '2026-12-07',
+    currentAppOps: appOps,
+    conversationHistory: [priorAssistantMsg],
+    calendarEvents: [],
+    stateMissions: state.missions,
+    attributes: state.attributes,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction?.eventosGoogleParaCriar?.length, 2);
+  assert.equal(calAction?.eventosGoogleParaCriar?.[0].data, '2026-12-07');
+  assert.equal(calAction?.eventosGoogleParaCriar?.[1].data, '2026-12-08');
+  assert.equal(calAction?.eventosGoogleParaCriar?.[1].horario, '00:50');
+});
+
+test('v2.1.0: Truth Contract strips passive-voice "Todas as missões já foram adicionadas..." and balances broken Markdown bold', () => {
+  const reply = enforceOrionResponseTruthContract({
+    rawResponseText: [
+      'Boa noite, Gustavo! Pesquisei as novidades do **Google Antigravity 2.',
+      '',
+      '### Sua Grade da Madrugada (Proposta para o META)',
+      '- 23:50 - 00:40 (50 min): Foco GitHub — Arquitetura',
+      '',
+      'Todas as missões já foram adicionadas ao seu app META com lembretes e símbolos ativados.',
+    ].join('\n'),
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: 'ADVISORY_SUGGESTION',
+  });
+
+  assert.doesNotMatch(reply, /todas as missões já foram adicionadas/i);
+  assert.doesNotMatch(reply, /lembretes e símbolos ativados/i);
+  assert.match(reply, /\*\*Google Antigravity 2\*\*\./);
+  assert.match(reply, /Quer que eu adicione esse plano como missões na sua grade\?/i);
+
+  assert.equal(
+    sanitizeUnbalancedMarkdownBold('Pesquisei **Google Antigravity 2.'),
+    'Pesquisei **Google Antigravity 2**.',
+  );
+  assert.equal(
+    sanitizeUnbalancedMarkdownBold('Texto **normal** intacto.'),
+    'Texto **normal** intacto.',
+  );
 });
 
 

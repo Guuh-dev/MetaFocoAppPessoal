@@ -1439,9 +1439,11 @@ export function resolveCalendarActionWithFallback(params: {
     explicitMissionMirrorIntent && requestedTargetDate
       ? currentAddMissions.map((mission) => ({
           ...mission,
-          data: /^\d{4}-\d{2}-\d{2}$/.test(mission.data || '')
-            ? mission.data
-            : requestedTargetDate,
+          data:
+            /^\d{4}-\d{2}-\d{2}$/.test(mission.data || '') &&
+            (mission.data! > todayStr || requestedTargetDate === todayStr)
+              ? mission.data
+              : requestedTargetDate,
         }))
       : currentAddMissions;
   if (explicitMissionMirrorIntent) {
