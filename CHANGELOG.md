@@ -10,7 +10,11 @@ All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPe
 - **3-Layer Structured Memory & Anti-Cliché Rubric:** Added backward-compatible `semantic`, `episodic`, and `procedural` cognitive layers (`OrionMemory.layer`, `formatMemoriesByLayer`) and strict consulting quality rules in `server.ts`.
 
 ### Fixed
-- **Phantom Card Truth Contract Seal (`server.ts` / `orionAppActions.ts`):** Strips any claim of prepared app alerts or *"cartão abaixo"* / *"card abaixo"* when `appliedActions` and `queuedModals` are empty, replacing it with a clean invitation to add the plan to the schedule.
+- **Phantom Card & Past-Tense META Lie Seal (`server.ts` / `orionAppActions.ts`):** Strips any claim of prepared app alerts, *"cartão abaixo"* / *"card abaixo"*, or past-tense app-applied lies (*"já organizei ... no app META"*, *"(Aplicada no META)"*) when `appliedActions` and `queuedModals` are empty, replacing them with a clean proposal invitation.
+- **Real Gemini Model Validation, Zero-Thinking Fast Route & Trace Telemetry (`server.ts` / `ChatView.tsx`):** Validates configured models against `/v1beta/models` (30-min cache) with `gemini-2.5-pro`/`gemini-2.5-flash` GA fallbacks, enforces `thinkingBudget: 0` with zero web/GitHub calls on short CRUD edits, and exposes real `Modelo` + `ms` + `Busca` telemetry in the Orion Trace.
+- **Surgical Tavily Queries & Anti-Junk Relevance Filter (`serverIntegrations.ts`):** Strips sleep/routine/skincare/hydration noise into 1–2 concise technical queries and filters Tavily/Exa results by relevance score (`>= 0.45`) and off-topic domain checks.
+- **Structured `proposedBlocks` Anaphora & Focus-Only Calendar Mirroring (`server.ts` / `orionAppActions.ts` / `orionMemoryHelpers.ts`):** Replaces prose scraping with typed `proposedBlocks` carrying exact overnight `YYYY-MM-DD` dates, blocks analysis/section headings in fallback extraction, and filters Google Calendar mirrors to focus-only blocks when requested.
+- **Overnight `00:00`–`05:59` Rollover & Single-Target Edit Guard (`timeSlotSolver.ts` / `orionAppActions.ts` / `orionMemoryHelpers.ts`):** Rolls early-morning times forward to `tomorrowIso` when local time `>= 20:00`, prevents duplicate mission creation on single-target edits, and suppresses spurious Calendar `Criar` actions on edit-only prompts.
 
 ## [2.0.0] - 2026-12-07
 ### Added
