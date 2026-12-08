@@ -1259,9 +1259,31 @@ export function resolveCalendarActionWithFallback(params: {
         rawAction.eventosGoogleParaCriar,
         todayStr,
       );
+      const currentOpMissionsForDate =
+        currentAppOps.find((op) => op.tipo === 'adicionar_missoes')?.missoes || [];
+      const dateAlignedCreates = normalizedCreateRaw.map((item) => {
+        const normTitle = normalizeTextKey(item.titulo);
+        const matchedMission = currentOpMissionsForDate.find(
+          (m) =>
+            normalizeTextKey(m.titulo) === normTitle ||
+            (item.horario && m.horario === item.horario),
+        );
+        if (matchedMission && /^\d{4}-\d{2}-\d{2}$/.test(matchedMission.data || '')) {
+          return { ...item, data: matchedMission.data! };
+        }
+        const matchedBlock = recentProposedBlocks.find(
+          (b) =>
+            normalizeTextKey(b.title) === normTitle ||
+            (item.horario && b.startTime === item.horario),
+        );
+        if (matchedBlock && /^\d{4}-\d{2}-\d{2}$/.test(matchedBlock.date || '')) {
+          return { ...item, data: matchedBlock.date };
+        }
+        return item;
+      });
       const normalizedCreate = focusOnlyMirror
-        ? normalizedCreateRaw.filter((item) => isFocusMirrorCandidate(item))
-        : normalizedCreateRaw;
+        ? dateAlignedCreates.filter((item) => isFocusMirrorCandidate(item))
+        : dateAlignedCreates;
       const hasEdits =
         Array.isArray(rawAction.eventosGoogleParaEditar) &&
         rawAction.eventosGoogleParaEditar.length > 0;
@@ -1415,7 +1437,12 @@ export function resolveCalendarActionWithFallback(params: {
         : [];
   const calendarReadyCurrentMissions =
     explicitMissionMirrorIntent && requestedTargetDate
-      ? currentAddMissions.map((mission) => ({ ...mission, data: requestedTargetDate }))
+      ? currentAddMissions.map((mission) => ({
+          ...mission,
+          data: /^\d{4}-\d{2}-\d{2}$/.test(mission.data || '')
+            ? mission.data
+            : requestedTargetDate,
+        }))
       : currentAddMissions;
   if (explicitMissionMirrorIntent) {
     let priorProposedMissions: SuggestedMission[] = [];
@@ -1451,7 +1478,11 @@ export function resolveCalendarActionWithFallback(params: {
         ]),
       );
       priorProposedMissions = missions.map((mission) => {
-        const targetDate = requestedTargetDate || priorDate || mission.data || todayStr;
+        const targetDate =
+          (/^\d{4}-\d{2}-\d{2}$/.test(mission.data || '') ? mission.data : undefined) ||
+          requestedTargetDate ||
+          priorDate ||
+          todayStr;
         const createdId = createdByTitle.get(normalizeTextKey(mission.titulo));
         const liveMission =
           (createdId ? stateMissions.find((m) => m.id === createdId) : undefined) ||
@@ -1500,7 +1531,10 @@ export function resolveCalendarActionWithFallback(params: {
         : priorProposedMissions.length > 0
           ? priorProposedMissions
           : stateMissionCandidates;
-    if (requestedTargetDate) {
+    const isFreshMultiDateOvernightSchedule =
+      calendarReadyCurrentMissions.length > 0 &&
+      new Set(calendarReadyCurrentMissions.map((m) => m.data).filter(Boolean)).size > 1;
+    if (requestedTargetDate && !isFreshMultiDateOvernightSchedule) {
       missionCandidates = missionCandidates.filter((mission) => mission.data === requestedTargetDate);
     }
     if (focusOnlyMirror) {
