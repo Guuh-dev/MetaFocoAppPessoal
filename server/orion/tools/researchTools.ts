@@ -103,6 +103,7 @@ export async function executeSearchWebTavily(
     fetchImpl: ctx.fetchImpl,
   });
 
+  ctx.ledger.recordWebSearch(result.cleanQuery, result.results);
   ctx.ledger.recordToolCall({
     toolName: 'search_web_tavily',
     args: { ...parsed.data, cleanQuery: result.cleanQuery },

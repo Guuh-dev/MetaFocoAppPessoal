@@ -29,6 +29,69 @@ function mapThinkingLevel(level?: 'LOW' | 'MEDIUM' | 'HIGH'): ThinkingLevel {
   return ThinkingLevel.LOW;
 }
 
+function summarizeProviderError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) return '503 high demand';
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) return '429 quota';
+  if (/404|NOT_FOUND/i.test(raw)) return '404 unavailable';
+  if (/timeout|ETIMEDOUT/i.test(raw)) return 'timeout';
+  return '502 upstream';
+}
+
+const ORION_MODEL_CATALOG_TTL_MS = 30 * 60 * 1_000;
+let cachedOrionCatalog: { apiKey: string; expiresAt: number; ids: Set<string> } | null = null;
+
+export function clearOrionModelCatalogCache(): void {
+  cachedOrionCatalog = null;
+}
+
+async function resolveAvailableGeminiModelsForOrion(
+  apiKey?: string
+): Promise<Set<string> | null> {
+  if (!apiKey || !apiKey.trim()) return null;
+  if (
+    cachedOrionCatalog &&
+    cachedOrionCatalog.apiKey === apiKey &&
+    cachedOrionCatalog.expiresAt > Date.now()
+  ) {
+    return cachedOrionCatalog.ids;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1_200);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    } | null;
+    const ids = new Set<string>();
+    for (const m of payload?.models || []) {
+      if (!m?.name) continue;
+      if (
+        Array.isArray(m.supportedGenerationMethods) &&
+        !m.supportedGenerationMethods.includes('generateContent')
+      ) {
+        continue;
+      }
+      ids.add(m.name.replace(/^models\//, ''));
+    }
+    if (ids.size === 0) return null;
+    cachedOrionCatalog = {
+      apiKey,
+      expiresAt: Date.now() + ORION_MODEL_CATALOG_TTL_MS,
+      ids,
+    };
+    return ids;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class GeminiNativeLLMDriver implements LLMDriver {
   private readonly apiKey: string;
   private readonly fallbackModels: string[];
@@ -47,12 +110,36 @@ export class GeminiNativeLLMDriver implements LLMDriver {
   public async generateStep(
     input: LLMGenerateStepInput
   ): Promise<LLMGenerateStepOutput> {
-    const ai = new GoogleGenAI({ apiKey: this.apiKey });
-    const candidates = getCandidateModelsForLane({
+    const ai = new GoogleGenAI({
+      apiKey: this.apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    const catalogIds = await resolveAvailableGeminiModelsForOrion(this.apiKey);
+    const extendedFallbacks = Array.from(
+      new Set([
+        'gemini-3.6-flash',
+        'gemini-3.5-flash',
+        ...this.fallbackModels,
+        'gemini-2.5-flash',
+        'gemini-2.5-pro',
+      ])
+    );
+    const rawCandidates = getCandidateModelsForLane({
       lane: input.lane,
       primaryModel: input.model,
-      fallbackModels: this.fallbackModels,
+      fallbackModels: extendedFallbacks,
     });
+    const candidates =
+      catalogIds && catalogIds.size > 0
+        ? (() => {
+            const matched = rawCandidates.filter((m) => catalogIds.has(m));
+            return matched.length > 0 ? matched : rawCandidates;
+          })()
+        : rawCandidates;
 
     const contents: Content[] = [];
     for (const msg of input.conversationHistory.slice(-8)) {
@@ -132,6 +219,7 @@ export class GeminiNativeLLMDriver implements LLMDriver {
       : getFunctionDeclarationsForTools(input.allowedTools);
 
     let lastError: unknown;
+    const failureNotes: string[] = [];
 
     for (let idx = 0; idx < candidates.length; idx++) {
       const modelName = candidates[idx];
@@ -191,14 +279,22 @@ export class GeminiNativeLLMDriver implements LLMDriver {
 
         return {
           modelUsed: modelName,
-          fallbackTriggered: idx > 0,
+          fallbackTriggered: idx > 0 || failureNotes.length > 0,
+          ...(failureNotes.length > 0
+            ? { fallbackReason: failureNotes.join('; ') }
+            : {}),
           text: response.text || '',
           toolCalls,
           rawModelContent: candidateContent,
         };
       } catch (err) {
         lastError = err;
-        if (isTransientProviderError(err)) {
+        failureNotes.push(`${modelName} -> ${summarizeProviderError(err)}`);
+        const rawErr = err instanceof Error ? err.message : String(err || '');
+        if (
+          isTransientProviderError(err) ||
+          /404|NOT_FOUND|no longer available/i.test(rawErr)
+        ) {
           recordModelFailure(modelName, err);
           continue;
         }

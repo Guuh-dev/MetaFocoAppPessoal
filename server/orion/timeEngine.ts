@@ -159,7 +159,9 @@ export function resolveTimeWindow(params: {
   const isEarlyMorningHour = parsedStart.totalMinutes < 6 * 60; // 00:00 .. 05:59
   const isLateNightSessionContext =
     (typeof params.sessionStartMinutes === 'number' && params.sessionStartMinutes >= 18 * 60) ||
-    (baseDateRaw === params.anchor.todayDate && params.anchor.currentMinutesOfDay >= 18 * 60);
+    (baseDateRaw === params.anchor.todayDate &&
+      (params.anchor.currentMinutesOfDay >= 18 * 60 ||
+        parsedStart.totalMinutes + 15 < params.anchor.currentMinutesOfDay));
 
   let shiftedStartToNextDay = false;
   if (

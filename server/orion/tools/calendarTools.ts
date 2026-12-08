@@ -320,6 +320,13 @@ export async function executeDeleteCalendarEvents(
   const titleNorm = titleMatch ? normalizeTitleForMatch(titleMatch) : '';
 
   const matchedEvents = ctx.workingEvents.filter((ev) => {
+    if (
+      ev.canEdit === false ||
+      ev.eventType === 'birthday' ||
+      ev.eventType === 'fromGmail'
+    ) {
+      return false;
+    }
     if (idSet.size > 0) return idSet.has(ev.id);
     const inScope = matchesCalendarScope(
       ev,
@@ -393,6 +400,14 @@ export async function executeDeleteCalendarEvents(
   ctx.ledger.recordCalendarDeletion({
     deletedIds,
     deletedTitles: deletedEvents.map((e) => e.summary),
+    deletedEvents: deletedEvents.map((e) => ({
+      id: e.id,
+      title: e.summary,
+      date: e.date,
+      startTime: e.isAllDay ? 'Dia todo' : e.startTime,
+      calendarId: e.calendarId,
+      accountEmail: e.accountEmail,
+    })),
     matchedCount: matchedEvents.length,
     failedCount: failedIds.length,
     scopes,

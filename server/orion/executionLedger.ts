@@ -13,6 +13,7 @@ export class ExecutionLedger {
   public readonly lane: OrionLane;
   public modelUsed: string;
   public fallbackTriggered = false;
+  public fallbackReason?: string;
   public readonly mutationRequestedByUser: boolean;
 
   private readonly records: ToolExecutionRecord[] = [];
@@ -40,6 +41,12 @@ export class ExecutionLedger {
     blocksCreated: number;
     mirroredToCalendar: boolean;
   };
+  private webSearchQuery?: string;
+  private webSearchResults?: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+  }>;
 
   constructor(params: {
     requestId: string;
@@ -132,6 +139,14 @@ export class ExecutionLedger {
   public recordCalendarDeletion(params: {
     deletedIds: string[];
     deletedTitles: string[];
+    deletedEvents?: Array<{
+      id: string;
+      title: string;
+      date: string;
+      startTime?: string;
+      calendarId?: string;
+      accountEmail?: string;
+    }>;
     matchedCount: number;
     failedCount: number;
     scopes: Array<'today' | 'past' | 'future' | 'all' | 'date_range'>;
@@ -149,6 +164,7 @@ export class ExecutionLedger {
       scopes: params.scopes,
       deletedEventIds: params.deletedIds,
       deletedEventTitles: params.deletedTitles,
+      deletedEvents: params.deletedEvents,
       matchedCount: params.matchedCount,
       appliedCount: params.deletedIds.length,
       failedCount: params.failedCount,
@@ -167,6 +183,14 @@ export class ExecutionLedger {
     mirroredToCalendar: boolean;
   }): void {
     this.proposalCommitted = info;
+  }
+
+  public recordWebSearch(
+    cleanQuery: string,
+    results: Array<{ title: string; url: string; snippet: string }>
+  ): void {
+    this.webSearchQuery = cleanQuery;
+    this.webSearchResults = results;
   }
 
   public addWarning(warning: string): void {
@@ -276,6 +300,7 @@ export class ExecutionLedger {
       lane: this.lane,
       modelUsed: this.modelUsed,
       fallbackTriggered: this.fallbackTriggered,
+      ...(this.fallbackReason ? { fallbackReason: this.fallbackReason } : {}),
       mutationRequestedByUser: this.mutationRequestedByUser,
       toolCallsCount: this.records.length,
       mutationToolCallsCount: mutationRecords.length,
@@ -302,6 +327,8 @@ export class ExecutionLedger {
       },
       proposalStaged: this.proposalStaged,
       proposalCommitted: this.proposalCommitted,
+      ...(this.webSearchQuery ? { webSearchQuery: this.webSearchQuery } : {}),
+      ...(this.webSearchResults ? { webSearchResults: this.webSearchResults } : {}),
       warnings: [...this.warnings],
       truthDirectives,
     };

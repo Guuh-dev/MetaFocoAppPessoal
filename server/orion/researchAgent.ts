@@ -263,7 +263,10 @@ export function buildCleanTavilySearchQuery(params: {
   }
 
   cleanTopic = cleanTopic
-    .replace(/\b(usando|baseadas?|meu|github|ideias?|recomenda|vou|codar|ate|hoje|noite)\b/gi, ' ')
+    .replace(
+      /\b(usando|baseadas?|meu|github|ideias?|recomenda\w*|sugere|sugira|vou|codar|ate|hoje|noite|nov[oa]s?|monta\w*|monte|grade|cronograma|blocos?|foco|pausa|pausas|rotina|agenda|cria\w*|crie)\b/gi,
+      ' '
+    )
     .replace(/\s{2,}/g, ' ')
     .trim();
 
