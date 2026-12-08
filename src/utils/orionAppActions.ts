@@ -35,7 +35,10 @@ import {
   sanitizeUnbalancedMarkdownBold,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
-import { resolveEffectiveMissionDateForTime } from './timeSlotSolver';
+import {
+  extractRequestedBlockCount,
+  resolveEffectiveMissionDateForTime,
+} from './timeSlotSolver';
 import {
   decomposeOrionSubIntents,
   isBulkDeleteIntent,
@@ -2750,6 +2753,75 @@ export function injectChosenOptionTitleIntoBlocks(
     ...block,
     title: injectChosenOptionTitleIntoTitle(block.title, cleanChosen, block.isFocus),
   }));
+}
+
+const SHORT_BREAK_OR_CARE_BLOCK_RE =
+  /\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|descanso|alongamento|respirac\w*|encerramento|fechamento|cuidados?\s+pessoais?|dormir)\b/i;
+
+export function pruneProposedBlocksForCleanHome(
+  blocks: readonly ProposedBlock[],
+  userPrompt = '',
+): ProposedBlock[] {
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const normPrompt = normalizeKey(userPrompt);
+  const explicitBlockCount = extractRequestedBlockCount(userPrompt);
+  const maxFocusBlocks = Math.max(1, Math.min(8, explicitBlockCount ?? 3));
+  const wantsHydrationOrCare =
+    /\b(hidrat\w*|agua|pele|espinh\w*|skincare|cuidados?\s+(?:com\s+a\s+)?pele)\b/i.test(
+      normPrompt,
+    );
+
+  const focusBlocks: ProposedBlock[] = [];
+  const careBlocks: ProposedBlock[] = [];
+
+  for (const block of blocks) {
+    const normTitle = normalizeKey(block.title);
+    const isBreakOrCare =
+      block.isFocus === false ||
+      SHORT_BREAK_OR_CARE_BLOCK_RE.test(normTitle) ||
+      (block.durationMinutes <= 15 &&
+        !/\b(foco|mvp|core|arquitetura|codigo|testes|github|projeto|estudo)\b/i.test(normTitle));
+
+    if (isBreakOrCare) {
+      careBlocks.push({ ...block, isFocus: false });
+    } else {
+      focusBlocks.push({ ...block, isFocus: true });
+    }
+  }
+
+  let selectedFocus: ProposedBlock[];
+  if (focusBlocks.length > maxFocusBlocks) {
+    const picked = new Set<number>();
+    if (maxFocusBlocks === 1) {
+      picked.add(0);
+    } else {
+      for (let i = 0; i < maxFocusBlocks; i++) {
+        picked.add(Math.round((i * (focusBlocks.length - 1)) / (maxFocusBlocks - 1)));
+      }
+    }
+    selectedFocus = Array.from(picked)
+      .sort((a, b) => a - b)
+      .map((idx) => focusBlocks[idx]);
+  } else {
+    selectedFocus = focusBlocks;
+  }
+
+  const selectedCare: ProposedBlock[] = [];
+  if (wantsHydrationOrCare && careBlocks.length > 0) {
+    const preferred =
+      careBlocks.find((b) =>
+        /\b(hidrat\w*|skincare|pele|espinh\w*|cuidados?)\b/i.test(normalizeKey(b.title)),
+      ) || careBlocks[careBlocks.length - 1];
+    selectedCare.push({
+      ...preferred,
+      isFocus: false,
+      category: preferred.category || 'Saúde',
+    });
+  }
+
+  return [...selectedFocus, ...selectedCare].sort((a, b) =>
+    `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`),
+  );
 }
 
 function resolveAnaphoricMissionOperations(
