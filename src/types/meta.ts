@@ -525,6 +525,34 @@ export interface ProposedBlock {
   notificationMinutes?: number;
 }
 
+export interface OrionRenderReceipt {
+  visible: boolean;
+  statusBadge:
+    | 'Concluído'
+    | 'Parcial'
+    | 'Proposta Pronta'
+    | 'Nenhuma Alteração'
+    | 'Atenção';
+  headline: string;
+  bullets: string[];
+  metaCardSummary?: string;
+  calendarCardSummary?: string;
+  warnings: string[];
+}
+
+export interface OrionExecutionAudit {
+  requestId: string;
+  engine: 'v2' | 'legacy';
+  lane: 'fast_crud' | 'plan_schedule' | 'research_recommend' | 'chat_qa';
+  modelUsed: string;
+  fallbackTriggered: boolean;
+  mutationRequestedByUser: boolean;
+  toolCallsCount: number;
+  mutationToolCallsCount: number;
+  overallStatus: 'applied' | 'partial' | 'noop' | 'failed' | 'staged' | 'advisory';
+  warnings: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -552,6 +580,8 @@ export interface ChatMessage {
   lastCreatedItems?: { missionId: string; title: string; date: string; time?: string }[];
   lastTargetDate?: string;
   lastTargetPlatform?: 'meta' | 'google_calendar' | 'gmail' | 'whatsapp';
+  renderReceipt?: OrionRenderReceipt;
+  executionAudit?: OrionExecutionAudit;
 }
 
 export interface OrionTelemetry {
@@ -581,4 +611,7 @@ export interface AIChatResponse {
   webSearchResults?: WebSearchResultItem[];
   memoriasParaSalvar?: { content: string; category: MemoryCategory }[];
   orionTelemetry?: OrionTelemetry;
+  renderReceipt?: OrionRenderReceipt;
+  executionAudit?: OrionExecutionAudit;
 }
+

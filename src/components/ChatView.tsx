@@ -1681,24 +1681,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
           event.eventType === 'fromGmail',
       );
       const requestsCalendarDeletion = isUniversalCalendarDeleteIntent(text);
+      const isPastRangeScope =
+        bulkScope?.kind === 'range' && (bulkScope.isPastScope || !bulkScope.startDate);
       const noActionResponse =
         isBulkDeleteIntent(text) &&
         proposedAppOps.length === 0 &&
         !calendarDescriptor &&
         (isGoogleConnectedNow || !isUniversalCalendarDeleteIntent(text))
           ? requestsCalendarDeletion && readonlyCalendarEvents.length > 0
-            ? `Não há missões nem eventos removíveis${bulkScope?.startDate ? ` para ${bulkScope.startDate}` : ''}; encontrei ${readonlyCalendarEvents.length} evento(s) somente leitura no Google Calendar.`
+            ? `Não há missões nem eventos removíveis${bulkScope?.startDate ? ` para ${bulkScope.startDate}` : isPastRangeScope ? ' de dias passados' : ''}; encontrei ${readonlyCalendarEvents.length} evento(s) somente leitura no Google Calendar.`
             : requestsCalendarDeletion
               ? bulkScope?.kind === 'date'
                 ? `Não há missões nem eventos agendados para ${bulkScope.startDate}.`
-                : bulkScope?.kind === 'range'
-                  ? `Não há missões nem eventos agendados entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
-                  : 'Não há missões nem eventos agendados para remover.'
+                : isPastRangeScope
+                  ? 'Não há missões nem eventos agendados de dias passados.'
+                  : bulkScope?.kind === 'range'
+                    ? `Não há missões nem eventos agendados entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
+                    : 'Não há missões nem eventos agendados para remover.'
               : bulkScope?.kind === 'date'
                 ? `Não há missões agendadas para ${bulkScope.startDate}.`
-                : bulkScope?.kind === 'range'
-                  ? `Não há missões agendadas entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
-                  : 'Não há missões agendadas para remover.'
+                : isPastRangeScope
+                  ? 'Não há missões agendadas de dias passados.'
+                  : bulkScope?.kind === 'range'
+                    ? `Não há missões agendadas entre ${bulkScope.startDate} e ${bulkScope.endDate}.`
+                    : 'Não há missões agendadas para remover.'
           : undefined;
       const orionIntent = classifyOrionIntent(text);
       const cleanReplyText = enforceCanonicalTodayDateInProse(
@@ -1806,6 +1812,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           Array.isArray(response.proposedBlocks) && response.proposedBlocks.length > 0
             ? response.proposedBlocks
             : undefined,
+        renderReceipt: response.renderReceipt,
+        executionAudit: response.executionAudit,
         lastSuggestedItems,
         lastCreatedItems,
         lastTargetDate,
@@ -2404,6 +2412,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         acao={msg.acao}
                         acaoGmail={msg.acaoGmail}
                         acaoWhatsApp={msg.acaoWhatsApp}
+                        renderReceipt={msg.renderReceipt}
                         onOpenCalendarPermission={openPermissionPopup}
                         onOpenGmailPermission={(msgId, gmailAction) => {
                           setPermissionError(null);

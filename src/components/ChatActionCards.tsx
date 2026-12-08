@@ -15,17 +15,29 @@ import type {
   ChatActionPayload,
   FreeWindow,
   GmailActionPayload,
+  OrionRenderReceipt,
   SuggestedMission,
   WhatsAppActionPayload,
 } from '../types/meta';
 import { DAY_NAMES_SHORT } from '../utils/metaEngine';
 import { buildCalendarPermissionDescriptor } from '../utils/orionMemoryHelpers';
 
+function sanitizeCardText(value?: string): string {
+  if (!value) return '';
+  return value
+    .replace(/de\s+1970-01-01\s+(?:a|até)\s+(\d{4})-(\d{2})-(\d{2})/gi, 'anteriores a $3/$2')
+    .replace(/1970-01-01/g, 'datas anteriores')
+    .replace(/auto_resolved_range|explicit_range/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 interface ChatActionCardsProps {
   messageId: string;
   acao?: ChatActionPayload;
   acaoGmail?: GmailActionPayload;
   acaoWhatsApp?: WhatsAppActionPayload;
+  renderReceipt?: OrionRenderReceipt;
   onOpenCalendarPermission: (messageId: string, action: ChatActionPayload) => void;
   onOpenGmailPermission: (messageId: string, gmailAction: GmailActionPayload) => void;
   onOpenWhatsAppPermission: (messageId: string, whatsappAction: WhatsAppActionPayload) => void;
@@ -93,6 +105,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
   acao,
   acaoGmail,
   acaoWhatsApp,
+  renderReceipt,
   onOpenCalendarPermission,
   onOpenGmailPermission,
   onOpenWhatsAppPermission,
@@ -106,6 +119,39 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
 
   return (
     <>
+      {renderReceipt?.visible && renderReceipt.bullets.length > 0 && (
+        <div
+          className="ml-9 rounded-[18px] px-3.5 py-2.5 border space-y-1.5"
+          style={{
+            backgroundColor: 'var(--bg-card-soft)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+              <ShieldCheck size={13} style={{ color: 'var(--accent)' }} />
+              {sanitizeCardText(renderReceipt.headline)}
+            </span>
+            <span
+              className="text-[10.5px] font-bold px-2 py-0.5 rounded-full"
+              style={{
+                backgroundColor: 'var(--bg-hero)',
+                color: 'var(--accent)',
+              }}
+            >
+              {renderReceipt.statusBadge}
+            </span>
+          </div>
+          <ul className="space-y-0.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+            {renderReceipt.bullets.map((bullet, idx) => (
+              <li key={`${messageId}-receipt-${idx}`} className="truncate">
+                • {sanitizeCardText(bullet)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {acao?.tipo === 'gerenciar_google_calendar' && calDescriptor && (
         <div
           className="ml-9 rounded-[20px] p-3.5 border space-y-3"
@@ -117,7 +163,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
           <div className="flex items-center justify-between gap-2">
             <p className="text-[13px] font-semibold flex items-center gap-1.5">
               <Calendar size={14} style={{ color: 'var(--accent)' }} />
-              {acao.tituloCard || 'Alteração no Google Calendar'}
+              {sanitizeCardText(acao.tituloCard) || 'Alteração no Google Calendar'}
             </p>
             <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
               {calDescriptor.operationCount} {calDescriptor.operationCount === 1 ? 'ação' : 'ações'}
