@@ -3110,6 +3110,30 @@ function synthesizeMissingMultiIntentCreates(
   ];
 }
 
+export function isMissionOverdueAtTime(
+  mission: { date?: string; time?: string; durationMin?: number; completed?: boolean },
+  todayStr: string,
+  currentTime?: string,
+): boolean {
+  if (mission.completed === true) return false;
+  const missionDate = typeof mission.date === 'string' ? mission.date.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(missionDate)) return false;
+  if (missionDate < todayStr) return true;
+  if (missionDate !== todayStr) return false;
+
+  const timeMatch = typeof mission.time === 'string' ? mission.time.trim().match(/^(\d{1,2}):(\d{2})$/) : null;
+  const nowMatch = typeof currentTime === 'string' ? currentTime.trim().match(/^(\d{1,2}):(\d{2})$/) : null;
+  if (!timeMatch || !nowMatch) return false;
+
+  const startMin = Number(timeMatch[1]) * 60 + Number(timeMatch[2]);
+  const nowMin = Number(nowMatch[1]) * 60 + Number(nowMatch[2]);
+  const duration =
+    Number.isFinite(Number(mission.durationMin)) && Number(mission.durationMin) > 0
+      ? Number(mission.durationMin)
+      : 30;
+  return startMin + duration <= nowMin;
+}
+
 export function resolveAppOperationsWithFallback(
   rawOps: AppMutationOperation[] | undefined,
   userPrompt: string,
@@ -3186,7 +3210,9 @@ export function resolveAppOperationsWithFallback(
       normPrompt,
     );
     const overdueMissions = state.missions.filter((mission) =>
-      wantsAllPastDates ? mission.date < todayStr : !mission.completed && mission.date < todayStr,
+      wantsAllPastDates
+        ? mission.date < todayStr
+        : isMissionOverdueAtTime(mission, todayStr, effectiveCurrentTime),
     );
     const hasOverdueOpInNormalized = normalized.some(
       (op) =>

@@ -32,6 +32,7 @@ import {
   enforceCanonicalTodayDateInProse,
   extractProposedBlocksFromScheduleProse,
   isGenericPlaceholderBlockTitle,
+  isMissionOverdueAtTime,
   pruneProposedBlocksForCleanHome,
 } from './src/utils/orionAppActions.ts';
 import {
@@ -3355,7 +3356,23 @@ Responda como Orion à última mensagem de ${userName}.`;
             const validDate = /^\d{4}-\d{2}-\d{2}$/.test(missionDate);
             if (!validId || !validDate) return false;
             if (wantsOverdueDelete) {
-              return mission.completed !== true && missionDate < todayDate;
+              const wantsAllPastDates =
+                /\b(dias?\s+passad[oa]s?|dias?\s+anteriores?|anteriores|passad[oa]s?)\b/.test(
+                  normalizedLastUserText,
+                );
+              return wantsAllPastDates
+                ? missionDate < todayDate
+                : isMissionOverdueAtTime(
+                    {
+                      date: missionDate,
+                      time: typeof mission.time === 'string' ? mission.time : undefined,
+                      durationMin:
+                        typeof mission.durationMin === 'number' ? mission.durationMin : undefined,
+                      completed: mission.completed === true,
+                    },
+                    todayDate,
+                    typeof currentTime === 'string' ? currentTime : undefined,
+                  );
             }
             return isInScope(missionDate);
           },
@@ -3386,8 +3403,17 @@ Responda como Orion à última mensagem de ${userName}.`;
       ) {
         const hasOverdueInState = (Array.isArray(missions) ? missions : []).some((item: unknown) => {
           if (!item || typeof item !== 'object') return false;
-          const m = item as { date?: string; completed?: boolean };
-          return m.completed !== true && typeof m.date === 'string' && m.date < todayDate;
+          const m = item as {
+            date?: string;
+            time?: string;
+            durationMin?: number;
+            completed?: boolean;
+          };
+          return isMissionOverdueAtTime(
+            m,
+            todayDate,
+            typeof currentTime === 'string' ? currentTime : undefined,
+          );
         });
         const coverage = verifyOrionIntentCoverage({
           intents: detectedSubIntents,
