@@ -37,6 +37,7 @@ import {
 import {
   buildAvailableTimeSlots,
   formatTimeSlotPlanForPrompt,
+  resolveEffectiveMissionDateForTime,
 } from './src/utils/timeSlotSolver.ts';
 import { formatMemoriesByLayer } from './src/utils/orionMemoryHelpers.ts';
 
@@ -3396,15 +3397,64 @@ Responda como Orion à última mensagem de ${userName}.`;
             })
           : [];
 
+      const explicitPromptDate = resolveServerDateMention(lastUserText, todayDate);
+      const isSingleEditPrompt =
+        /\b(muda\w*|alter\w*|remarc\w*|reagend\w*|troc\w*|mov\w*)\b/.test(normalizedLastUserText) &&
+        !/\b(cria\w*|adicion\w*|nov[oa]s?\b|todos|todas)\b/.test(normalizedLastUserText);
+
       if (Array.isArray(parsedRecord.operacoesApp)) {
-        parsedRecord.operacoesApp = parsedRecord.operacoesApp.map((operation) => {
-          if (!operation || typeof operation !== 'object') return operation;
-          const record = operation as Record<string, unknown>;
-          if (normalizeServerText(String(record.tipo || '')).replace(/\s+/g, '_') !== 'adicionar_missoes') {
+        parsedRecord.operacoesApp = parsedRecord.operacoesApp
+          .filter((operation) => {
+            if (!isSingleEditPrompt || !operation || typeof operation !== 'object') return true;
+            const tipo = normalizeServerText(
+              String((operation as Record<string, unknown>).tipo || ''),
+            ).replace(/\s+/g, '_');
+            return tipo !== 'adicionar_missoes';
+          })
+          .map((operation) => {
+            if (!operation || typeof operation !== 'object') return operation;
+            const record = operation as Record<string, unknown>;
+            const tipo = normalizeServerText(String(record.tipo || '')).replace(/\s+/g, '_');
+            if (tipo === 'adicionar_missoes') {
+              const sanitized = sanitizeMissionItems(record.missoes).map((item) => {
+                if (!item || typeof item !== 'object') return item;
+                const m = item as Record<string, unknown>;
+                const horario = typeof m.horario === 'string' ? m.horario : undefined;
+                if (!horario || explicitPromptDate) return m;
+                const resolved = resolveEffectiveMissionDateForTime({
+                  targetTime: horario,
+                  todayDate,
+                  currentTime: typeof currentTime === 'string' ? currentTime : undefined,
+                  explicitDate: explicitPromptDate,
+                });
+                if (resolved !== todayDate && (!m.data || m.data === todayDate)) {
+                  return { ...m, data: resolved };
+                }
+                return m;
+              });
+              return { ...record, missoes: sanitized };
+            }
+            if (tipo === 'editar_missoes' && Array.isArray(record.edicoesMissoes)) {
+              const fixedEdits = record.edicoesMissoes.map((item) => {
+                if (!item || typeof item !== 'object') return item;
+                const ed = item as Record<string, unknown>;
+                const novoHorario = typeof ed.novoHorario === 'string' ? ed.novoHorario : undefined;
+                if (!novoHorario || explicitPromptDate) return ed;
+                const resolved = resolveEffectiveMissionDateForTime({
+                  targetTime: novoHorario,
+                  todayDate,
+                  currentTime: typeof currentTime === 'string' ? currentTime : undefined,
+                  explicitDate: explicitPromptDate,
+                });
+                if (resolved !== todayDate && (!ed.novaData || ed.novaData === todayDate)) {
+                  return { ...ed, novaData: resolved };
+                }
+                return ed;
+              });
+              return { ...record, edicoesMissoes: fixedEdits };
+            }
             return operation;
-          }
-          return { ...record, missoes: sanitizeMissionItems(record.missoes) };
-        });
+          });
       }
       if (parsedAction?.tipo === 'adicionar_missoes') {
         parsedAction.missoesParaAdicionar = sanitizeMissionItems(parsedAction.missoesParaAdicionar);

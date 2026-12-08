@@ -294,3 +294,27 @@ export function formatTimeSlotPlanForPrompt(solution: TimeWindowSolution): strin
   );
   return lines.join('\n');
 }
+
+/**
+ * Resolves the effective YYYY-MM-DD date for a mission/event time.
+ * When local time is late evening (>= 20:00) and the requested time is early morning (00:00-05:59)
+ * without an explicit date override, rolls over to tomorrow (todayDate + 1 day) so edits/creations
+ * never land in the past.
+ */
+export function resolveEffectiveMissionDateForTime(params: {
+  targetTime?: string;
+  todayDate: string;
+  currentTime?: string;
+  explicitDate?: string;
+}): string {
+  const { targetTime, todayDate, currentTime, explicitDate } = params;
+  if (explicitDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitDate.trim())) {
+    return explicitDate.trim();
+  }
+  const targetMin = parseHHMMToMinutes(targetTime);
+  const nowMin = parseHHMMToMinutes(currentTime);
+  if (targetMin !== null && nowMin !== null && nowMin >= 20 * 60 && targetMin < 6 * 60) {
+    return addDaysISO(todayDate, 1);
+  }
+  return todayDate;
+}

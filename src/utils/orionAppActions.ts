@@ -33,6 +33,7 @@ import {
   removePhantomAppActionLines,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
+import { resolveEffectiveMissionDateForTime } from './timeSlotSolver';
 import {
   decomposeOrionSubIntents,
   isBulkDeleteIntent,
@@ -2931,9 +2932,16 @@ export function resolveAppOperationsWithFallback(
   extraContext?: {
     legacyAction?: Omit<ChatActionPayload, 'aplicado' | 'recusado'> | null;
     conversationHistory?: ChatMessage[];
+    currentTime?: string;
   },
 ): AppMutationOperation[] {
   if (classifyOrionIntent(userPrompt) === 'ADVISORY_SUGGESTION') return [];
+
+  const nowFallback = new Date();
+  const effectiveCurrentTime =
+    extraContext?.currentTime ||
+    `${String(nowFallback.getHours()).padStart(2, '0')}:${String(nowFallback.getMinutes()).padStart(2, '0')}`;
+  const promptExplicitDate = resolveDateMention(userPrompt, todayStr);
 
   const normalized: AppMutationOperation[] = [];
   if (Array.isArray(rawOps)) {
@@ -2941,6 +2949,40 @@ export function resolveAppOperationsWithFallback(
       normalized.push(...normalizeRawAppOperation(op, state.attributes, todayStr));
     });
   }
+
+  // Overnight rollover: if local time >= 20:00 and target time is 00:00-05:59 without explicit date in prompt,
+  // roll date forward to tomorrowIso so late-night edits/creations never land in the past.
+  normalized.forEach((op) => {
+    if (op.tipo === 'editar_missoes' && Array.isArray(op.edicoesMissoes)) {
+      op.edicoesMissoes = op.edicoesMissoes.map((ed) => {
+        if (!ed.novoHorario) return ed;
+        const resolvedDate = resolveEffectiveMissionDateForTime({
+          targetTime: ed.novoHorario,
+          todayDate: todayStr,
+          currentTime: effectiveCurrentTime,
+          explicitDate: promptExplicitDate,
+        });
+        if (!promptExplicitDate && resolvedDate !== todayStr && (!ed.novaData || ed.novaData === todayStr)) {
+          return { ...ed, novaData: resolvedDate };
+        }
+        return ed;
+      });
+    } else if (op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes)) {
+      op.missoes = op.missoes.map((m) => {
+        if (!m.horario) return m;
+        const resolvedDate = resolveEffectiveMissionDateForTime({
+          targetTime: m.horario,
+          todayDate: todayStr,
+          currentTime: effectiveCurrentTime,
+          explicitDate: promptExplicitDate,
+        });
+        if (!promptExplicitDate && resolvedDate !== todayStr && (!m.data || m.data === todayStr)) {
+          return { ...m, data: resolvedDate };
+        }
+        return m;
+      });
+    }
+  });
 
   const normPrompt = normalizeKey(userPrompt);
   const bulkDateScope = resolveOrionDateScope(userPrompt, todayStr);
@@ -3151,9 +3193,44 @@ export function resolveAppOperationsWithFallback(
       });
     }
 
-    const actionableNormalized = normalized.filter(
+    const isSingleTargetTimeEditIntent =
+      /\b(muda\w*|alter\w*|remarc\w*|reagend\w*|troc\w*|mov\w*)\b/.test(normPrompt) &&
+      /\b(horario|hora|lembrete|missao|bloco|pausa|hidrat\w*|agua|pele)\b/.test(normPrompt) &&
+      !/\b(cria\w*|adicion\w*|nov[oa]s?\b|todos|todas)\b/.test(normPrompt);
+
+    const actionableNormalizedRaw = normalized.filter(
       (op) => buildAppPermissionDescriptor([op], state, todayStr) !== null,
     );
+    const actionableNormalized = isSingleTargetTimeEditIntent
+      ? actionableNormalizedRaw
+          .filter((op) => op.tipo !== 'adicionar_missoes')
+          .map((op) => {
+            if (
+              op.tipo === 'editar_missoes' &&
+              Array.isArray(op.edicoesMissoes) &&
+              op.edicoesMissoes.length > 1 &&
+              /\bultim[oa]\b/.test(normPrompt)
+            ) {
+              const sorted = [...op.edicoesMissoes].sort((a, b) => {
+                const mA = state.missions.find(
+                  (m) =>
+                    (a.missionId && m.id === a.missionId) ||
+                    normalizeKey(m.title) === normalizeKey(a.tituloAtual || ''),
+                );
+                const mB = state.missions.find(
+                  (m) =>
+                    (b.missionId && m.id === b.missionId) ||
+                    normalizeKey(m.title) === normalizeKey(b.tituloAtual || ''),
+                );
+                const keyA = `${mA?.date || a.novaData || ''} ${mA?.time || a.novoHorario || '00:00'}`;
+                const keyB = `${mB?.date || b.novaData || ''} ${mB?.time || b.novoHorario || '00:00'}`;
+                return keyB.localeCompare(keyA);
+              });
+              return { ...op, edicoesMissoes: [sorted[0]] };
+            }
+            return op;
+          })
+      : actionableNormalizedRaw;
 
     if (actionableNormalized.length > 0) {
       const hasAnyDeleteOrClear = actionableNormalized.some(
@@ -3197,14 +3274,66 @@ export function resolveAppOperationsWithFallback(
             return [...clearOps, ...actionableNormalized];
           }
         }
-        const missingCreates = synthesizeMissingMultiIntentCreates(
-          userPrompt,
-          state,
-          todayStr,
-          actionableNormalized,
-        );
+        const missingCreates = isSingleTargetTimeEditIntent
+          ? []
+          : synthesizeMissingMultiIntentCreates(
+              userPrompt,
+              state,
+              todayStr,
+              actionableNormalized,
+            );
         return [...actionableNormalized, ...missingCreates];
       }
+    }
+  }
+
+  // Deterministic single-target time-edit fallback when LLM omitted editar_missoes
+  const singleEditTimeMatch = userPrompt.match(
+    /\b(?:para|pra|as|às)\s*(\d{1,2})(?:[:h](\d{2}))?\b/i,
+  );
+  if (
+    singleEditTimeMatch &&
+    /\b(muda\w*|alter\w*|remarc\w*|reagend\w*|troc\w*|mov\w*)\b/.test(normPrompt) &&
+    !/\b(cria\w*|adicion\w*|nov[oa]s?\b|todos|todas)\b/.test(normPrompt)
+  ) {
+    const hh = String(Number(singleEditTimeMatch[1])).padStart(2, '0');
+    const mm = singleEditTimeMatch[2] ? singleEditTimeMatch[2].padStart(2, '0') : '00';
+    const targetTime = `${hh}:${mm}`;
+    const wantsHydration = /\b(hidrat\w*|agua)\b/.test(normPrompt);
+    const wantsSkin = /\b(pele|espinh\w*|skincare)\b/.test(normPrompt);
+    const candidates = state.missions
+      .filter((m) => !m.completed)
+      .filter((m) => {
+        const nt = normalizeKey(m.title);
+        if (wantsHydration) return /\b(hidrat\w*|agua)\b/.test(nt);
+        if (wantsSkin) return /\b(pele|espinh\w*|skincare)\b/.test(nt);
+        return false;
+      })
+      .sort((a, b) => `${b.date} ${b.time || '00:00'}`.localeCompare(`${a.date} ${a.time || '00:00'}`));
+    const chosen = /\bprimeir[oa]\b/.test(normPrompt)
+      ? candidates[candidates.length - 1]
+      : candidates[0];
+    if (chosen) {
+      const novaData = resolveEffectiveMissionDateForTime({
+        targetTime,
+        todayDate: todayStr,
+        currentTime: effectiveCurrentTime,
+        explicitDate: promptExplicitDate,
+      });
+      return [
+        {
+          tipo: 'editar_missoes',
+          motivo: `Remarcar "${chosen.title}" para ${targetTime}`,
+          edicoesMissoes: [
+            {
+              missionId: chosen.id,
+              tituloAtual: chosen.title,
+              novoHorario: targetTime,
+              novaData,
+            },
+          ],
+        },
+      ];
     }
   }
 
