@@ -964,9 +964,17 @@ function buildDeleteFallbackItems(
   const normPrompt = normalizeTextKey(userPrompt);
   const targetScope = resolveOrionDateScope(userPrompt, todayStr);
   const isBulkCalendarDelete = isUniversalCalendarDeleteIntent(userPrompt);
+  const calendarStrictlyTodayOnly =
+    /\b(?:eventos?|compromissos?|agenda|calendario)\s+(?:de\s+)?hoje\b/.test(normPrompt) &&
+    !/\b(?:eventos?|compromissos?|agenda|calendario)[^.]*\b(?:atrasad|passad|anteriores|vencid)\w*/.test(
+      normPrompt,
+    );
+  const includePastInCalendar =
+    Boolean(targetScope?.includePastOrOverdue) && !calendarStrictlyTodayOnly;
   const matchesScope = (date: string) =>
     !targetScope ||
     targetScope.kind === 'all' ||
+    (includePastInCalendar && date <= (targetScope.endDate || todayStr)) ||
     (date >= (targetScope.startDate || date) && date <= (targetScope.endDate || date));
   const wantsTodayScope =
     targetScope?.kind === 'date' &&
@@ -999,7 +1007,9 @@ function buildDeleteFallbackItems(
     defaultReason = 'Remover evento duplicado mantendo 1 cópia';
   } else if (wantsTodayClear) {
     selected = editable.filter((ev) => matchesScope(ev.date));
-    defaultReason = `Limpeza de eventos do dia (${targetScope?.startDate || todayStr}) solicitada pelo usuário`;
+    defaultReason = includePastInCalendar
+      ? 'Limpeza de eventos de hoje e dias anteriores'
+      : `Limpeza de eventos do dia (${targetScope?.startDate || todayStr}) solicitada pelo usuário`;
   } else if (
     isBulkCalendarDelete &&
     targetScope &&
@@ -1007,7 +1017,7 @@ function buildDeleteFallbackItems(
   ) {
     selected = editable.filter((ev) => matchesScope(ev.date));
     defaultReason = targetScope.kind === 'range'
-      ? targetScope.startDate === '1970-01-01'
+      ? targetScope.isPastScope || !targetScope.startDate
         ? 'Eventos de dias passados'
         : `Limpeza de eventos de ${targetScope.startDate} a ${targetScope.endDate} solicitada pelo usuário`
       : `Limpeza de eventos do dia (${targetScope.startDate}) solicitada pelo usuário`;

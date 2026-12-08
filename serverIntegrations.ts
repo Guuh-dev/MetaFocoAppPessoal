@@ -1167,7 +1167,7 @@ export const GITHUB_PORTFOLIO_TIMEOUT_MS = 1_200;
 const GITHUB_PORTFOLIO_CACHE_TTL_MS = 15 * 60 * 1_000;
 const githubPortfolioCache = new Map<
   string,
-  { expiresAt: number; repos: GitHubRepoSummary[] }
+  { expiresAt: number; etag?: string; repos: GitHubRepoSummary[] }
 >();
 
 export function clearGitHubPortfolioCache(): void {
@@ -1197,34 +1197,46 @@ export async function fetchGitHubPortfolioSummary(options?: {
   username?: string;
   token?: string;
   timeoutMs?: number;
+  forceRevalidate?: boolean;
 }): Promise<GitHubRepoSummary[]> {
   const username =
     options?.username?.trim() || process.env.GITHUB_USERNAME?.trim() || 'Guuh-dev';
   const token = options?.token?.trim() || process.env.GITHUB_TOKEN?.trim() || '';
   const cacheKey = username.toLowerCase();
   const cached = githubPortfolioCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > Date.now() && !options?.forceRevalidate) {
     return cached.repos.map((r) => ({ ...r }));
   }
-  if (cached) githubPortfolioCache.delete(cacheKey);
 
-  const budgetMs = Math.max(100, Math.min(GITHUB_PORTFOLIO_TIMEOUT_MS, options?.timeoutMs ?? GITHUB_PORTFOLIO_TIMEOUT_MS));
+  const budgetMs = Math.max(
+    100,
+    Math.min(GITHUB_PORTFOLIO_TIMEOUT_MS, options?.timeoutMs ?? GITHUB_PORTFOLIO_TIMEOUT_MS),
+  );
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), budgetMs);
 
   try {
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'METAFocoApp/2.1.0',
+      'User-Agent': 'METAFocoApp/2.3.0',
     };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
+    }
+    if (cached?.etag) {
+      headers['If-None-Match'] = cached.etag;
     }
     const response = await fetch(
       `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=10`,
       { signal: controller.signal, headers },
     );
-    if (!response.ok) return [];
+    if (response.status === 304 && cached) {
+      cached.expiresAt = Date.now() + GITHUB_PORTFOLIO_CACHE_TTL_MS;
+      return cached.repos.map((r) => ({ ...r }));
+    }
+    if (!response.ok) {
+      return cached ? cached.repos.map((r) => ({ ...r })) : [];
+    }
     const raw = (await response.json()) as Array<{
       name?: string;
       language?: string | null;
@@ -1233,7 +1245,9 @@ export async function fetchGitHubPortfolioSummary(options?: {
       html_url?: string;
       fork?: boolean;
     }>;
-    if (!Array.isArray(raw)) return [];
+    if (!Array.isArray(raw)) {
+      return cached ? cached.repos.map((r) => ({ ...r })) : [];
+    }
 
     const repos: GitHubRepoSummary[] = raw
       .filter((r) => r && typeof r.name === 'string' && !r.fork)
@@ -1246,13 +1260,15 @@ export async function fetchGitHubPortfolioSummary(options?: {
         url: typeof r.html_url === 'string' ? r.html_url : '',
       }));
 
+    const etag = response.headers?.get?.('etag') || cached?.etag;
     githubPortfolioCache.set(cacheKey, {
       expiresAt: Date.now() + GITHUB_PORTFOLIO_CACHE_TTL_MS,
+      etag: etag || undefined,
       repos: repos.map((r) => ({ ...r })),
     });
     return repos;
   } catch {
-    return [];
+    return cached ? cached.repos.map((r) => ({ ...r })) : [];
   } finally {
     clearTimeout(timer);
   }
