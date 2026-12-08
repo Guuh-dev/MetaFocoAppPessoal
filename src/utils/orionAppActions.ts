@@ -2666,14 +2666,105 @@ function extractExplicitTimedBlocksFromPriorTurn(
   return extracted.slice(0, 10);
 }
 
+export function extractChosenOptionTitleFromReply(
+  replyText: string,
+  userConfirmPrompt: string,
+): string | undefined {
+  const choiceMatch = String(userConfirmPrompt || '').match(
+    /\b(?:op[cç][aã]o|ideia|caminho|projeto)\s*(?:#|n[º°]?\.?\s*)?([1-9])\b|\b(?:vou\s+na|fico\s+com\s+a|curti\s+a|escolho\s+a|gostei\s+da|prefiro\s+a)\s*([1-9])\b/i,
+  );
+  const chosenNum = choiceMatch?.[1] || choiceMatch?.[2];
+  if (!chosenNum) return undefined;
+
+  const lines = String(replyText || '').split(/\r?\n/);
+  const lineRe = new RegExp(
+    `^\\s*(?:[-*•]\\s*|#{1,4}\\s*)?(?:\\*{1,2})?(?:op[cç][aã]o\\s+)?${chosenNum}[.):\\-]\\s*(.+)$`,
+    'i',
+  );
+  for (const rawLine of lines) {
+    const match = rawLine.match(lineRe);
+    if (!match) continue;
+    let candidate = match[1]
+      .replace(/\*{1,2}/g, '')
+      .replace(/`+/g, '')
+      .trim();
+    candidate = candidate
+      .replace(
+        /^(?:novo\s+repo(?:sit[oó]rio)?|evolu[cç][aã]o|projeto\s+novo|ideia)\s*[:—–-]\s*/i,
+        '',
+      )
+      .trim();
+    const beforeColon = candidate.split(/\s*:\s+/)[0]?.trim() || candidate;
+    const beforeDash = beforeColon.split(/\s+[—–]\s+/)[0]?.trim() || beforeColon;
+    const cleaned = beforeDash.replace(/[.,;:\-—–]+$/, '').trim();
+    if (cleaned.length >= 3) {
+      return cleaned.length > 72 ? cleaned.slice(0, 72).trim() : cleaned;
+    }
+  }
+  return undefined;
+}
+
+const GENERIC_PROJECT_PLACEHOLDER_RE =
+  /\b(?:d[oa]s?\s+|em\s+|sobre\s+|para\s+)?(?:novo\s+projeto|projeto\s+escolhido|projeto\s+recomendado|meu\s+projeto|projeto\s+principal|op[cç][aã]o\s+\d)\b/i;
+
+const NON_PROJECT_BREAK_TITLE_RE =
+  /\b(hidrat\w*|agua|pausa|descanso|alongamento|respirac\w*|sono|dormir|cafe|almoco|jantar|lanche)\b/i;
+
+export function injectChosenOptionTitleIntoTitle(
+  title: string,
+  chosenTitle?: string,
+  isFocus = true,
+): string {
+  const cleanChosen = String(chosenTitle || '').trim();
+  if (!cleanChosen || !isFocus) return title;
+  const normTitle = normalizeKey(title);
+  if (NON_PROJECT_BREAK_TITLE_RE.test(normTitle)) return title;
+  if (normTitle.includes(normalizeKey(cleanChosen))) return title;
+
+  if (GENERIC_PROJECT_PLACEHOLDER_RE.test(title)) {
+    return title
+      .replace(GENERIC_PROJECT_PLACEHOLDER_RE, `— ${cleanChosen}`)
+      .replace(/\s*—\s*—\s*/g, ' — ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  if (
+    /\b(foco|mvp|core|arquitetura|implementac\w*|testes|codigo|dev|coding|prototip\w*|setup|estrutura)\b/i.test(
+      normTitle,
+    )
+  ) {
+    return `${title.trim()} — ${cleanChosen}`;
+  }
+
+  return title;
+}
+
+export function injectChosenOptionTitleIntoBlocks(
+  blocks: readonly ProposedBlock[],
+  chosenTitle?: string,
+): ProposedBlock[] {
+  const cleanChosen = String(chosenTitle || '').trim();
+  if (!cleanChosen) return [...blocks];
+  return blocks.map((block) => ({
+    ...block,
+    title: injectChosenOptionTitleIntoTitle(block.title, cleanChosen, block.isFocus),
+  }));
+}
+
 function resolveAnaphoricMissionOperations(
   history: ChatMessage[],
   attributes: Attribute[],
   todayStr: string,
+  userPrompt = '',
 ): AppMutationOperation[] {
   for (let i = history.length - 1; i >= Math.max(0, history.length - 12); i--) {
     const msg = history[i];
     if (msg.role !== 'assistant') continue;
+
+    const chosenOptionTitle = userPrompt
+      ? extractChosenOptionTitleFromReply(msg.content, userPrompt)
+      : undefined;
 
     const precedingUserPrompt = history
       .slice(0, i)
@@ -2713,8 +2804,9 @@ function resolveAnaphoricMissionOperations(
             : storedBlocks;
 
       if (chosenBlocks.length > 0) {
+        const titledBlocks = injectChosenOptionTitleIntoBlocks(chosenBlocks, chosenOptionTitle);
         const convertedBlocks = proposedBlocksToSuggestedMissions(
-          chosenBlocks,
+          titledBlocks,
           attributes,
           todayStr,
         );
@@ -2776,16 +2868,20 @@ function resolveAnaphoricMissionOperations(
         op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes) && op.missoes.length > 0,
     );
     if (missionOperations.length > 0) {
-      if (targetDate) {
-        missionOperations.forEach((op) => {
-          if (op.tipo === 'adicionar_missoes') {
-            op.missoes = op.missoes?.map((mission) => ({
-              ...mission,
-              data: /^\d{4}-\d{2}-\d{2}$/.test(mission.data || '') ? mission.data : targetDate,
-            }));
-          }
-        });
-      }
+      missionOperations.forEach((op) => {
+        if (op.tipo === 'adicionar_missoes') {
+          op.missoes = op.missoes?.map((mission) => ({
+            ...mission,
+            titulo: chosenOptionTitle
+              ? injectChosenOptionTitleIntoTitle(mission.titulo, chosenOptionTitle, true)
+              : mission.titulo,
+            data:
+              targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(mission.data || '')
+                ? targetDate
+                : mission.data,
+          }));
+        }
+      });
       return missionOperations;
     }
 
@@ -3126,6 +3222,24 @@ export function resolveAppOperationsWithFallback(
     return operations;
   }
 
+  const lastAssistantReply = (extraContext?.conversationHistory || [])
+    .slice(-12)
+    .reverse()
+    .find((entry) => entry.role === 'assistant')?.content;
+  const chosenOptionTitleFromHistory = lastAssistantReply
+    ? extractChosenOptionTitleFromReply(lastAssistantReply, userPrompt)
+    : undefined;
+  if (chosenOptionTitleFromHistory && normalized.length > 0) {
+    normalized.forEach((op) => {
+      if (op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes)) {
+        op.missoes = op.missoes.map((m) => ({
+          ...m,
+          titulo: injectChosenOptionTitleIntoTitle(m.titulo, chosenOptionTitleFromHistory, true),
+        }));
+      }
+    });
+  }
+
   const isAnaphoricCreation =
     /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
       normPrompt,
@@ -3138,6 +3252,7 @@ export function resolveAppOperationsWithFallback(
       extraContext.conversationHistory,
       state.attributes,
       todayStr,
+      userPrompt,
     );
     if (recovered.length > 0) return recovered;
   }
