@@ -3226,6 +3226,25 @@ Responda como Orion à última mensagem de ${userName}.`;
             },
             required: ['resposta', 'modoAtual'],
           };
+      const prunedMutationProperties = {
+        ...(fullMutationResponseSchema.properties as Record<string, unknown>),
+      };
+      if (!includeGmailContext) {
+        delete prunedMutationProperties.acaoGmail;
+        delete prunedMutationProperties.precisaConectarGmail;
+      }
+      if (!includeWhatsAppContext) {
+        delete prunedMutationProperties.acaoWhatsApp;
+        delete prunedMutationProperties.precisaConectarWhatsApp;
+      }
+      if (preCallIntent === 'MUTATION_ACTION') {
+        delete prunedMutationProperties.proposedBlocks;
+        delete prunedMutationProperties.grillMeProgresso;
+      }
+      const prunedMutationResponseSchema = {
+        ...fullMutationResponseSchema,
+        properties: prunedMutationProperties,
+      };
       const { data: parsed, telemetry: aiTelemetry } = await generateStructuredJsonWithTelemetry(
         ai,
         {
@@ -3236,7 +3255,7 @@ Responda como Orion à última mensagem de ${userName}.`;
             responseSchema:
               preCallIntent === 'ADVISORY_SUGGESTION'
                 ? advisoryResponseSchema
-                : fullMutationResponseSchema,
+                : prunedMutationResponseSchema,
           },
         },
         { route: selectedRoute },

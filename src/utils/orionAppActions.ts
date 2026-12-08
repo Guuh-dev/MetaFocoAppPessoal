@@ -4054,7 +4054,7 @@ export function extractProposedBlocksFromScheduleProse(params: {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     const match = trimmed.match(
-      /^(?:[-*•]|\d+[.)])?\s*(?:\*{1,2})?(\d{1,2}:\d{2})\s*(?:[-–—]|às|as|a)\s*(\d{1,2}:\d{2})(?:\*{1,2})?\s*(?:\((\d{1,3})\s*min(?:utos?)?\))?\s*(?:\*{1,2})?\s*[:—–-]\s*(.+)$/i,
+      /^(?:[-*•]|\d+[.)])?\s*(?:\*{1,2})?(\d{1,2}:\d{2})\s*(?:[-–—]|às|as|a)\s*(\d{1,2}:\d{2})(?:\*{1,2})?\s*(?:\((\d{1,3})\s*min(?:utos?)?\))?\s*(?:\*{1,2})?\s*[:|—–-]\s*(.+)$/i,
     );
     if (!match) continue;
 
@@ -4068,19 +4068,22 @@ export function extractProposedBlocksFromScheduleProse(params: {
     if (durationMinutes <= 0) durationMinutes += 24 * 60;
     durationMinutes = Math.max(5, Math.min(240, durationMinutes));
 
-    const cleanTitle = cleanMissionTitle(
-      match[4]
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/\*{1,2}/g, '')
-        .trim(),
-    );
+    const explicitCategoryMatch = match[4].match(/\(\s*categoria\s*:\s*([^)]+)\)\s*$/i);
+    const explicitCategory = explicitCategoryMatch?.[1]?.replace(/\*{1,2}|_/g, '').trim();
+    const rawBody = match[4]
+      .replace(/\(\s*categoria\s*:\s*[^)]+\)\s*$/i, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*{1,2}|_/g, '')
+      .trim();
+
+    const cleanTitle = cleanMissionTitle(rawBody);
     if (!cleanTitle || cleanTitle.length < 4 || isGenericPlaceholderBlockTitle(cleanTitle)) {
       continue;
     }
 
     const normTitle = normalizeKey(cleanTitle);
     const isNonFocus =
-      /\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|alongamento|descanso|encerramento|preparo\s+para\s+dormir|lavar\s+o\s+rosto|dormir)\b/i.test(
+      /\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|alongamento|descanso|encerramento|fechamento|preparo\s+para\s+dormir|lavar\s+o\s+rosto|dormir)\b/i.test(
         normTitle,
       );
     const isFocus = !isNonFocus;
@@ -4093,14 +4096,16 @@ export function extractProposedBlocksFromScheduleProse(params: {
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
 
-    const category = isNonFocus
-      ? 'Saúde'
-      : promptMentionsDev ||
-          /\b(github|repo|mvp|arquitetura|core|api|cli|mcp|hook|push|commit|projeto|saas|backend|frontend|testes|deploy|dev|foco\s+github)\b/i.test(
-            normTitle,
-          )
-        ? 'Projetos'
-        : 'Estudo';
+    const category = explicitCategory
+      ? explicitCategory
+      : isNonFocus
+        ? 'Saúde'
+        : promptMentionsDev ||
+            /\b(github|repo|mvp|arquitetura|core|api|cli|mcp|hook|push|commit|projeto|saas|backend|frontend|testes|deploy|dev|foco\s+github)\b/i.test(
+              normTitle,
+            )
+          ? 'Projetos'
+          : 'Estudo';
 
     blocks.push({
       title: cleanTitle,
