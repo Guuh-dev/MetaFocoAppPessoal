@@ -359,18 +359,18 @@ export function resolveOrionModelCandidates(
   }> =
     route === 'thinking'
       ? [
-          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
-          { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
-          { model: 'gemini-2.5-pro', thinkingBudget: 1024, delayMs: 250 },
-          { model: 'gemini-2.5-flash', thinkingBudget: 512, delayMs: 250 },
-          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: 'gemini-3.8-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ]
       : [
-          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
-          { model: 'gemini-2.5-flash', thinkingBudget: 0, delayMs: 200 },
-          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 150 },
+          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 150 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
+          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: thinkingModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ];
 
@@ -386,6 +386,19 @@ export function resolveOrionModelCandidates(
     if (validated.length > 0) return validated;
   }
   return deduped;
+}
+
+function summarizeModelErrorCode(raw: string): string {
+  if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b/i.test(raw)) return '403 auth';
+  if (/RESOURCE_EXHAUSTED|\b429\b/i.test(raw)) return '429 quota';
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) return '503 high demand';
+  if (/\b404\b|NOT_FOUND|no longer available/i.test(raw)) return '404 unavailable';
+  if (/MODEL_TIMEOUT|timeout/i.test(raw)) return 'timeout';
+  if (/thinking/i.test(raw)) return '400 invalid thinkingConfig';
+  if (/schema|nesting/i.test(raw)) return '400 schema';
+  if (/INVALID_JSON_RESPONSE|EMPTY_MODEL_RESPONSE/i.test(raw)) return 'invalid JSON';
+  if (/\b400\b|INVALID_ARGUMENT/i.test(raw)) return '400 invalid request';
+  return '502 upstream';
 }
 
 export async function generateStructuredJsonWithTelemetry<T>(
@@ -406,7 +419,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
     fullCandidates.length > 0 &&
     candidates.length > 0 &&
     fullCandidates[0].model !== candidates[0].model
-      ? `${fullCandidates[0].model} indisponível na conta`
+      ? `${fullCandidates[0].model} indisponível`
       : undefined;
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
@@ -452,7 +465,8 @@ export async function generateStructuredJsonWithTelemetry<T>(
       lastError = err;
       const raw = err instanceof Error ? err.message : String(err);
       const safeRaw = sanitizeErrorForLog(raw);
-      console.warn(`[META AI attempt failed] route=${route} model=${model} err=${safeRaw}`);
+      const shortCode = summarizeModelErrorCode(raw);
+      console.warn(`[META AI attempt failed] route=${route} model=${model} code="${shortCode}" err=${safeRaw}`);
 
       // If thinkingConfig, schema complexity, or malformed/empty JSON failed, retry once cleanly
       // on the same model without thinkingConfig and without rigid responseSchema (JSON mode only).
@@ -498,15 +512,17 @@ export async function generateStructuredJsonWithTelemetry<T>(
           );
         }
       }
-      fallbackReason = `${model}: ${safeRaw.slice(0, 60)}`;
+      fallbackReason = `${shortCode} (${model})`;
       if (isQuotaError(raw)) {
         recordQuotaCooldown(model, raw);
+      } else if (/\b404\b|NOT_FOUND|no longer available/i.test(raw)) {
+        modelCooldownUntil.set(model, Date.now() + 12 * 60 * 60 * 1_000);
       } else if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
         modelCooldownUntil.set(model, Date.now() + 30_000);
       }
       const isLast = idx === attempts.length - 1;
       if (isLast || isAuthError(raw)) {
-        console.error(`[META AI erro final] route=${route} model=${model} err=${safeRaw}`);
+        console.error(`[META AI erro final] route=${route} model=${model} code="${shortCode}" err=${safeRaw}`);
         throw err;
       }
       if (delayMs > 0) {
@@ -526,11 +542,12 @@ async function generateStructuredJsonWithRetry<T>(
   return data;
 }
 
-function formatGeminiError(err: unknown): { status: number; message: string } {
+function formatGeminiError(err: unknown): { status: number; message: string; errorCode: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
     return {
       status: 403,
+      errorCode: 'GEMINI_403_AUTH',
       message:
         'A chave da Gemini API não está autorizada ou é inválida. Verifique sua chave no painel Settings > Secrets do AI Studio.',
     };
@@ -538,6 +555,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return {
       status: 429,
+      errorCode: 'GEMINI_429_QUOTA',
       message:
         'Limite temporário da Gemini API atingido. Aguarde alguns instantes ou verifique sua cota no painel Settings > Secrets.',
     };
@@ -545,12 +563,38 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
     return {
       status: 503,
+      errorCode: 'GEMINI_503_HIGH_DEMAND',
       message:
         'Os servidores da Gemini IA estão com alta demanda neste instante. Aguarde alguns segundos e toque em tentar novamente — sua agenda continua salva.',
     };
   }
+  if (/MODEL_TIMEOUT|timeout/i.test(raw)) {
+    return {
+      status: 504,
+      errorCode: 'GEMINI_504_TIMEOUT',
+      message:
+        'A IA demorou mais que o esperado para responder. Toque em tentar novamente em alguns segundos — sua agenda continua salva.',
+    };
+  }
+  if (/INVALID_JSON_RESPONSE|EMPTY_MODEL_RESPONSE/i.test(raw)) {
+    return {
+      status: 502,
+      errorCode: 'GEMINI_502_INVALID_JSON',
+      message:
+        'A IA oscilou temporariamente. Toque em tentar novamente em alguns segundos — sua agenda continua salva normalmente.',
+    };
+  }
+  if (/\b400\b|INVALID_ARGUMENT/i.test(raw)) {
+    return {
+      status: 502,
+      errorCode: 'GEMINI_400_SCHEMA_OR_PARAM',
+      message:
+        'A IA oscilou temporariamente. Toque em tentar novamente em alguns segundos — sua agenda continua salva normalmente.',
+    };
+  }
   return {
     status: 502,
+    errorCode: 'GEMINI_502_UPSTREAM',
     message:
       'A IA oscilou temporariamente. Toque em tentar novamente em alguns segundos — sua agenda continua salva normalmente.',
   };
@@ -2391,6 +2435,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       .map((m: { role: string; content: string; context?: Record<string, unknown> }) => {
         const context = m.context
           ? `\n[METADADOS ESTRUTURADOS: ${JSON.stringify({
+              proposedBlocks: Array.isArray(m.context.proposedBlocks)
+                ? m.context.proposedBlocks.slice(0, 10)
+                : [],
               lastSuggestedItems: Array.isArray(m.context.lastSuggestedItems)
                 ? m.context.lastSuggestedItems.slice(0, 6)
                 : [],
@@ -3862,7 +3909,7 @@ Responda como Orion à última mensagem de ${userName}.`;
           if (!hasActionPayload && typeof parsedRecord.resposta === 'string') {
             const sealed = sanitizeUnbalancedMarkdownBold(
               parsedRecord.resposta
-                .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
+                .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta[^)]*\)/gi, '(Proposta para o META)')
                 .replace(PHANTOM_APPLIED_IN_META_SENTENCE_RE, '')
                 .replace(/\n{3,}/g, '\n\n')
                 .replace(/[ \t]{2,}/g, ' ')
@@ -3949,12 +3996,12 @@ Responda como Orion à última mensagem de ${userName}.`;
         })();
       res.json(responsePayload);
     } catch (err) {
-      const { status, message } = formatGeminiError(err);
+      const { status, message, errorCode } = formatGeminiError(err);
       const rawDiag = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
       console.error(
-        `[META /api/ai/chat error] status=${status} route=${selectedRoute} intent=${preCallIntent} raw=${rawDiag}`,
+        `[META /api/ai/chat error] status=${status} code=${errorCode} route=${selectedRoute} intent=${preCallIntent} raw=${rawDiag}`,
       );
-      res.status(status).json({ error: message });
+      res.status(status).json({ error: message, errorCode });
     }
   });
 
