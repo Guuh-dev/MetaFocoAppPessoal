@@ -92,3 +92,23 @@ test('v2.1.0: resolveEffectiveMissionDateForTime rolls 00:00-05:59 to tomorrowIs
     '2026-12-10',
   );
 });
+
+test('v2.1.0: buildAvailableTimeSlots caps 5h window (15:50-21:00) to 3 focus blocks by default and honors explicit counts', () => {
+  const capped = buildAvailableTimeSlots({
+    userText: 'Quero codar das 15:50 até 21:00',
+    todayDate: '2026-12-08',
+    currentTime: '15:49',
+  });
+  assert.equal(capped.detected, true);
+  assert.equal(capped.slots.length, 3);
+  assert.equal(capped.slots[0].start, '15:50');
+
+  const explicit = buildAvailableTimeSlots({
+    userText: 'Monta 5 blocos das 15:50 até 21:00',
+    todayDate: '2026-12-08',
+    currentTime: '15:49',
+  });
+  assert.equal(explicit.detected, true);
+  assert.equal(explicit.slots.length, 5);
+});
+

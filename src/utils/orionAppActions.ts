@@ -2761,6 +2761,9 @@ function titleAlreadyContainsProject(normTitle: string, normChosen: string): boo
   const significantTokens = chosenWords.filter(
     (w) => w.length >= 4 && !GENERIC_TITLE_STOPWORDS.has(w),
   );
+  if (significantTokens.length >= 1 && significantTokens[0].length >= 6) {
+    if (normTitle.includes(significantTokens[0])) return true;
+  }
   if (significantTokens.length === 1 && significantTokens[0].length >= 5) {
     return normTitle.includes(significantTokens[0]);
   }
@@ -3277,7 +3280,7 @@ export function resolveAppOperationsWithFallback(
     const overdueMissions = state.missions.filter((mission) =>
       wantsAllPastDates
         ? mission.date < todayStr
-        : isMissionOverdueAtTime(mission, todayStr, effectiveCurrentTime),
+        : isMissionOverdueAtTime(mission, todayStr, extraContext?.currentTime),
     );
     const hasOverdueOpInNormalized = normalized.some(
       (op) =>

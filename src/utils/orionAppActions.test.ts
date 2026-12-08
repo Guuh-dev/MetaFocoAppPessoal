@@ -17,6 +17,9 @@ import {
   extractSuggestedMissionsFromReply,
   findDuplicateMissions,
   injectChosenOptionTitleIntoBlocks,
+  injectChosenOptionTitleIntoTitle,
+  isMissionOverdueAtTime,
+  pruneProposedBlocksForCleanHome,
   resolveAppOperationsWithFallback,
   upsertMissionsIdempotent,
 } from './orionAppActions';
@@ -3267,6 +3270,182 @@ test('v2.1.0: chosen option title replaces generic project placeholders in propo
     'Foco: Implementação MVP & Testes — Local-First RAG & Search CLI',
   ]);
 });
+
+test('v2.1.0: 5h window (15:50-21:00) caps proposedBlocks to 3 focus blocks without 10m break mission spam', () => {
+  const rawElevenBlocks = [
+    { title: 'Foco 1: Setup & Arquitetura', date: '2026-12-08', startTime: '15:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+    { title: 'Hidratação & Cuidados Pessoais', date: '2026-12-08', startTime: '16:40', durationMinutes: 10, category: 'Saúde', isFocus: false },
+    { title: 'Foco 2: Core Engine', date: '2026-12-08', startTime: '16:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+    { title: 'Hidratação & Cuidados Pessoais', date: '2026-12-08', startTime: '17:40', durationMinutes: 10, category: 'Saúde', isFocus: false },
+    { title: 'Foco 3: CLI & API', date: '2026-12-08', startTime: '17:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+    { title: 'Hidratação & Cuidados Pessoais', date: '2026-12-08', startTime: '18:40', durationMinutes: 10, category: 'Saúde', isFocus: false },
+    { title: 'Foco 4: Testes', date: '2026-12-08', startTime: '18:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+    { title: 'Hidratação & Cuidados Pessoais', date: '2026-12-08', startTime: '19:40', durationMinutes: 10, category: 'Saúde', isFocus: false },
+    { title: 'Foco 5: Deploy', date: '2026-12-08', startTime: '19:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+    { title: 'Hidratação & Cuidados Pessoais', date: '2026-12-08', startTime: '20:40', durationMinutes: 10, category: 'Saúde', isFocus: false },
+    { title: 'Fechamento do Dia', date: '2026-12-08', startTime: '20:50', durationMinutes: 10, category: 'Saúde', isFocus: false },
+  ];
+
+  // Without explicit hydration request: max 3 focus blocks, 0 break missions
+  const cleanDefault = pruneProposedBlocksForCleanHome(
+    rawElevenBlocks,
+    'Quero codar das 15:50 até 21:00, me sugere projetos pro GitHub',
+  );
+  assert.equal(cleanDefault.length, 3);
+  assert.ok(cleanDefault.every((b) => b.isFocus));
+
+  // With explicit hydration request: max 3 focus blocks + at most 1 consolidated care reminder
+  const cleanWithHydration = pruneProposedBlocksForCleanHome(
+    rawElevenBlocks,
+    'Quero codar das 15:50 até 21:00 e lembra de hidratação e skincare',
+  );
+  assert.equal(cleanWithHydration.filter((b) => b.isFocus).length, 3);
+  assert.equal(cleanWithHydration.filter((b) => !b.isFocus).length, 1);
+
+  // Explicit user request for 5 blocks honors the user's requested count
+  const explicitFive = pruneProposedBlocksForCleanHome(
+    rawElevenBlocks,
+    'Monta 5 blocos de foco das 15:50 até 21:00',
+  );
+  assert.equal(explicitFive.filter((b) => b.isFocus).length, 5);
+  assert.equal(explicitFive.filter((b) => !b.isFocus).length, 0);
+});
+
+test('v2.1.0: overdue bulk delete at 15:49 removes both previous-day and expired same-day (00:50-02:50) pending missions', () => {
+  const state = createSeedState(new Date('2026-12-08T15:49:00Z'));
+  const todayIso = '2026-12-08';
+  state.missions = [
+    {
+      id: 'm-yesterday',
+      title: 'Missão de ontem',
+      attributeId: state.attributes[0].id,
+      date: '2026-12-07',
+      time: '20:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: false,
+    },
+    {
+      id: 'm-today-dawn-1',
+      title: 'Foco Madrugada 1',
+      attributeId: state.attributes[0].id,
+      date: todayIso,
+      time: '00:50',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: true,
+    },
+    {
+      id: 'm-today-dawn-2',
+      title: 'Foco Madrugada 2',
+      attributeId: state.attributes[0].id,
+      date: todayIso,
+      time: '02:00',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: true,
+    },
+    {
+      id: 'm-today-future',
+      title: 'Foco Tarde (ainda não venceu)',
+      attributeId: state.attributes[0].id,
+      date: todayIso,
+      time: '16:30',
+      durationMin: 50,
+      difficulty: 'G',
+      xp: 30,
+      coins: 15,
+      completed: false,
+      priority: true,
+    },
+  ];
+
+  assert.equal(isMissionOverdueAtTime(state.missions[0], todayIso, '15:49'), true);
+  assert.equal(isMissionOverdueAtTime(state.missions[1], todayIso, '15:49'), true);
+  assert.equal(isMissionOverdueAtTime(state.missions[2], todayIso, '15:49'), true);
+  assert.equal(isMissionOverdueAtTime(state.missions[3], todayIso, '15:49'), false);
+
+  const ops = resolveAppOperationsWithFallback(
+    [],
+    'Exclui todas as missões atrasadas do app META',
+    '',
+    state,
+    todayIso,
+    { currentTime: '15:49' },
+  );
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].tipo, 'excluir_missoes');
+  assert.deepEqual(ops[0].ids, ['m-yesterday', 'm-today-dawn-1', 'm-today-dawn-2']);
+});
+
+test('v2.1.0: title dedup strips parenthetical subtitles, avoids duplicate project names, humanizes 1970-01-01 Calendar label, and cleans Tavily queries', () => {
+  // 1. Parenthetical subtitle stripped & no duplicate project name when already present
+  assert.equal(
+    extractChosenOptionTitleFromReply(
+      '1. **DevPulse Observability (CLI + Dashboard Web)**: Monitoramento local de APIs.',
+      'Curti a opção 1',
+    ),
+    'DevPulse Observability',
+  );
+  assert.equal(
+    injectChosenOptionTitleIntoTitle(
+      'Foco GitHub: Arquitetura de DevPulse (CLI + Dashboard Web)',
+      'DevPulse Observability (CLI + Dashboard Web)',
+      true,
+    ),
+    'Foco GitHub: Arquitetura de DevPulse',
+  );
+  assert.equal(
+    injectChosenOptionTitleIntoTitle(
+      'Foco: Core do Novo Projeto',
+      'DevPulse Observability (CLI + Dashboard Web)',
+      true,
+    ),
+    'Foco: Core — DevPulse Observability',
+  );
+
+  // 2. Past Calendar bulk-delete reason never leaks "1970-01-01"
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: 'Pode excluir os dos dias passados também',
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: '2026-12-08',
+    calendarEvents: [
+      {
+        id: 'cal-old-1',
+        summary: 'Evento Antigo',
+        date: '2026-12-07',
+        startTime: '10:00',
+        endTime: '11:00',
+        calendarId: 'primary',
+        canEdit: true,
+      },
+    ],
+  });
+  assert.ok(calAction);
+  assert.equal(calAction.eventosGoogleParaExcluir?.[0]?.motivo, 'Eventos de dias passados');
+  assert.doesNotMatch(JSON.stringify(calAction), /1970-01-01/);
+
+  // 3. Tavily query strips "vou codar ate 2" conversational fragments
+  const queries = buildOrionSearchQueries(
+    'Hoje vou codar ate 2, me sugere projetos reais pro meu GitHub usando Antigravity',
+  );
+  assert.ok(queries.length >= 1);
+  for (const q of queries) {
+    assert.doesNotMatch(q, /\bvou\b|\bcodar\b|\bate\s*2\b/i);
+  }
+});
+
 
 
 
