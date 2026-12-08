@@ -26,6 +26,8 @@ import { removePhantomAppActionLines } from './src/utils/textHelpers.ts';
 import {
   classifyOrionIntent,
   enforceCanonicalTodayDateInProse,
+  extractProposedBlocksFromScheduleProse,
+  isGenericPlaceholderBlockTitle,
 } from './src/utils/orionAppActions.ts';
 import {
   decomposeOrionSubIntents,
@@ -2598,6 +2600,25 @@ REGRAS DE FORMATO:
     });
     const timeSlotPlanText = formatTimeSlotPlanForPrompt(timeSlotSolution);
 
+    const selectedRoute = selectOrionModelRoute({
+      userText: lastUserText,
+      mode: preferredMode,
+      webSearchTriggered,
+      hasGitHubContext: githubRepos.length > 0,
+      hasTimeWindow: timeSlotSolution.detected,
+    });
+    const preCallIntent = classifyOrionIntent(lastUserText);
+    const normTurnContext = normalizeServerText(`${lastUserText} ${transcript.slice(-400)}`);
+    const includeGmailContext = /\b(gmail|e-?mail|email|caixa\s+de\s+entrada|inbox|correio)\b/.test(
+      normTurnContext,
+    );
+    const includeWhatsAppContext = /\b(whatsapp|wpp|zap|mensagem|mensagens|contato)\b/.test(
+      normTurnContext,
+    );
+    const includeAuxAppSections =
+      selectedRoute !== 'fast' ||
+      /\b(recompensa|loja|moeda|foco|distrac|revisao|domingo|habito)\b/.test(normTurnContext);
+
     const prompt = `Contexto completo em tempo real do app META de ${userName}:
 - Data de hoje (CANÔNICA — sempre use esta data exata ao citar "hoje"): ${todayDate} (${todayDate.split('-').reverse().join('/')}) | Hora local: ${currentTime || 'agora'}
 - Sub-intenções detectadas neste turno (CUBRA TODAS em paralelo no mesmo JSON quando aplicável):
@@ -2607,62 +2628,92 @@ ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atua
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
 - WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
 - Resumo de Progresso no App: ${appSummaryText}
-- Sessões de foco registradas: ${focusSessionsCount} | Distrações anotadas: ${blockedDistractionsCount} | Revisões de domingo: ${sundayReviewsCount}
 - Memórias Permanentes sobre ${userName}:
 ${memoriesText}
 - Atributos/Pilares do app: ${attrText}
 - Janelas livres atuais: ${windowsText}
 - Missões/Objetivos atuais no app:
 ${missionsText}
-- Hábitos diários atuais no app:
-${habitsText}
-- Sessões de foco recentes:
-${focusText}
-- Distrações recentes anotadas:
-${distractionsText}
-- Última Revisão de Domingo: ${reviewText}
-- Recompensas da loja atual:
-${rewardsText}
-- Eventos atuais do Google Calendar:
+${includeAuxAppSections ? `- Hábitos diários atuais no app:\n${habitsText}\n- Sessões de foco recentes (${focusSessionsCount} total):\n${focusText}\n- Distrações recentes anotadas (${blockedDistractionsCount} total):\n${distractionsText}\n- Última Revisão de Domingo (${sundayReviewsCount} total): ${reviewText}\n- Recompensas da loja atual:\n${rewardsText}\n` : ''}- Eventos atuais do Google Calendar:
 ${calendarText}
-- E-mails recentes no Gmail:
-${gmailText}
-- Mensagens recentes no WhatsApp:
-${whatsappText}
-- Resultados da Pesquisa Web gratuita:
-${webSearchText}
-${githubPortfolioText ? `- Contexto secundário anti-repetição (repositórios que ${userName} JÁ construiu no GitHub — proponha >= 2 ideias NOVAS baseadas na web e no máx 1 evolução de repo existente):\n${githubPortfolioText}\n` : ''}
+${includeGmailContext ? `- E-mails recentes no Gmail:\n${gmailText}\n` : ''}${includeWhatsAppContext ? `- Mensagens recentes no WhatsApp:\n${whatsappText}\n` : ''}${webSearchTriggered ? `- Resultados da Pesquisa Web gratuita:\n${webSearchText}\n` : ''}${githubPortfolioText ? `- Contexto secundário anti-repetição (repositórios que ${userName} JÁ construiu no GitHub — proponha >= 2 ideias NOVAS de produtos reais baseadas na web e no máx 1 evolução de repo existente):\n${githubPortfolioText}\n` : ''}
 Histórico desta conversa:
 ${transcript}
 
 Responda como Orion à última mensagem de ${userName}.`;
 
-    const selectedRoute = selectOrionModelRoute({
-      userText: lastUserText,
-      mode: preferredMode,
-      webSearchTriggered,
-      hasGitHubContext: githubRepos.length > 0,
-      hasTimeWindow: timeSlotSolution.detected,
-    });
+    const proposedBlocksSchemaProp = {
+      type: Type.ARRAY,
+      description:
+        'Preencha ANTES da resposta com TODOS os blocos concretos propostos (foco + pausas + fechamento), usando títulos reais do projeto escolhido (NUNCA "Bloco de foco 1"), data exata YYYY-MM-DD (pós-00:00 usa data de amanhã), startTime HH:MM, durationMinutes, category ("Projetos" para código/GitHub, "Saúde" para hidratação/skincare/descanso) e isFocus.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          date: { type: Type.STRING },
+          startTime: { type: Type.STRING },
+          durationMinutes: { type: Type.INTEGER },
+          category: { type: Type.STRING },
+          isFocus: { type: Type.BOOLEAN },
+          notificationMinutes: { type: Type.INTEGER },
+        },
+        required: ['title', 'date', 'startTime', 'durationMinutes', 'category', 'isFocus'],
+      },
+    };
 
-    try {
-      const { data: parsed, telemetry: aiTelemetry } = await generateStructuredJsonWithTelemetry(
-        ai,
-        {
-          contents: prompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: {
+    const advisoryResponseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        pensamentoCurto: {
+          type: Type.STRING,
+          description:
+            'Resumo curto em 1 frase do que você pesquisou/propôs (use "propus/montei uma sugestão", NUNCA diga que já aplicou/organizou no app META).',
+        },
+        proposedBlocks: proposedBlocksSchemaProp,
+        resposta: {
+          type: Type.STRING,
+          description:
+            'Mensagem do Orion em pt-BR, clara e direta para leitura no celular, sem afirmar que salvou/adicionou missões no app.',
+        },
+        modoAtual: {
+          type: Type.STRING,
+          description: 'Use "geral" (chat único unificado).',
+        },
+        pesquisaWebRealizada: {
+          type: Type.STRING,
+          description: 'Consulta resumida caso você tenha usado os resultados de Pesquisa Web.',
+        },
+        sugestoesRapidas: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: '2 ou 3 próximos passos em 1ª pessoa do usuário (máx 45 caracteres).',
+        },
+        memoriasParaSalvar: {
+          type: Type.ARRAY,
+          items: {
             type: Type.OBJECT,
             properties: {
-              resposta: {
-                type: Type.STRING,
-                description: 'Mensagem do Orion em pt-BR, clara e direta para leitura no celular.',
-              },
+              content: { type: Type.STRING },
+              category: { type: Type.STRING },
+            },
+            required: ['content', 'category'],
+          },
+        },
+      },
+      required: ['pensamentoCurto', 'resposta', 'modoAtual'],
+    };
+
+    try {
+      const fullMutationResponseSchema = {
+            type: Type.OBJECT,
+            properties: {
               pensamentoCurto: {
                 type: Type.STRING,
                 description: 'Resumo curto em 1 frase do raciocínio ou leitura feita (estilo Claude Resumo).',
+              },
+              resposta: {
+                type: Type.STRING,
+                description: 'Mensagem do Orion em pt-BR, clara e direta para leitura no celular.',
               },
               modoAtual: {
                 type: Type.STRING,
@@ -3136,8 +3187,19 @@ Responda como Orion à última mensagem de ${userName}.`;
               },
             },
             required: ['resposta', 'modoAtual'],
+          };
+      const { data: parsed, telemetry: aiTelemetry } = await generateStructuredJsonWithTelemetry(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema:
+              preCallIntent === 'ADVISORY_SUGGESTION'
+                ? advisoryResponseSchema
+                : fullMutationResponseSchema,
           },
-        },
         },
         { route: selectedRoute },
       );
@@ -3590,38 +3652,55 @@ Responda como Orion à última mensagem de ${userName}.`;
                   (candidate.messageId || candidate.para || candidate.mensagem || candidate.corpo),
               );
             });
-          const normalizedProposedBlocks = Array.isArray(parsedRecord.proposedBlocks)
+          const rawNormalizedProposedBlocks = Array.isArray(parsedRecord.proposedBlocks)
             ? parsedRecord.proposedBlocks
                 .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
                 .map((item) => {
                   const title = cleanServerMissionTitle(item.title ?? item.titulo) || String(item.title || '').trim();
-                  const date =
-                    typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date.trim())
-                      ? item.date.trim()
-                      : todayDate;
                   const startTime =
                     typeof item.startTime === 'string' && /^\d{2}:\d{2}$/.test(item.startTime.trim())
                       ? item.startTime.trim()
                       : '';
+                  const rawDate =
+                    typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date.trim())
+                      ? item.date.trim()
+                      : todayDate;
+                  const resolvedDate = startTime
+                    ? resolveEffectiveMissionDateForTime({
+                        targetTime: startTime,
+                        todayDate,
+                        currentTime: typeof currentTime === 'string' ? currentTime : undefined,
+                        explicitDate: rawDate !== todayDate ? rawDate : undefined,
+                      })
+                    : rawDate;
                   const durationMinutes = Number.isFinite(Number(item.durationMinutes))
                     ? Math.max(5, Math.min(240, Math.round(Number(item.durationMinutes))))
                     : 50;
-                  const category =
-                    typeof item.category === 'string' && item.category.trim()
-                      ? item.category.trim().slice(0, 40)
-                      : 'Estudos';
                   const isFocus =
                     typeof item.isFocus === 'boolean'
                       ? item.isFocus
-                      : !/\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|descanso)\b/i.test(
-                          normalizeServerText(`${title} ${category}`),
+                      : !/\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|descanso|encerramento|dormir|alongamento)\b/i.test(
+                          normalizeServerText(`${title} ${String(item.category || '')}`),
                         );
+                  const rawCategory =
+                    typeof item.category === 'string' && item.category.trim()
+                      ? item.category.trim().slice(0, 40)
+                      : '';
+                  const category = rawCategory
+                    ? rawCategory
+                    : !isFocus
+                      ? 'Saúde'
+                      : /\b(github|repo|mvp|arquitetura|projeto|saas|api|dev|codigo|app)\b/i.test(
+                            normalizeServerText(`${title} ${lastUserText}`),
+                          )
+                        ? 'Projetos'
+                        : 'Estudo';
                   const notificationMinutes = Number.isFinite(Number(item.notificationMinutes))
                     ? Math.max(0, Math.min(120, Math.round(Number(item.notificationMinutes))))
                     : undefined;
                   return {
                     title,
-                    date,
+                    date: resolvedDate,
                     startTime,
                     durationMinutes,
                     category,
@@ -3633,31 +3712,73 @@ Responda como Orion à última mensagem de ${userName}.`;
                 .slice(0, 12)
             : [];
 
+          const proseExtractedBlocks =
+            !hasActionPayload && typeof parsedRecord.resposta === 'string'
+              ? extractProposedBlocksFromScheduleProse({
+                  replyText: parsedRecord.resposta,
+                  todayDate,
+                  currentTime: typeof currentTime === 'string' ? currentTime : undefined,
+                  userPrompt: lastUserText,
+                })
+              : [];
+
+          const hasGenericPlaceholders = rawNormalizedProposedBlocks.some((b) =>
+            isGenericPlaceholderBlockTitle(b.title),
+          );
+          let normalizedProposedBlocks =
+            rawNormalizedProposedBlocks.length > 0 &&
+            !hasGenericPlaceholders &&
+            rawNormalizedProposedBlocks.length >= proseExtractedBlocks.length
+              ? rawNormalizedProposedBlocks
+              : proseExtractedBlocks.length > 0
+                ? proseExtractedBlocks
+                : rawNormalizedProposedBlocks;
+
           if (
             normalizedProposedBlocks.length === 0 &&
             !hasActionPayload &&
             timeSlotSolution.detected &&
             timeSlotSolution.slots.length > 0
           ) {
+            const normUserForBlocks = normalizeServerText(lastUserText);
             const wantsHydrationOrSkin = /\b(hidrat\w*|agua|pele|espinh\w*|skincare)\b/i.test(
-              normalizeServerText(lastUserText),
+              normUserForBlocks,
             );
+            const isDevProjectSession = /\b(github|repo|projeto|codigo|mvp|saas|app|dev|api)\b/i.test(
+              normUserForBlocks,
+            );
+            const focusCategory = isDevProjectSession ? 'Projetos' : 'Estudo';
+            const focusTitles = isDevProjectSession
+              ? [
+                  'Foco GitHub: Arquitetura e Core do MVP',
+                  'Foco GitHub: Integração, Testes e Push',
+                  'Foco GitHub: Polimento e Deploy do Projeto',
+                ]
+              : [
+                  'Sessão de Foco: Bloco Principal 1',
+                  'Sessão de Foco: Implementação e Prática',
+                  'Sessão de Foco: Revisão e Fechamento',
+                ];
+            normalizedProposedBlocks = [];
             timeSlotSolution.slots.slice(0, 6).forEach((slot, idx) => {
               normalizedProposedBlocks.push({
-                title: `Bloco de foco ${idx + 1}`,
+                title: focusTitles[idx] || `Sessão de Foco ${idx + 1}`,
                 date: slot.date,
                 startTime: slot.start,
                 durationMinutes: slot.durationMin,
-                category: 'Estudos',
+                category: focusCategory,
                 isFocus: true,
                 notificationMinutes: 10,
               });
-              if (wantsHydrationOrSkin && idx < timeSlotSolution.slots.length - 1) {
+              if (slot.breakAfter && (wantsHydrationOrSkin || idx < timeSlotSolution.slots.length - 1)) {
                 normalizedProposedBlocks.push({
-                  title: idx === 0 ? 'Pausa: hidratação + cuidado com a pele' : 'Pausa: hidratação rápida',
-                  date: slot.date,
-                  startTime: slot.end,
-                  durationMinutes: 10,
+                  title:
+                    idx === 0 && wantsHydrationOrSkin
+                      ? 'Pausa: hidratação + cuidado com a pele'
+                      : 'Pausa: hidratação e alongamento rápido',
+                  date: slot.breakAfter.date,
+                  startTime: slot.breakAfter.start,
+                  durationMinutes: slot.breakAfter.durationMin,
                   category: 'Saúde',
                   isFocus: false,
                   notificationMinutes: 5,

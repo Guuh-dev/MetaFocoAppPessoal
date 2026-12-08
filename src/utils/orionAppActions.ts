@@ -2170,17 +2170,17 @@ function inferAttributeNameFromText(text: string, attributes: Attribute[]): stri
   const norm = normalizeKey(text);
   const exact = attributes.find((a) => norm.includes(normalizeKey(a.name)));
   if (exact) return exact.name;
-  if (/estud|curso|livro|leitura|engenharia|idioma|ingles|aula|revisao|teoric/.test(norm)) {
-    return attributes.find((a) => /estud/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Estudo';
-  }
-  if (/saude|pausa|desconex|treino|academia|sono|caminh|medit|agua|calistenia|hidrat/.test(norm)) {
+  if (/saude|pausa|desconex|treino|academia|sono|dormir|caminh|medit|agua|calistenia|hidrat|skincare|pele|espinha|alongamento|encerramento/.test(norm)) {
     return attributes.find((a) => /saud/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Saúde';
+  }
+  if (/github|codigo|deep work|arquitetura|projeto|projetos|repo|repositorio|mvp|commit|deploy|saas|backend|frontend|api|cli|mcp|app|sistema|dev|prompt|testes/.test(norm)) {
+    return attributes.find((a) => /projet/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Projetos';
   }
   if (/negoci|client|venda|receita|financ|proposta|freelance|monetiz|prospeccao/.test(norm)) {
     return attributes.find((a) => /negoc/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Negócio';
   }
-  if (/codigo|deep work|arquitetura|projeto|app|sistema|dev|planej|semana|github|prompt/.test(norm)) {
-    return attributes.find((a) => /projet/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Projetos';
+  if (/estud|curso|livro|leitura|engenharia|idioma|ingles|aula|revisao|teoric/.test(norm)) {
+    return attributes.find((a) => /estud/.test(normalizeKey(a.name)))?.name || attributes[0]?.name || 'Estudo';
   }
   return attributes[0]?.name || 'Geral';
 }
@@ -2690,24 +2690,40 @@ function resolveAnaphoricMissionOperations(
       structuredDate;
 
     let operations: AppMutationOperation[] = [];
-    if (
-      msg.operacoesAppStatus !== 'aplicado' &&
-      Array.isArray(msg.proposedBlocks) &&
-      msg.proposedBlocks.length > 0
-    ) {
-      const convertedBlocks = proposedBlocksToSuggestedMissions(
-        msg.proposedBlocks,
-        attributes,
-        todayStr,
-      );
-      if (convertedBlocks.length > 0) {
-        return [
-          {
-            tipo: 'adicionar_missoes',
-            motivo: 'Criar blocos propostos na última resposta',
-            missoes: convertedBlocks,
-          },
-        ];
+    if (msg.operacoesAppStatus !== 'aplicado') {
+      const proseBlocks = extractProposedBlocksFromScheduleProse({
+        replyText: msg.content,
+        todayDate: todayStr,
+        userPrompt: precedingUserPrompt,
+      });
+      const storedBlocks = Array.isArray(msg.proposedBlocks) ? msg.proposedBlocks : [];
+      const storedHasPlaceholders =
+        storedBlocks.length > 0 &&
+        storedBlocks.some((b) => isGenericPlaceholderBlockTitle(b.title));
+      const chosenBlocks =
+        storedBlocks.length > 0 &&
+        !storedHasPlaceholders &&
+        storedBlocks.length >= proseBlocks.length
+          ? storedBlocks
+          : proseBlocks.length > 0
+            ? proseBlocks
+            : storedBlocks;
+
+      if (chosenBlocks.length > 0) {
+        const convertedBlocks = proposedBlocksToSuggestedMissions(
+          chosenBlocks,
+          attributes,
+          todayStr,
+        );
+        if (convertedBlocks.length > 0) {
+          return [
+            {
+              tipo: 'adicionar_missoes',
+              motivo: 'Criar blocos propostos na última resposta',
+              missoes: convertedBlocks,
+            },
+          ];
+        }
       }
     }
     if (
@@ -3994,6 +4010,108 @@ export function classifyOrionIntent(userText: string): OrionIntent {
   }
 
   return 'MUTATION_ACTION';
+}
+
+export function isGenericPlaceholderBlockTitle(title: string): boolean {
+  const norm = normalizeKey(title || '');
+  return /^bloco(?:\s+de)?\s+(?:foco|estudo|trabalho)\s*\d*$/.test(norm);
+}
+
+/**
+ * Extracts concrete timed schedule blocks from an Orion advisory/planning reply
+ * (e.g., "- 23:50 - 00:40 (50 min): Foco GitHub — Arquitetura..."), preserving
+ * exact overnight dates (00:00-05:59 -> tomorrowIso when local time >= 20:00),
+ * focus vs break classification, and Projetos/Saúde categories.
+ */
+export function extractProposedBlocksFromScheduleProse(params: {
+  replyText: string;
+  todayDate: string;
+  currentTime?: string;
+  userPrompt?: string;
+}): ProposedBlock[] {
+  const { replyText, todayDate, currentTime, userPrompt } = params;
+  if (!replyText || !replyText.trim()) return [];
+
+  const lines = replyText.split(/\r?\n/);
+  const blocks: ProposedBlock[] = [];
+  const seen = new Set<string>();
+  const promptMentionsDev =
+    /\b(github|repo|reposit[oó]rio|c[oó]digo|projeto|projetos|saas|api|app|dev|mvp|antigravity|cursor|copilot)\b/i.test(
+      `${userPrompt || ''} ${replyText}`,
+    );
+
+  // Determine whether the schedule starts in late evening (>= 20:00) so post-midnight blocks roll to tomorrow
+  const effectiveNow =
+    currentTime ||
+    (() => {
+      const m = replyText.match(/\b(2[0-3]):[0-5]\d\b/);
+      return m ? m[0] : undefined;
+    })();
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(
+      /^(?:[-*•]|\d+[.)])?\s*(?:\*{1,2})?(\d{1,2}:\d{2})\s*(?:[-–—]|às|as|a)\s*(\d{1,2}:\d{2})(?:\*{1,2})?\s*(?:\((\d{1,3})\s*min(?:utos?)?\))?\s*(?:\*{1,2})?\s*[:—–-]\s*(.+)$/i,
+    );
+    if (!match) continue;
+
+    const startTime = match[1].padStart(5, '0');
+    const endTime = match[2].padStart(5, '0');
+    const [sh, sm] = startTime.split(':').map(Number);
+    const [eh, em] = endTime.split(':').map(Number);
+    if (sh > 23 || sm > 59 || eh > 23 || em > 59) continue;
+
+    let durationMinutes = match[3] ? Number(match[3]) : eh * 60 + em - (sh * 60 + sm);
+    if (durationMinutes <= 0) durationMinutes += 24 * 60;
+    durationMinutes = Math.max(5, Math.min(240, durationMinutes));
+
+    const cleanTitle = cleanMissionTitle(
+      match[4]
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\*{1,2}/g, '')
+        .trim(),
+    );
+    if (!cleanTitle || cleanTitle.length < 4 || isGenericPlaceholderBlockTitle(cleanTitle)) {
+      continue;
+    }
+
+    const normTitle = normalizeKey(cleanTitle);
+    const isNonFocus =
+      /\b(pausa|hidrat\w*|agua|skincare|pele|espinh\w*|alongamento|descanso|encerramento|preparo\s+para\s+dormir|lavar\s+o\s+rosto|dormir)\b/i.test(
+        normTitle,
+      );
+    const isFocus = !isNonFocus;
+    const date = resolveEffectiveMissionDateForTime({
+      targetTime: startTime,
+      todayDate,
+      currentTime: effectiveNow,
+    });
+    const dedupKey = `${date}|${startTime}|${normTitle}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+
+    const category = isNonFocus
+      ? 'Saúde'
+      : promptMentionsDev ||
+          /\b(github|repo|mvp|arquitetura|core|api|cli|mcp|hook|push|commit|projeto|saas|backend|frontend|testes|deploy|dev|foco\s+github)\b/i.test(
+            normTitle,
+          )
+        ? 'Projetos'
+        : 'Estudo';
+
+    blocks.push({
+      title: cleanTitle,
+      date,
+      startTime,
+      durationMinutes,
+      category,
+      isFocus,
+      notificationMinutes: isFocus ? 10 : 5,
+    });
+  }
+
+  return blocks.slice(0, 12);
 }
 
 export function proposedBlocksToSuggestedMissions(
