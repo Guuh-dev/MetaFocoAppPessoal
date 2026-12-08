@@ -4105,13 +4105,34 @@ export function enforceOrionResponseTruthContract(params: {
     return 'Preparei as alterações solicitadas. Confirme no pop-up para aplicar.';
   }
 
+  const sealPhantomCardClaims = (text: string): string => {
+    if (!text) return text;
+    const phantomSentenceRe =
+      /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?)[^.\n!?]*[.!?]?/gi;
+
+    const cleaned = text
+      .replace(phantomSentenceRe, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+
+    if (cleaned === text.trim()) return text;
+    if (!cleaned) {
+      return 'Montei a sugestão acima. Quer que eu adicione esse plano como missões na sua grade?';
+    }
+    if (!/\?\s*$/.test(cleaned)) {
+      return `${cleaned}\n\nQuer que eu adicione esse plano como missões na sua grade?`;
+    }
+    return cleaned;
+  };
+
   // Advisory & Read-only modes NEVER get overwritten with "Ainda não consegui validar uma ação concreta..."
   if (
     (intent === 'ADVISORY_SUGGESTION' || intent === 'READ_QUERY') &&
     !hasAppliedActions &&
     !hasAnyQueuedModal
   ) {
-    const cleanedAdvisory = cleanFalsePopupClaims(raw);
+    const cleanedAdvisory = sealPhantomCardClaims(cleanFalsePopupClaims(raw));
     return cleanedAdvisory || raw;
   }
 
@@ -4137,8 +4158,8 @@ export function enforceOrionResponseTruthContract(params: {
   }
 
   if (!hasAppliedActions && !hasAnyQueuedModal) {
-    const withoutPopupMentions = cleanFalsePopupClaims(raw);
-    const normText = normalizeKey(raw);
+    const withoutPopupMentions = sealPhantomCardClaims(cleanFalsePopupClaims(raw));
+    const normText = normalizeKey(withoutPopupMentions);
     if (noActionResponse) return noActionResponse;
     const hasFalseMutationClaim =
       /\b(preparei|preparamos|montei|organizei|exclui|excluí|apaguei|limpei|removi|criei|adicionei|atualizei|reagendei|conclui|concluí|foram\s+(?:atualizad|criad|excluid|aplicad|adicionad)[ao]s)\b/.test(
@@ -4148,7 +4169,7 @@ export function enforceOrionResponseTruthContract(params: {
         normText,
       );
     const hasStructuredPlan =
-      extractSuggestedMissionsFromReply(raw, [], new Date().toISOString().slice(0, 10)).length > 0;
+      extractSuggestedMissionsFromReply(withoutPopupMentions, [], new Date().toISOString().slice(0, 10)).length > 0;
     if (hasStructuredPlan) {
       return withoutPopupMentions || raw;
     }
@@ -4156,7 +4177,8 @@ export function enforceOrionResponseTruthContract(params: {
       return noActionResponse ||
         (hasConnectCard
           ? 'Preciso confirmar o acesso necessário antes de preparar essa ação.'
-          : 'Ainda não consegui identificar uma ação válida para executar. Pode especificar quais itens deseja alterar?');
+          : withoutPopupMentions ||
+            'Ainda não consegui identificar uma ação válida para executar. Pode especificar quais itens deseja alterar?');
     }
 
     return withoutPopupMentions || raw;
