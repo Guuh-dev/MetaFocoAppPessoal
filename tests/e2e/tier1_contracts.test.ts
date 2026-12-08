@@ -924,3 +924,20 @@ test('T1-60: Android v2.0.0 release workflow publishes a signed APK from tag or 
   assert.ok(/RENDER_DEPLOY_HOOK_URL/.test(renderWorkflow), 'Automatic Render deploy hook must remain configured');
 });
 
+test('T1-61: ChatView keeps scroll pinned during Android keyboard resize unless user scrolled up', () => {
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  assert.ok(
+    /else if \(userScrollIntentRef\.current\)\s*\{\s*isPinnedToBottomRef\.current = false;/.test(
+      chatSrc,
+    ),
+    'updatePinnedState must only unpin when userScrollIntentRef.current is true (not on viewport shrink)',
+  );
+  assert.ok(
+    /scrollToBottomAfterKeyboard[\s\S]*?scrollElementToBottom\(getScrollTarget\(\),\s*'auto'\)[\s\S]*?scrollEndRef\.current\?\.scrollIntoView/.test(
+      chatSrc,
+    ),
+    'Keyboard open effect must force bottom alignment via scrollElementToBottom and scrollIntoView',
+  );
+});
+
+

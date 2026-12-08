@@ -590,15 +590,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
       lastScrollTopRef.current = scrollRoot.scrollTop;
       const distanceFromBottom =
         scrollRoot.scrollHeight - scrollRoot.scrollTop - scrollRoot.clientHeight;
-      isPinnedToBottomRef.current = distanceFromBottom <= 16;
-      if (isScrollingToBottomRef.current) {
-        if (isPinnedToBottomRef.current) isScrollingToBottomRef.current = false;
-        setShowScrollToBottom(false);
-        return;
-      }
-      if (isPinnedToBottomRef.current) {
+      if (distanceFromBottom <= 16) {
+        isPinnedToBottomRef.current = true;
         userScrollIntentRef.current = false;
         userScrollDirectionRef.current = null;
+      } else if (userScrollIntentRef.current) {
+        isPinnedToBottomRef.current = false;
+      }
+      if (isScrollingToBottomRef.current) {
+        if (distanceFromBottom <= 16) isScrollingToBottomRef.current = false;
+        setShowScrollToBottom(false);
+        return;
       }
       setShowScrollToBottom(
         userScrollIntentRef.current &&
@@ -640,7 +642,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            scrollToBottom('auto');
+            if (isPinnedToBottomRef.current && !userScrollIntentRef.current) {
+              scrollToBottom('auto');
+            }
             updatePinnedState();
           });
     [chatRootRef.current, chatContentRef.current, messageListRef.current].forEach((element) => {
@@ -659,10 +663,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     if (!isKeyboardOpen || messages.length === 0) return;
-    const scrollToBottomAfterKeyboard = () => scrollToBottom('smooth');
+    const scrollToBottomAfterKeyboard = () => {
+      if (userScrollIntentRef.current && !isPinnedToBottomRef.current) return;
+      isPinnedToBottomRef.current = true;
+      scrollElementToBottom(getScrollTarget(), 'auto');
+      scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    };
+    scrollToBottomAfterKeyboard();
     const t1 = window.setTimeout(scrollToBottomAfterKeyboard, 80);
-    const t2 = window.setTimeout(scrollToBottomAfterKeyboard, 240);
-    const t3 = window.setTimeout(scrollToBottomAfterKeyboard, 400);
+    const t2 = window.setTimeout(scrollToBottomAfterKeyboard, 220);
+    const t3 = window.setTimeout(scrollToBottomAfterKeyboard, 380);
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     vv?.addEventListener('resize', scrollToBottomAfterKeyboard);
     return () => {
@@ -671,7 +681,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       window.clearTimeout(t3);
       vv?.removeEventListener('resize', scrollToBottomAfterKeyboard);
     };
-  }, [isKeyboardOpen, messages.length, scrollToBottom]);
+  }, [isKeyboardOpen, messages.length, getScrollTarget]);
 
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
     onUpdateActiveThreadMessages((prev) =>
