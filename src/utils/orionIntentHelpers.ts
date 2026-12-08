@@ -32,9 +32,20 @@ function validDate(year: number, month: number, day: number): string | undefined
   return date.toISOString().slice(0, 10);
 }
 
+export function isPastOrOverdueScopePrompt(text: string): boolean {
+  const normalized = normalizeIntentText(text);
+  return /\b(atrasad[oa]s?|vencid[oa]s?|dias?\s+passad[oa]s?|dias?\s+anteriores?|anteriores|passad[oa]s?)\b/.test(
+    normalized,
+  );
+}
+
 export function resolveOrionDateScope(text: string, todayStr: string): OrionDateScope | undefined {
   const normalized = normalizeIntentText(text);
   const [year, month, day] = todayStr.split('-').map(Number);
+
+  if (isPastOrOverdueScopePrompt(text)) {
+    return { kind: 'range', startDate: '1970-01-01', endDate: addDays(todayStr, -1) };
+  }
 
   if (/\b(?:proxima\s+)?semana\b/.test(normalized)) {
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
@@ -105,6 +116,7 @@ export function isBulkDeleteIntent(text: string): boolean {
   }
 
   return (
+    isPastOrOverdueScopePrompt(text) ||
     /\b(tudo|todos|todas|inteir[oa]s?|complet[oa]s?|geral|dia)\b/.test(normalized) ||
     /\b(missoes|objetivos|tarefas|habitos|rotina|agenda|eventos?|compromissos?)\b/.test(normalized)
   );
@@ -120,7 +132,10 @@ export function isUniversalCalendarDeleteIntent(text: string): boolean {
   const namesSingleCalendarItem = /\b(evento|compromisso)\s+(?:de\s+)?[a-z0-9]/.test(normalized);
   return (
     destructive &&
-    (asksForAll || pluralCalendarItems || (mentionsCalendar && !namesSingleCalendarItem))
+    (isPastOrOverdueScopePrompt(text) ||
+      asksForAll ||
+      pluralCalendarItems ||
+      (mentionsCalendar && !namesSingleCalendarItem))
   );
 }
 

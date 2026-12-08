@@ -39,6 +39,7 @@ import { resolveEffectiveMissionDateForTime } from './timeSlotSolver';
 import {
   decomposeOrionSubIntents,
   isBulkDeleteIntent,
+  isPastOrOverdueScopePrompt,
   resolveOrionDateScope,
   verifyOrionIntentCoverage,
 } from './orionIntentHelpers';
@@ -3008,13 +3009,16 @@ export function resolveAppOperationsWithFallback(
     /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(normPrompt) &&
     !/\b(missoes|objetivos|tarefas|habitos|rotinas?)\b/.test(normPrompt);
 
-  const wantsOverdueDelete =
-    /\b(atrasad[oa]s?|vencid[oa]s?)\b/.test(normPrompt) &&
+  const wantsPastDaysOrOverdue =
+    isPastOrOverdueScopePrompt(userPrompt) &&
     /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*)\b/.test(normPrompt) &&
     !isCalendarOnlyBulkRequest;
-  if (wantsOverdueDelete) {
-    const overdueMissions = state.missions.filter(
-      (mission) => !mission.completed && mission.date < todayStr,
+  if (wantsPastDaysOrOverdue) {
+    const wantsAllPastDates = /\b(dias?\s+passad[oa]s?|dias?\s+anteriores?|anteriores|passad[oa]s?)\b/.test(
+      normPrompt,
+    );
+    const overdueMissions = state.missions.filter((mission) =>
+      wantsAllPastDates ? mission.date < todayStr : !mission.completed && mission.date < todayStr,
     );
     const hasOverdueOpInNormalized = normalized.some(
       (op) =>
@@ -3027,7 +3031,9 @@ export function resolveAppOperationsWithFallback(
         tipo: 'excluir_missoes',
         ids: overdueMissions.map((mission) => mission.id),
         titulos: overdueMissions.map((mission) => mission.title),
-        motivo: 'Excluir rotinas atrasadas',
+        motivo: wantsAllPastDates
+          ? 'Excluir missões de dias passados'
+          : 'Excluir rotinas atrasadas',
       });
     }
     const companionOps = normalized.filter((op) =>
@@ -3050,9 +3056,14 @@ export function resolveAppOperationsWithFallback(
     !isCalendarOnlyBulkRequest
   ) {
     const scope = bulkDateScope;
-    const inScope = (date: string) =>
+    const wantsTodayScreenIncludingOverdue =
+      scope.kind === 'date' &&
+      scope.startDate === todayStr &&
+      /\b(tela\s+hoje|pendentes?\s+(?:em|de|na\s+tela)\s+hoje)\b/.test(normPrompt);
+    const inScope = (date: string, completed?: boolean) =>
       !scope ||
       scope.kind === 'all' ||
+      (wantsTodayScreenIncludingOverdue && date <= todayStr && (!completed || date === todayStr)) ||
       (Boolean(scope.startDate) &&
         Boolean(scope.endDate) &&
         date >= scope.startDate! &&
@@ -3071,7 +3082,7 @@ export function resolveAppOperationsWithFallback(
     );
     const selectedMissions = state.missions.filter(
       (mission) =>
-        inScope(mission.date) &&
+        inScope(mission.date, mission.completed) &&
         (!isPartialAttributeDelete || !matchedAttribute || mission.attributeId === matchedAttribute.id),
     );
     const selectedHabits = /\bhabitos?\b/.test(normPrompt) ? state.habits : [];

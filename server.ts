@@ -36,6 +36,7 @@ import {
 import {
   decomposeOrionSubIntents,
   isBulkDeleteIntent,
+  isPastOrOverdueScopePrompt,
   isUniversalCalendarDeleteIntent,
   resolveOrionDateScope,
   verifyOrionIntentCoverage,
@@ -3324,9 +3325,11 @@ Responda como Orion à última mensagem de ${userName}.`;
           /\b(missoes|objetivos|tarefas|habitos|rotina|app|meta)\b/.test(
             normalizedLastUserText,
           ));
-      const wantsOverdueDelete = detectedSubIntents.some(
-        (i) => i.kind === 'delete_overdue_missions',
-      );
+      const wantsOverdueDelete =
+        detectedSubIntents.some((i) => i.kind === 'delete_overdue_missions') ||
+        (isPastOrOverdueScopePrompt(lastUserText) &&
+          isBulkDeleteIntent(lastUserText) &&
+          !isCalendarOnlyBulkRequest);
       if (wantsOverdueDelete || requestsAppBulkDelete) {
         const existingAppOps = Array.isArray(parsedRecord.operacoesApp)
           ? parsedRecord.operacoesApp.filter(
