@@ -15,6 +15,7 @@ import type {
   SuggestedMission,
 } from '../types/meta';
 import { addDaysISO } from './metaEngine';
+import { resolveEffectiveMissionDateForTime } from './timeSlotSolver';
 import {
   GOOGLE_CALENDAR_COLORS,
   type GoogleCalendarColorId,
@@ -1344,10 +1345,29 @@ export function resolveCalendarActionWithFallback(params: {
               }));
             }
           }
+          const isSingleEditWithoutCreate =
+            /\b(muda\w*|alter\w*|remarc\w*|reagend\w*|troc\w*|mov\w*)\b/.test(normUser) &&
+            !/\b(cria\w*|adicion\w*|espelh\w*|jog\w*|sincroniz\w*)\b/.test(normUser);
+          const nowCal = new Date();
+          const currentCalTime = `${String(nowCal.getHours()).padStart(2, '0')}:${String(nowCal.getMinutes()).padStart(2, '0')}`;
+          const fixedEdits = reconciled.edits.map((ed) => {
+            if (!ed.novoHorario) return ed;
+            const resolvedDate = resolveEffectiveMissionDateForTime({
+              targetTime: ed.novoHorario,
+              todayDate: todayStr,
+              currentTime: currentCalTime,
+              explicitDate: requestedTargetDate,
+            });
+            if (!requestedTargetDate && resolvedDate !== todayStr && (!ed.novaData || ed.novaData === todayStr)) {
+              return { ...ed, novaData: resolvedDate };
+            }
+            return ed;
+          });
+          const finalCreates = isSingleEditWithoutCreate ? [] : reconciled.creates;
           const finalAction: ChatActionPayload = {
             ...attached,
-            eventosGoogleParaCriar: reconciled.creates,
-            eventosGoogleParaEditar: reconciled.edits,
+            eventosGoogleParaCriar: finalCreates,
+            eventosGoogleParaEditar: fixedEdits,
             eventosGoogleParaExcluir: finalDeletes,
           };
           if (
@@ -1356,6 +1376,9 @@ export function resolveCalendarActionWithFallback(params: {
             (finalAction.eventosGoogleParaExcluir?.length || 0) > 0
           ) {
             return finalAction;
+          }
+          if (isSingleEditWithoutCreate) {
+            return undefined;
           }
         }
       }
