@@ -27,10 +27,12 @@ import {
 import { getProfessionById } from './professionsData';
 import {
   METADATA_ONLY_TITLE_RE,
+  PHANTOM_APPLIED_IN_META_SENTENCE_RE,
   buildScheduleDedupKey,
   normalizeScheduleTitleKey,
   normalizeTextKey as normalizeKey,
   removePhantomAppActionLines,
+  sanitizeUnbalancedMarkdownBold,
   stripMarkdownAndLeadingEmojis,
 } from './textHelpers';
 import { resolveEffectiveMissionDateForTime } from './timeSlotSolver';
@@ -4423,17 +4425,16 @@ export function enforceOrionResponseTruthContract(params: {
 
   const sealPhantomCardClaims = (text: string): string => {
     if (!text) return text;
-    const phantomSentenceRe =
-      /(?:^|(?<=[.\n!?]\s*))[^.\n!?]*?(?:(?:confira|veja|acompanhe)(?:\s+os\s+detalhes)?\s+(?:no|em)\s+(?:cart[aã]o|card)\s+abaixo|(?:cart[aã]o|card)\s+abaixo|alertas?\s+ativados?\s+no\s+app|(?:preparei|criei|adicionei|salvei|apliquei)\s+(?:as\s+|suas\s+)?miss[oõ]es(?:\s+com\s+(?:os\s+)?alertas?\s+visuais)?(?:\s+no\s+(?:app|meta))?|\bj[aá]\s+(?:organizei|apliquei|criei|agendei|salvei)\b[^.\n!?]*?\bno\s+(?:app\s+)?meta\b|\bapliquei\s+na\s+sua\s+grade\b)[^.\n!?]*[.!?]?/gi;
+    const cleaned = sanitizeUnbalancedMarkdownBold(
+      text
+        .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
+        .replace(PHANTOM_APPLIED_IN_META_SENTENCE_RE, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim(),
+    );
 
-    const cleaned = text
-      .replace(/\(\s*aplicad[ao]\s+no\s+(?:app\s+)?meta\s*\)/gi, '(Proposta para o META)')
-      .replace(phantomSentenceRe, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .replace(/[ \t]{2,}/g, ' ')
-      .trim();
-
-    if (cleaned === text.trim()) return text;
+    if (cleaned === sanitizeUnbalancedMarkdownBold(text.trim())) return cleaned;
     if (!cleaned) {
       return 'Montei a sugestão acima. Quer que eu adicione esse plano como missões na sua grade?';
     }
