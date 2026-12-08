@@ -2,6 +2,16 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.1.0] - 2026-12-07
+### Added
+- **Tavily & Exa Search Cascade + Read-Only GitHub Portfolio Connector (`serverIntegrations.ts`):** Parallel Tavily (`/search`) and Exa (`/search` with neural highlights) under a 2.5s latency budget with 15-min cache and transparent fallback to official docs/DDG/Wikipedia, plus real-time GitHub repo context injection (`GITHUB_USERNAME` / `GITHUB_TOKEN`).
+- **2-Tier Model Router & Thinking (`server.ts`):** `selectOrionModelRoute` routes direct CRUD to `ORION_FAST_MODEL` (`gemini-3.6-flash`) and advisory/research/time-window turns to `ORION_THINKING_MODEL` (`gemini-4-hydrogen` with `ThinkingLevel.LOW` and automatic fallback on error/quota/incompatibility).
+- **Mathematical Time-Slot Solver (`src/utils/timeSlotSolver.ts`):** `buildAvailableTimeSlots` slices explicit time windows (including midnight rollover such as `22:33 -> 02:00`) into gap-free 50/10 focus+break blocks while respecting existing missions and Calendar events.
+- **3-Layer Structured Memory & Anti-Cliché Rubric:** Added backward-compatible `semantic`, `episodic`, and `procedural` cognitive layers (`OrionMemory.layer`, `formatMemoriesByLayer`) and strict consulting quality rules in `server.ts`.
+
+### Fixed
+- **Phantom Card Truth Contract Seal (`server.ts` / `orionAppActions.ts`):** Strips any claim of prepared app alerts or *"cartão abaixo"* / *"card abaixo"* when `appliedActions` and `queuedModals` are empty, replacing it with a clean invitation to add the plan to the schedule.
+
 ## [2.0.0] - 2026-12-07
 ### Added
 - **Orion Core v3 (Agentic Multi-Intent Engine):** Explicit sub-intent decomposition (`decomposeOrionSubIntents`), coverage verification (`verifyOrionIntentCoverage`), a 1-pass silent reflection repair loop in `server.ts`, parallel client fallback synthesis (`synthesizeMissingMultiIntentCreates`) for simultaneous overdue deletions + focus blocks with notifications + conflict-free hydration reminders, and granular ledger-grounded Truth Contract verification (`ledgerOperations`).

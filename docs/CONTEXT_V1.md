@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.0.0` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.1.0` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -55,6 +55,11 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
   - **Calendar e permissões compostas:** limpeza diária META combinada a novas missões inclui exclusões dos eventos editáveis daquela data antes das criações no mesmo modal do Google Calendar; o toast intermediário do META é suprimido quando outra etapa de permissão vai abrir.
   - **OTA da mesma versão:** atualização é identificada pelo `bundleId` (que inclui hash da compilação) quando o semver permanece `2.0.0`; `META_WEB_VERSION` e `META_APP_VERSION` permanecem `2.0.0`.
   - **Release nativa Android:** o APK v2.0.0 usa `versionCode = 2`; o workflow `release.yml` publica `META-v2.0.0.apk` no GitHub Releases após a tag `v2.0.0` ou despacho manual em `main`.
+- **v2.1.0 (`2026-12-07` — Orion Intelligence Upgrade, OTA-only):**
+  - **Cascata Tavily/Exa + Conector GitHub:** `runFreeWebSearchWithStatus` usa `TAVILY_API_KEY` e `EXA_API_KEY` em paralelo (`<= 2.5s`) com cache de 15 min e fallback para docs oficiais/DDG/Wikipedia; `fetchGitHubPortfolioSummary` injeta os repositórios reais recentes de `GITHUB_USERNAME` (`Guuh-dev`) com cache de 15 min e timeout `<= 1.2s`.
+  - **Model Router + Thinking (`gemini-4-hydrogen`):** `selectOrionModelRoute` e `resolveOrionModelCandidates` direcionam CRUD rápido para `ORION_FAST_MODEL` (`gemini-3.6-flash`) e consultoria/pesquisa/janelas para `ORION_THINKING_MODEL` (`gemini-4-hydrogen` com `ThinkingLevel.LOW` + fallback automático para `gemini-3.6-flash` / `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite`).
+  - **Time-Slot Solver (`src/utils/timeSlotSolver.ts`):** `buildAvailableTimeSlots` fatia janelas explícitas (incluindo virada de meia-noite como `22:33 -> 02:00`) em blocos contínuos 50/10 sem lacunas, subtraindo missões e eventos do Calendar.
+  - **Memória em 3 Camadas + Rubrica Anti-Clichê + Selo de Cartão Fantasma:** `OrionMemory.layer` (`semantic` | `episodic` | `procedural`) retrocompatível via `formatMemoriesByLayer`, rubrica anti-clichê no system prompt e remoção determinística de referências a *"cartão abaixo"* / *"alertas visuais"* quando `appliedActions` e `queuedModals` estão vazios.
 
 ## 3. Estado do repositório
 
@@ -62,7 +67,7 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 - **GitHub Flow Padrão (Issue → Branch → PR → Merge → Delete Branch):** antes de qualquer bugfix, melhoria ou feature, atualize a `main` com `git fetch --all` e `git pull --ff-only`; abra uma Issue com escopo e labels adequadas; crie uma branch dedicada `fix/...`, `feat/...` ou `chore/...`; faça commits Conventional Commits organizados; abra um PR para `main` vinculando a Issue (`Closes #<numero>`); aguarde todos os checks obrigatórios passarem antes de fazer merge; após o merge, exclua a branch local e remotamente. Nunca commite diretamente em `main`. PRs criados por agentes devem ser integrados por `Guuh-dev` usando **Squash and Merge** (ou **Rebase and Merge** quando solicitado para preservar commits atômicos) em `main`, para preservar a autoria exclusiva de `Guuh-dev` no commit integrado. **Todo artefato do GitHub — Issues, nomes de branches, mensagens de commit, títulos e descrições de PR e labels — deve estar estritamente em inglês. Todos os commits e PRs futuros devem ser de autoria exclusiva de `Guuh-dev`; commits nunca devem incluir trailers `Co-authored-by: Copilot`, e `Guuh-dev` deve ser o único autor e committer.**
 - **Regra de validação e OTA:** rode os checks aplicáveis, atualize este documento e publique OTA apenas depois do merge em `main`. **Sempre que houver alteração em arquivos web/frontend (`src/`), publique a nova versão no canal `ota-production` (`gh workflow run ota-production.yml --ref main -f confirm=PRODUCTION`) após o merge.**
 - **Deploy Automático Render:** configure o secret `RENDER_DEPLOY_HOOK_URL` em **Settings → Secrets and variables → Actions** para que `.github/workflows/render-deploy.yml` dispare o deploy do backend automaticamente ao alterar `server.ts` ou `serverIntegrations.ts` na `main`.
-- Versões atuais: `package.json` `version = "2.0.0"`, `META_APP_VERSION = '2.0.0'`, `META_WEB_VERSION = '2.0.0'` em `src/constants/release.ts`; `android/app/build.gradle` usa `versionCode = 2`. Alterações web OTA não incrementam a versão nativa.
+- Versões atuais: `package.json` `version = "2.0.0"`, `META_APP_VERSION = '2.0.0'`, `META_WEB_VERSION = '2.1.0'` em `src/constants/release.ts`; `android/app/build.gradle` usa `versionCode = 2`. Alterações web OTA não incrementam a versão nativa.
 
 ### Arquivos principais
 | Área | Arquivos |
