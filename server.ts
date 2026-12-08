@@ -10,12 +10,14 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   connectWhatsAppSocket,
   disconnectWhatsAppSocket,
+  fetchGitHubPortfolioSummary,
   getWhatsAppMessages,
   getWhatsAppStatus,
   buildOrionSearchQueries,
   runFreeWebSearch,
   runFreeWebSearchWithStatus,
   sendWhatsAppText,
+  shouldFetchGitHubPortfolioContext,
   shouldTriggerOrionWebSearch,
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
@@ -2262,12 +2264,25 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const webSearchQuery = webSearchTriggered
       ? buildOrionSearchQueries(lastUserText)[0] || lastUserText.trim()
       : '';
-    const webSearchStatus = webSearchTriggered
-      ? await runFreeWebSearchWithStatus(webSearchQuery, 8)
-      : { results: [], externalAvailable: true, timedOut: false };
+    const githubTriggered = shouldFetchGitHubPortfolioContext(lastUserText);
+    const [webSearchStatus, githubRepos] = await Promise.all([
+      webSearchTriggered
+        ? runFreeWebSearchWithStatus(webSearchQuery, 8)
+        : Promise.resolve({ results: [], externalAvailable: true, timedOut: false }),
+      githubTriggered ? fetchGitHubPortfolioSummary() : Promise.resolve([]),
+    ]);
     const webResults = webSearchStatus.results;
     const webSearchUnavailable =
       webSearchTriggered && webResults.length === 0 && !webSearchStatus.externalAvailable;
+    const githubPortfolioText =
+      githubRepos.length > 0
+        ? githubRepos
+            .map(
+              (r) =>
+                `- ${r.name}${r.language ? ` [${r.language}]` : ''}${r.updatedAt ? ` (${r.updatedAt})` : ''}: ${r.description || 'Sem descrição'}`,
+            )
+            .join('\n')
+        : '';
 
     const gmailText =
       gmailConnected && Array.isArray(gmailMessages) && gmailMessages.length > 0
@@ -2398,6 +2413,11 @@ Você funciona como um **chat único e completo** (estilo Claude): ${userName} n
      * **Horário e duração** alinhados às **Memórias Permanentes** (padrão: 50 min de foco + 10 min de pausa, respeitando período pedido como manhã/tarde/noite).
      * **Subtópicos práticos exatos** (comandos, padrões ou conceitos-chave).
      * **Mini-entrega prática** para fixação (ex.: containerizar API + workflow de CI com testes).
+   - **RUBRICA ANTI-CLICHÊ (CONSULTORIA & BRAINSTORMING DE ALTO NÍVEL)**:
+     1. **Zero clichês genéricos:** É PROIBIDO sugerir ideias rasas de tutorial como *"CLI helper"*, *"wrapper/SDK vazio"*, *"melhorar README com Mermaid"* ou *"TODO list"*.
+     2. **Ancoragem real:** Baseie recomendações nos resultados reais da busca (Tavily/Exa) e nos repositórios reais de ${userName} no GitHub (propondo evoluções concretas ou projetos novos que preencham lacunas reais do portfólio).
+     3. **Escopo fechável na sessão:** Quebre a execução nos blocos exatos da \`GRADE MATEMÁTICA CALCULADA\` quando houver janela informada (ex.: Bloco 1 arquitetura/core, Bloco 2 integração/UI, Bloco 3 testes/deploy).
+     4. **Trade-offs objetivos:** Ao sugerir 2–3 caminhos, compare *impacto no portfólio × esforço* e recomende claramente qual atacar primeiro.
    - Feche perguntando naturalmente se ${userName} quer adicionar esses blocos à grade (sem linhas fantasma como \`🎉 Adicionar ao App META\`).
 4. **Gestão de Google Calendar, Gmail e WhatsApp** (com conexão inline e pop-up de permissão para ações de escrita/envio).
 Se o pedido for totalmente fora desses pilares (fofocas, política, horóscopo), recuse educadamente em 1–2 frases lembrando que você é o **Orion**.
@@ -2494,7 +2514,7 @@ ${gmailText}
 ${whatsappText}
 - Resultados da Pesquisa Web gratuita:
 ${webSearchText}
-
+${githubPortfolioText ? `- Repositórios Reais Recentes no GitHub:\n${githubPortfolioText}\n` : ''}
 Histórico desta conversa:
 ${transcript}
 
@@ -2504,6 +2524,7 @@ Responda como Orion à última mensagem de ${userName}.`;
       userText: lastUserText,
       mode: preferredMode,
       webSearchTriggered,
+      hasGitHubContext: githubRepos.length > 0,
       hasTimeWindow: timeSlotSolution.detected,
     });
 
