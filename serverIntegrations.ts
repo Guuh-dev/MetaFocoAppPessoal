@@ -613,7 +613,49 @@ export function buildOrionSearchQueries(userText: string): string[] {
   if (!clean) return [];
 
   const searchText = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '');
-  const stripped = searchText
+  const asksAboutIdeItself =
+    /\b(?:novidades?|como\s+usar|como\s+funciona|documentacao|tutorial|pricing|preco|review|o\s+que\s+e|compar\w*)\s+(?:do\s+|da\s+|de\s+|sobre\s+(?:o\s+)?)?(?:google\s+)?(?:antigravity|cursor|copilot|windsurf|claude\s*code)\b/i.test(
+      searchText,
+    );
+  const mentionsIdeAsExecutionTool =
+    /\b(?:usando|com|via|pelo|no)\s+(?:o\s+|a\s+)?(?:google\s+)?(?:antigravity|cursor|copilot|vs\s*code|vscode|windsurf|claude\s*code)\b/i.test(
+      searchText,
+    ) ||
+    (/\b(?:antigravity|cursor|copilot|windsurf)\b/i.test(searchText) && !asksAboutIdeItself);
+  const isProductOrPortfolioDiscovery =
+    /\b(?:github|portf[oó]lio|reposit[oó]rio|repos?|sugest\w*|ideia\w*|projeto\w*|micro-?saas|produto\w*|upar\s+c[oó]digo|subir\s+c[oó]digo)\b/i.test(
+      clean,
+    );
+
+  // When user asks for real project/GitHub ideas USING an IDE/agent tool, search for high-impact
+  // software products & open-source tools — NOT tutorials about the IDE itself.
+  if (isProductOrPortfolioDiscovery && !asksAboutIdeItself) {
+    const domainClean = searchText
+      .replace(/\b(?:hoje|amanha|depois\s+de\s+amanha|esta\s+semana|essa\s+semana)\b/gi, ' ')
+      .replace(/\b(?:vou\s+)?(?:dormir|deitar|acordar)\b/gi, ' ')
+      .replace(/\b\d{1,2}\s*(?::\s*\d{2}|h(?:\s*\d{2})?)\b/gi, ' ')
+      .replace(/\b(?:madrugada|manha|tarde|noite|horario|horarios|pausa|pausas|rotina|agenda)\b/gi, ' ')
+      .replace(/\b(?:hidratacao|hidratar|agua|skincare|espinhas?|acne|cuidado\w*\s+(?:com\s+a\s+|pra\s+|para\s+)?pele|pele)\b/gi, ' ')
+      .replace(/\b(?:google\s+)?(?:antigravity|cursor|copilot|vs\s*code|vscode|windsurf|claude\s*code)\b/gi, ' ')
+      .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|github|sugest\w*|ideia\w*|projeto\w*|portfolio)\b/gi, ' ')
+      .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|pro|pra|para|com|sem|em|por|que|e|o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|ja|me)\b/gi, ' ')
+      .replace(/[.,!?;:()]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (domainClean.length >= 4) {
+      return [
+        `high impact ${domainClean.split(' ').slice(0, 4).join(' ')} open source project ideas GitHub 2026`,
+        'high impact AI developer tools micro-SaaS open source project ideas GitHub 2026',
+      ];
+    }
+    return [
+      'high impact AI developer tools micro-SaaS open source project ideas GitHub 2026',
+      'trending full stack TypeScript AI automation projects GitHub 2026',
+    ];
+  }
+
+  let stripped = searchText
     .replace(/\b(?:hoje|amanha|depois\s+de\s+amanha|esta\s+semana|essa\s+semana)\b/gi, ' ')
     .replace(/\b(?:vou\s+)?(?:dormir|deitar|acordar)\b/gi, ' ')
     .replace(/\b\d{1,2}\s*(?::\s*\d{2}|h(?:\s*\d{2})?)\b/gi, ' ')
@@ -628,24 +670,15 @@ export function buildOrionSearchQueries(userText: string): string[] {
     .replace(/[.,!?;:()]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\bpostgres\b/gi, 'PostgreSQL')
-    .replace(/\bantigravity\b/gi, 'Google Antigravity');
+    .replace(/\bpostgres\b/gi, 'PostgreSQL');
 
-  const normStripped = stripped.toLowerCase();
-  const hasAntigravity = /\bantigravity\b/.test(normStripped);
-  const hasGitHub = /\bgithub\b/.test(normStripped);
-
-  if (hasAntigravity && hasGitHub) {
-    return [
-      'Google Antigravity agentic coding workflow GitHub 2026',
-      'best open source AI agent projects GitHub 2026',
-    ];
-  }
-  if (hasGitHub && /\b(sugest\w*|ideia\w*|projeto\w*|portf[oó]lio)\b/i.test(clean)) {
-    return [
-      'best open source AI agent projects GitHub 2026',
-      stripped.split(' ').slice(0, 7).join(' '),
-    ].filter((q) => q.trim().length >= 3);
+  if (mentionsIdeAsExecutionTool && !asksAboutIdeItself) {
+    stripped = stripped
+      .replace(/\b(?:google\s+)?(?:antigravity|cursor|copilot|vs\s*code|vscode|windsurf|claude\s*code)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  } else {
+    stripped = stripped.replace(/\bantigravity\b/gi, 'Google Antigravity');
   }
 
   const conciseWords = stripped.split(' ').filter(Boolean).slice(0, 7).join(' ');
