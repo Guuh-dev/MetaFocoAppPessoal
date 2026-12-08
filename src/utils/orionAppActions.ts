@@ -2699,7 +2699,8 @@ export function extractChosenOptionTitleFromReply(
       .trim();
     const beforeColon = candidate.split(/\s*:\s+/)[0]?.trim() || candidate;
     const beforeDash = beforeColon.split(/\s+[—–]\s+/)[0]?.trim() || beforeColon;
-    const cleaned = beforeDash.replace(/[.,;:\-—–]+$/, '').trim();
+    const withoutSubtitle = beforeDash.replace(/\s*\([^)]{3,60}\)\s*$/, '').trim();
+    const cleaned = withoutSubtitle.replace(/[.,;:\-—–]+$/, '').trim();
     if (cleaned.length >= 3) {
       return cleaned.length > 72 ? cleaned.slice(0, 72).trim() : cleaned;
     }
@@ -2713,19 +2714,83 @@ const GENERIC_PROJECT_PLACEHOLDER_RE =
 const NON_PROJECT_BREAK_TITLE_RE =
   /\b(hidrat\w*|agua|pausa|descanso|alongamento|respirac\w*|sono|dormir|cafe|almoco|jantar|lanche)\b/i;
 
+const GENERIC_TITLE_STOPWORDS = new Set([
+  'cli',
+  'app',
+  'api',
+  'sdk',
+  'web',
+  'bot',
+  'dev',
+  'tool',
+  'tools',
+  'pro',
+  'hub',
+  'kit',
+  'com',
+  'para',
+  'dos',
+  'das',
+  'the',
+  'and',
+  'for',
+  'with',
+  'dashboard',
+  'search',
+  'engine',
+  'system',
+  'server',
+  'client',
+  'manager',
+  'tracker',
+  'builder',
+  'inspector',
+]);
+
+function titleAlreadyContainsProject(normTitle: string, normChosen: string): boolean {
+  if (!normTitle || !normChosen) return false;
+  if (normTitle.includes(normChosen)) return true;
+
+  const chosenWords = normChosen.split(/\s+/).filter(Boolean);
+  // Check primary prefix (first 2 words or first distinctive token >= 5 chars)
+  if (chosenWords.length >= 2) {
+    const prefix2 = `${chosenWords[0]} ${chosenWords[1]}`;
+    if (prefix2.length >= 6 && normTitle.includes(prefix2)) return true;
+  }
+
+  const significantTokens = chosenWords.filter(
+    (w) => w.length >= 4 && !GENERIC_TITLE_STOPWORDS.has(w),
+  );
+  if (significantTokens.length === 1 && significantTokens[0].length >= 5) {
+    return normTitle.includes(significantTokens[0]);
+  }
+  if (significantTokens.length >= 2) {
+    const matched = significantTokens.filter((tok) => normTitle.includes(tok));
+    if (matched.length >= Math.min(2, significantTokens.length)) return true;
+  }
+  return false;
+}
+
 export function injectChosenOptionTitleIntoTitle(
   title: string,
   chosenTitle?: string,
   isFocus = true,
 ): string {
-  const cleanChosen = String(chosenTitle || '').trim();
-  if (!cleanChosen || !isFocus) return title;
-  const normTitle = normalizeKey(title);
-  if (NON_PROJECT_BREAK_TITLE_RE.test(normTitle)) return title;
-  if (normTitle.includes(normalizeKey(cleanChosen))) return title;
+  const cleanChosen = String(chosenTitle || '')
+    .replace(/\s*\([^)]{3,60}\)\s*$/, '')
+    .trim();
+  const cleanInputTitle = String(title || '')
+    .replace(/\s*\([^)]{3,60}\)\s*$/, '')
+    .trim();
+  if (!cleanChosen || !isFocus) return cleanInputTitle || title;
 
-  if (GENERIC_PROJECT_PLACEHOLDER_RE.test(title)) {
-    return title
+  const normTitle = normalizeKey(cleanInputTitle);
+  const normChosen = normalizeKey(cleanChosen);
+  if (NON_PROJECT_BREAK_TITLE_RE.test(normTitle)) return cleanInputTitle || title;
+  if (titleAlreadyContainsProject(normTitle, normChosen)) return cleanInputTitle;
+
+  if (GENERIC_PROJECT_PLACEHOLDER_RE.test(cleanInputTitle)) {
+    return cleanInputTitle
       .replace(GENERIC_PROJECT_PLACEHOLDER_RE, `— ${cleanChosen}`)
       .replace(/\s*—\s*—\s*/g, ' — ')
       .replace(/\s{2,}/g, ' ')
@@ -2737,10 +2802,10 @@ export function injectChosenOptionTitleIntoTitle(
       normTitle,
     )
   ) {
-    return `${title.trim()} — ${cleanChosen}`;
+    return `${cleanInputTitle} — ${cleanChosen}`;
   }
 
-  return title;
+  return cleanInputTitle;
 }
 
 export function injectChosenOptionTitleIntoBlocks(

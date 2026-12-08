@@ -632,12 +632,14 @@ export function buildOrionSearchQueries(userText: string): string[] {
   if (isProductOrPortfolioDiscovery && !asksAboutIdeItself) {
     const domainClean = searchText
       .replace(/\b(?:hoje|amanha|depois\s+de\s+amanha|esta\s+semana|essa\s+semana)\b/gi, ' ')
-      .replace(/\b(?:vou\s+)?(?:dormir|deitar|acordar)\b/gi, ' ')
+      .replace(/\b(?:vou|quero|preciso|posso|devo|bora|vamos)\s+(?:dormir|deitar|acordar|codar|programar|estudar|trabalhar|focar|desenvolver|fazer|agir|ficar)\b/gi, ' ')
+      .replace(/\b(?:dormir|deitar|acordar|codar|programar)\b/gi, ' ')
+      .replace(/\b(?:ate|das?|de)\s+(?:as?\s+)?\d{1,2}(?:\s*[:h]\s*\d{2}|\s*h)?\b/gi, ' ')
       .replace(/\b\d{1,2}\s*(?::\s*\d{2}|h(?:\s*\d{2})?)\b/gi, ' ')
       .replace(/\b(?:madrugada|manha|tarde|noite|horario|horarios|pausa|pausas|rotina|agenda)\b/gi, ' ')
       .replace(/\b(?:hidratacao|hidratar|agua|skincare|espinhas?|acne|cuidado\w*\s+(?:com\s+a\s+|pra\s+|para\s+)?pele|pele)\b/gi, ' ')
       .replace(/\b(?:google\s+)?(?:antigravity|cursor|copilot|vs\s*code|vscode|windsurf|claude\s*code)\b/gi, ' ')
-      .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|github|sugest\w*|ideia\w*|projeto\w*|portfolio)\b/gi, ' ')
+      .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|github|sugest\w*|ideia\w*|projeto\w*|portfolio|vou|ate)\b/gi, ' ')
       .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|pro|pra|para|com|sem|em|por|que|e|o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|ja|me)\b/gi, ' ')
       .replace(/[.,!?;:()]+/g, ' ')
       .replace(/\s+/g, ' ')
@@ -657,11 +659,13 @@ export function buildOrionSearchQueries(userText: string): string[] {
 
   let stripped = searchText
     .replace(/\b(?:hoje|amanha|depois\s+de\s+amanha|esta\s+semana|essa\s+semana)\b/gi, ' ')
-    .replace(/\b(?:vou\s+)?(?:dormir|deitar|acordar)\b/gi, ' ')
+    .replace(/\b(?:vou|quero|preciso|posso|devo|bora|vamos)\s+(?:dormir|deitar|acordar|codar|programar|estudar|trabalhar|focar|desenvolver|fazer|agir|ficar)\b/gi, ' ')
+    .replace(/\b(?:dormir|deitar|acordar|codar|programar)\b/gi, ' ')
+    .replace(/\b(?:ate|das?|de)\s+(?:as?\s+)?\d{1,2}(?:\s*[:h]\s*\d{2}|\s*h)?\b/gi, ' ')
     .replace(/\b\d{1,2}\s*(?::\s*\d{2}|h(?:\s*\d{2})?)\b/gi, ' ')
     .replace(/\b(?:madrugada|manha|tarde|noite|horario|horarios|pausa|pausas|rotina|agenda)\b/gi, ' ')
     .replace(/\b(?:hidratacao|hidratar|agua|skincare|espinhas?|acne|cuidado\w*\s+(?:com\s+a\s+|pra\s+|para\s+)?pele|pele)\b/gi, ' ')
-    .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons)\b/gi, ' ')
+    .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|vou|ate)\b/gi, ' ')
     .replace(/\b(?:me\s+)?(?:sugere|sugira|sugestoes?|recomenda\w*|monta|monte|cria|crie|faz|faca|quero|plano|roteiro|trilha|blocos?\s+de\s+estudo|dicas?|ideias?)\b/gi, ' ')
     .replace(/\b(?:um|uma|uns|umas|\d+)\s+blocos?\b/gi, ' ')
     .replace(/\b(?:estudando|estudar|estude|aprendendo|aprender)\b/gi, ' ')
