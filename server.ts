@@ -36,6 +36,7 @@ import {
   buildAvailableTimeSlots,
   formatTimeSlotPlanForPrompt,
 } from './src/utils/timeSlotSolver.ts';
+import { formatMemoriesByLayer } from './src/utils/orionMemoryHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2222,10 +2223,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
 
     const memoriesText =
       Array.isArray(memories) && memories.length > 0
-        ? memories
-            .slice(0, 40)
-            .map((m: { content: string; category?: string }) => `- [${m.category || 'rotina'}] ${m.content}`)
-            .join('\n')
+        ? formatMemoriesByLayer(
+            memories as Array<{ content: string; category?: string; layer?: 'semantic' | 'episodic' | 'procedural' }>,
+          )
         : 'Nenhuma memória permanente salva ainda.';
 
     const transcript = messages
@@ -2601,6 +2601,11 @@ Responda como Orion à última mensagem de ${userName}.`;
                     category: {
                       type: Type.STRING,
                       description: 'Um de: rotina, objetivo, preferencia, estudo, restricao.',
+                    },
+                    layer: {
+                      type: Type.STRING,
+                      enum: ['semantic', 'episodic', 'procedural'],
+                      description: 'Camada cognitiva: semantic (perfil/stack), episodic (marcos recentes) ou procedural (regras/preferências).',
                     },
                   },
                   required: ['content', 'category'],

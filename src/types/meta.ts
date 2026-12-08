@@ -244,10 +244,13 @@ export type ChatMode = 'geral' | 'grill_me' | 'professor' | 'agenda';
 
 export type MemoryCategory = 'rotina' | 'objetivo' | 'preferencia' | 'estudo' | 'restricao';
 
+export type MemoryLayer = 'semantic' | 'episodic' | 'procedural';
+
 export interface OrionMemory {
   id: string;
   content: string;
   category: MemoryCategory;
+  layer?: MemoryLayer;
   source: 'orion' | 'usuario';
   createdAt: string;
   updatedAt: string;

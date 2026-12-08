@@ -8,6 +8,7 @@ import type {
   GoogleCalendarEvent,
   GoogleCalendarUpdateItem,
   MemoryCategory,
+  MemoryLayer,
   Mission,
   OrionMemory,
   SuggestedMission,
@@ -70,13 +71,81 @@ export function sanitizeFirestoreId(raw: string, fallbackPrefix = 'doc'): string
   return `${fallbackPrefix}-${Date.now().toString(36)}`;
 }
 
+const VALID_LAYERS = new Set<MemoryLayer>(['semantic', 'episodic', 'procedural']);
+
+export function normalizeMemoryLayer(raw: unknown): MemoryLayer | undefined {
+  return typeof raw === 'string' && VALID_LAYERS.has(raw as MemoryLayer)
+    ? (raw as MemoryLayer)
+    : undefined;
+}
+
+export function classifyMemoryLayer(
+  content: string,
+  category?: MemoryCategory | string,
+): MemoryLayer {
+  const norm = (content || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (
+    /\b(lancou|concluiu|terminou|recente\w*|esta\s+semana|essa\s+semana|maratona|milestone|v\d+\.\d+|ontem|hoje)\b/.test(
+      norm,
+    )
+  ) {
+    return 'episodic';
+  }
+
+  if (
+    /\b(sempre|nunca|proibido|prefer\w*|bloco|50\/10|50\s*min|hidrat\w*|pausa|janela|nivel\s+intermediario|nivel\s+avancado|iniciante|regra|horario)\b/.test(
+      norm,
+    ) ||
+    category === 'preferencia' ||
+    category === 'restricao' ||
+    category === 'rotina'
+  ) {
+    return 'procedural';
+  }
+
+  return 'semantic';
+}
+
+export function formatMemoriesByLayer(
+  memories: ReadonlyArray<{ content: string; category?: string; layer?: MemoryLayer }>,
+): string {
+  if (!Array.isArray(memories) || memories.length === 0) {
+    return 'Nenhuma memória permanente salva ainda.';
+  }
+  const buckets: Record<MemoryLayer, string[]> = {
+    semantic: [],
+    episodic: [],
+    procedural: [],
+  };
+  for (const m of memories.slice(0, 40)) {
+    if (!m?.content) continue;
+    const layer = normalizeMemoryLayer(m.layer) ?? classifyMemoryLayer(m.content, m.category);
+    buckets[layer].push(`- [${m.category || 'rotina'}] ${m.content}`);
+  }
+  const sections: string[] = [];
+  if (buckets.semantic.length > 0) {
+    sections.push(`* SEMÂNTICA (Perfil técnico, stack & ferramentas):\n${buckets.semantic.join('\n')}`);
+  }
+  if (buckets.episodic.length > 0) {
+    sections.push(`* EPISÓDICA (Marcos recentes & contexto ativo):\n${buckets.episodic.join('\n')}`);
+  }
+  if (buckets.procedural.length > 0) {
+    sections.push(`* PROCEDURAL (Regras de execução, rigor & preferências):\n${buckets.procedural.join('\n')}`);
+  }
+  return sections.join('\n') || 'Nenhuma memória permanente salva ainda.';
+}
+
 /**
  * Deduplicates incoming memories against existing ones (case/accent/whitespace insensitive)
  * and enforces the 500-char blueprint limit.
  */
 export function mergeUniqueMemories(
   existing: OrionMemory[],
-  incoming: { content: string; category: MemoryCategory; source?: 'orion' | 'usuario' }[],
+  incoming: { content: string; category: MemoryCategory; layer?: MemoryLayer; source?: 'orion' | 'usuario' }[],
   nowISO: string = new Date().toISOString(),
 ): { nextMemories: OrionMemory[]; added: OrionMemory[] } {
   const norm = (s: string) =>
@@ -96,10 +165,13 @@ export function mergeUniqueMemories(
     const key = norm(trimmed);
     if (seen.has(key)) return;
     seen.add(key);
+    const category = normalizeMemoryCategory(item.category);
+    const layer = normalizeMemoryLayer(item.layer) ?? classifyMemoryLayer(trimmed, category);
     added.push({
       id: sanitizeFirestoreId(`mem_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`),
       content: trimmed,
-      category: normalizeMemoryCategory(item.category),
+      category,
+      layer,
       source: item.source || 'orion',
       createdAt: nowISO,
       updatedAt: nowISO,
