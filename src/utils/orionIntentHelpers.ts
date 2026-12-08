@@ -2,6 +2,8 @@ export interface OrionDateScope {
   kind: 'date' | 'range' | 'all';
   startDate?: string;
   endDate?: string;
+  isPastScope?: boolean;
+  includePastOrOverdue?: boolean;
 }
 
 function normalizeIntentText(text: string): string {
@@ -35,6 +37,16 @@ function validDate(year: number, month: number, day: number): string | undefined
 export function isPastOrOverdueScopePrompt(text: string): boolean {
   const normalized = normalizeIntentText(text);
   return /\b(atrasad[oa]s?|vencid[oa]s?|dias?\s+passad[oa]s?|dias?\s+anteriores?|anteriores|passad[oa]s?)\b/.test(
+    normalized,
+  );
+}
+
+export function isCompoundTodayAndPastDeletePrompt(text: string): boolean {
+  const normalized = normalizeIntentText(text);
+  const destructive =
+    /\b(exclu\w*|apag\w*|limp\w*|remov\w*|delet\w*|cance\w*|zer\w*|reset\w*)\b/.test(normalized);
+  if (!destructive || !isPastOrOverdueScopePrompt(text)) return false;
+  return /\b(?:missoes|tarefas|rotinas|tudo|todas|todos|eventos|compromissos)\s+(?:de\s+)?hoje\b|\bhoje\s+e\s+(?:as?\s+|os?\s+)?(?:atrasad|passad|vencid|anteriores)\w*|\b(?:atrasad|passad|vencid|anteriores)\w*\s+e\s+(?:as?\s+|os?\s+)?(?:de\s+)?hoje\b/.test(
     normalized,
   );
 }
@@ -76,7 +88,12 @@ export function resolveOrionDateScope(text: string, todayStr: string): OrionDate
     return { kind: 'date', startDate: date, endDate: date };
   }
   if (/\bhoje\b/.test(normalized)) {
-    return { kind: 'date', startDate: todayStr, endDate: todayStr };
+    return {
+      kind: 'date',
+      startDate: todayStr,
+      endDate: todayStr,
+      includePastOrOverdue: isCompoundTodayAndPastDeletePrompt(text),
+    };
   }
   if (/\bontem\b/.test(normalized)) {
     const date = addDays(todayStr, -1);
@@ -97,7 +114,11 @@ export function resolveOrionDateScope(text: string, todayStr: string): OrionDate
   }
 
   if (isPastOrOverdueScopePrompt(text)) {
-    return { kind: 'range', startDate: '1970-01-01', endDate: addDays(todayStr, -1) };
+    return {
+      kind: 'range',
+      endDate: addDays(todayStr, -1),
+      isPastScope: true,
+    };
   }
 
   if (/\b(tudo|todos|todas|inteir[oa]s?|complet[oa]s?|geral)\b/.test(normalized)) {

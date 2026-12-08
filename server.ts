@@ -38,11 +38,14 @@ import {
 import {
   decomposeOrionSubIntents,
   isBulkDeleteIntent,
+  isCompoundTodayAndPastDeletePrompt,
   isPastOrOverdueScopePrompt,
   isUniversalCalendarDeleteIntent,
   resolveOrionDateScope,
   verifyOrionIntentCoverage,
 } from './src/utils/orionIntentHelpers.ts';
+import { ExecutionLedger } from './server/orion/executionLedger.ts';
+import { buildRenderReceipt } from './server/orion/receipts.ts';
 import {
   buildAvailableTimeSlots,
   formatTimeSlotPlanForPrompt,
@@ -3332,6 +3335,7 @@ Responda como Orion à última mensagem de ${userName}.`;
         (isPastOrOverdueScopePrompt(lastUserText) &&
           isBulkDeleteIntent(lastUserText) &&
           !isCalendarOnlyBulkRequest);
+      const compoundTodayAndPast = isCompoundTodayAndPastDeletePrompt(lastUserText);
       if (wantsOverdueDelete || requestsAppBulkDelete) {
         const existingAppOps = Array.isArray(parsedRecord.operacoesApp)
           ? parsedRecord.operacoesApp.filter(
@@ -3356,6 +3360,9 @@ Responda como Orion à última mensagem de ${userName}.`;
             const validDate = /^\d{4}-\d{2}-\d{2}$/.test(missionDate);
             if (!validId || !validDate) return false;
             if (wantsOverdueDelete) {
+              if (compoundTodayAndPast && missionDate === todayDate) {
+                return true;
+              }
               const wantsAllPastDates =
                 /\b(dias?\s+passad[oa]s?|dias?\s+anteriores?|anteriores|passad[oa]s?)\b/.test(
                   normalizedLastUserText,
@@ -3387,9 +3394,11 @@ Responda como Orion à última mensagem de ${userName}.`;
                   titulos: selectedMissions
                     .map((mission) => mission.title)
                     .filter((title): title is string => typeof title === 'string' && Boolean(title.trim())),
-                  motivo: wantsOverdueDelete
-                    ? 'Excluir rotinas atrasadas'
-                    : 'Excluir missões conforme o escopo solicitado',
+                  motivo: compoundTodayAndPast
+                    ? 'Excluir missões de hoje e atrasadas'
+                    : wantsOverdueDelete
+                      ? 'Excluir rotinas atrasadas'
+                      : 'Excluir missões conforme o escopo solicitado',
                 },
               ]
             : [];
@@ -3990,7 +3999,9 @@ Responda como Orion à última mensagem de ${userName}.`;
               ? scope?.kind === 'date'
                 ? `Não há missões nem eventos agendados para ${scope.startDate}.`
                 : scope?.kind === 'range'
-                  ? `Não há missões nem eventos agendados entre ${scope.startDate} e ${scope.endDate}.`
+                  ? scope.isPastScope || !scope.startDate
+                    ? 'Não há missões nem eventos agendados de dias passados.'
+                    : `Não há missões nem eventos agendados entre ${scope.startDate} e ${scope.endDate}.`
                   : 'Não há missões nem eventos agendados para remover.'
               : isUniversalCalendarDeleteIntent(lastUserText) && !googleConnected
                 ? 'Para verificar os eventos do Google Calendar, conecte sua conta Google e tente novamente.'
@@ -4002,6 +4013,94 @@ Responda como Orion à última mensagem de ${userName}.`;
               todayDate,
             );
           }
+
+          // Build v2.3.0 ExecutionLedger audit & RenderReceipt from resolved operations
+          const turnLedger = new ExecutionLedger({
+            requestId: `orion-${Date.now().toString(36)}`,
+            lane: selectedRoute === 'thinking' ? 'plan_schedule' : 'fast_crud',
+            modelUsed: aiTelemetry.modelUsed,
+            mutationRequestedByUser: orionIntent === 'MUTATION_ACTION',
+          });
+          const finalAppOps = Array.isArray(parsedRecord.operacoesApp)
+            ? (parsedRecord.operacoesApp as Array<Record<string, unknown>>)
+            : [];
+          for (const op of finalAppOps) {
+            const tipo = String(op.tipo || '');
+            if (tipo === 'adicionar_missoes') {
+              const missoes = Array.isArray(op.missoes)
+                ? (op.missoes as Array<Record<string, unknown>>)
+                : [];
+              for (const m of missoes) {
+                turnLedger.addAppOperation({
+                  action: 'create_task',
+                  title: String(m.titulo || 'Missão'),
+                  date: typeof m.data === 'string' ? m.data : todayDate,
+                  scheduledTime: typeof m.horario === 'string' ? m.horario : undefined,
+                });
+              }
+            } else if (tipo === 'excluir_missoes' || tipo === 'limpar_missoes') {
+              const ids = Array.isArray(op.ids) ? (op.ids as string[]) : [];
+              const titulos = Array.isArray(op.titulos) ? (op.titulos as string[]) : [];
+              turnLedger.recordMetaDeletion({
+                deletedIds: ids,
+                deletedTitles: titulos.length > 0 ? titulos : ids,
+                matchedCount: ids.length,
+                scopes: ['today'],
+              });
+            } else if (tipo === 'editar_missoes') {
+              const edits = Array.isArray(op.edicoesMissoes)
+                ? (op.edicoesMissoes as Array<Record<string, unknown>>)
+                : [];
+              for (const e of edits) {
+                turnLedger.addAppOperation({
+                  action: 'update_task',
+                  targetId: typeof e.missionId === 'string' ? e.missionId : undefined,
+                  title: String(e.novoTitulo || e.tituloAtual || 'Missão'),
+                });
+              }
+            }
+          }
+          const finalCalAction =
+            parsedRecord.acao && typeof parsedRecord.acao === 'object'
+              ? (parsedRecord.acao as Record<string, unknown>)
+              : null;
+          if (finalCalAction && finalCalAction.tipo === 'gerenciar_google_calendar') {
+            const creates = Array.isArray(finalCalAction.eventosGoogleParaCriar)
+              ? (finalCalAction.eventosGoogleParaCriar as Array<Record<string, unknown>>)
+              : [];
+            const deletes = Array.isArray(finalCalAction.eventosGoogleParaExcluir)
+              ? (finalCalAction.eventosGoogleParaExcluir as Array<Record<string, unknown>>)
+              : [];
+            if (creates.length > 0) {
+              turnLedger.recordCalendarCreation({
+                events: creates.map((c, i) => ({
+                  id: `cal-create-${i + 1}`,
+                  title: String(c.titulo || 'Evento'),
+                  date: typeof c.data === 'string' ? c.data : todayDate,
+                  startTime: typeof c.horarioInicio === 'string' ? c.horarioInicio : '09:00',
+                  endTime: typeof c.horarioFim === 'string' ? c.horarioFim : '10:00',
+                  startIso: `${typeof c.data === 'string' ? c.data : todayDate}T${typeof c.horarioInicio === 'string' ? c.horarioInicio : '09:00'}:00-03:00`,
+                  endIso: `${typeof c.data === 'string' ? c.data : todayDate}T${typeof c.horarioFim === 'string' ? c.horarioFim : '10:00'}:00-03:00`,
+                })),
+                humanSummary: `${creates.length} evento(s) agendado(s) no Google Calendar`,
+              });
+            }
+            if (deletes.length > 0) {
+              turnLedger.recordCalendarDeletion({
+                deletedIds: deletes.map((d, i) => String(d.googleEventId || `cal-del-${i + 1}`)),
+                deletedTitles: deletes.map((d) => String(d.titulo || 'Evento')),
+                matchedCount: deletes.length,
+                failedCount: 0,
+                scopes: ['today'],
+                humanSummary: `${deletes.length} evento(s) removido(s) do Google Calendar`,
+              });
+            }
+          }
+          const executionAudit = turnLedger.buildReceipt();
+          const renderReceipt = buildRenderReceipt(executionAudit);
+          parsedRecord.executionAudit = executionAudit;
+          parsedRecord.renderReceipt = renderReceipt;
+
           const orionTelemetry = {
             ...aiTelemetry,
             searchProvider: webSearchTriggered
