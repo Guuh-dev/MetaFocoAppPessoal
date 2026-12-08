@@ -69,15 +69,25 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
     const looksLikeHtml = contentType.includes('text/html') || /^\s*</.test(rawText);
 
     if (!res.ok) {
+      const codeSuffix =
+        typeof data?.errorCode === 'string' && data.errorCode.trim()
+          ? `HTTP ${res.status} · ${data.errorCode.trim()}`
+          : `HTTP ${res.status}`;
+      const attachCode = (message: string) => {
+        const err = new Error(message) as Error & { errorCode?: string; httpStatus?: number };
+        err.errorCode = codeSuffix;
+        err.httpStatus = res.status;
+        return err;
+      };
       if (typeof data?.error === 'string' && data.error.trim()) {
-        throw new Error(data.error);
+        throw attachCode(data.error);
       }
       if (looksLikeHtml) {
-        throw new Error(
+        throw attachCode(
           `O servidor respondeu com página HTML (HTTP ${res.status}) em vez da API do META. Confirme no Render que o serviço está como Web Service (Docker) — não Static Site — e revise a URL em Perfil > Servidor META.`,
         );
       }
-      throw new Error(fallbackError);
+      throw attachCode(fallbackError);
     }
 
     if (looksLikeHtml || !data || Object.keys(data).length === 0) {
