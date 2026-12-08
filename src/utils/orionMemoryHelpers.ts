@@ -1007,7 +1007,9 @@ function buildDeleteFallbackItems(
   ) {
     selected = editable.filter((ev) => matchesScope(ev.date));
     defaultReason = targetScope.kind === 'range'
-      ? `Limpeza de eventos de ${targetScope.startDate} a ${targetScope.endDate} solicitada pelo usuário`
+      ? targetScope.startDate === '1970-01-01'
+        ? 'Eventos de dias passados'
+        : `Limpeza de eventos de ${targetScope.startDate} a ${targetScope.endDate} solicitada pelo usuário`
       : `Limpeza de eventos do dia (${targetScope.startDate}) solicitada pelo usuário`;
   } else if (deleteAll) {
     selected = editable;
