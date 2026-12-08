@@ -38,6 +38,7 @@ interface ChatActionCardsProps {
   acaoGmail?: GmailActionPayload;
   acaoWhatsApp?: WhatsAppActionPayload;
   renderReceipt?: OrionRenderReceipt;
+  hasAppOperations?: boolean;
   onOpenCalendarPermission: (messageId: string, action: ChatActionPayload) => void;
   onOpenGmailPermission: (messageId: string, gmailAction: GmailActionPayload) => void;
   onOpenWhatsAppPermission: (messageId: string, whatsappAction: WhatsAppActionPayload) => void;
@@ -106,6 +107,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
   acaoGmail,
   acaoWhatsApp,
   renderReceipt,
+  hasAppOperations = false,
   onOpenCalendarPermission,
   onOpenGmailPermission,
   onOpenWhatsAppPermission,
@@ -117,9 +119,22 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
   const calDescriptor =
     acao?.tipo === 'gerenciar_google_calendar' ? buildCalendarPermissionDescriptor(acao) : null;
 
+  const hasAnyConcreteMutationOrCard =
+    hasAppOperations ||
+    Boolean(calDescriptor) ||
+    Boolean(acao?.tipo === 'adicionar_missoes' && acao.missoesParaAdicionar?.length) ||
+    Boolean(acao?.tipo === 'excluir_missoes' && acao.missoesParaExcluir?.length) ||
+    Boolean(acao?.tipo === 'recomendar_horarios' && acao.janelasSugeridas?.length) ||
+    Boolean(acaoGmail && acaoGmail.tipo !== 'nenhuma') ||
+    Boolean(acaoWhatsApp && acaoWhatsApp.tipo === 'enviar_mensagem');
+
+  const shouldRenderReceipt =
+    Boolean(renderReceipt?.visible && renderReceipt.bullets.length > 0) &&
+    !(hasAnyConcreteMutationOrCard && renderReceipt?.statusBadge === 'Nenhuma Alteração');
+
   return (
     <>
-      {renderReceipt?.visible && renderReceipt.bullets.length > 0 && (
+      {shouldRenderReceipt && renderReceipt && (
         <div
           className="ml-9 rounded-[18px] px-3.5 py-2.5 border space-y-1.5"
           style={{

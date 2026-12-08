@@ -663,3 +663,188 @@ test('Tier 2 — R8: Lane routing and circuit breaker refuse silent flash-lite d
   );
   resetAllCircuits();
 });
+
+test('Tier 2 — HTTP /api/ai/chat integration: runs OrionAgentService (engine: v2) by default, creates overnight 01:15 reminder on D+1, and cleans search queries & plan confirmation breaks', async () => {
+  resetAllCircuits();
+  const { createMetaApp } = await import('../../server');
+  const { buildOrionSearchQueries } = await import('../../serverIntegrations');
+
+  // 1. Search query hygiene: Portuguese planning verbs ("novos", "monta", "grade") never leak into Tavily queries
+  const searchQueries = buildOrionSearchQueries(
+    'Hoje vou codar ate 2, me sugere ideias de projetos novos baseadas no meu GitHub usando Antigravity e monta a grade',
+  );
+  assert.ok(searchQueries.length > 0);
+  assert.doesNotMatch(
+    searchQueries[0],
+    /\bnovos\b|\bmonta\b|\bgrade\b|\bantigravity\b/i,
+  );
+
+  // 2. Plan confirmation break filtering: prose with 4 focus blocks + 3 10-min breaks produces only the 4 focus blocks
+  const seedState = createSeedState(new Date('2026-12-08T19:40:00Z'));
+  const priorMessages = [
+    {
+      id: 'msg-1',
+      role: 'assistant' as const,
+      content: [
+        'Aqui está o plano:',
+        '- **19:50** (50 min): PR Guard: Setup CLI, parser de git diff e regras base',
+        '- **20:40** (10 min): Pausa rápida e hidratação',
+        '- **20:50** (50 min): PR Guard: Integração LLM/Ollama e análise de segurança',
+        '- **21:40** (10 min): Pausa curta e alongamento',
+        '- **21:50** (50 min): PR Guard: GitHub Action, testes e README com demo',
+        '- **22:40** (10 min): Intervalo de descanso',
+        '- **22:50** (40 min): Fechamento leve, commit final e revisão do que foi entregue',
+      ].join('\n'),
+      createdAt: '2026-12-08T19:40:00Z',
+      proposedBlocks: [
+        { title: 'PR Guard: Setup CLI, parser de git diff e regras base', date: '2026-12-08', startTime: '19:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+        { title: 'PR Guard: Integração LLM/Ollama e análise de segurança', date: '2026-12-08', startTime: '20:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+        { title: 'PR Guard: GitHub Action, testes e README com demo', date: '2026-12-08', startTime: '21:50', durationMinutes: 50, category: 'Projetos', isFocus: true },
+        { title: 'Fechamento leve, commit final e revisão do que foi entregue', date: '2026-12-08', startTime: '22:50', durationMinutes: 40, category: 'Projetos', isFocus: true },
+      ],
+    },
+  ];
+  const anaphoricOps = resolveAppOperationsWithFallback(
+    [],
+    'Gostei da 1, cria os blocos no META e espelha no Google Calendar',
+    'Criei os blocos solicitados.',
+    seedState,
+    '2026-12-08',
+    { conversationHistory: priorMessages, currentTime: '19:44' },
+  );
+  assert.equal(anaphoricOps.length, 1);
+  assert.equal(anaphoricOps[0].missoes?.length, 4);
+
+  // 3. Real HTTP POST to /api/ai/chat with "Cria um lembrete de revisar PRs às 01:15" at 19:50 on 2026-12-08
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  const prevEngine = process.env.ORION_ENGINE;
+  const originalFetch = globalThis.fetch;
+
+  process.env.GEMINI_API_KEY = 'test-orion-v2-key';
+  delete process.env.ORION_ENGINE; // verify default is v2 even without env var
+
+  const app = await createMetaApp({ enableViteDev: false });
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+
+  let geminiStepCount = 0;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.startsWith(`http://127.0.0.1:${port}`)) {
+      return originalFetch(input, init);
+    }
+    if (url.includes('generativelanguage.googleapis.com')) {
+      if (!url.includes(':generateContent')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      geminiStepCount += 1;
+      if (geminiStepCount === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: {
+                        name: 'create_meta_items',
+                        args: {
+                          items: [
+                            {
+                              title: 'Revisar PRs',
+                              kind: 'reminder',
+                              date: '2026-12-08',
+                              startTime: '01:15',
+                              durationMinutes: 15,
+                              category: 'Foco',
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: 'Criei o lembrete Revisar PRs para 2026-12-09 às 01:15 no META.',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return originalFetch(input, init);
+  };
+
+  try {
+    const response = await originalFetch(`http://127.0.0.1:${port}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          {
+            role: 'user',
+            content: 'Cria um lembrete de revisar PRs às 01:15',
+          },
+        ],
+        todayDate: '2026-12-08',
+        currentTime: '19:50',
+        missions: [],
+        habits: [],
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      resposta: string;
+      orionTelemetry?: { engine?: string; lane?: string };
+      executionAudit?: { engine?: string; overallStatus?: string };
+      renderReceipt?: { statusBadge?: string; visible?: boolean };
+      operacoesApp?: Array<{
+        tipo: string;
+        missoes?: Array<{ titulo: string; data: string; horario: string }>;
+      }>;
+    };
+
+    assert.equal(body.orionTelemetry?.engine, 'v2');
+    assert.equal(body.executionAudit?.engine, 'v2');
+    assert.equal(body.executionAudit?.overallStatus, 'applied');
+    assert.equal(body.renderReceipt?.statusBadge, 'Concluído');
+    assert.doesNotMatch(body.resposta, /Ainda não consegui validar uma ação concreta/i);
+    assert.ok(Array.isArray(body.operacoesApp) && body.operacoesApp.length === 1);
+    assert.equal(body.operacoesApp[0].tipo, 'adicionar_missoes');
+    assert.equal(body.operacoesApp[0].missoes?.[0]?.titulo, 'Revisar PRs');
+    assert.equal(body.operacoesApp[0].missoes?.[0]?.horario, '01:15');
+    assert.equal(body.operacoesApp[0].missoes?.[0]?.data, '2026-12-09');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    if (prevEngine === undefined) delete process.env.ORION_ENGINE;
+    else process.env.ORION_ENGINE = prevEngine;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
