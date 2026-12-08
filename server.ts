@@ -254,6 +254,58 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
+export interface OrionModelExecutionMeta {
+  modelUsed: string;
+  route: OrionModelRoute;
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  latencyMs: number;
+}
+
+const MODEL_CATALOG_TTL_MS = 30 * 60 * 1_000;
+let cachedAvailableModels: { expiresAt: number; ids: Set<string> } | null = null;
+
+export function clearGeminiModelCatalogCache(): void {
+  cachedAvailableModels = null;
+}
+
+async function resolveAvailableGeminiModels(apiKey?: string): Promise<Set<string> | null> {
+  if (!apiKey || !apiKey.trim()) return null;
+  if (cachedAvailableModels && cachedAvailableModels.expiresAt > Date.now()) {
+    return cachedAvailableModels.ids;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1_200);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } },
+    );
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    } | null;
+    const ids = new Set<string>();
+    for (const m of payload?.models || []) {
+      if (!m?.name) continue;
+      if (
+        Array.isArray(m.supportedGenerationMethods) &&
+        !m.supportedGenerationMethods.includes('generateContent')
+      ) {
+        continue;
+      }
+      ids.add(m.name.replace(/^models\//, ''));
+    }
+    if (ids.size === 0) return null;
+    cachedAvailableModels = { expiresAt: Date.now() + MODEL_CATALOG_TTL_MS, ids };
+    return ids;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function selectOrionModelRoute(params: {
   userText: string;
   mode?: string;
@@ -278,48 +330,83 @@ export function selectOrionModelRoute(params: {
 
 export function resolveOrionModelCandidates(
   route: OrionModelRoute = 'fast',
-): Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> {
+  availableModels?: ReadonlySet<string> | null,
+): Array<{ model: string; thinkingLevel?: ThinkingLevel; thinkingBudget?: number; delayMs: number }> {
   const fastModel = getOrionFastModel();
   const thinkingModel = getOrionThinkingModel();
-  const baseChain: Array<{ model: string; thinkingLevel: ThinkingLevel; delayMs: number }> =
+  const baseChain: Array<{
+    model: string;
+    thinkingLevel?: ThinkingLevel;
+    thinkingBudget?: number;
+    delayMs: number;
+  }> =
     route === 'thinking'
       ? [
           { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 250 },
-          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
-          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 300 },
+          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
+          { model: 'gemini-2.5-pro', thinkingBudget: 1024, delayMs: 250 },
+          { model: 'gemini-2.5-flash', thinkingBudget: 512, delayMs: 250 },
+          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 250 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ]
       : [
-          { model: fastModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 350 },
-          { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 350 },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 400 },
-          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 0 },
+          { model: fastModel, thinkingBudget: 0, delayMs: 200 },
+          { model: 'gemini-2.5-flash', thinkingBudget: 0, delayMs: 200 },
+          { model: FALLBACK_MODEL, thinkingBudget: 0, delayMs: 250 },
+          { model: 'gemini-3.1-flash-lite', thinkingBudget: 0, delayMs: 250 },
+          { model: thinkingModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ];
 
   const seen = new Set<string>();
-  return baseChain.filter((entry) => {
+  const deduped = baseChain.filter((entry) => {
     if (seen.has(entry.model)) return false;
     seen.add(entry.model);
     return true;
   });
+
+  if (availableModels && availableModels.size > 0) {
+    const validated = deduped.filter((entry) => availableModels.has(entry.model));
+    if (validated.length > 0) return validated;
+  }
+  return deduped;
 }
 
-async function generateStructuredJsonWithRetry<T>(
+export async function generateStructuredJsonWithTelemetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  options?: { route?: OrionModelRoute },
-): Promise<T> {
-  const candidates = resolveOrionModelCandidates(options?.route ?? 'fast');
+  options?: { route?: OrionModelRoute; apiKey?: string },
+): Promise<{ data: T; telemetry: OrionModelExecutionMeta }> {
+  const route = options?.route ?? 'fast';
+  const startedAt = Date.now();
+  const availableModels = await resolveAvailableGeminiModels(
+    options?.apiKey || process.env.GEMINI_API_KEY,
+  );
+  const fullCandidates = resolveOrionModelCandidates(route, null);
+  const candidates = resolveOrionModelCandidates(route, availableModels);
+  const skippedPrimary =
+    fullCandidates.length > 0 &&
+    candidates.length > 0 &&
+    fullCandidates[0].model !== candidates[0].model
+      ? `${fullCandidates[0].model} indisponível na conta`
+      : undefined;
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
   const attempts = activeCandidates.length > 0 ? activeCandidates : candidates;
 
   let lastError: unknown;
+  let fallbackReason: string | undefined = skippedPrimary;
   for (let idx = 0; idx < attempts.length; idx++) {
-    const { model, thinkingLevel, delayMs } = attempts[idx];
+    const { model, thinkingLevel, thinkingBudget, delayMs } = attempts[idx];
     if (isModelInCooldown(model) && idx < attempts.length - 1) {
+      fallbackReason = `${model} em cooldown`;
       continue;
     }
+    const thinkingConfig =
+      typeof thinkingBudget === 'number'
+        ? { thinkingBudget }
+        : thinkingLevel !== undefined
+          ? { thinkingLevel }
+          : undefined;
     try {
       const response = await withTimeout(
         ai.models.generateContent({
@@ -327,12 +414,21 @@ async function generateStructuredJsonWithRetry<T>(
           model,
           config: {
             ...request.config,
-            thinkingConfig: { thinkingLevel },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         }),
         PER_ATTEMPT_TIMEOUT_MS,
       );
-      return parseJsonSafely<T>(response.text ?? '');
+      return {
+        data: parseJsonSafely<T>(response.text ?? ''),
+        telemetry: {
+          modelUsed: model,
+          route,
+          fallbackUsed: idx > 0 || Boolean(skippedPrimary),
+          ...(fallbackReason ? { fallbackReason } : {}),
+          latencyMs: Date.now() - startedAt,
+        },
+      };
     } catch (err) {
       lastError = err;
       const raw = err instanceof Error ? err.message : String(err);
@@ -347,11 +443,21 @@ async function generateStructuredJsonWithRetry<T>(
             }),
             PER_ATTEMPT_TIMEOUT_MS,
           );
-          return parseJsonSafely<T>(fallbackResponse.text ?? '');
+          return {
+            data: parseJsonSafely<T>(fallbackResponse.text ?? ''),
+            telemetry: {
+              modelUsed: model,
+              route,
+              fallbackUsed: idx > 0 || Boolean(skippedPrimary),
+              fallbackReason: `${model} sem thinkingConfig`,
+              latencyMs: Date.now() - startedAt,
+            },
+          };
         } catch (innerErr) {
           lastError = innerErr;
         }
       }
+      fallbackReason = `${model}: ${raw.slice(0, 60)}`;
       if (isQuotaError(raw)) {
         recordQuotaCooldown(model, raw);
       } else if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
@@ -368,6 +474,15 @@ async function generateStructuredJsonWithRetry<T>(
     }
   }
   throw lastError;
+}
+
+async function generateStructuredJsonWithRetry<T>(
+  ai: GoogleGenAI,
+  request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  options?: { route?: OrionModelRoute },
+): Promise<T> {
+  const { data } = await generateStructuredJsonWithTelemetry<T>(ai, request, options);
+  return data;
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -2268,7 +2383,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const [webSearchStatus, githubRepos] = await Promise.all([
       webSearchTriggered
         ? runFreeWebSearchWithStatus(webSearchQuery, 8)
-        : Promise.resolve({ results: [], externalAvailable: true, timedOut: false }),
+        : Promise.resolve({ results: [], externalAvailable: true, timedOut: false, provider: 'none' as const }),
       githubTriggered ? fetchGitHubPortfolioSummary() : Promise.resolve([]),
     ]);
     const webResults = webSearchStatus.results;
@@ -2529,7 +2644,7 @@ Responda como Orion à última mensagem de ${userName}.`;
     });
 
     try {
-      const parsed = await generateStructuredJsonWithRetry(
+      const { data: parsed, telemetry: aiTelemetry } = await generateStructuredJsonWithTelemetry(
         ai,
         {
           contents: prompt,
@@ -3465,11 +3580,18 @@ Responda como Orion à última mensagem de ${userName}.`;
               todayDate,
             );
           }
+          const orionTelemetry = {
+            ...aiTelemetry,
+            searchProvider: webSearchTriggered
+              ? webSearchStatus.provider || (webResults.length > 0 ? 'official_docs' : 'none')
+              : 'none',
+          };
           return webResults.length > 0
             ? {
                 ...parsedRecord,
                 pesquisaWebRealizada: webSearchQuery,
                 webSearchResults: webResults,
+                orionTelemetry,
                 ...(webSearchUnavailable ? { webSearchUnavailable: true } : {}),
               }
             : webSearchUnavailable
@@ -3477,8 +3599,12 @@ Responda como Orion à última mensagem de ${userName}.`;
                   ...parsedRecord,
                   pesquisaWebRealizada: 'Pesquisa externa indisponível (modo offline)',
                   webSearchUnavailable: true,
+                  orionTelemetry,
                 }
-              : parsedRecord;
+              : {
+                  ...parsedRecord,
+                  orionTelemetry,
+                };
         })();
       res.json(responsePayload);
     } catch (err) {
