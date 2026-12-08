@@ -1,0 +1,254 @@
+import {
+  GoogleGenAI,
+  ThinkingLevel,
+  type Content,
+  type Part,
+} from '@google/genai';
+import {
+  getCandidateModelsForLane,
+  isTransientProviderError,
+  recordModelFailure,
+  recordModelSuccess,
+} from './circuitBreaker';
+import { getFunctionDeclarationsForTools } from './tools/schemas';
+import type {
+  LLMDriver,
+  LLMGenerateStepInput,
+  LLMGenerateStepOutput,
+  LLMToolCallRequest,
+  OrionToolName,
+} from './types';
+
+function isGemini3Or4Model(modelName: string): boolean {
+  return /\bgemini-[34]/i.test(modelName);
+}
+
+function mapThinkingLevel(level?: 'LOW' | 'MEDIUM' | 'HIGH'): ThinkingLevel {
+  if (level === 'HIGH') return ThinkingLevel.HIGH;
+  if (level === 'MEDIUM') return ThinkingLevel.MEDIUM;
+  return ThinkingLevel.LOW;
+}
+
+export class GeminiNativeLLMDriver implements LLMDriver {
+  private readonly apiKey: string;
+  private readonly fallbackModels: string[];
+  private readonly thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+
+  constructor(params: {
+    apiKey: string;
+    fallbackModels?: string[];
+    thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
+  }) {
+    this.apiKey = params.apiKey;
+    this.fallbackModels = params.fallbackModels || [];
+    this.thinkingLevel = params.thinkingLevel || 'LOW';
+  }
+
+  public async generateStep(
+    input: LLMGenerateStepInput
+  ): Promise<LLMGenerateStepOutput> {
+    const ai = new GoogleGenAI({ apiKey: this.apiKey });
+    const candidates = getCandidateModelsForLane({
+      lane: input.lane,
+      primaryModel: input.model,
+      fallbackModels: this.fallbackModels,
+    });
+
+    const contents: Content[] = [];
+    for (const msg of input.conversationHistory.slice(-8)) {
+      if (!msg.content?.trim()) continue;
+      contents.push({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }],
+      });
+    }
+
+    contents.push({
+      role: 'user',
+      parts: [{ text: input.userPrompt }],
+    });
+
+    for (const step of input.previousSteps) {
+      if (step.rawModelContent && typeof step.rawModelContent === 'object') {
+        // Preserve thoughtSignature and exact model parts verbatim
+        contents.push(step.rawModelContent as Content);
+      } else {
+        const fcParts: Part[] = step.toolCalls.map((tc) => ({
+          functionCall: {
+            id: tc.id,
+            name: tc.name,
+            args: tc.args,
+          },
+        }));
+        contents.push({ role: 'model', parts: fcParts });
+      }
+
+      const frParts: Part[] = step.toolResponses.map((tr) => ({
+        functionResponse: {
+          name: tr.name,
+          response: tr.response,
+        },
+      }));
+      contents.push({ role: 'user', parts: frParts });
+    }
+
+    if (input.isSynthesisStep && input.executionReceipt) {
+      contents.push({
+        role: 'user',
+        parts: [
+          {
+            text: `Sintetize a resposta final em português para o usuário com base EXCLUSIVAMENTE no ExecutionReceipt auditado:\n${JSON.stringify(
+              {
+                overallStatus: input.executionReceipt.overallStatus,
+                metaSummary: input.executionReceipt.metaSummary,
+                calendarSummary: input.executionReceipt.calendarSummary,
+                proposalStaged: input.executionReceipt.proposalStaged
+                  ? {
+                      proposalId:
+                        input.executionReceipt.proposalStaged.proposalId,
+                      options:
+                        input.executionReceipt.proposalStaged.options.map(
+                          (o) => ({
+                            optionIndex: o.optionIndex,
+                            canonicalTitle: o.canonicalTitle,
+                            summary: o.summary,
+                          })
+                        ),
+                    }
+                  : undefined,
+                proposalCommitted: input.executionReceipt.proposalCommitted,
+                truthDirectives: input.executionReceipt.truthDirectives,
+              },
+              null,
+              2
+            )}`,
+          },
+        ],
+      });
+    }
+
+    const functionDeclarations = input.isSynthesisStep
+      ? []
+      : getFunctionDeclarationsForTools(input.allowedTools);
+
+    let lastError: unknown;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const modelName = candidates[idx];
+      try {
+        const config: Record<string, unknown> = {
+          systemInstruction: input.systemInstruction,
+        };
+
+        if (functionDeclarations.length > 0) {
+          config.tools = [{ functionDeclarations }];
+        }
+
+        // Only attach thinkingConfig on Gemini 3/4 models, and NEVER send temperature/topP/topK/thinkingBudget to Gemini 4
+        if (isGemini3Or4Model(modelName)) {
+          config.thinkingConfig = {
+            thinkingLevel: mapThinkingLevel(this.thinkingLevel),
+          };
+        }
+
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config,
+        });
+
+        recordModelSuccess(modelName);
+
+        const candidateContent = response.candidates?.[0]?.content;
+        const toolCalls: LLMToolCallRequest[] = [];
+
+        if (!input.isSynthesisStep) {
+          const rawFunctionCalls = response.functionCalls || [];
+          for (const fc of rawFunctionCalls) {
+            if (!fc.name) continue;
+            toolCalls.push({
+              id: fc.id,
+              name: fc.name as OrionToolName,
+              args: (fc.args as Record<string, unknown>) || {},
+            });
+          }
+
+          if (toolCalls.length === 0 && candidateContent?.parts) {
+            for (const part of candidateContent.parts) {
+              if (part.functionCall?.name) {
+                toolCalls.push({
+                  id: part.functionCall.id,
+                  name: part.functionCall.name as OrionToolName,
+                  args:
+                    (part.functionCall.args as Record<string, unknown>) || {},
+                  thoughtSignature: (part as { thoughtSignature?: string })
+                    .thoughtSignature,
+                });
+              }
+            }
+          }
+        }
+
+        return {
+          modelUsed: modelName,
+          fallbackTriggered: idx > 0,
+          text: response.text || '',
+          toolCalls,
+          rawModelContent: candidateContent,
+        };
+      } catch (err) {
+        lastError = err;
+        if (isTransientProviderError(err)) {
+          recordModelFailure(modelName, err);
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastError || new Error('All candidate Gemini models failed.');
+  }
+}
+
+export type ScriptedStepHandler = (
+  input: LLMGenerateStepInput,
+  stepNumber: number
+) => Promise<Partial<LLMGenerateStepOutput>> | Partial<LLMGenerateStepOutput>;
+
+/**
+ * Deterministic ScriptedLLMDriver for Tier 2 E2E regression tests (R1–R8)
+ * and offline contract verification without hitting the network.
+ */
+export class ScriptedLLMDriver implements LLMDriver {
+  private readonly steps: ScriptedStepHandler[];
+  private callIndex = 0;
+
+  constructor(steps: ScriptedStepHandler[]) {
+    this.steps = steps;
+  }
+
+  public async generateStep(
+    input: LLMGenerateStepInput
+  ): Promise<LLMGenerateStepOutput> {
+    const handler =
+      this.steps[Math.min(this.callIndex, this.steps.length - 1)];
+    this.callIndex += 1;
+
+    if (!handler) {
+      return {
+        modelUsed: input.model,
+        text: '',
+        toolCalls: [],
+      };
+    }
+
+    const res = await handler(input, this.callIndex);
+    return {
+      modelUsed: res.modelUsed || input.model,
+      fallbackTriggered: Boolean(res.fallbackTriggered),
+      text: res.text || '',
+      toolCalls: res.toolCalls || [],
+      rawModelContent: res.rawModelContent,
+    };
+  }
+}

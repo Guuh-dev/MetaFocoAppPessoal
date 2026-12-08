@@ -1,0 +1,155 @@
+import type { ActiveProposal, OrionLane, OrionToolName } from './types';
+
+export interface OrionRouteDecision {
+  lane: OrionLane;
+  mutationRequestedByUser: boolean;
+  isConfirmationTurn: boolean;
+  allowedTools: OrionToolName[];
+  primaryModel: string;
+  fallbackModels: string[];
+  thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  disallowFlashLite: boolean;
+}
+
+const CONFIRMATION_TURN_RE =
+  /\b(curti\s+a\s+op[cç][aã]o|op[cç][aã]o\s*[1-5]|primeir[ao]\s+op[cç][aã]o|segund[ao]\s+op[cç][aã]o|terceir[ao]\s+op[cç][aã]o|cria\s+esses\s+blocos|cria\s+os\s+blocos|pode\s+criar\s+esses|pode\s+agendar|o\s+que\s+voc[eê]\s+recomendou|a\s+que\s+voc[eê]\s+recomendou|vamos\s+com\s+a\s+op[cç][aã]o|escolho\s+a\s+op[cç][aã]o|fechou\s+a\s+op[cç][aã]o)\b/i;
+
+const RESEARCH_RECOMMEND_RE =
+  /\b(meu\s+github|reposit[oó]rios?\s+do\s+github|portf[oó]lio|ideias?\s+de\s+projetos?|me\s+recomenda\s+\d*\s*(?:ideias?|projetos?|op[cç][oõ]es)|sugere\s+\d*\s*projetos?|pesquisa\s+na\s+web|tend[eê]ncias)\b/i;
+
+const PLAN_SCHEDULE_RE =
+  /\b(planej[ae]|organiza\s+minha|monta\s+minha\s+rotina|cronograma|madrugada\s+de\s+c[oó]digo|blocos?\s+de\s+foco|das\s+\d{1,2}(?:h|:\d{2})?\s+[aà]s\s+\d{1,2}(?:h|:\d{2})?|at[eé]\s+(?:as\s+)?\d{1,2}(?:h|:\d{2})|pausa\s+[aà]s\s+\d{1,2}(?:h|:\d{2}))\b/i;
+
+const MUTATION_VERB_RE =
+  /\b(cria|criar|crie|adiciona|adicionar|adicione|agenda|agendar|agende|exclu[ií]|excluir|exclua|apaga|apagar|apague|remove|remover|remova|limpa|limpar|limpe|deleta|deletar|delete|conclu[ií]|concluir|conclua|marca\s+como\s+conclu[ií]d[ao]|planej[ae]|monta)\b/i;
+
+const FOLLOW_UP_DELETE_RE =
+  /\b(pode\s+excluir|exclui\s+tamb[eé]m|apaga\s+tamb[eé]m|remove\s+tamb[eé]m|os\s+dos?\s+dias?\s+passados?|as\s+atrasadas?\s+tamb[eé]m|limpa\s+tudo)\b/i;
+
+export function routeOrionRequest(params: {
+  userPrompt: string;
+  activeProposal?: ActiveProposal | null;
+  fastModelEnv?: string;
+  thinkingModelEnv?: string;
+}): OrionRouteDecision {
+  const prompt = (params.userPrompt || '').trim();
+  const fastModel = (
+    params.fastModelEnv ||
+    process.env.ORION_FAST_MODEL ||
+    'gemini-2.5-flash'
+  ).trim();
+  const thinkingModel = (
+    params.thinkingModelEnv ||
+    process.env.ORION_THINKING_MODEL ||
+    'gemini-2.5-flash'
+  ).trim();
+
+  const hasActiveProposal = Boolean(
+    params.activeProposal && params.activeProposal.options.length > 0
+  );
+  const isConfirmationTurn =
+    hasActiveProposal && CONFIRMATION_TURN_RE.test(prompt);
+  const isFollowUpDelete = FOLLOW_UP_DELETE_RE.test(prompt);
+  const mutationRequestedByUser =
+    isConfirmationTurn ||
+    isFollowUpDelete ||
+    MUTATION_VERB_RE.test(prompt);
+
+  // 1. Confirmation turn or complex schedule planning -> plan_schedule lane
+  if (isConfirmationTurn) {
+    return {
+      lane: 'plan_schedule',
+      mutationRequestedByUser: true,
+      isConfirmationTurn: true,
+      allowedTools: [
+        'commit_staged_plan',
+        'create_meta_items',
+        'create_calendar_events',
+        'list_meta_items',
+        'list_calendar_events',
+      ],
+      primaryModel: thinkingModel,
+      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+      thinkingLevel: 'MEDIUM',
+      disallowFlashLite: true,
+    };
+  }
+
+  // 2. Portfolio research & project recommendation -> research_recommend lane
+  if (RESEARCH_RECOMMEND_RE.test(prompt)) {
+    return {
+      lane: 'research_recommend',
+      mutationRequestedByUser: false,
+      isConfirmationTurn: false,
+      allowedTools: [
+        'fetch_github_portfolio',
+        'search_web_tavily',
+        'stage_plan_options',
+        'list_meta_items',
+        'list_calendar_events',
+      ],
+      primaryModel: thinkingModel,
+      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+      thinkingLevel: 'HIGH',
+      disallowFlashLite: true,
+    };
+  }
+
+  // 3. Routine / focus block / overnight planning -> plan_schedule lane
+  if (PLAN_SCHEDULE_RE.test(prompt)) {
+    return {
+      lane: 'plan_schedule',
+      mutationRequestedByUser,
+      isConfirmationTurn: false,
+      allowedTools: [
+        'list_meta_items',
+        'create_meta_items',
+        'complete_meta_items',
+        'delete_meta_items',
+        'list_calendar_events',
+        'create_calendar_events',
+        'delete_calendar_events',
+        'stage_plan_options',
+        'commit_staged_plan',
+      ],
+      primaryModel: thinkingModel,
+      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+      thinkingLevel: 'HIGH',
+      disallowFlashLite: true,
+    };
+  }
+
+  // 4. Direct CRUD (create/complete/delete missions or calendar events) -> fast_crud lane
+  if (mutationRequestedByUser) {
+    return {
+      lane: 'fast_crud',
+      mutationRequestedByUser: true,
+      isConfirmationTurn: false,
+      allowedTools: [
+        'list_meta_items',
+        'create_meta_items',
+        'complete_meta_items',
+        'delete_meta_items',
+        'list_calendar_events',
+        'create_calendar_events',
+        'delete_calendar_events',
+      ],
+      primaryModel: fastModel,
+      fallbackModels: ['gemini-2.5-flash-lite'],
+      thinkingLevel: 'LOW',
+      disallowFlashLite: false,
+    };
+  }
+
+  // 5. Pure Q&A / status inquiry -> chat_qa lane
+  return {
+    lane: 'chat_qa',
+    mutationRequestedByUser: false,
+    isConfirmationTurn: false,
+    allowedTools: ['list_meta_items', 'list_calendar_events'],
+    primaryModel: fastModel,
+    fallbackModels: ['gemini-2.5-flash-lite'],
+    thinkingLevel: 'LOW',
+    disallowFlashLite: false,
+  };
+}
