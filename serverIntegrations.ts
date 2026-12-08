@@ -651,6 +651,7 @@ export interface WebSearchRunStatus {
 }
 
 export const ORION_WEB_SEARCH_TIMEOUT_MS = 1_500;
+export const ORION_PREMIUM_SEARCH_TIMEOUT_MS = 2_500;
 export const ORION_WEB_SEARCH_CACHE_TTL_MS = 15 * 60 * 1_000;
 const ORION_WEB_SEARCH_CACHE_MAX_ENTRIES = 100;
 const orionWebSearchCache = new Map<
@@ -677,6 +678,87 @@ function cacheWebSearchStatus(cacheKey: string, status: WebSearchRunStatus): voi
   });
 }
 
+async function runTavilySearch(
+  query: string,
+  limit: number,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; results: WebSearchResult[] }> {
+  const response = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      api_key: apiKey,
+      query,
+      search_depth: 'basic',
+      max_results: Math.min(8, limit + 2),
+      include_answer: false,
+      include_raw_content: false,
+    }),
+  });
+  if (!response.ok) return { ok: false, results: [] };
+  const payload = (await response.json()) as {
+    results?: Array<{ title?: string; url?: string; content?: string }>;
+  } | null;
+  const items: WebSearchResult[] = [];
+  for (const entry of payload?.results || []) {
+    if (!entry?.url || !entry?.title) continue;
+    items.push({
+      title: String(entry.title).trim().slice(0, 120),
+      url: String(entry.url).trim(),
+      snippet: String(entry.content || entry.title).replace(/\s+/g, ' ').trim().slice(0, 280),
+    });
+  }
+  return { ok: true, results: items };
+}
+
+async function runExaSearch(
+  query: string,
+  limit: number,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; results: WebSearchResult[] }> {
+  const response = await fetch('https://api.exa.ai/search', {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      query,
+      numResults: Math.min(8, limit + 2),
+      type: 'neural',
+      contents: {
+        highlights: { numSentences: 2, highlightsPerUrl: 2 },
+      },
+    }),
+  });
+  if (!response.ok) return { ok: false, results: [] };
+  const payload = (await response.json()) as {
+    results?: Array<{
+      title?: string;
+      url?: string;
+      text?: string;
+      highlights?: string[];
+    }>;
+  } | null;
+  const items: WebSearchResult[] = [];
+  for (const entry of payload?.results || []) {
+    if (!entry?.url) continue;
+    const title = String(entry.title || entry.url).trim().slice(0, 120);
+    const highlightText = Array.isArray(entry.highlights) ? entry.highlights.join(' ') : '';
+    const snippetSource = highlightText || entry.text || title;
+    items.push({
+      title,
+      url: String(entry.url).trim(),
+      snippet: String(snippetSource).replace(/\s+/g, ' ').trim().slice(0, 280),
+    });
+  }
+  return { ok: true, results: items };
+}
+
 export async function runFreeWebSearchWithStatus(
   query: string,
   maxResults = 6,
@@ -686,7 +768,11 @@ export async function runFreeWebSearchWithStatus(
   const cleanQuery = queries[0] || query.trim();
   if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false };
   const limit = Math.max(1, Math.min(10, maxResults));
-  const cacheKey = `${cleanQuery.toLocaleLowerCase()}|${limit}`;
+
+  const tavilyKey = process.env.TAVILY_API_KEY?.trim() || '';
+  const exaKey = process.env.EXA_API_KEY?.trim() || '';
+  const hasPremiumSearch = Boolean(tavilyKey || exaKey);
+  const cacheKey = `${cleanQuery.toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
   const cached = orionWebSearchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cloneWebSearchStatus(cached.status);
   if (cached) orionWebSearchCache.delete(cacheKey);
@@ -705,7 +791,8 @@ export async function runFreeWebSearchWithStatus(
     }
   }
 
-  if (results.length > 0) {
+  // Fast-path official docs when no Tavily/Exa key is configured
+  if (!hasPremiumSearch && results.length > 0) {
     const status: WebSearchRunStatus = {
       results: results.slice(0, limit),
       externalAvailable: false,
@@ -715,6 +802,71 @@ export async function runFreeWebSearchWithStatus(
     return status;
   }
 
+  // 1. Premium Search Cascade (Tavily + Exa in parallel, <= 2.5s budget)
+  if (hasPremiumSearch) {
+    const premiumBudgetMs = Math.max(
+      1,
+      Math.min(ORION_PREMIUM_SEARCH_TIMEOUT_MS, timeoutMs > ORION_WEB_SEARCH_TIMEOUT_MS ? timeoutMs : ORION_PREMIUM_SEARCH_TIMEOUT_MS),
+    );
+    const premiumController = new AbortController();
+    let premiumTimer: ReturnType<typeof setTimeout> | undefined;
+    let premiumTimedOut = false;
+    try {
+      const premiumTasks: Array<Promise<{ ok: boolean; results: WebSearchResult[] }>> = [];
+      if (tavilyKey) {
+        premiumTasks.push(runTavilySearch(cleanQuery, limit, tavilyKey, premiumController.signal));
+      }
+      if (exaKey) {
+        premiumTasks.push(runExaSearch(cleanQuery, limit, exaKey, premiumController.signal));
+      }
+      const timeoutPromise = new Promise<null>((resolve) => {
+        premiumTimer = setTimeout(() => {
+          premiumTimedOut = true;
+          premiumController.abort();
+          resolve(null);
+        }, premiumBudgetMs);
+      });
+      const settledPremium = (await Promise.race([
+        Promise.allSettled(premiumTasks),
+        timeoutPromise,
+      ])) || [];
+
+      let anyPremiumOk = false;
+      for (const entry of settledPremium) {
+        if (entry.status === 'fulfilled' && entry.value.ok) {
+          anyPremiumOk = true;
+          for (const item of entry.value.results) {
+            pushUnique(item);
+          }
+        }
+      }
+
+      if (anyPremiumOk && results.length > 0) {
+        const status: WebSearchRunStatus = {
+          results: results.slice(0, limit),
+          externalAvailable: true,
+          timedOut: premiumTimedOut,
+        };
+        cacheWebSearchStatus(cacheKey, status);
+        return status;
+      }
+    } catch {
+      // Fall through cleanly to authoritative docs + DDG/Wikipedia fallback
+    } finally {
+      if (premiumTimer !== undefined) clearTimeout(premiumTimer);
+    }
+
+    if (results.length > 0) {
+      const status: WebSearchRunStatus = {
+        results: results.slice(0, limit),
+        externalAvailable: false,
+        timedOut: premiumTimedOut,
+      };
+      return status;
+    }
+  }
+
+  // 2. Free Fallback Cascade (DuckDuckGo + Wikipedia PT/EN, <= 1.5s budget)
   const budgetMs = Math.max(1, Math.min(ORION_WEB_SEARCH_TIMEOUT_MS, timeoutMs));
   const controller = new AbortController();
   let didTimeout = false;
@@ -853,5 +1005,101 @@ export async function runFreeWebSearch(
 ): Promise<WebSearchResult[]> {
   const { results } = await runFreeWebSearchWithStatus(query, maxResults);
   return results;
+}
+
+// ============================================================================
+// GitHub Read-Only Portfolio Connector (v2.1.0)
+// ============================================================================
+
+export interface GitHubRepoSummary {
+  name: string;
+  language: string | null;
+  description: string | null;
+  updatedAt: string;
+  url: string;
+}
+
+export const GITHUB_PORTFOLIO_TIMEOUT_MS = 1_200;
+const GITHUB_PORTFOLIO_CACHE_TTL_MS = 15 * 60 * 1_000;
+const githubPortfolioCache = new Map<
+  string,
+  { expiresAt: number; repos: GitHubRepoSummary[] }
+>();
+
+export function clearGitHubPortfolioCache(): void {
+  githubPortfolioCache.clear();
+}
+
+export function shouldFetchGitHubPortfolioContext(userText: string): boolean {
+  const clean = (userText || '').trim();
+  if (!clean) return false;
+  return /\b(github|portf[oó]lio|reposit[oó]rio|repos|projeto|projetos|commit|commits|antigravity|upar|subir\s+c[oó]digo|publicar\s+no\s+github)\b/i.test(
+    clean,
+  );
+}
+
+export async function fetchGitHubPortfolioSummary(options?: {
+  username?: string;
+  token?: string;
+  timeoutMs?: number;
+}): Promise<GitHubRepoSummary[]> {
+  const username =
+    options?.username?.trim() || process.env.GITHUB_USERNAME?.trim() || 'Guuh-dev';
+  const token = options?.token?.trim() || process.env.GITHUB_TOKEN?.trim() || '';
+  const cacheKey = username.toLowerCase();
+  const cached = githubPortfolioCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.repos.map((r) => ({ ...r }));
+  }
+  if (cached) githubPortfolioCache.delete(cacheKey);
+
+  const budgetMs = Math.max(100, Math.min(GITHUB_PORTFOLIO_TIMEOUT_MS, options?.timeoutMs ?? GITHUB_PORTFOLIO_TIMEOUT_MS));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), budgetMs);
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'METAFocoApp/2.1.0',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const response = await fetch(
+      `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=10`,
+      { signal: controller.signal, headers },
+    );
+    if (!response.ok) return [];
+    const raw = (await response.json()) as Array<{
+      name?: string;
+      language?: string | null;
+      description?: string | null;
+      updated_at?: string;
+      html_url?: string;
+      fork?: boolean;
+    }>;
+    if (!Array.isArray(raw)) return [];
+
+    const repos: GitHubRepoSummary[] = raw
+      .filter((r) => r && typeof r.name === 'string' && !r.fork)
+      .slice(0, 10)
+      .map((r) => ({
+        name: String(r.name),
+        language: typeof r.language === 'string' ? r.language : null,
+        description: typeof r.description === 'string' ? r.description.slice(0, 140) : null,
+        updatedAt: typeof r.updated_at === 'string' ? r.updated_at.slice(0, 10) : '',
+        url: typeof r.html_url === 'string' ? r.html_url : '',
+      }));
+
+    githubPortfolioCache.set(cacheKey, {
+      expiresAt: Date.now() + GITHUB_PORTFOLIO_CACHE_TTL_MS,
+      repos: repos.map((r) => ({ ...r })),
+    });
+    return repos;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
