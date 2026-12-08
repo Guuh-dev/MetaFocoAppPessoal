@@ -2935,10 +2935,13 @@ function resolveAnaphoricMissionOperations(
       const storedHasPlaceholders =
         storedBlocks.length > 0 &&
         storedBlocks.some((b) => isGenericPlaceholderBlockTitle(b.title));
+      const storedFocusCount = storedBlocks.filter((b) => b.isFocus !== false).length;
+      const proseFocusCount = proseBlocks.filter((b) => b.isFocus !== false).length;
       const chosenBlocks =
         storedBlocks.length > 0 &&
         !storedHasPlaceholders &&
-        storedBlocks.length >= proseBlocks.length
+        (storedBlocks.length >= proseBlocks.length ||
+          (storedFocusCount > 0 && storedFocusCount >= proseFocusCount))
           ? storedBlocks
           : proseBlocks.length > 0
             ? proseBlocks
@@ -3420,9 +3423,13 @@ export function resolveAppOperationsWithFallback(
     /\b(aprov\w*|aplic\w*|pode\s+aplicar|pode\s+criar|pode\s+fazer|pode\s+sim|confirm\w*|faz\s+isso|faca\s+isso)\b/.test(
       normPrompt,
     ) ||
-    /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim|os\s+dois|as\s+duas|ambos|ambas)\b/.test(
+    /\b(cri[ae]\w*|adicion\w*|coloc\w*|salv\w*|mont\w*|ativ\w*|configur\w*)\b.*\b(isso|esses|essas|essa\s+grade|esse\s+plano|aquilo|pra\s+mim|os\s+dois|as\s+duas|ambos|ambas|os\s+blocos|as\s+missoes|a\s+grade|o\s+plano|o\s+cronograma)\b/.test(
       normPrompt,
-    );
+    ) ||
+    (/\b(gostei|curti|prefiro|escolho|vou|fico)\s+(?:d[ao]|com\s+a|na)\s*(?:op[cç][aã]o\s*)?[1-9]\b/.test(
+      normPrompt,
+    ) &&
+      /\b(cri[ae]\w*|adicion\w*|agend\w*|mont\w*|espelh\w*)\b/.test(normPrompt));
   if (isAnaphoricCreation && extraContext?.conversationHistory) {
     const recovered = resolveAnaphoricMissionOperations(
       extraContext.conversationHistory,

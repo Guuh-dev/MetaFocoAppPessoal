@@ -585,6 +585,8 @@ export interface ChatMessage {
 }
 
 export interface OrionTelemetry {
+  engine?: 'v2' | 'legacy';
+  lane?: string;
   modelUsed: string;
   route: 'fast' | 'thinking';
   fallbackUsed: boolean;

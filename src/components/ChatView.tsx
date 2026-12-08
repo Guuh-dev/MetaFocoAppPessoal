@@ -1628,6 +1628,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       if (response.orionTelemetry) {
         const t = response.orionTelemetry;
+        const engineLabel = t.engine || response.executionAudit?.engine || 'v2';
         const modeLabel = t.route === 'thinking' ? 'Thinking' : 'Fast';
         const fallbackSuffix = t.fallbackUsed
           ? ` · fallback${t.fallbackReason ? `: ${t.fallbackReason}` : ''}`
@@ -1635,8 +1636,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         finalTraceSteps.push({
           id: `telemetry-${Date.now().toString(36)}`,
           kind: 'thought',
-          title: `Modelo: ${t.modelUsed} (${modeLabel}${fallbackSuffix}) · ${t.latencyMs}ms`,
-          detail: `Busca: ${t.searchProvider}${t.fallbackReason ? ` · ${t.fallbackReason}` : ''}`,
+          title: `Engine: ${engineLabel} · Modelo: ${t.modelUsed} (${modeLabel}${fallbackSuffix}) · ${t.latencyMs}ms`,
+          detail: `${t.lane ? `Lane: ${t.lane} · ` : ''}Busca: ${t.searchProvider}${t.fallbackReason ? ` · ${t.fallbackReason}` : ''}`,
           status: 'done',
         });
       }
@@ -1781,6 +1782,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ? 'meta'
               : undefined;
 
+      const hasAnyConcreteClientAction =
+        hasAppliedAppOps ||
+        proposedAppOps.length > 0 ||
+        Boolean(calendarDescriptor) ||
+        Boolean(validGmailAction && validGmailAction.tipo !== 'nenhuma') ||
+        Boolean(validWhatsAppAction && validWhatsAppAction.tipo === 'enviar_mensagem') ||
+        hasAnyConnectCard;
+      const reconciledRenderReceipt =
+        response.renderReceipt &&
+        hasAnyConcreteClientAction &&
+        response.renderReceipt.statusBadge === 'Nenhuma Alteração'
+          ? {
+              visible: false,
+              statusBadge: 'Concluído' as const,
+              headline: 'Ações executadas com sucesso',
+              bullets:
+                appMutationResult.summaryLines.length > 0
+                  ? appMutationResult.summaryLines
+                  : calendarDescriptor
+                    ? [`${calendarDescriptor.operationCount} ação(ões) preparada(s) para o Google Calendar`]
+                    : ['Ação preparada com sucesso'],
+              warnings: [],
+            }
+          : response.renderReceipt;
+
       const assistantMsg: ChatMessage = {
         id: `chat-a-${Date.now().toString(36)}`,
         role: 'assistant',
@@ -1812,7 +1838,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           Array.isArray(response.proposedBlocks) && response.proposedBlocks.length > 0
             ? response.proposedBlocks
             : undefined,
-        renderReceipt: response.renderReceipt,
+        renderReceipt: reconciledRenderReceipt,
         executionAudit: response.executionAudit,
         lastSuggestedItems,
         lastCreatedItems,
@@ -2413,6 +2439,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         acaoGmail={msg.acaoGmail}
                         acaoWhatsApp={msg.acaoWhatsApp}
                         renderReceipt={msg.renderReceipt}
+                        hasAppOperations={Boolean(
+                          (msg.operacoesAppPropostas && msg.operacoesAppPropostas.length > 0) ||
+                            (msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0),
+                        )}
                         onOpenCalendarPermission={openPermissionPopup}
                         onOpenGmailPermission={(msgId, gmailAction) => {
                           setPermissionError(null);
