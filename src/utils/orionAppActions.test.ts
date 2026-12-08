@@ -2265,11 +2265,21 @@ test('v2.1.0: 2-tier model router defaults thinking route to gemini-4-hydrogen w
   const thinkingChain = resolveOrionModelCandidates('thinking');
   assert.equal(thinkingChain[0].model, 'gemini-4-hydrogen');
   assert.equal(thinkingChain[1].model, 'gemini-3.6-flash');
-  assert.equal(thinkingChain[2].model, 'gemini-3.5-flash-lite');
+  assert.equal(thinkingChain[2].model, 'gemini-2.5-pro');
+  assert.ok(thinkingChain.some((c) => c.model === 'gemini-2.5-flash'));
 
   const fastChain = resolveOrionModelCandidates('fast');
   assert.equal(fastChain[0].model, 'gemini-3.6-flash');
-  assert.ok(fastChain.some((c) => c.model === 'gemini-4-hydrogen'));
+  assert.equal(fastChain[0].thinkingBudget, 0);
+  assert.ok(fastChain.some((c) => c.model === 'gemini-2.5-flash'));
+
+  // Dynamic validation against real available /v1beta/models skips nonexistent preview IDs
+  const validatedThinking = resolveOrionModelCandidates(
+    'thinking',
+    new Set(['gemini-2.5-pro', 'gemini-2.5-flash']),
+  );
+  assert.equal(validatedThinking[0].model, 'gemini-2.5-pro');
+  assert.equal(validatedThinking[1].model, 'gemini-2.5-flash');
 });
 
 test('v2.1.0: 3-layer memory classifies semantic, episodic, and procedural layers with backward compatibility', () => {
@@ -2302,7 +2312,7 @@ test('v2.1.0: 3-layer memory classifies semantic, episodic, and procedural layer
   assert.equal(merged.added[0].layer, 'procedural');
 });
 
-test('v2.1.0: enforceOrionResponseTruthContract seals phantom card claims when no operations or modals exist', () => {
+test('v2.1.0: enforceOrionResponseTruthContract seals phantom card claims and past-tense applied-in-META lies', () => {
   const reply = enforceOrionResponseTruthContract({
     rawResponseText:
       '1. **Bloco 1 (22:40–23:30):** Arquitetura do conector.\n2. **Bloco 2 (23:40–00:30):** Testes e deploy.\n\nPreparei as missões com os alertas visuais no app. Confira os detalhes no cartão abaixo!',
@@ -2315,6 +2325,289 @@ test('v2.1.0: enforceOrionResponseTruthContract seals phantom card claims when n
   assert.match(reply, /Bloco 1 \(22:40–23:30\)/);
   assert.doesNotMatch(reply, /cartão abaixo|card abaixo|alertas visuais/i);
   assert.match(reply, /Quer que eu adicione esse plano como missões na sua grade\?/i);
+
+  const pastTenseLie = enforceOrionResponseTruthContract({
+    rawResponseText:
+      'Já organizei sua madrugada inteira no app META.\n\n### Grade da Madrugada (Aplicada no META)\n- 23:10–00:00: Foco 1',
+    appliedActions: [],
+    queuedModals: [],
+    hasConnectCard: false,
+    intent: 'ADVISORY_SUGGESTION',
+  });
+  assert.doesNotMatch(pastTenseLie, /já organizei sua madrugada inteira no app META/i);
+  assert.doesNotMatch(pastTenseLie, /\(Aplicada no META\)/i);
+  assert.match(pastTenseLie, /\(Proposta para o META\)/);
+});
+
+test('v2.1.0: surgical Tavily query strips sleep/skincare noise and filters Climatempo/Homeopatia/dental junk', async () => {
+  const prompt =
+    'Hoje vou dormir 02:00 quero agir bastante GitHub. Pesquisa me sugestoes reais pro meu perfil com Antigravity e já organiza hidratação e cuidado pra pele e espinhas';
+  const queries = buildOrionSearchQueries(prompt);
+  assert.ok(queries.length >= 1 && queries.length <= 2);
+  for (const q of queries) {
+    assert.doesNotMatch(q, /dormir|02:00|pele|espinha|hidrat|madrugada/i);
+  }
+  // Simple edit command must NOT trigger web search or GitHub API
+  assert.equal(shouldTriggerOrionWebSearch('Muda o horário do último lembrete de hidratação pra 01:30'), false);
+  assert.equal(shouldFetchGitHubPortfolioContext('Muda o horário do último lembrete de hidratação pra 01:30'), false);
+
+  clearOrionWebSearchCache();
+  const prevTavily = process.env.TAVILY_API_KEY;
+  const prevExa = process.env.EXA_API_KEY;
+  const prevFetch = globalThis.fetch;
+  process.env.TAVILY_API_KEY = 'tvly-test-key';
+  delete process.env.EXA_API_KEY;
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('api.tavily.com/search')) {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: 'Climatempo: Previsão do tempo para madrugada',
+              url: 'https://www.climatempo.com.br/previsao',
+              content: 'Tempo nublado de madrugada.',
+              score: 0.72,
+            },
+            {
+              title: 'Homeopatia CRF/SE — Conselho Regional de Farmácia',
+              url: 'https://crfse.org.br/homeopatia',
+              content: 'Cuidados farmacêuticos e homeopatia.',
+              score: 0.65,
+            },
+            {
+              title: 'Clínica ImplaOrto — Dra. Nádia Odontologia',
+              url: 'https://implaorto.com.br/video',
+              content: 'Tratamento odontológico.',
+              score: 0.31,
+            },
+            {
+              title: 'Google Antigravity Agentic Coding Workflow on GitHub',
+              url: 'https://github.com/topics/agentic-coding',
+              content: 'Open source AI agent projects and MCP workflows for TypeScript developers.',
+              score: 0.89,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const status = await runFreeWebSearchWithStatus(prompt, 5, 2500);
+    assert.equal(status.externalAvailable, true);
+    assert.equal(status.provider, 'tavily');
+    assert.equal(status.results.length, 1);
+    assert.match(status.results[0].title, /Antigravity/i);
+    assert.ok(status.results.every((r) => !/climatempo|homeopatia|implaorto/i.test(`${r.title} ${r.url}`)));
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = prevTavily;
+    if (prevExa === undefined) delete process.env.EXA_API_KEY;
+    else process.env.EXA_API_KEY = prevExa;
+    clearOrionWebSearchCache();
+  }
+});
+
+test('v2.1.0: structured proposedBlocks anaphora preserves overnight dates, rejects prose headings, and mirrors ONLY focus blocks to Calendar', () => {
+  const state = createSeedState(new Date('2026-12-07T12:00:00Z'));
+
+  // Prose extractor must reject analysis/section headings
+  const scraped = extractSuggestedMissionsFromReply(
+    [
+      '### Sugestões reais para seu GitHub com Antigravity',
+      '- **Impacto x Esforço:** Alto impacto, esforço médio',
+      '### Grade da Madrugada (Proposta para o META)',
+      '- **Próximos passos:** Escolher a opção 1',
+    ].join('\n'),
+    state.attributes,
+    '2026-12-07',
+  );
+  assert.equal(scraped.length, 0);
+
+  const priorAssistantMsg: ChatMessage = {
+    id: 'a-1',
+    role: 'assistant',
+    content: '### Sugestões reais para seu GitHub\n- **Impacto x Esforço:** Alto impacto\nQuer que eu crie esses blocos?',
+    createdAt: '2026-12-07T23:02:00Z',
+    proposedBlocks: [
+      {
+        title: 'MCP Server para Automação de PRs',
+        date: '2026-12-07',
+        startTime: '23:10',
+        durationMinutes: 50,
+        category: 'Estudos',
+        isFocus: true,
+        notificationMinutes: 10,
+      },
+      {
+        title: 'Pausa: hidratação + cuidado com a pele',
+        date: '2026-12-08',
+        startTime: '00:00',
+        durationMinutes: 10,
+        category: 'Saúde',
+        isFocus: false,
+        notificationMinutes: 5,
+      },
+      {
+        title: 'Implementar testes e README do MCP Server',
+        date: '2026-12-08',
+        startTime: '00:10',
+        durationMinutes: 50,
+        category: 'Estudos',
+        isFocus: true,
+        notificationMinutes: 10,
+      },
+    ],
+  };
+
+  const confirmPrompt = 'Curti a opção 1. Cria esses blocos da madrugada pra mim e joga os de foco pro Google Calendar';
+  const appOps = resolveAppOperationsWithFallback(
+    undefined,
+    confirmPrompt,
+    '',
+    state,
+    '2026-12-07',
+    { conversationHistory: [priorAssistantMsg], currentTime: '23:03' },
+  );
+  assert.equal(appOps.length, 1);
+  assert.equal(appOps[0].tipo, 'adicionar_missoes');
+  assert.equal(appOps[0].missoes?.length, 3);
+  assert.equal(appOps[0].missoes?.[0].data, '2026-12-07');
+  assert.equal(appOps[0].missoes?.[0].horario, '23:10');
+  assert.equal(appOps[0].missoes?.[1].data, '2026-12-08');
+  assert.equal(appOps[0].missoes?.[2].data, '2026-12-08');
+
+  // Focus-only Calendar mirroring must include ONLY the 2 focus blocks and exclude the hydration break
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: undefined,
+    userPrompt: confirmPrompt,
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: '2026-12-07',
+    currentAppOps: appOps,
+    conversationHistory: [priorAssistantMsg],
+    calendarEvents: [],
+    stateMissions: state.missions,
+    attributes: state.attributes,
+  });
+  assert.ok(calAction);
+  assert.equal(calAction?.tipo, 'gerenciar_google_calendar');
+  assert.equal(calAction?.eventosGoogleParaCriar?.length, 2);
+  assert.ok(calAction?.eventosGoogleParaCriar?.every((e) => !/pausa|hidrat/i.test(e.titulo)));
+});
+
+test('v2.1.0: late-night single-target hydration edit resolves 01:30 to tomorrowIso without duplicate mission or spurious Calendar create', () => {
+  const state = createSeedState(new Date('2026-12-07T12:00:00Z'));
+  const healthAttrId = state.attributes[0].id;
+  state.missions = [
+    {
+      id: 'm-hyd-1',
+      title: 'Pausa: hidratação rápida',
+      attributeId: healthAttrId,
+      date: '2026-12-07',
+      time: '23:30',
+      durationMin: 10,
+      difficulty: 'P',
+      xp: 15,
+      coins: 5,
+      completed: false,
+    },
+    {
+      id: 'm-hyd-2',
+      title: 'Pausa: hidratação + cuidado com a pele',
+      attributeId: healthAttrId,
+      date: '2026-12-08',
+      time: '01:00',
+      durationMin: 10,
+      difficulty: 'P',
+      xp: 15,
+      coins: 5,
+      completed: false,
+    },
+  ];
+
+  const editPrompt = 'Muda o horário do último lembrete de hidratação pra 01:30';
+  // Simulate LLM mistakenly returning both a stale-date edit (2026-12-07) AND a spurious duplicate create
+  const rawOps: AppMutationOperation[] = [
+    {
+      tipo: 'editar_missoes',
+      edicoesMissoes: [
+        {
+          missionId: 'm-hyd-1',
+          tituloAtual: 'Pausa: hidratação rápida',
+          novoHorario: '01:30',
+          novaData: '2026-12-07',
+        },
+        {
+          missionId: 'm-hyd-2',
+          tituloAtual: 'Pausa: hidratação + cuidado com a pele',
+          novoHorario: '01:30',
+          novaData: '2026-12-07',
+        },
+      ],
+    },
+    {
+      tipo: 'adicionar_missoes',
+      missoes: [
+        {
+          titulo: 'Lembrete de hidratação',
+          atributo: 'Saúde',
+          data: '2026-12-07',
+          horario: '01:30',
+          duracaoMin: 10,
+          xp: 15,
+          moedas: 5,
+        },
+      ],
+    },
+  ];
+
+  const resolvedOps = resolveAppOperationsWithFallback(
+    rawOps,
+    editPrompt,
+    '',
+    state,
+    '2026-12-07',
+    { currentTime: '23:04' },
+  );
+  assert.equal(resolvedOps.length, 1);
+  assert.equal(resolvedOps[0].tipo, 'editar_missoes');
+  assert.equal(resolvedOps[0].edicoesMissoes?.length, 1);
+  assert.equal(resolvedOps[0].edicoesMissoes?.[0].missionId, 'm-hyd-2');
+  assert.equal(resolvedOps[0].edicoesMissoes?.[0].novoHorario, '01:30');
+  assert.equal(resolvedOps[0].edicoesMissoes?.[0].novaData, '2026-12-08');
+
+  // Calendar fallback must NEVER emit a spurious Criar when the user only edited an existing reminder
+  const calAction = resolveCalendarActionWithFallback({
+    rawAction: {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard: 'Criar lembrete',
+      adicionarAoCalendario: true,
+      eventosGoogleParaCriar: [
+        {
+          titulo: 'Lembrete de hidratação',
+          data: '2026-12-07',
+          horario: '01:30',
+          duracaoMin: 10,
+        },
+      ],
+    },
+    userPrompt: editPrompt,
+    aiResponseText: '',
+    googleConnected: true,
+    todayStr: '2026-12-07',
+    currentAppOps: resolvedOps,
+    conversationHistory: [],
+    calendarEvents: [],
+    stateMissions: state.missions,
+    attributes: state.attributes,
+  });
+  assert.equal(calAction, undefined);
 });
 
 

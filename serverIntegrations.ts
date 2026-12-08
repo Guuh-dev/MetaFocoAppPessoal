@@ -569,6 +569,12 @@ export const ORION_TAVILY_MIN_SCORE = 0.45;
 const OFF_TOPIC_RESULT_RE =
   /\b(climatempo|previs[aã]o\s+do\s+tempo|homeopatia|farmac[eê]utico|odontolog\w*|implaorto|cl[ií]nica\s+dent|hor[oó]scopo|receita\s+de\s+bolo|previsao\s+tempo)\b/i;
 
+const TECHNICAL_QUERY_RE =
+  /\b(arquitetura|agent\w*|software|github|antigravity|dev|code|codigo|api|sql|postgres|react|typescript|docker|ai|ia|llm|neural|mcp|cli|sdk|backend|frontend|devops)\b/i;
+
+const TECHNICAL_RESULT_RE =
+  /\b(agentic|architecture|neural|retrieval|workflow|github|open[- ]?source|developer|software|typescript|react|python|rust|docker|postgres|sql|api|llm|mcp|cli|sdk|tool\s+execution|codebase|repository|repo)\b/i;
+
 export function isSearchResultRelevant(
   item: Pick<WebSearchResult, 'title' | 'url' | 'snippet'>,
   query: string,
@@ -576,19 +582,30 @@ export function isSearchResultRelevant(
   const haystack = `${item.title} ${item.url} ${item.snippet}`;
   if (OFF_TOPIC_RESULT_RE.test(haystack)) return false;
 
-  const queryTokens = (query || '')
+  const queryNorm = (query || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0300-\u036f]/g, '');
+  const queryTokens = queryNorm
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3 && !['2025', '2026', 'best', 'open', 'source', 'ideas', 'projects', 'workflow'].includes(t));
+    .filter(
+      (t) =>
+        t.length >= 3 &&
+        !['2025', '2026', 'best', 'open', 'source', 'ideas', 'projects', 'workflow'].includes(t),
+    );
 
   if (queryTokens.length === 0) return true;
   const hayNorm = haystack
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
-  return queryTokens.some((tok) => hayNorm.includes(tok));
+  if (queryTokens.some((tok) => hayNorm.includes(tok) || (tok.length >= 5 && hayNorm.includes(tok.slice(0, 5))))) {
+    return true;
+  }
+  if (TECHNICAL_QUERY_RE.test(queryNorm) && TECHNICAL_RESULT_RE.test(hayNorm)) {
+    return true;
+  }
+  return false;
 }
 
 export function buildOrionSearchQueries(userText: string): string[] {
@@ -839,7 +856,7 @@ export async function runFreeWebSearchWithStatus(
   const cacheKey = `${queries.join('||').toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
   const cached = orionWebSearchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { ...cloneWebSearchStatus(cached.status), provider: 'cache' };
+    return cloneWebSearchStatus(cached.status);
   }
   if (cached) orionWebSearchCache.delete(cacheKey);
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildAvailableTimeSlots,
   formatTimeSlotPlanForPrompt,
+  resolveEffectiveMissionDateForTime,
 } from './timeSlotSolver';
 
 test('v2.1.0: buildAvailableTimeSlots slices 22:33 -> 02:00 across midnight into 3 continuous 50/10 blocks without gaps', () => {
@@ -54,4 +55,40 @@ test('v2.1.0: buildAvailableTimeSlots respects existing busy missions and calend
   assert.equal(solution.slots[0].start, '14:00');
   assert.equal(solution.slots[1].start, '16:00');
   assert.equal(solution.slots[2].start, '17:00');
+});
+
+test('v2.1.0: resolveEffectiveMissionDateForTime rolls 00:00-05:59 to tomorrowIso when local time >= 20:00', () => {
+  assert.equal(
+    resolveEffectiveMissionDateForTime({
+      targetTime: '01:30',
+      todayDate: '2026-12-07',
+      currentTime: '23:04',
+    }),
+    '2026-12-08',
+  );
+  assert.equal(
+    resolveEffectiveMissionDateForTime({
+      targetTime: '23:30',
+      todayDate: '2026-12-07',
+      currentTime: '23:04',
+    }),
+    '2026-12-07',
+  );
+  assert.equal(
+    resolveEffectiveMissionDateForTime({
+      targetTime: '01:30',
+      todayDate: '2026-12-07',
+      currentTime: '14:00',
+    }),
+    '2026-12-07',
+  );
+  assert.equal(
+    resolveEffectiveMissionDateForTime({
+      targetTime: '01:30',
+      todayDate: '2026-12-07',
+      currentTime: '23:04',
+      explicitDate: '2026-12-10',
+    }),
+    '2026-12-10',
+  );
 });
