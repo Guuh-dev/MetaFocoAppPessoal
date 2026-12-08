@@ -127,6 +127,19 @@ function extractExplicitWindow(
   return { startMin, endMin, mentionsHydrationOrCare, isSleepCutoff };
 }
 
+export function extractRequestedBlockCount(userText: string): number | undefined {
+  const norm = (userText || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const match = norm.match(
+    /\b([1-9]|1[0-2])\s+(?:blocos?(?:\s+de\s+foco)?|sessoes(?:\s+de\s+foco)?|pomodoros?|frentes?)\b/,
+  );
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 12 ? parsed : undefined;
+}
+
 export function buildAvailableTimeSlots(params: {
   userText: string;
   todayDate: string;
@@ -135,6 +148,7 @@ export function buildAvailableTimeSlots(params: {
   calendarEvents?: BusyInterval[];
   focusMinutes?: number;
   breakMinutes?: number;
+  maxBlocks?: number;
 }): TimeWindowSolution {
   const {
     userText,
@@ -144,6 +158,7 @@ export function buildAvailableTimeSlots(params: {
     calendarEvents = [],
     focusMinutes = 50,
     breakMinutes = 10,
+    maxBlocks,
   } = params;
 
   const extracted = extractExplicitWindow(userText, currentTime);
@@ -209,7 +224,7 @@ export function buildAvailableTimeSlots(params: {
   }
 
   const totalFreeMinutes = freeSpans.reduce((sum, s) => sum + (s.end - s.start), 0);
-  const slots: SolvedTimeSlot[] = [];
+  const rawSlots: SolvedTimeSlot[] = [];
   const breakLabel = mentionsHydrationOrCare
     ? 'Pausa: hidratação & cuidados pessoais'
     : 'Pausa estratégica (água & descanso visual)';
@@ -237,8 +252,8 @@ export function buildAvailableTimeSlots(params: {
         pos = blockEnd;
       }
 
-      slots.push({
-        index: slots.length + 1,
+      rawSlots.push({
+        index: rawSlots.length + 1,
         date: startFmt.date,
         start: startFmt.time,
         end: endFmt.time,
@@ -246,6 +261,30 @@ export function buildAvailableTimeSlots(params: {
         ...(breakAfter ? { breakAfter } : {}),
       });
     }
+  }
+
+  // Healthy default cap: 2-3 focus blocks per session unless the user explicitly asks for more
+  const requestedCount = extractRequestedBlockCount(userText);
+  const effectiveMaxBlocks = Math.max(1, Math.min(8, maxBlocks ?? requestedCount ?? 3));
+  let slots: SolvedTimeSlot[];
+  if (rawSlots.length > effectiveMaxBlocks) {
+    const pickedIndices = new Set<number>();
+    if (effectiveMaxBlocks === 1) {
+      pickedIndices.add(0);
+    } else {
+      for (let i = 0; i < effectiveMaxBlocks; i++) {
+        const idx = Math.round((i * (rawSlots.length - 1)) / (effectiveMaxBlocks - 1));
+        pickedIndices.add(idx);
+      }
+    }
+    slots = Array.from(pickedIndices)
+      .sort((a, b) => a - b)
+      .map((origIdx, newIdx) => ({
+        ...rawSlots[origIdx],
+        index: newIdx + 1,
+      }));
+  } else {
+    slots = rawSlots;
   }
 
   const winStartFmt = formatLinearMinutes(startMin, todayDate);
@@ -278,19 +317,19 @@ export function buildAvailableTimeSlots(params: {
 export function formatTimeSlotPlanForPrompt(solution: TimeWindowSolution): string {
   if (!solution.detected || solution.slots.length === 0) return '';
   const lines = [
-    `GRADE MATEMÁTICA CALCULADA PARA A JANELA (${solution.windowStart} até ${solution.windowEnd}${solution.crossesMidnight ? ' — vira meia-noite' : ''}, ${solution.totalFreeMinutes} min livres):`,
+    `GRADE MATEMÁTICA CALCULADA PARA A JANELA (${solution.windowStart} até ${solution.windowEnd}${solution.crossesMidnight ? ' — vira meia-noite' : ''}, ${solution.totalFreeMinutes} min livres — teto saudável de ${solution.slots.length} blocos de foco):`,
     ...solution.slots.map((s) => {
       const breakTxt = s.breakAfter
-        ? ` | ${s.breakAfter.start}–${s.breakAfter.end} (${s.breakAfter.label})`
+        ? ` | Pausa sugerida no texto: ${s.breakAfter.start}–${s.breakAfter.end} (${s.breakAfter.label})`
         : '';
       return `- Bloco ${s.index} [${s.date}]: ${s.start}–${s.end} (${s.durationMin} min foco)${breakTxt}`;
     }),
   ];
   if (solution.windDownNote) {
-    lines.push(`- Fechamento: ${solution.windDownNote}`);
+    lines.push(`- Fechamento sugerido no texto: ${solution.windDownNote}`);
   }
   lines.push(
-    'REGRA: Preencha TODOS esses blocos na resposta sem deixar lacunas vazias na janela informada.',
+    'REGRA DE HOME LIMPA: Em `proposedBlocks`, inclua APENAS esses blocos de foco principais (NÃO crie missões separadas para pausas curtas de 10 min). Se o usuário pedir explicitamente hidratação/skincare, inclua no máximo 1 lembrete consolidado — mencione as demais pausas apenas na prosa do chat.',
   );
   return lines.join('\n');
 }
