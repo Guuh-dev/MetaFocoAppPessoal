@@ -47,6 +47,10 @@ export interface OrionCalendarEventSnapshot {
   startTime?: string; // HH:mm in user's IANA timezone
   endTime?: string; // HH:mm in user's IANA timezone
   isAllDay?: boolean;
+  calendarId?: string;
+  accountEmail?: string;
+  canEdit?: boolean;
+  eventType?: string;
 }
 
 export interface ProposedScheduleBlock {
@@ -129,6 +133,14 @@ export interface OrionCalendarMutation {
   }>;
   deletedEventIds?: string[];
   deletedEventTitles?: string[];
+  deletedEvents?: Array<{
+    id: string;
+    title: string;
+    date: string;
+    startTime?: string;
+    calendarId?: string;
+    accountEmail?: string;
+  }>;
   matchedCount?: number;
   appliedCount?: number;
   failedCount?: number;
@@ -157,6 +169,7 @@ export interface ExecutionReceipt {
   lane: OrionLane;
   modelUsed: string;
   fallbackTriggered: boolean;
+  fallbackReason?: string;
   mutationRequestedByUser: boolean;
   toolCallsCount: number;
   mutationToolCallsCount: number;
@@ -189,6 +202,12 @@ export interface ExecutionReceipt {
     blocksCreated: number;
     mirroredToCalendar: boolean;
   };
+  webSearchQuery?: string;
+  webSearchResults?: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+  }>;
   warnings: string[];
   truthDirectives: string[];
 }
@@ -257,6 +276,7 @@ export interface LLMGenerateStepInput {
 export interface LLMGenerateStepOutput {
   modelUsed: string;
   fallbackTriggered?: boolean;
+  fallbackReason?: string;
   text?: string;
   toolCalls: LLMToolCallRequest[];
   rawModelContent?: unknown;

@@ -639,7 +639,7 @@ export function buildOrionSearchQueries(userText: string): string[] {
       .replace(/\b(?:madrugada|manha|tarde|noite|horario|horarios|pausa|pausas|rotina|agenda)\b/gi, ' ')
       .replace(/\b(?:hidratacao|hidratar|agua|skincare|espinhas?|acne|cuidado\w*\s+(?:com\s+a\s+|pra\s+|para\s+)?pele|pele)\b/gi, ' ')
       .replace(/\b(?:google\s+)?(?:antigravity|cursor|copilot|vs\s*code|vscode|windsurf|claude\s*code)\b/gi, ' ')
-      .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|github|sugest\w*|ideia\w*|projeto\w*|portfolio|vou|ate)\b/gi, ' ')
+      .replace(/\b(?:por\s+favor|me\s+da|me\s+de|me\s+passa|pesquis\w*|busqu\w*|procur\w*|quero\s+agir\s+bastante|agir\s+bastante|ja\s+organiza\w*|organiza\w*|meu\s+perfil|perfil|usando|bastante|reais|real|bom|boas|bons|github|sugest\w*|suger\w*|sugira|recomenda\w*|ideia\w*|projeto\w*|portfolio|vou|ate|nov[oa]s?|monta\w*|monte|grade|cronograma|blocos?|foco|cria\w*|crie|faz|faca|plano|roteiro|trilha)\b/gi, ' ')
       .replace(/\b(?:de|do|da|dos|das|no|na|nos|nas|pro|pra|para|com|sem|em|por|que|e|o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|ja|me)\b/gi, ' ')
       .replace(/[.,!?;:()]+/g, ' ')
       .replace(/\s+/g, ' ')

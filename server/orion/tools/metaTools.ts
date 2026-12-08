@@ -4,7 +4,6 @@ import {
   classifyMetaDateBucket,
   formatHumanScopeSummaryPtBr,
   parseHmToMinutes,
-  resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
 import type { MetaItemScope, OrionMetaItemSnapshot } from '../types';
@@ -160,8 +159,10 @@ export function executeCreateMetaItems(
   let sessionStartMinutes: number | undefined;
   let sessionBaseDate: string | undefined;
   for (const rawItem of items) {
-    if (rawItem.scheduledTime) {
-      const hm = parseHmToMinutes(rawItem.scheduledTime);
+    const rawTime =
+      rawItem.scheduledTime || rawItem.startTime || rawItem.time || rawItem.horario;
+    if (rawTime) {
+      const hm = parseHmToMinutes(rawTime);
       if (hm && sessionStartMinutes === undefined) {
         sessionStartMinutes = hm.totalMinutes;
         sessionBaseDate = rawItem.date || ctx.anchor.todayDate;
@@ -170,23 +171,27 @@ export function executeCreateMetaItems(
   }
 
   const lintResult = lintAndCoalescePlanBlocks({
-    rawBlocks: items.map((item, idx) => ({
-      blockId: `meta-new-${Date.now()}-${idx + 1}`,
-      title: item.title,
-      canonicalTitle: item.title,
-      category: item.category || 'Foco',
-      priority: item.priority || 'high',
-      date: item.date || ctx.anchor.todayDate,
-      startTime: item.scheduledTime || ctx.anchor.currentTimeHm,
-      endTime: item.endTime,
-      durationMinutes: item.durationMinutes,
-      subtasks: item.subtasks || [],
-      notes: item.notes || '',
-      isBreak: item.isBreak,
-      kind: item.kind,
-      isHabit: item.isHabit,
-      hasExplicitSchedule: Boolean(item.scheduledTime),
-    })),
+    rawBlocks: items.map((item, idx) => {
+      const itemTime =
+        item.scheduledTime || item.startTime || item.time || item.horario;
+      return {
+        blockId: `meta-new-${Date.now()}-${idx + 1}`,
+        title: item.title,
+        canonicalTitle: item.title,
+        category: item.category || 'Foco',
+        priority: item.priority || 'high',
+        date: item.date || ctx.anchor.todayDate,
+        startTime: itemTime || ctx.anchor.currentTimeHm,
+        endTime: item.endTime,
+        durationMinutes: item.durationMinutes,
+        subtasks: item.subtasks || [],
+        notes: item.notes || '',
+        isBreak: item.isBreak,
+        kind: item.kind,
+        isHabit: item.isHabit,
+        hasExplicitSchedule: Boolean(itemTime),
+      };
+    }),
     existingHabits,
     existingTodayItems: ctx.workingItems.filter(
       (i) => classifyMetaDateBucket(i.date, ctx.anchor) === 'today'
@@ -205,26 +210,10 @@ export function executeCreateMetaItems(
     const isHabit = Boolean(items[i]?.isHabit || originalKind === 'habit');
     const hasSchedule = Boolean(blk.hasExplicitSchedule);
 
-    let resolvedDate = blk.date || ctx.anchor.todayDate;
-    let resolvedStart = hasSchedule ? blk.startTime : undefined;
-    let resolvedEnd = hasSchedule ? blk.endTime : undefined;
-    let resolvedDuration = blk.durationMinutes;
-
-    if (hasSchedule && blk.startTime) {
-      const win = resolveTimeWindow({
-        baseDate: blk.date,
-        startTime: blk.startTime,
-        endTime: blk.endTime,
-        durationMinutes: blk.durationMinutes,
-        anchor: ctx.anchor,
-        sessionStartMinutes,
-        sessionBaseDate,
-      });
-      resolvedDate = win.anchorDate;
-      resolvedStart = win.startTime;
-      resolvedEnd = win.endTime;
-      resolvedDuration = win.durationMinutes;
-    }
+    const resolvedDate = blk.date || ctx.anchor.todayDate;
+    const resolvedStart = hasSchedule ? blk.startTime : undefined;
+    const resolvedEnd = hasSchedule ? blk.endTime : undefined;
+    const resolvedDuration = blk.durationMinutes;
 
     const cleanTitle = sanitizeCanonicalTitle(blk.canonicalTitle || blk.title);
     const id = `meta-${Date.now()}-${i + 1}`;

@@ -147,6 +147,7 @@ export async function runOrionAgentLoop(
   }> = [];
 
   let finalTextFromLoop = '';
+  let preSynthesizedThought = '';
   const deadlineMs = Date.now() + ORION_GLOBAL_TIMEOUT_MS;
 
   for (let step = 1; step <= ORION_MAX_TOOL_STEPS; step++) {
@@ -184,8 +185,41 @@ export async function runOrionAgentLoop(
     if (stepOutput.fallbackTriggered) {
       ledger.fallbackTriggered = true;
     }
+    if (stepOutput.fallbackReason) {
+      ledger.fallbackReason = stepOutput.fallbackReason;
+    }
 
-    if (!stepOutput.toolCalls || stepOutput.toolCalls.length === 0) {
+    let effectiveToolCalls = stepOutput.toolCalls || [];
+
+    // If Step 1 returned 0 native functionCall parts, check:
+    // 1) Did the model return a structured JSON payload (e.g., mocked fetch in tests)?
+    // 2) Or if running with live GeminiNativeLLMDriver (!input.driver), did the user issue an
+    //    explicit deterministic reminder/mission creation, plan confirmation, or bulk delete?
+    if (step === 1 && effectiveToolCalls.length === 0) {
+      const legacyParsed = tryParseLegacyJsonStepText(stepOutput.text || '');
+      if (legacyParsed) {
+        effectiveToolCalls = legacyParsed.toolCalls;
+        if (legacyParsed.replyText) {
+          finalTextFromLoop = legacyParsed.replyText;
+        }
+        if (legacyParsed.thoughtText) {
+          preSynthesizedThought = legacyParsed.thoughtText;
+        }
+      } else if (!input.driver) {
+        const synthesized = trySynthesizeDeterministicCrudToolCalls({
+          userPrompt: input.userPrompt,
+          anchor,
+          activeProposal: currentProposal,
+          isConfirmationTurn: route.isConfirmationTurn,
+          allowedTools: route.allowedTools,
+        });
+        if (synthesized.length > 0) {
+          effectiveToolCalls = synthesized;
+        }
+      }
+    }
+
+    if (effectiveToolCalls.length === 0) {
       finalTextFromLoop = stepOutput.text || '';
       break;
     }
@@ -195,7 +229,7 @@ export async function runOrionAgentLoop(
       response: Record<string, unknown>;
     }> = [];
 
-    for (const tc of stepOutput.toolCalls) {
+    for (const tc of effectiveToolCalls) {
       if (!route.allowedTools.includes(tc.name)) {
         const deniedMsg = `Tool "${tc.name}" is not allowed in lane "${route.lane}".`;
         ledger.addWarning(deniedMsg);
@@ -225,10 +259,16 @@ export async function runOrionAgentLoop(
     }
 
     previousSteps.push({
-      toolCalls: stepOutput.toolCalls,
+      toolCalls: effectiveToolCalls,
       toolResponses,
       rawModelContent: stepOutput.rawModelContent,
     });
+
+    // If tool calls came from a single-shot legacy JSON payload or deterministic synthesis,
+    // we already have all mutations recorded on the ledger and can exit the tool loop cleanly.
+    if (!stepOutput.toolCalls || stepOutput.toolCalls.length === 0) {
+      break;
+    }
 
     if (stepOutput.text && step === ORION_MAX_TOOL_STEPS) {
       finalTextFromLoop = stepOutput.text;
@@ -241,33 +281,54 @@ export async function runOrionAgentLoop(
   // If tools were called and no final post-execution synthesis text was generated yet,
   // run the dedicated Post-Execution Synthesis step conditioned on ExecutionReceipt!
   if (previousSteps.length > 0 && !finalTextFromLoop.trim()) {
-    const currentProposal = getActiveProposal(
-      input.conversationId,
-      initialProposal
-    );
-    const synthesisSystemInstruction = buildOrionSystemInstruction({
-      lane: route.lane,
-      anchor,
-      metaItems: workingItems,
-      calendarEvents: workingEvents,
-      activeProposal: currentProposal,
-      isSynthesisStep: true,
-      executionReceipt: receipt,
-    });
+    if (!input.driver && receipt.metaSummary.createdCount > 0 && receipt.calendarSummary.createdCount === 0 && !receipt.proposalStaged) {
+      // Fast deterministic synthesis for direct mission/reminder creation when live model skipped synthesis
+      const createdOps = ledger.getAppOperations().filter((op) => op.action === 'create_task');
+      if (createdOps.length === 1) {
+        const item = createdOps[0];
+        const humanDate = item.date
+          ? item.date.split('-').reverse().join('/')
+          : anchor.humanDatePtBr;
+        const timePart = item.scheduledTime ? ` às **${item.scheduledTime}**` : '';
+        finalTextFromLoop = `Pronto! Criei o lembrete **${item.title}** no app META para **${humanDate}**${timePart}.`;
+      } else if (createdOps.length > 1) {
+        finalTextFromLoop = `Pronto! Criei **${createdOps.length} missões** no app META: ${createdOps.map((c) => `**${c.title}** (${c.scheduledTime || c.date})`).join(', ')}.`;
+      }
+    }
 
-    const synthesisOutput = await driver.generateStep({
-      lane: route.lane,
-      model: ledger.modelUsed,
-      systemInstruction: synthesisSystemInstruction,
-      userPrompt: input.userPrompt,
-      conversationHistory: input.conversationHistory || [],
-      allowedTools: [],
-      previousSteps,
-      isSynthesisStep: true,
-      executionReceipt: receipt,
-    });
+    if (!finalTextFromLoop.trim()) {
+      try {
+        const currentProposal = getActiveProposal(
+          input.conversationId,
+          initialProposal
+        );
+        const synthesisSystemInstruction = buildOrionSystemInstruction({
+          lane: route.lane,
+          anchor,
+          metaItems: workingItems,
+          calendarEvents: workingEvents,
+          activeProposal: currentProposal,
+          isSynthesisStep: true,
+          executionReceipt: receipt,
+        });
 
-    finalTextFromLoop = synthesisOutput.text || '';
+        const synthesisOutput = await driver.generateStep({
+          lane: route.lane,
+          model: ledger.modelUsed,
+          systemInstruction: synthesisSystemInstruction,
+          userPrompt: input.userPrompt,
+          conversationHistory: input.conversationHistory || [],
+          allowedTools: [],
+          previousSteps,
+          isSynthesisStep: true,
+          executionReceipt: receipt,
+        });
+
+        finalTextFromLoop = synthesisOutput.text || '';
+      } catch {
+        // Fallback to renderReceipt summary below
+      }
+    }
   }
 
   const verifiedReply = enforceReceiptTruthOnReply(
@@ -289,6 +350,678 @@ export async function runOrionAgentLoop(
     activeProposal: updatedProposal,
     workingMetaItems: workingItems,
     workingCalendarEvents: workingEvents,
+    ...(preSynthesizedThought ? { thoughtSummary: preSynthesizedThought } : {}),
+  } as OrionAgentLoopOutput;
+}
+
+function tryParseLegacyJsonStepText(rawText: string): {
+  toolCalls: LLMToolCallRequest[];
+  replyText?: string;
+  thoughtText?: string;
+} | null {
+  const trimmed = (rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (!('operacoesApp' in parsed) &&
+        !('acao' in parsed) &&
+        !('proposedBlocks' in parsed) &&
+        !('resposta' in parsed))
+    ) {
+      return null;
+    }
+
+    const toolCalls: LLMToolCallRequest[] = [];
+    const rawOps = Array.isArray(parsed.operacoesApp)
+      ? (parsed.operacoesApp as Array<Record<string, unknown>>)
+      : [];
+
+    for (const op of rawOps) {
+      const tipo = String(op.tipo || '');
+      if (tipo === 'adicionar_missoes' && Array.isArray(op.missoes)) {
+        const items = (op.missoes as Array<Record<string, unknown>>).map((m) => ({
+          kind: 'mission',
+          title: String(m.titulo || m.title || 'Missão'),
+          category: typeof m.atributo === 'string' ? m.atributo : 'Foco',
+          priority: m.prioridade === false ? 'medium' : 'high',
+          date: typeof m.data === 'string' ? m.data : undefined,
+          scheduledTime: typeof m.horario === 'string' ? m.horario : undefined,
+          durationMinutes:
+            typeof m.duracaoMin === 'number' ? m.duracaoMin : 50,
+          notes: typeof m.notas === 'string' ? m.notas : undefined,
+        }));
+        if (items.length > 0) {
+          toolCalls.push({
+            id: `legacy-create-meta-${toolCalls.length + 1}`,
+            name: 'create_meta_items',
+            args: { items, coalesceMacroBlocks: false },
+          });
+        }
+      } else if (
+        (tipo === 'excluir_missoes' || tipo === 'limpar_missoes') &&
+        Array.isArray(op.ids)
+      ) {
+        toolCalls.push({
+          id: `legacy-del-meta-${toolCalls.length + 1}`,
+          name: 'delete_meta_items',
+          args: {
+            scopes: ['all'],
+            targetIds: op.ids as string[],
+            includeCompleted: true,
+          },
+        });
+      } else if (tipo === 'concluir_missoes' && Array.isArray(op.ids)) {
+        toolCalls.push({
+          id: `legacy-complete-meta-${toolCalls.length + 1}`,
+          name: 'complete_meta_items',
+          args: {
+            scopes: ['all'],
+            targetIds: op.ids as string[],
+          },
+        });
+      }
+    }
+
+    const rawAcao =
+      parsed.acao && typeof parsed.acao === 'object'
+        ? (parsed.acao as Record<string, unknown>)
+        : null;
+    if (rawAcao && rawAcao.tipo === 'gerenciar_google_calendar') {
+      const creates = Array.isArray(rawAcao.eventosGoogleParaCriar)
+        ? (rawAcao.eventosGoogleParaCriar as Array<Record<string, unknown>>)
+        : [];
+      if (creates.length > 0) {
+        toolCalls.push({
+          id: `legacy-create-cal-${toolCalls.length + 1}`,
+          name: 'create_calendar_events',
+          args: {
+            events: creates.map((c) => ({
+              title: String(c.titulo || 'Evento'),
+              date: typeof c.data === 'string' ? c.data : undefined,
+              startTime:
+                typeof c.horario === 'string'
+                  ? c.horario
+                  : typeof c.horarioInicio === 'string'
+                    ? c.horarioInicio
+                    : '09:00',
+              durationMinutes:
+                typeof c.duracaoMin === 'number' ? c.duracaoMin : 50,
+              description:
+                typeof c.descricao === 'string' ? c.descricao : undefined,
+            })),
+          },
+        });
+      }
+      const deletes = Array.isArray(rawAcao.eventosGoogleParaExcluir)
+        ? (rawAcao.eventosGoogleParaExcluir as Array<Record<string, unknown>>)
+        : [];
+      if (deletes.length > 0) {
+        toolCalls.push({
+          id: `legacy-del-cal-${toolCalls.length + 1}`,
+          name: 'delete_calendar_events',
+          args: {
+            scopes: ['all'],
+            targetIds: deletes
+              .map((d) => String(d.googleEventId || ''))
+              .filter(Boolean),
+          },
+        });
+      }
+    }
+
+    return {
+      toolCalls,
+      replyText:
+        typeof parsed.resposta === 'string' ? parsed.resposta : undefined,
+      thoughtText:
+        typeof parsed.pensamentoCurto === 'string'
+          ? parsed.pensamentoCurto
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseExplicitSingleReminderOrMissionPrompt(params: {
+  userPrompt: string;
+  anchor: ReturnType<typeof buildTemporalAnchor>;
+}): {
+  title: string;
+  scheduledTime: string;
+  date?: string;
+  durationMinutes: number;
+  category: string;
+  mirrorToCalendar: boolean;
+} | null {
+  const raw = (params.userPrompt || '').trim();
+  if (!raw) return null;
+
+  // Do not match open-ended advisory / multi-option research prompts
+  if (
+    /\b(me\s+suger\w*|me\s+recomenda\w*|ideias?\s+de\s+projetos?|op[cç][oõ]es\s+de\s+projetos?|analisa\s+meu\s+github|exclu[ií]\w*|apag\w*|limp\w*|remov\w*|delet\w*)\b/i.test(
+      raw
+    )
+  ) {
+    return null;
+  }
+
+  const hasCreationIntent =
+    /\b(cria|crie|criar|adiciona|adicione|adicionar|agenda|agende|agendar|lembrete|me\s+lembra|lembrar)\b/i.test(
+      raw
+    );
+  if (!hasCreationIntent) return null;
+
+  const timeMatch = raw.match(
+    /\b(?:[aà]s?|para\s+(?:as?\s+)?|pra\s+(?:as?\s+)?)\s*([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)?)\b/i
+  );
+  if (!timeMatch) return null;
+
+  const hh = String(Number(timeMatch[1])).padStart(2, '0');
+  const mm = timeMatch[2] || timeMatch[3] || '00';
+  const scheduledTime = `${hh}:${mm}`;
+
+  const isReminder = /\b(lembrete|me\s+lembra|lembrar)\b/i.test(raw);
+  const durMatch = raw.match(/\b(\d{1,3})\s*(?:min(?:utos?)?)\b/i);
+  const durationMinutes = durMatch
+    ? Math.max(10, Math.min(240, Number(durMatch[1])))
+    : isReminder
+      ? 30
+      : 50;
+
+  let extractedTitle = raw
+    // Strip leading creation verb + noun
+    .replace(
+      /^.*?\b(?:cria|crie|criar|adiciona|adicione|adicionar|agenda|agende|agendar|me\s+lembra|lembrar)\s+(?:pra\s+mim\s+|para\s+mim\s+)?(?:um\s+|uma\s+)?(?:novo\s+|nova\s+)?(?:lembrete|miss[aã]o|tarefa|bloco(?:\s+de\s+foco)?|objetivo)?\s*(?:de|para|pra|sobre|:)?\s*/i,
+      ''
+    )
+    // Strip time clause and everything after it
+    .replace(
+      /\s+(?:hoje\s+|amanh[aã]\s+)?(?:[aà]s?|para\s+(?:as?\s+)?|pra\s+(?:as?\s+)?)\s*(?:[01]?\d|2[0-3])(?::[0-5]\d|h(?:[0-5]\d)?)\b.*$/i,
+      ''
+    )
+    .replace(/\s+no\s+(?:app\s+)?meta\b.*$/i, '')
+    .replace(/\s+no\s+google\s*calendar\b.*$/i, '')
+    .replace(/^[:"'“”‘’\s-]+|[:"'“”‘’.\s-]+$/g, '')
+    .trim();
+
+  if (!extractedTitle || extractedTitle.length < 2) {
+    extractedTitle = isReminder ? 'Lembrete programado' : 'Sessão de Foco';
+  } else {
+    extractedTitle =
+      extractedTitle.charAt(0).toUpperCase() + extractedTitle.slice(1);
+  }
+
+  let explicitDate: string | undefined;
+  const isoMatch = raw.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) {
+    explicitDate = isoMatch[1];
+  } else if (/\bamanh[aã]\b/i.test(raw)) {
+    explicitDate = params.anchor.tomorrowDate;
+  }
+
+  const category =
+    /\b(pr|prs|pull\s*request|git|github|commit|deploy|c[oó]digo|repo|dev|api|bug|arquitetura|teste|testes)\b/i.test(
+      extractedTitle
+    )
+      ? 'Projetos'
+      : /\b(agua|hidrat\w*|treino|sono|dormir|pausa|saude|skincare|pele)\b/i.test(
+            extractedTitle
+          )
+        ? 'Saúde'
+        : /\b(estud\w*|aula|leitura|curso)\b/i.test(extractedTitle)
+          ? 'Estudo'
+          : 'Foco';
+
+  const mirrorToCalendar =
+    /\b(google\s*calendar|calend[aá]rio|na\s+agenda)\b/i.test(raw);
+
+  return {
+    title: extractedTitle,
+    scheduledTime,
+    date: explicitDate,
+    durationMinutes,
+    category,
+    mirrorToCalendar,
+  };
+}
+
+function trySynthesizeDeterministicCrudToolCalls(params: {
+  userPrompt: string;
+  anchor: ReturnType<typeof buildTemporalAnchor>;
+  activeProposal?: ActiveProposal;
+  isConfirmationTurn: boolean;
+  allowedTools: OrionToolName[];
+}): LLMToolCallRequest[] {
+  const toolCalls: LLMToolCallRequest[] = [];
+
+  // 1. Confirmation turn with active proposal
+  if (
+    params.isConfirmationTurn &&
+    params.activeProposal &&
+    params.activeProposal.options.length > 0 &&
+    params.allowedTools.includes('commit_staged_plan')
+  ) {
+    const mirrorToCalendar =
+      /\b(google\s*calendar|calend[aá]rio|agenda)\b/i.test(params.userPrompt);
+    const mirrorFocusBlocksOnly =
+      /\bs[oó]\s+os?\s+(?:blocos?\s+)?de\s+foco\b/i.test(params.userPrompt);
+    toolCalls.push({
+      id: 'synth-commit-plan-1',
+      name: 'commit_staged_plan',
+      args: {
+        mirrorToCalendar,
+        mirrorFocusBlocksOnly,
+      },
+    });
+    return toolCalls;
+  }
+
+  // 2. Single reminder or mission with explicit time (e.g. "Cria um lembrete de revisar PRs às 01:15")
+  const parsedReminder = parseExplicitSingleReminderOrMissionPrompt({
+    userPrompt: params.userPrompt,
+    anchor: params.anchor,
+  });
+  if (parsedReminder && params.allowedTools.includes('create_meta_items')) {
+    toolCalls.push({
+      id: 'synth-create-meta-1',
+      name: 'create_meta_items',
+      args: {
+        items: [
+          {
+            kind: 'mission',
+            title: parsedReminder.title,
+            category: parsedReminder.category,
+            priority: 'high',
+            ...(parsedReminder.date ? { date: parsedReminder.date } : {}),
+            scheduledTime: parsedReminder.scheduledTime,
+            durationMinutes: parsedReminder.durationMinutes,
+          },
+        ],
+        coalesceMacroBlocks: false,
+      },
+    });
+
+    if (
+      parsedReminder.mirrorToCalendar &&
+      params.allowedTools.includes('create_calendar_events')
+    ) {
+      toolCalls.push({
+        id: 'synth-create-cal-1',
+        name: 'create_calendar_events',
+        args: {
+          events: [
+            {
+              title: parsedReminder.title,
+              ...(parsedReminder.date ? { date: parsedReminder.date } : {}),
+              startTime: parsedReminder.scheduledTime,
+              durationMinutes: parsedReminder.durationMinutes,
+            },
+          ],
+        },
+      });
+    }
+    return toolCalls;
+  }
+
+  // 3. Explicit bulk delete command
+  if (
+    /\b(exclu[ií]\w*|apag\w*|limp\w*|remov\w*|delet\w*)\b/i.test(
+      params.userPrompt
+    )
+  ) {
+    const promptNorm = params.userPrompt
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const mentionsCalendar =
+      /\b(google\s*calendar|calendario|eventos?|compromissos?)\b/.test(
+        promptNorm
+      );
+    const mentionsMeta =
+      /\b(missoes|missao|tarefas?|rotina|meta|app|atrasad[oa]s?)\b/.test(
+        promptNorm
+      ) || !mentionsCalendar;
+    const mentionsToday = /\bhoje\b/.test(promptNorm);
+    const mentionsPastOrOverdue =
+      /\b(atrasad[oa]s?|passad[oa]s?|anteriores|ontem)\b/.test(promptNorm);
+
+    if (mentionsMeta && params.allowedTools.includes('delete_meta_items')) {
+      const scopes: Array<'today' | 'overdue' | 'all'> = [];
+      if (mentionsToday) scopes.push('today');
+      if (mentionsPastOrOverdue) scopes.push('overdue');
+      if (scopes.length === 0) scopes.push('today');
+      toolCalls.push({
+        id: 'synth-del-meta-1',
+        name: 'delete_meta_items',
+        args: {
+          scopes,
+          includeCompleted: true,
+        },
+      });
+    }
+
+    if (
+      (mentionsCalendar || /\bos\s+dos?\s+dias?\s+passados?\b/.test(promptNorm)) &&
+      params.allowedTools.includes('delete_calendar_events')
+    ) {
+      const calScopes: Array<'today' | 'past' | 'all'> = [];
+      if (mentionsToday && !mentionsPastOrOverdue) {
+        calScopes.push('today');
+      } else if (mentionsPastOrOverdue && !mentionsToday) {
+        calScopes.push('past');
+      } else if (mentionsToday && mentionsPastOrOverdue) {
+        calScopes.push('today');
+      } else {
+        calScopes.push('today');
+      }
+      toolCalls.push({
+        id: 'synth-del-cal-1',
+        name: 'delete_calendar_events',
+        args: {
+          scopes: calScopes,
+        },
+      });
+    }
+  }
+
+  return toolCalls;
+}
+
+export function adaptOrionLoopOutputToChatResponse(params: {
+  loopOutput: OrionAgentLoopOutput & { thoughtSummary?: string };
+  preferredMode?: string;
+  todayDate: string;
+  currentTime?: string;
+  googleConnected?: boolean;
+  userPrompt: string;
+  latencyMs: number;
+}): Record<string, unknown> {
+  const {
+    loopOutput,
+    preferredMode = 'geral',
+    todayDate,
+    currentTime = '12:00',
+    googleConnected = false,
+    userPrompt,
+    latencyMs,
+  } = params;
+
+  const {
+    reply,
+    executionAudit,
+    renderReceipt,
+    appOperations,
+    calendarMutations,
+    activeProposal,
+  } = loopOutput;
+
+  const operacoesApp: Array<Record<string, unknown>> = [];
+
+  const createdTasks = appOperations.filter(
+    (op) =>
+      (op.action === 'create_task' || op.action === 'create_goal') &&
+      !op.isHabit &&
+      op.entityType !== 'habit'
+  );
+  if (createdTasks.length > 0) {
+    operacoesApp.push({
+      tipo: 'adicionar_missoes',
+      motivo:
+        createdTasks.length === 1
+          ? `Criar missão "${createdTasks[0].title || 'Missão'}" no app META`
+          : `Criar ${createdTasks.length} missões no app META`,
+      missoes: createdTasks.map((op) => {
+        const duracaoMin =
+          typeof op.durationMinutes === 'number' && op.durationMinutes > 0
+            ? op.durationMinutes
+            : 50;
+        const xp = duracaoMin <= 20 ? 25 : duracaoMin <= 40 ? 45 : 70;
+        const moedas = duracaoMin <= 20 ? 15 : duracaoMin <= 40 ? 25 : 40;
+        return {
+          titulo: op.title || 'Missão',
+          atributo: op.category || 'Foco',
+          data: op.date || todayDate,
+          horario: op.scheduledTime || currentTime || '09:00',
+          duracaoMin,
+          xp,
+          moedas,
+          prioridade: op.priority !== 'low',
+          ...(op.notes ? { notas: op.notes } : {}),
+          lembrete: true,
+          notificationEnabled: true,
+          notificationSymbol: '🔔',
+          notificationLeadMinutes: 10,
+        };
+      }),
+    });
+  }
+
+  const createdHabits = appOperations.filter(
+    (op) =>
+      op.action === 'create_task' &&
+      (op.isHabit || op.entityType === 'habit')
+  );
+  if (createdHabits.length > 0) {
+    operacoesApp.push({
+      tipo: 'adicionar_habitos',
+      motivo: 'Criar hábitos diários no META',
+      habitos: createdHabits.map((op) => ({
+        titulo: op.title || 'Hábito',
+        atributo: op.category || 'Saúde',
+      })),
+    });
+  }
+
+  const completedTasks = appOperations.filter(
+    (op) => op.action === 'complete_task'
+  );
+  if (completedTasks.length > 0) {
+    operacoesApp.push({
+      tipo: 'concluir_missoes',
+      ids: completedTasks
+        .map((op) => op.targetId)
+        .filter((id): id is string => Boolean(id)),
+      titulos: completedTasks
+        .map((op) => op.title || op.targetTitle)
+        .filter((t): t is string => Boolean(t)),
+      concluida: true,
+      motivo: 'Concluir missões no app META',
+    });
+  }
+
+  const deletedTasks = appOperations.filter(
+    (op) => op.action === 'delete_task' || op.action === 'delete_goal'
+  );
+  if (deletedTasks.length > 0) {
+    operacoesApp.push({
+      tipo: 'excluir_missoes',
+      ids: deletedTasks
+        .map((op) => op.targetId)
+        .filter((id): id is string => Boolean(id)),
+      titulos: deletedTasks
+        .map((op) => op.targetTitle || op.title)
+        .filter((t): t is string => Boolean(t)),
+      motivo: 'Excluir missões conforme o escopo solicitado',
+    });
+  }
+
+  // Map calendarMutations to acao
+  const calCreates = calendarMutations
+    .filter((m) => m.action === 'create')
+    .flatMap((m) => m.createdEvents || []);
+  const calDeletes = calendarMutations
+    .filter((m) => m.action === 'delete')
+    .flatMap((m) => {
+      if (m.deletedEvents && m.deletedEvents.length > 0) {
+        return m.deletedEvents;
+      }
+      const ids = m.deletedEventIds || [];
+      const titles = m.deletedEventTitles || [];
+      return ids.map((id, i) => ({
+        id,
+        title: titles[i] || 'Evento',
+        date: todayDate,
+        startTime: undefined,
+        calendarId: 'primary',
+        accountEmail: undefined,
+      }));
+    });
+
+  let acao: Record<string, unknown> = { tipo: 'nenhuma' };
+  let precisaConectarGoogleCalendar = false;
+
+  const userAskedCalendar =
+    /\b(google\s*calendar|calend[aá]rio|eventos?\s+da\s+agenda|espelh\w*\s+no\s+calendar)\b/i.test(
+      userPrompt
+    );
+  if (userAskedCalendar && !googleConnected) {
+    precisaConectarGoogleCalendar = true;
+  } else if (calCreates.length > 0 || calDeletes.length > 0) {
+    acao = {
+      tipo: 'gerenciar_google_calendar',
+      tituloCard:
+        calDeletes.length > 0 && calCreates.length === 0
+          ? `Excluir ${calDeletes.length} ${calDeletes.length === 1 ? 'evento' : 'eventos'} do Google Calendar`
+          : calCreates.length > 0 && calDeletes.length === 0
+            ? `Espelhar ${calCreates.length} ${calCreates.length === 1 ? 'evento' : 'eventos'} no Google Calendar`
+            : 'Atualizar eventos no Google Calendar',
+      adicionarAoCalendario: true,
+      ...(calCreates.length > 0
+        ? {
+            eventosGoogleParaCriar: calCreates.map((c) => {
+              const startParts = (c.startTime || '09:00').split(':').map(Number);
+              const endParts = (c.endTime || '09:50').split(':').map(Number);
+              let dur =
+                endParts[0] * 60 +
+                (endParts[1] || 0) -
+                (startParts[0] * 60 + (startParts[1] || 0));
+              if (dur <= 0) dur += 1440;
+              return {
+                titulo: c.title,
+                data: c.date || todayDate,
+                horario: c.startTime || '09:00',
+                duracaoMin: Math.max(10, Math.min(240, dur || 50)),
+                ...(c.description ? { descricao: c.description } : {}),
+                colorId: '3',
+                lembreteMinutos: 15,
+              };
+            }),
+          }
+        : {}),
+      ...(calDeletes.length > 0
+        ? {
+            eventosGoogleParaExcluir: calDeletes.map((d) => ({
+              googleEventId: d.id,
+              ...(d.calendarId ? { calendarId: d.calendarId } : {}),
+              ...(d.accountEmail ? { accountEmail: d.accountEmail } : {}),
+              titulo: d.title,
+              data: d.date || todayDate,
+              ...(d.startTime ? { horario: d.startTime } : {}),
+              motivo: 'Exclusão solicitada pelo usuário',
+            })),
+          }
+        : {}),
+    };
+  }
+
+  // Extract proposedBlocks ONLY for staged proposals (when no direct app mutation was applied),
+  // excluding 10-min break blocks so Home is never spammed!
+  let proposedBlocks: Array<Record<string, unknown>> | undefined;
+  if (
+    operacoesApp.length === 0 &&
+    activeProposal &&
+    activeProposal.options.length > 0 &&
+    (executionAudit.overallStatus === 'staged' ||
+      executionAudit.overallStatus === 'advisory')
+  ) {
+    const recOption =
+      activeProposal.options.find(
+        (o) => o.optionIndex === activeProposal.recommendedOptionIndex
+      ) || activeProposal.options[0];
+    const cleanFocusBlocks = recOption.proposedBlocks
+      .filter((b) => !b.isBreak)
+      .slice(0, 3)
+      .map((b) => ({
+        title: b.canonicalTitle || b.title,
+        date: b.date,
+        startTime: b.startTime,
+        durationMinutes: b.durationMinutes,
+        category: b.category || 'Projetos',
+        isFocus: true,
+        notificationMinutes: 10,
+      }));
+    if (cleanFocusBlocks.length > 0) {
+      proposedBlocks = cleanFocusBlocks;
+    }
+  }
+
+  const routeType: 'fast' | 'thinking' =
+    executionAudit.lane === 'plan_schedule' ||
+    executionAudit.lane === 'research_recommend'
+      ? 'thinking'
+      : 'fast';
+
+  const pensamentoCurto =
+    loopOutput.thoughtSummary ||
+    (executionAudit.records.length > 0
+      ? executionAudit.records.map((r) => r.humanSummary).join(' · ')
+      : `Processado pelo Orion Engine v2 (${executionAudit.lane}).`);
+
+  const sugestoesRapidas =
+    operacoesApp.length > 0
+      ? ['Iniciar foco agora', 'Ver minha semana', 'Espelhar no Google Calendar']
+      : proposedBlocks && proposedBlocks.length > 0
+        ? [
+            'Curti a opção 1, cria esses blocos',
+            'Escolho a opção 2',
+            'Ver minha semana',
+          ]
+        : ['Ver minha semana', 'Iniciar foco agora', 'Planejar próxima sessão'];
+
+  const orionTelemetry = {
+    engine: 'v2' as const,
+    lane: executionAudit.lane,
+    modelUsed: executionAudit.modelUsed,
+    route: routeType,
+    fallbackUsed: executionAudit.fallbackTriggered,
+    ...(executionAudit.fallbackReason
+      ? { fallbackReason: executionAudit.fallbackReason }
+      : {}),
+    latencyMs,
+    searchProvider: executionAudit.webSearchQuery ? 'tavily' : 'none',
+  };
+
+  return {
+    resposta: reply,
+    modoAtual: preferredMode || 'geral',
+    pensamentoCurto,
+    sugestoesRapidas,
+    operacoesApp,
+    acao,
+    ...(proposedBlocks ? { proposedBlocks } : {}),
+    ...(precisaConectarGoogleCalendar
+      ? { precisaConectarGoogleCalendar: true }
+      : {}),
+    ...(executionAudit.webSearchQuery
+      ? { pesquisaWebRealizada: executionAudit.webSearchQuery }
+      : {}),
+    ...(executionAudit.webSearchResults &&
+    executionAudit.webSearchResults.length > 0
+      ? { webSearchResults: executionAudit.webSearchResults }
+      : {}),
+    orionTelemetry,
+    executionAudit,
+    renderReceipt,
   };
 }
 

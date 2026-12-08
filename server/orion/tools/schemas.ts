@@ -29,11 +29,30 @@ export const listMetaItemsSchema = z.object({
 
 export const createMetaItemEntrySchema = z.object({
   title: z.string().min(2),
-  kind: z.enum(['mission', 'habit', 'goal']).default('mission'),
+  kind: z
+    .string()
+    .optional()
+    .transform((val): 'mission' | 'habit' | 'goal' => {
+      const norm = String(val || 'mission').trim().toLowerCase();
+      if (norm === 'habit' || norm === 'habito' || norm === 'hábito') return 'habit';
+      if (norm === 'goal' || norm === 'meta') return 'goal';
+      return 'mission';
+    }),
   category: z.string().default('Foco'),
-  priority: z.enum(['high', 'medium', 'low']).default('high'),
+  priority: z
+    .string()
+    .optional()
+    .transform((val): 'high' | 'medium' | 'low' => {
+      const norm = String(val || 'high').trim().toLowerCase();
+      if (norm === 'low' || norm === 'baixa') return 'low';
+      if (norm === 'medium' || norm === 'media' || norm === 'média') return 'medium';
+      return 'high';
+    }),
   date: z.string().optional(),
   scheduledTime: z.string().optional(),
+  startTime: z.string().optional(),
+  time: z.string().optional(),
+  horario: z.string().optional(),
   endTime: z.string().optional(),
   durationMinutes: z.number().int().positive().optional(),
   isHabit: z.boolean().optional(),
