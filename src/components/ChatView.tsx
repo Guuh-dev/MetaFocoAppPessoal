@@ -2025,11 +2025,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Claude-style Minimalist Top Bar: Menu (=) | Title | Grouped [New Chat | Menu] Pill */}
       <header className="fixed top-0 left-0 right-0 z-40 flex justify-center pointer-events-none">
         <div
-          className={`relative w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 backdrop-blur-md ${
+          className={`relative w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
             isNativeApp ? '' : 'md:max-w-[430px] md:mt-4 md:rounded-t-[36px]'
           }`}
           style={{
-            backgroundColor: 'color-mix(in srgb, var(--bg-app) 95%, transparent)',
+            backgroundColor: 'var(--bg-app)',
           }}
         >
           <button
