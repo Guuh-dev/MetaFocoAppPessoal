@@ -38,60 +38,6 @@ function summarizeProviderError(err: unknown): string {
   return '502 upstream';
 }
 
-const ORION_MODEL_CATALOG_TTL_MS = 30 * 60 * 1_000;
-let cachedOrionCatalog: { apiKey: string; expiresAt: number; ids: Set<string> } | null = null;
-
-export function clearOrionModelCatalogCache(): void {
-  cachedOrionCatalog = null;
-}
-
-async function resolveAvailableGeminiModelsForOrion(
-  apiKey?: string
-): Promise<Set<string> | null> {
-  if (!apiKey || !apiKey.trim()) return null;
-  if (
-    cachedOrionCatalog &&
-    cachedOrionCatalog.apiKey === apiKey &&
-    cachedOrionCatalog.expiresAt > Date.now()
-  ) {
-    return cachedOrionCatalog.ids;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1_200);
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
-      { signal: controller.signal, headers: { Accept: 'application/json' } }
-    );
-    if (!res.ok) return null;
-    const payload = (await res.json()) as {
-      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-    } | null;
-    const ids = new Set<string>();
-    for (const m of payload?.models || []) {
-      if (!m?.name) continue;
-      if (
-        Array.isArray(m.supportedGenerationMethods) &&
-        !m.supportedGenerationMethods.includes('generateContent')
-      ) {
-        continue;
-      }
-      ids.add(m.name.replace(/^models\//, ''));
-    }
-    if (ids.size === 0) return null;
-    cachedOrionCatalog = {
-      apiKey,
-      expiresAt: Date.now() + ORION_MODEL_CATALOG_TTL_MS,
-      ids,
-    };
-    return ids;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export class GeminiNativeLLMDriver implements LLMDriver {
   private readonly apiKey: string;
   private readonly fallbackModels: string[];
@@ -118,28 +64,11 @@ export class GeminiNativeLLMDriver implements LLMDriver {
         },
       },
     });
-    const catalogIds = await resolveAvailableGeminiModelsForOrion(this.apiKey);
-    const extendedFallbacks = Array.from(
-      new Set([
-        'gemini-3.6-flash',
-        'gemini-3.5-flash',
-        ...this.fallbackModels,
-        'gemini-2.5-flash',
-        'gemini-2.5-pro',
-      ])
-    );
-    const rawCandidates = getCandidateModelsForLane({
+    const candidates = getCandidateModelsForLane({
       lane: input.lane,
       primaryModel: input.model,
-      fallbackModels: extendedFallbacks,
+      fallbackModels: this.fallbackModels,
     });
-    const candidates =
-      catalogIds && catalogIds.size > 0
-        ? (() => {
-            const matched = rawCandidates.filter((m) => catalogIds.has(m));
-            return matched.length > 0 ? matched : rawCandidates;
-          })()
-        : rawCandidates;
 
     const contents: Content[] = [];
     for (const msg of input.conversationHistory.slice(-8)) {

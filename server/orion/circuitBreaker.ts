@@ -35,6 +35,10 @@ export function isFlashLiteModel(modelName: string): boolean {
   return /flash-lite/i.test(modelName);
 }
 
+export function isDiscontinuedGemini25Model(modelName: string): boolean {
+  return /\bgemini-2\.5(?:-[a-z0-9.-]+)?\b/i.test(modelName);
+}
+
 export function isLaneDisallowingFlashLite(lane: OrionLane): boolean {
   return lane === 'plan_schedule' || lane === 'research_recommend';
 }
@@ -95,7 +99,8 @@ export function isTransientProviderError(error: unknown): boolean {
 
 /**
  * R8 Invariant: Returns ordered candidate models whose circuits are closed,
- * strictly filtering out `flash-lite` for `plan_schedule` and `research_recommend` lanes.
+ * strictly filtering out discontinued `gemini-2.5-*` models on all lanes and
+ * `flash-lite` for `plan_schedule` and `research_recommend` lanes.
  */
 export function getCandidateModelsForLane(params: {
   lane: OrionLane;
@@ -111,6 +116,9 @@ export function getCandidateModelsForLane(params: {
     .filter(Boolean);
 
   const uniqueCandidates = Array.from(new Set(rawCandidates)).filter((model) => {
+    if (isDiscontinuedGemini25Model(model)) {
+      return false;
+    }
     if (disallowLite && isFlashLiteModel(model)) {
       return false;
     }

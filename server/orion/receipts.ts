@@ -1,4 +1,5 @@
 import type { ExecutionReceipt, RenderReceipt } from './types';
+import { normalizeOrionMarkdownFormatting } from '../../src/utils/textHelpers';
 
 const TECHNICAL_LEAK_PATTERNS: RegExp[] = [
   /1970-01-01/gi,
@@ -9,7 +10,8 @@ const TECHNICAL_LEAK_PATTERNS: RegExp[] = [
 ];
 
 /**
- * Sanitizes any accidental technical token from human-facing receipt strings.
+ * Sanitizes any accidental technical token from human-facing receipt strings
+ * while preserving intentional multi-line markdown formatting.
  */
 export function sanitizeHumanReceiptText(text: string): string {
   if (!text) return '';
@@ -22,7 +24,10 @@ export function sanitizeHumanReceiptText(text: string): string {
   for (const pattern of TECHNICAL_LEAK_PATTERNS) {
     cleaned = cleaned.replace(pattern, '');
   }
-  return cleaned.replace(/\s{2,}/g, ' ').trim();
+  return cleaned
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /**
@@ -172,7 +177,9 @@ export function enforceReceiptTruthOnReply(
   receipt: ExecutionReceipt,
   renderReceipt: RenderReceipt
 ): string {
-  let reply = sanitizeHumanReceiptText(rawReply || '');
+  let reply = normalizeOrionMarkdownFormatting(
+    sanitizeHumanReceiptText(rawReply || '')
+  );
 
   // If user requested a mutation, 0 mutation tools ran (or 0 items changed), and no proposal was staged,
   // ensure we do not emit false confirmation statements.

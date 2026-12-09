@@ -26,6 +26,18 @@ const MUTATION_VERB_RE =
 const FOLLOW_UP_DELETE_RE =
   /\b(pode\s+excluir|exclui\s+tamb[eé]m|apaga\s+tamb[eé]m|remove\s+tamb[eé]m|os\s+dos?\s+dias?\s+passados?|as\s+atrasadas?\s+tamb[eé]m|limpa\s+tudo)\b/i;
 
+export const ORION_THINKING_MODEL_CHAIN = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+] as const;
+
+export const ORION_FAST_MODEL_CHAIN = [
+  'gemini-3.6-flash',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+] as const;
+
 export function routeOrionRequest(params: {
   userPrompt: string;
   activeProposal?: ActiveProposal | null;
@@ -36,13 +48,18 @@ export function routeOrionRequest(params: {
   const fastModel = (
     params.fastModelEnv ||
     process.env.ORION_FAST_MODEL ||
-    'gemini-2.5-flash'
+    ORION_FAST_MODEL_CHAIN[0]
   ).trim();
   const thinkingModel = (
     params.thinkingModelEnv ||
     process.env.ORION_THINKING_MODEL ||
-    'gemini-2.5-flash'
+    ORION_THINKING_MODEL_CHAIN[0]
   ).trim();
+
+  const thinkingFallbacks = ORION_THINKING_MODEL_CHAIN.filter(
+    (m) => m !== thinkingModel
+  );
+  const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
 
   const hasActiveProposal = Boolean(
     params.activeProposal && params.activeProposal.options.length > 0
@@ -55,7 +72,7 @@ export function routeOrionRequest(params: {
     isFollowUpDelete ||
     MUTATION_VERB_RE.test(prompt);
 
-  // 1. Confirmation turn or complex schedule planning -> plan_schedule lane
+  // 1. Confirmation turn -> fast model chain on plan_schedule lane
   if (isConfirmationTurn) {
     return {
       lane: 'plan_schedule',
@@ -68,14 +85,14 @@ export function routeOrionRequest(params: {
         'list_meta_items',
         'list_calendar_events',
       ],
-      primaryModel: thinkingModel,
-      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
-      thinkingLevel: 'MEDIUM',
+      primaryModel: fastModel,
+      fallbackModels: fastFallbacks,
+      thinkingLevel: 'LOW',
       disallowFlashLite: true,
     };
   }
 
-  // 2. Portfolio research & project recommendation -> research_recommend lane
+  // 2. Portfolio research & project recommendation -> research_recommend lane (Thinking chain)
   if (RESEARCH_RECOMMEND_RE.test(prompt)) {
     return {
       lane: 'research_recommend',
@@ -89,13 +106,13 @@ export function routeOrionRequest(params: {
         'list_calendar_events',
       ],
       primaryModel: thinkingModel,
-      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+      fallbackModels: thinkingFallbacks,
       thinkingLevel: 'HIGH',
       disallowFlashLite: true,
     };
   }
 
-  // 3. Routine / focus block / overnight planning -> plan_schedule lane
+  // 3. Routine / focus block / overnight planning -> plan_schedule lane (Thinking chain)
   if (PLAN_SCHEDULE_RE.test(prompt)) {
     return {
       lane: 'plan_schedule',
@@ -113,13 +130,13 @@ export function routeOrionRequest(params: {
         'commit_staged_plan',
       ],
       primaryModel: thinkingModel,
-      fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+      fallbackModels: thinkingFallbacks,
       thinkingLevel: 'HIGH',
       disallowFlashLite: true,
     };
   }
 
-  // 4. Direct CRUD (create/complete/delete missions or calendar events) -> fast_crud lane
+  // 4. Direct CRUD (create/complete/delete missions or calendar events) -> fast_crud lane (Fast chain)
   if (mutationRequestedByUser) {
     return {
       lane: 'fast_crud',
@@ -135,20 +152,20 @@ export function routeOrionRequest(params: {
         'delete_calendar_events',
       ],
       primaryModel: fastModel,
-      fallbackModels: ['gemini-2.5-flash-lite'],
+      fallbackModels: fastFallbacks,
       thinkingLevel: 'LOW',
       disallowFlashLite: false,
     };
   }
 
-  // 5. Pure Q&A / status inquiry -> chat_qa lane
+  // 5. Pure Q&A / status inquiry -> chat_qa lane (Fast chain)
   return {
     lane: 'chat_qa',
     mutationRequestedByUser: false,
     isConfirmationTurn: false,
     allowedTools: ['list_meta_items', 'list_calendar_events'],
     primaryModel: fastModel,
-    fallbackModels: ['gemini-2.5-flash-lite'],
+    fallbackModels: fastFallbacks,
     thinkingLevel: 'LOW',
     disallowFlashLite: false,
   };

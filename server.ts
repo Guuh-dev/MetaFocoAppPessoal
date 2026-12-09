@@ -51,7 +51,10 @@ import {
 } from './server/orion/agentLoop.ts';
 import { OrionCapacityError } from './server/orion/circuitBreaker.ts';
 import { ExecutionLedger } from './server/orion/executionLedger.ts';
-import { stageStructuredProposal } from './server/orion/planStore.ts';
+import {
+  getActiveProposal,
+  stageStructuredProposal,
+} from './server/orion/planStore.ts';
 import { buildRenderReceipt } from './server/orion/receipts.ts';
 import { buildTemporalAnchor } from './server/orion/timeEngine.ts';
 import type {
