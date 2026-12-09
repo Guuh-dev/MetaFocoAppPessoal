@@ -1364,6 +1364,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       // 1. Evaluate proposed META app operations (with alias normalization, anaphora memory & symbol fallbacks)
       const nowForOps = new Date();
       const currentTimeStr = `${String(nowForOps.getHours()).padStart(2, '0')}:${String(nowForOps.getMinutes()).padStart(2, '0')}`;
+      const responseEngine =
+        response.executionAudit?.engine || response.orionTelemetry?.engine;
       const proposedAppOps = resolveAppOperationsWithFallback(
         response.operacoesApp,
         text,
@@ -1374,6 +1376,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           legacyAction: response.acao,
           conversationHistory: messages,
           currentTime: currentTimeStr,
+          engine: responseEngine,
         },
       );
       const appPermDescriptor =

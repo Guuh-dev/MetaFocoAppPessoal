@@ -90,7 +90,7 @@ test('Tier 1 — executionLedger & receipts: truth contract blocks phantom compl
   const emptyLedger = new ExecutionLedger({
     requestId: 'req-r1-empty',
     lane: 'fast_crud',
-    modelUsed: 'gemini-2.5-flash',
+    modelUsed: 'gemini-3.6-flash',
     mutationRequestedByUser: true,
   });
   const emptyReceipt = emptyLedger.buildReceipt();
@@ -107,7 +107,7 @@ test('Tier 1 — executionLedger & receipts: truth contract blocks phantom compl
   const partialLedger = new ExecutionLedger({
     requestId: 'req-r1-partial',
     lane: 'fast_crud',
-    modelUsed: 'gemini-2.5-flash',
+    modelUsed: 'gemini-3.6-flash',
     mutationRequestedByUser: true,
   });
   partialLedger.recordToolCall({
@@ -618,7 +618,7 @@ test('Tier 2 — R3, R4, R5, R7 E2E (ScriptedLLMDriver): overnight D+1 rollover 
   assert.doesNotMatch(createdFocusTitle, /do Novo Projeto|Bloco de foco 1/i);
 });
 
-test('Tier 2 — R8: Lane routing and circuit breaker refuse silent flash-lite downgrade on 503 for planning/research lanes', () => {
+test('Tier 2 — R8: Lane routing and circuit breaker use only active Gemini 3.x/4.x models and refuse silent flash-lite downgrade on 503 for planning/research lanes', () => {
   resetAllCircuits();
 
   const crudRoute = routeOrionRequest({
@@ -626,34 +626,39 @@ test('Tier 2 — R8: Lane routing and circuit breaker refuse silent flash-lite d
   });
   assert.equal(crudRoute.lane, 'fast_crud');
   assert.equal(crudRoute.disallowFlashLite, false);
+  assert.equal(crudRoute.primaryModel, 'gemini-3.6-flash');
+  assert.deepEqual(crudRoute.fallbackModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
   const researchRoute = routeOrionRequest({
     userPrompt: 'Analisa meu GitHub e me recomenda 3 ideias de projetos para meu portfólio',
   });
   assert.equal(researchRoute.lane, 'research_recommend');
   assert.equal(researchRoute.disallowFlashLite, true);
+  assert.equal(researchRoute.primaryModel, 'gemini-4-hydrogen');
+  assert.deepEqual(researchRoute.fallbackModels, ['gemini-3.8-flash', 'gemini-3.6-flash']);
 
   // Even if flash-lite is passed in fallbackModels for a planning/research lane, getCandidateModelsForLane filters it out
   const candidates = getCandidateModelsForLane({
     lane: 'plan_schedule',
-    primaryModel: 'gemini-2.5-flash',
-    fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
   });
-  assert.ok(!candidates.includes('gemini-2.5-flash-lite'));
+  assert.ok(!candidates.includes('gemini-3.5-flash-lite'));
+  assert.deepEqual(candidates, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash']);
 
-  // Trip the circuit breaker on primary and pro models (2 consecutive 503 failures each)
-  recordModelFailure('gemini-2.5-flash', new Error('503 Service Unavailable'));
-  recordModelFailure('gemini-2.5-flash', new Error('503 Service Unavailable'));
-  recordModelFailure('gemini-2.5-pro', new Error('503 Service Unavailable'));
-  recordModelFailure('gemini-2.5-pro', new Error('503 Service Unavailable'));
+  // Trip the circuit breaker on all 3 planning models (2 consecutive 503 failures each)
+  for (const model of ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash']) {
+    recordModelFailure(model, new Error('503 Service Unavailable'));
+    recordModelFailure(model, new Error('503 Service Unavailable'));
+  }
 
   // Now getCandidateModelsForLane throws OrionCapacityError (HTTP 503) instead of downgrading to flash-lite!
   assert.throws(
     () =>
       getCandidateModelsForLane({
         lane: 'plan_schedule',
-        primaryModel: 'gemini-2.5-flash',
-        fallbackModels: ['gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModels: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
       }),
     (err: unknown) => {
       assert.ok(err instanceof OrionCapacityError);
@@ -739,7 +744,7 @@ test('Tier 2 — HTTP /api/ai/chat integration: runs OrionAgentService (engine: 
         return new Response(
           JSON.stringify({
             models: [
-              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -847,4 +852,188 @@ test('Tier 2 — HTTP /api/ai/chat integration: runs OrionAgentService (engine: 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Tier 2 — v2.3.0 Final Polish: 1:1 ExecutionLedger confirmation parity (kills 9-mission ghost scraper), zero discontinued gemini-2.5 models, and clean markdown normalization', async () => {
+  const {
+    normalizeOrionMarkdownFormatting,
+    parseInlineMarkdownTokens,
+    parseMarkdownMessageBlocks,
+  } = await import('./textHelpers');
+
+  // 1. 1:1 ExecutionLedger parity on Option 1 confirmation:
+  // Even when Turn 1 prose has 9 sub-bullets across Option 1 (DevCost CLI) and Option 2 (VaultEnv CLI),
+  // if ExecutionLedger returned 1 Macro-Block ("DevCost CLI", 165 min), resolveAppOperationsWithFallback
+  // creates strictly 1 mission ("DevCost CLI") — never 9 scraped sub-bullets!
+  const seedState = createSeedState(new Date('2026-12-08T20:42:00Z'));
+  const turn1NineBulletsHistory = [
+    {
+      id: 'turn-1-devcost',
+      role: 'assistant' as const,
+      content: [
+        '### 💡 Opção 1 (Recomendada): DevCost CLI',
+        '#### 📅 Grade de Foco Sugerida (20:45 – 23:30)',
+        '- 20:45 – 21:15: Setup da estrutura TypeScript CLI, parser de argumentos (Commander) e componentes TUI (Ink).',
+        '- 21:15 – 22:00: Implementação do motor de cálculo de tokens e custos em tempo real.',
+        '- 22:00 – 22:15: 💧 Pausa Ativa & Hidratação (integrado ao seu hábito ativo no META).',
+        '- 22:15 – 23:00: Construção da interface visual no terminal com gráficos e estatísticas de uso.',
+        '- 23:00 – 23:30: Testes com payloads sintéticos, build e confecção do README profissional.',
+        '---',
+        '### 🔒 Opção 2: VaultEnv CLI',
+        '#### 📅 Grade de Foco Sugerida (20:45 – 23:30)',
+        '- 20:45 – 21:15: Estruturação do projeto TypeScript e arquitetura de comandos da CLI.',
+        '- 21:15 – 22:00: Módulo de criptografia/descriptografia AES-256-GCM com gerenciamento de chave mestre.',
+        '- 22:15 – 23:00: Comandos interativos de rotação, verificação de integridade e exportação segura.',
+        '- 23:00 – 23:30: Testes unitários do fluxo criptográfico e documentação no README.',
+      ].join('\n'),
+      createdAt: '2026-12-08T20:42:00Z',
+      proposedBlocks: [
+        {
+          title: 'DevCost CLI',
+          date: '2026-12-08',
+          startTime: '20:45',
+          durationMinutes: 165,
+          category: 'Projetos',
+          isFocus: true,
+        },
+      ],
+    },
+  ];
+
+  const ledgerOperacoesApp = [
+    {
+      tipo: 'adicionar_missoes' as const,
+      motivo: 'Criar missões e blocos de foco no app META',
+      missoes: [
+        {
+          titulo: 'DevCost CLI',
+          atributo: 'Projetos',
+          data: '2026-12-08',
+          horario: '20:45',
+          duracaoMin: 165,
+          dificuldade: 'G' as const,
+          xp: 50,
+          moedas: 25,
+          prioridade: true,
+        },
+      ],
+    },
+  ];
+
+  const resolvedV2 = resolveAppOperationsWithFallback(
+    ledgerOperacoesApp,
+    'Curti a opção 1. Cria esses blocos pra mim e joga só os de foco pro Google Calendar',
+    'Opção 1 efetuada com sucesso!',
+    seedState,
+    '2026-12-08',
+    {
+      conversationHistory: turn1NineBulletsHistory,
+      currentTime: '20:43',
+      engine: 'v2',
+    },
+  );
+  assert.equal(resolvedV2.length, 1);
+  assert.equal(resolvedV2[0].missoes?.length, 1);
+  assert.equal(resolvedV2[0].missoes?.[0]?.titulo, 'DevCost CLI');
+  assert.equal(resolvedV2[0].missoes?.[0]?.duracaoMin, 165);
+
+  // Even without engine: 'v2' or when rawOps is empty, storedBlocks (1 block: DevCost CLI) wins over 9 prose bullets
+  const resolvedFromStored = resolveAppOperationsWithFallback(
+    [],
+    'Curti a opção 1. Cria esses blocos pra mim e joga só os de foco pro Google Calendar',
+    'Opção 1 efetuada com sucesso!',
+    seedState,
+    '2026-12-08',
+    {
+      conversationHistory: turn1NineBulletsHistory,
+      currentTime: '20:43',
+    },
+  );
+  assert.equal(resolvedFromStored.length, 1);
+  assert.equal(resolvedFromStored[0].missoes?.length, 1);
+  assert.equal(resolvedFromStored[0].missoes?.[0]?.titulo, 'DevCost CLI');
+
+  // 2. Zero discontinued gemini-2.5-* models across Fast and Thinking routes
+  const fastRoute = routeOrionRequest({ userPrompt: 'Cria um lembrete às 14:00' });
+  const thinkingRoute = routeOrionRequest({
+    userPrompt: 'Analisa meu GitHub e sugere projetos novos',
+  });
+  const confirmProposal = stageStructuredProposal({
+    conversationId: 'conv-polish-routes',
+    topic: 'DevCost CLI',
+    recommendedOptionIndex: 1,
+    options: [
+      {
+        optionIndex: 1,
+        canonicalTitle: 'DevCost CLI',
+        summary: 'CLI TUI',
+      },
+    ],
+    anchor: buildTemporalAnchor('2026-12-08T20:42:00-03:00', 'America/Sao_Paulo'),
+    existingHabits: [],
+  });
+  const confirmRoute = routeOrionRequest({
+    userPrompt: 'Curti a opção 1, cria esses blocos',
+    activeProposal: confirmProposal,
+  });
+  const allRouteModels = [
+    fastRoute.primaryModel,
+    ...fastRoute.fallbackModels,
+    thinkingRoute.primaryModel,
+    ...thinkingRoute.fallbackModels,
+    confirmRoute.primaryModel,
+    ...confirmRoute.fallbackModels,
+  ];
+  assert.ok(
+    allRouteModels.every((m) => !m.startsWith('gemini-2.5')),
+    `Found discontinued gemini-2.5 model in routes: ${allRouteModels.join(', ')}`,
+  );
+
+  // 3. Raw markdown leakage sanitization: splits "--- ###", inline "####", and repairs "App META:* 12 missões"
+  const rawGluedReply = [
+    'Estruturei 2 opções acompañadas da grade até as 23:30 (integrando sua pausa no META). --- ### 💡 Opção 1 (Recomendada): DevCost CLI',
+    '- **Por que agrega:** Interface rica no terminal. #### 📅 Grade de Foco Sugerida (20:45 – 23:30)',
+    '- **23:00 – 23:30:** Testes e confecção do README profissional. --- ### 🔒 Opção 2: VaultEnv CLI',
+    'Opção 1 efetuada com sucesso! 🚀 ### 🛠️ DevCost CLI (20:45 – 23:30)',
+    'Concluído! Fiz a limpeza conforme solicitado: *App META:* 12 missões removidas.',
+  ].join('\n');
+
+  const normalizedMd = normalizeOrionMarkdownFormatting(rawGluedReply);
+  assert.doesNotMatch(normalizedMd, /---[ \t]+###/);
+  assert.doesNotMatch(normalizedMd, /terminal\.[ \t]+####/);
+  assert.doesNotMatch(normalizedMd, /🚀[ \t]+###/);
+  assert.doesNotMatch(normalizedMd, /(?<!\*)App META:\*(?!\*)/);
+  assert.match(normalizedMd, /\*\*App META:\*\*/);
+
+  const blocks = parseMarkdownMessageBlocks(rawGluedReply);
+  assert.ok(blocks.some((b) => b.type === 'hr'));
+  assert.ok(
+    blocks.some(
+      (b) => b.type === 'heading' && b.level === 3 && b.content.includes('Opção 1'),
+    ),
+  );
+  assert.ok(
+    blocks.some(
+      (b) =>
+        b.type === 'heading' &&
+        b.level === 4 &&
+        b.content.includes('Grade de Foco Sugerida'),
+    ),
+  );
+  assert.ok(
+    blocks.some(
+      (b) => b.type === 'heading' && b.level === 3 && b.content.includes('DevCost CLI'),
+    ),
+  );
+
+  const inlineTokens = parseInlineMarkdownTokens(
+    'Concluído! Fiz a limpeza conforme solicitado: App META:* 12 missões removidas.',
+  );
+  assert.ok(
+    inlineTokens.some((t) => t.type === 'bold' && t.content === 'App META:'),
+  );
+  assert.ok(
+    inlineTokens.every((t) => !t.content.includes(':*')),
+  );
+});
+
 
