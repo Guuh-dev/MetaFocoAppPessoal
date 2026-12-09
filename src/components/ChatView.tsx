@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
@@ -19,6 +19,7 @@ import {
   Sparkles,
   Square,
   SquarePen,
+  X,
 } from 'lucide-react';
 import { META_EASE } from './MotionPrimitives';
 import type {
@@ -380,6 +381,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [showQuickMenu, setShowQuickMenu] = useState(false);
+  const [showMoreSheet, setShowMoreSheet] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
 
@@ -1255,6 +1257,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setErrorCode(null);
     setInlineCalendarError(null);
     setShowQuickMenu(false);
+    setShowMoreSheet(false);
 
     const userMsg: ChatMessage = {
       id: `chat-u-${Date.now().toString(36)}`,
@@ -2013,6 +2016,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setError(null);
     setErrorCode(null);
     setShowQuickMenu(false);
+    setShowMoreSheet(false);
   };
 
   const userName = state.profile.name?.trim() || 'Gustavo';
@@ -2782,7 +2786,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* ChatGPT-inspired Auto-Expanding Multiline Composer */}
       <div
-        className={`sticky z-20 pt-2 bottom-0 ${
+        className={`sticky z-20 pt-2 bottom-0 relative ${
           isKeyboardOpen
             ? 'pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]'
             : 'pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
@@ -2819,7 +2823,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
         {showQuickMenu && (
           <div
-            className="mb-2 rounded-[20px] p-2 border flex flex-wrap gap-1.5 shadow-md"
+            className="absolute bottom-full left-0 mb-3 z-30 w-60 rounded-[20px] border p-1.5 shadow-xl"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-strong)',
@@ -2827,61 +2831,54 @@ export const ChatView: React.FC<ChatViewProps> = ({
           >
             <button
               type="button"
-              onClick={() =>
-                void sendMessage('Me ajude a organizar minha rotina passo a passo com base no meu app atual.')
-              }
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+              onClick={() => {
+                setShowQuickMenu(false);
+                void sendMessage('Me ajude a organizar minha rotina passo a passo com base no meu app atual.');
+              }}
+              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
             >
-              <Compass size={13} />
+              <Compass size={16} style={{ color: 'var(--text-secondary)' }} />
               Organizar rotina
             </button>
             <button
               type="button"
-              onClick={() =>
-                void sendMessage('Leia minha agenda atual do Google Calendar e resuma meus compromissos.')
-              }
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }}
+              onClick={() => {
+                setShowQuickMenu(false);
+                void sendMessage('Leia minha agenda atual do Google Calendar e resuma meus compromissos.');
+              }}
+              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
             >
-              <CalendarPlus size={13} />
+              <CalendarPlus size={16} style={{ color: 'var(--text-secondary)' }} />
               Google Calendar
             </button>
             <button
               type="button"
-              onClick={() =>
-                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.')
-              }
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
+              onClick={() => {
+                setShowQuickMenu(false);
+                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.');
+              }}
+              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
             >
-              <Mail size={13} />
+              <Mail size={16} style={{ color: 'var(--text-secondary)' }} />
               Ler Gmail
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                setWhatsappModalOpen(true);
-              }}
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}
-            >
-              <MessageCircle size={13} />
-              {whatsappConnected ? 'WhatsApp ativo' : 'Conectar WhatsApp'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                setSidebarOpen(true);
-              }}
-              className="min-h-[36px] px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5"
-              style={{ backgroundColor: 'var(--pastel-slate-bg)', color: 'var(--pastel-slate-fg)' }}
-            >
-              <Brain size={13} />
-              Memória ({memories.length})
-            </button>
+            <div className="mt-1 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickMenu(false);
+                  setShowMoreSheet(true);
+                }}
+                className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <MoreVertical size={16} style={{ color: 'var(--text-secondary)' }} />
+                Mais
+              </button>
+            </div>
           </div>
         )}
 
@@ -2959,6 +2956,122 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </button>
         </form>
       </div>
+
+      {/* Claude-style "Mais" bottom sheet for secondary composer actions */}
+      <AnimatePresence>
+        {showMoreSheet && (
+          <motion.div
+            className="fixed inset-0 z-[60] flex items-end justify-center"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.18 }}
+          >
+            <button
+              type="button"
+              aria-label="Fechar menu Mais"
+              onClick={() => setShowMoreSheet(false)}
+              className="absolute inset-0"
+              style={{ backgroundColor: 'rgba(11, 11, 10, 0.4)' }}
+            />
+            <motion.div
+              initial={prefersReducedMotion ? false : { y: 28, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0.08 : 0.24, ease: META_EASE }}
+              className="relative w-full md:max-w-[430px] rounded-t-[28px] border-t px-4 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="flex justify-center pb-2" aria-hidden="true">
+                <span
+                  className="w-10 h-1 rounded-full"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                />
+              </div>
+              <div className="flex items-center justify-between px-1 pb-1.5">
+                <p className="text-[15px] font-semibold">Mais</p>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreSheet(false)}
+                  aria-label="Fechar menu Mais"
+                  className="w-9 h-9 rounded-full flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreSheet(false);
+                    setWhatsappModalOpen(true);
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <MessageCircle size={17} style={{ color: 'var(--text-secondary)' }} />
+                  {whatsappConnected ? 'WhatsApp conectado' : 'Conectar WhatsApp'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreSheet(false);
+                    setSidebarOpen(true);
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Brain size={17} style={{ color: 'var(--text-secondary)' }} />
+                  Memória ({memories.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreSheet(false);
+                    handleNewChatClick('geral');
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <SquarePen size={17} style={{ color: 'var(--text-secondary)' }} />
+                  Nova conversa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreSheet(false);
+                    onOpenCalendarConnect();
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <CalendarPlus size={17} style={{ color: 'var(--text-secondary)' }} />
+                  Gerenciar Google Calendar
+                </button>
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreSheet(false);
+                      onOpenProfile();
+                    }}
+                    className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <SlidersHorizontal size={17} style={{ color: 'var(--text-secondary)' }} />
+                    Configurações
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ChatGPT-style Slide-Out Chat Sidebar + Memory Manager */}
       <ChatSidebarDrawer
