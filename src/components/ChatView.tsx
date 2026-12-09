@@ -2524,7 +2524,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       )}
 
                       <div
-                        className="w-full text-[15.5px] leading-[1.65]"
+                        className={`w-full text-[15.5px] leading-[1.65] ${
+                          state.profile.chatResponseFont === 'serif' ? 'font-serif-editorial' : ''
+                        }`}
                         style={{ color: 'var(--text-primary)' }}
                       >
                         {renderMessageBody(msg.content)}
@@ -2540,6 +2542,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           (msg.operacoesAppPropostas && msg.operacoesAppPropostas.length > 0) ||
                             (msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0),
                         )}
+                        suppressLegacyMissionCards={
+                          Array.isArray(msg.operacoesAppPropostas) &&
+                          msg.operacoesAppPropostas.length > 0 &&
+                          (msg.operacoesAppStatus === 'aplicado' ||
+                            msg.operacoesAppStatus === 'desfeito')
+                        }
                         onOpenCalendarPermission={openPermissionPopup}
                         onOpenGmailPermission={(msgId, gmailAction) => {
                           setPermissionError(null);

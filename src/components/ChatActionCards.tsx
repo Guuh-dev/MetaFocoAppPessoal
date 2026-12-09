@@ -39,6 +39,7 @@ interface ChatActionCardsProps {
   acaoWhatsApp?: WhatsAppActionPayload;
   renderReceipt?: OrionRenderReceipt;
   hasAppOperations?: boolean;
+  suppressLegacyMissionCards?: boolean;
   onOpenCalendarPermission: (messageId: string, action: ChatActionPayload) => void;
   onOpenGmailPermission: (messageId: string, gmailAction: GmailActionPayload) => void;
   onOpenWhatsAppPermission: (messageId: string, whatsappAction: WhatsAppActionPayload) => void;
@@ -108,6 +109,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
   acaoWhatsApp,
   renderReceipt,
   hasAppOperations = false,
+  suppressLegacyMissionCards = false,
   onOpenCalendarPermission,
   onOpenGmailPermission,
   onOpenWhatsAppPermission,
@@ -290,7 +292,8 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
         </div>
       )}
 
-      {acao?.tipo === 'adicionar_missoes' &&
+      {!suppressLegacyMissionCards &&
+        acao?.tipo === 'adicionar_missoes' &&
         Array.isArray(acao.missoesParaAdicionar) &&
         acao.missoesParaAdicionar.length > 0 && (
           <div
@@ -363,7 +366,8 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
           </div>
         )}
 
-      {acao?.tipo === 'excluir_missoes' &&
+      {!suppressLegacyMissionCards &&
+        acao?.tipo === 'excluir_missoes' &&
         Array.isArray(acao.missoesParaExcluir) &&
         acao.missoesParaExcluir.length > 0 && (
           <div
@@ -404,7 +408,8 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
           </div>
         )}
 
-      {acao?.tipo === 'recomendar_horarios' &&
+      {!suppressLegacyMissionCards &&
+        acao?.tipo === 'recomendar_horarios' &&
         Array.isArray(acao.janelasSugeridas) &&
         acao.janelasSugeridas.length > 0 && (
           <div
