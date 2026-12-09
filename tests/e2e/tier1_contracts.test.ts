@@ -940,4 +940,77 @@ test('T1-61: ChatView keeps scroll pinned during Android keyboard resize unless 
   );
 });
 
+// ---------------------------------------------------------------------------
+// Feature 10: v2.4.5 Claude Mobile UI Parity (T1-62 .. T1-66)
+// ---------------------------------------------------------------------------
+
+test('T1-62: App hides BottomNav on chat and ChatView renders a time-aware editorial greeting', () => {
+  const appSrc = readRepoFile('src/App.tsx');
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  assert.match(
+    appSrc,
+    /<BottomNav\s+activeTab=\{activeTab\}\s+onSelectTab=\{handleSelectTab\}\s+hidden=\{activeTab === 'chat'\}/,
+    'BottomNav must be hidden for the entire chat tab, not only while the keyboard is open',
+  );
+  assert.match(chatSrc, /getEditorialGreeting\(new Date\(\)\)\}, \{userName\}/);
+  assert.ok(
+    /hour >= 5 && hour < 12/.test(chatSrc) && /hour >= 12 && hour < 18/.test(chatSrc),
+    'ChatView must resolve Bom dia, Boa tarde and Boa noite from local hours',
+  );
+  assert.match(chatSrc, /O que vamos pensar juntos\?/);
+});
+
+test('T1-63: ChatView plus popover is vertical and secondary actions live in a Mais sheet', () => {
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  assert.match(chatSrc, /absolute bottom-full left-0 mb-3 z-30 w-60 rounded-\[20px\]/);
+  assert.match(chatSrc, /setShowMoreSheet\(true\)/);
+  assert.match(chatSrc, /showMoreSheet && \(/);
+  assert.match(chatSrc, /Mais/);
+  assert.ok(
+    !/pastel-lavender-bg/.test(chatSrc.split('showQuickMenu && (')[1]?.split('</form>')[0] || ''),
+    'Composer shortcuts must use monochrome tokens instead of pastel pills',
+  );
+});
+
+test('T1-64: ChatActionCards suppresses legacy mission cards when the META action card is final', () => {
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  const cardsSrc = readRepoFile('src/components/ChatActionCards.tsx');
+  assert.match(cardsSrc, /suppressLegacyMissionCards\?: boolean/);
+  assert.match(cardsSrc, /\{!suppressLegacyMissionCards &&\s*acao\?\.tipo === 'adicionar_missoes'/);
+  assert.match(cardsSrc, /\{!suppressLegacyMissionCards &&\s*acao\?\.tipo === 'excluir_missoes'/);
+  assert.match(cardsSrc, /\{!suppressLegacyMissionCards &&\s*acao\?\.tipo === 'recomendar_horarios'/);
+  assert.match(
+    chatSrc,
+    /suppressLegacyMissionCards=\{\s*Array\.isArray\(msg\.operacoesAppPropostas\)[\s\S]*?msg\.operacoesAppStatus === 'aplicado'[\s\S]*?msg\.operacoesAppStatus === 'desfeito'/,
+  );
+});
+
+test('T1-65: Chat and Profile honor the Sans/Serif chatResponseFont preference', () => {
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  const settingsSrc = readRepoFile('src/components/ProfileSettingsModal.tsx');
+  const metaSrc = readRepoFile('src/types/meta.ts');
+  assert.match(metaSrc, /chatResponseFont\?: 'sans' \| 'serif'/);
+  assert.match(chatSrc, /state\.profile\.chatResponseFont === 'serif' \? 'font-serif-editorial' : ''/);
+  assert.match(settingsSrc, /chatResponseFont: option\.id/);
+  assert.match(settingsSrc, /Fonte das respostas/);
+});
+
+test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps all variants available', () => {
+  const settingsSrc = readRepoFile('src/components/ProfileSettingsModal.tsx');
+  assert.match(settingsSrc, /Automático/);
+  assert.match(settingsSrc, /Escuro/);
+  assert.match(settingsSrc, /Claro/);
+  assert.match(settingsSrc, /setShowAllThemes/);
+  assert.match(settingsSrc, /Mais temas/);
+  assert.match(settingsSrc, /InsetGroup/);
+});
+
+test('T1-67: v2.4.5 keeps native 2.0.0 frozen and release metadata consistent', () => {
+  const releaseSrc = readRepoFile('src/constants/release.ts');
+  const releaseCheck = readRepoFile('scripts/release-check.mjs');
+  assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.5'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.5'/);
+});
+
 
