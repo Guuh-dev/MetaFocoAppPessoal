@@ -182,6 +182,7 @@ export interface UserProfile {
   professionCustomTopic?: string;
   primaryGoal?: string;
   weeklyReviewReminderEnabled?: boolean;
+  chatResponseFont?: 'sans' | 'serif';
 }
 
 export interface PendingOrionPrompt {

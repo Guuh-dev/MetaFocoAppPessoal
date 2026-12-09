@@ -7,6 +7,7 @@
   --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #EFECE6;
+  --bg-claude-shell: #EFECE6;
   --bg-app: #FAF8F5;
   --bg-card: #FFFFFF;
   --bg-card-soft: #F4F1EB;
@@ -40,6 +41,7 @@
 [data-theme="claude"] {
   color-scheme: dark;
   --bg-outer: #0B0B0A;
+  --bg-claude-shell: #0B0B0A;
   --bg-app: #141413;
   --bg-card: #1F1F1D;
   --bg-card-soft: #282826;
@@ -74,6 +76,7 @@
   --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #090A0A;
+  --bg-claude-shell: #090A0A;
   --bg-app: #111312;
   --bg-card: #1B1F1D;
   --bg-card-soft: #161A18;
@@ -108,6 +111,7 @@
   --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #EFE5D8;
+  --bg-claude-shell: #F4EDE2;
   --bg-app: #FAF4EC;
   --bg-card: #FFFDF9;
   --bg-card-soft: #F3E9DC;
