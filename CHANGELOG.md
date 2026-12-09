@@ -2,6 +2,13 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.4.5] - 2026-12-09
+### Changed
+- **Claude Mobile UI Parity:** Chat now occupies the full viewport without the bottom navigation, greets users with a time-aware editorial empty state, and moves composer shortcuts into a monochrome plus popover with a Mais bottom sheet.
+- **Message Stream Cleanup:** Applied and undone META operations no longer duplicate legacy mission cards, and assistant replies honor the new Sans or Serif response font preference.
+- **Profile Settings Redesign:** Account and appearance settings now use Claude-style grouped inset lists with three visual theme mini-previews, expandable theme variants, and the response font selector.
+- **Web-only Release:** Advanced `META_WEB_VERSION` to `2.4.5` while keeping the Android app version frozen at `2.0.0`; no changes under `android/` or the backend.
+
 ## [2.4.0] - 2026-12-09
 ### Changed
 - **Editorial Minimal UI:** Added the Inter + Newsreader typography system, refined warm-charcoal surfaces and terracotta accents, a centered Orion empty state, floating chat composer, message copy/regenerate controls, and responsive safe-area spacing.
