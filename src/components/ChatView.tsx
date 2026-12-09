@@ -237,6 +237,13 @@ function renderFormattedLine(line: string, lineIdx: number): React.ReactNode {
   );
 }
 
+function getEditorialGreeting(date: Date): string {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'Bom dia';
+  if (hour >= 12 && hour < 18) return 'Boa tarde';
+  return 'Boa noite';
+}
+
 function renderMessageBody(content: string): React.ReactNode {
   const blocks = parseMarkdownMessageBlocks(content);
   return (
@@ -2015,7 +2022,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     <div
       ref={chatRootRef}
       className={`flex flex-col ${
-        isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
+        isKeyboardOpen
+          ? 'min-h-[100dvh] pb-3'
+          : 'min-h-[calc(100dvh-5.4rem)] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
       }`}
       style={{
         paddingTop:
@@ -2220,8 +2229,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 className="font-serif-editorial text-[29px] font-normal leading-[1.2] text-balance"
                 style={{ color: 'var(--text-primary)' }}
               >
-                O que vamos pensar juntos?
+                {getEditorialGreeting(new Date())}, {userName}
               </h1>
+              <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                O que vamos pensar juntos?
+              </p>
             </div>
 
             {(() => {
@@ -2770,10 +2782,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       {/* ChatGPT-inspired Auto-Expanding Multiline Composer */}
       <div
-        className={`sticky z-20 pt-2 ${
+        className={`sticky z-20 pt-2 bottom-0 ${
           isKeyboardOpen
-            ? 'bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]'
-            : 'bottom-[82px] pb-1.5'
+            ? 'pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]'
+            : 'pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
         }`}
         style={{ backgroundColor: 'var(--bg-app)' }}
       >
