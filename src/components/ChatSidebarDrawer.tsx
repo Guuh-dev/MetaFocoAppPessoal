@@ -2,21 +2,27 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  BarChart3,
   Brain,
+  CalendarDays,
   CalendarCheck,
   CalendarPlus,
   Cloud,
   CloudOff,
+  Gamepad2,
+  Home,
+  MessageSquare,
   Moon,
   Plus,
   Search,
+  Settings,
   ShieldCheck,
   SquarePen,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ChatMode, ChatThread, MemoryCategory, OrionMemory } from '../types/meta';
+import type { ChatMode, ChatThread, MemoryCategory, OrionMemory, TabId } from '../types/meta';
 import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
 import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
 
@@ -40,6 +46,7 @@ interface ChatSidebarDrawerProps {
   onDeleteMemory: (memoryId: string) => void;
   onOpenCalendarConnect: () => void;
   onOpenProfile?: () => void;
+  onNavigateTab?: (tab: TabId) => void;
   onRevokeAlwaysAllow: () => void;
 }
 
@@ -75,6 +82,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
   onDeleteMemory,
   onOpenCalendarConnect,
   onOpenProfile,
+  onNavigateTab,
   onRevokeAlwaysAllow,
 }) => {
   const [section, setSection] = useState<'chats' | 'memories'>('chats');
@@ -155,9 +163,12 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
             </button>
           ) : (
             <div className="min-w-0">
-              <h2 className="text-[22px] font-semibold tracking-tight leading-none">
-                Orion
+              <h2 className="font-serif-editorial text-[25px] font-medium tracking-tight leading-none">
+                META
               </h2>
+              <p className="mt-1 text-[11px] tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                Orion · foco com intenção
+              </p>
             </div>
           )}
 
@@ -233,6 +244,40 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
           {section === 'chats' ? (
             <>
               {/* ChatGPT-style Clean Quick Action List (no heavy boxes) */}
+              <nav aria-label="Navegação principal" className="space-y-0.5 px-1">
+                {([
+                  { label: 'Conversas', icon: MessageSquare, tab: null },
+                  { label: 'Home', icon: Home, tab: 'home' },
+                  { label: 'Semana', icon: CalendarDays, tab: 'week' },
+                  { label: 'RPG', icon: Gamepad2, tab: 'rpg' },
+                  { label: 'Insights', icon: BarChart3, tab: 'insights' },
+                ] as const).map(({ label, icon: Icon, tab }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      if (tab) {
+                        onNavigateTab?.(tab);
+                        onClose();
+                      } else {
+                        setSection('chats');
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-left text-[14.5px] font-medium transition-colors active:opacity-75"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Icon size={19} strokeWidth={1.7} style={{ color: 'var(--text-secondary)' }} />
+                    {label}
+                  </button>
+                ))}
+              </nav>
+
+              <p
+                className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Orion
+              </p>
               <nav aria-label="Atalhos do Orion" className="space-y-0.5 px-1">
                 <button
                   type="button"
@@ -338,6 +383,12 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
 
               {/* Borderless Chat History List */}
               <div className="space-y-0.5 px-1" aria-label="Histórico de conversas">
+                <p
+                  className="px-2.5 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Recentes
+                </p>
                 {visibleThreads.length === 0 ? (
                   <p
                     className="px-2.5 py-4 text-[13.5px]"
@@ -520,7 +571,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
           )}
         </div>
 
-        {/* ChatGPT-style Sticky Bottom Bar: [✎ Novo chat] pill on left | User Avatar + sync indicator on right */}
+        {/* Sticky controls remain reachable above the device safe area. */}
         <div
           className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between gap-3"
           style={{
@@ -531,17 +582,18 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
           <button
             type="button"
             onClick={() => {
-              onNewChat('geral');
               onClose();
+              onOpenProfile?.();
             }}
-            className="min-h-[44px] px-5 rounded-full font-semibold text-[14.5px] flex items-center gap-2 shadow-sm transition-transform active:scale-[0.97]"
+            aria-label="Abrir configurações"
+            className="w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-transform active:scale-95"
             style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
+              backgroundColor: 'var(--bg-card-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
             }}
           >
-            <SquarePen size={16} strokeWidth={2.1} />
-            Novo chat
+            <Settings size={18} strokeWidth={1.8} />
           </button>
 
           <button
@@ -564,7 +616,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                 ? `Firebase ativo · ${cloudUserEmail || 'sincronizado'}`
                 : 'Salvo no celular · Conecte Google p/ nuvem'
             }
-            className="flex items-center gap-2 min-h-[44px] pl-2 pr-1 rounded-full transition-opacity active:opacity-80"
+            className="flex-1 min-w-0 flex items-center justify-center gap-1.5 min-h-[40px] rounded-full transition-opacity active:opacity-80"
           >
             <span
               className="text-[11px] font-medium flex items-center gap-1 max-w-[96px] truncate"
@@ -573,17 +625,22 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
               {cloudSynced ? <Cloud size={12} className="shrink-0" /> : <CloudOff size={12} className="shrink-0" />}
               {cloudSynced ? 'Nuvem' : 'Local'}
             </span>
-            <span
-              className="w-10 h-10 rounded-full p-0.5 border flex items-center justify-center shrink-0"
-              style={{ borderColor: 'var(--border-strong)' }}
-            >
-              <span
-                className="w-full h-full rounded-full flex items-center justify-center text-[13px] font-bold tracking-wide text-white"
-                style={{ backgroundColor: '#D97706' }}
-              >
-                {initials}
-              </span>
+            <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+              {cloudUserEmail || initials}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onNewChat('geral');
+              onClose();
+            }}
+            aria-label="Nova conversa"
+            className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-sm transition-transform active:scale-95"
+            style={{ backgroundColor: '#FFFFFF', color: '#111110' }}
+          >
+            <SquarePen size={18} strokeWidth={1.9} />
           </button>
         </div>
           </motion.aside>

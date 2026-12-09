@@ -9,7 +9,7 @@ import path from 'node:path';
 const root = process.cwd();
 const errors = [];
 const expectedAppVersion = '2.0.0';
-const expectedWebVersion = '2.3.0';
+const expectedWebVersion = '2.4.0';
 
 function mustRead(relPath) {
   const full = path.join(root, relPath);
@@ -92,5 +92,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `META release-check aprovado: v${pkgVersion || expectedAppVersion} (app.metafoco.android sincronizado em package.json, release.ts, capacitor.config.ts, build.gradle e AndroidManifest.xml).`,
+  `META release-check aprovado: app v${pkgVersion || expectedAppVersion}, web v${expectedWebVersion} (app.metafoco.android sincronizado em package.json, release.ts, capacitor.config.ts, build.gradle e AndroidManifest.xml).`,
 );

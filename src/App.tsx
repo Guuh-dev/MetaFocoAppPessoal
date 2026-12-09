@@ -2151,6 +2151,7 @@ export default function App() {
                     setProfileSection('general');
                     setProfileModalOpen(true);
                   }}
+                  onNavigateTab={handleSelectTab}
                   onConsumePendingOrionPrompt={() =>
                     setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
                   }

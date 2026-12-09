@@ -8,12 +8,15 @@ import {
   Brain,
   CalendarPlus,
   Compass,
+  Copy,
   Loader2,
   Mail,
   MessageCircle,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Square,
   SquarePen,
 } from 'lucide-react';
 import { META_EASE } from './MotionPrimitives';
@@ -33,6 +36,7 @@ import type {
   OrionMemory,
   OrionTraceStep,
   SuggestedMission,
+  TabId,
   WhatsAppActionPayload,
 } from '../types/meta';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
@@ -144,6 +148,7 @@ interface ChatViewProps {
   onRevokeAlwaysAllowCalendar: () => void;
   onOpenCalendarConnect: () => void;
   onOpenProfile?: () => void;
+  onNavigateTab?: (tab: TabId) => void;
   onConsumePendingOrionPrompt?: () => void;
 }
 
@@ -357,6 +362,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onRevokeAlwaysAllowCalendar,
   onOpenCalendarConnect,
   onOpenProfile,
+  onNavigateTab,
   onConsumePendingOrionPrompt,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -2006,9 +2012,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   return (
     <div
       ref={chatRootRef}
-      className={`flex flex-col pt-12 ${
+      className={`flex flex-col ${
         isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
       }`}
+      style={{ paddingTop: 'max(4.5rem, calc(env(safe-area-inset-top, 0px) + 4rem))' }}
     >
       {/* Minimalist Floating Top Controls: Menu (=) on left | New Chat on right */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
@@ -2068,6 +2075,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
           </button>
 
+          <span
+            className="pointer-events-auto flex-1 min-w-0 px-2 text-[14px] font-medium truncate"
+            style={{ color: 'var(--text-primary)' }}
+            title={activeThread.title}
+          >
+            {activeThread.title || 'Nova conversa'}
+          </span>
+
           <button
             type="button"
             onClick={() => handleNewChatClick('geral')}
@@ -2113,24 +2128,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
       )}
 
       {/* Main Conversational Body */}
-      <div ref={chatContentRef} className="flex-1 flex flex-col">
+      <div
+        ref={chatContentRef}
+        className="mt-3 flex-1 flex flex-col rounded-t-[28px] border-t px-4 pt-4"
+        style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--border-subtle)' }}
+      >
         {messages.length === 0 ? (
-          <div className="flex-1 flex flex-col justify-end pb-4 space-y-6 animate-fade-up">
-            <div className="space-y-1.5 pt-8">
+          <div className="flex-1 flex flex-col justify-center pb-6 space-y-6 animate-fade-up">
+            <div className="flex flex-col items-center text-center gap-3 pt-8">
               <div
-                className="inline-flex items-center gap-1.5 text-[12px] font-semibold"
-                style={{ color: 'var(--text-secondary)' }}
+                className="w-12 h-12 flex items-center justify-center"
+                style={{ color: 'var(--accent)' }}
+                aria-hidden="true"
               >
-                <OrionMark size={13} active={loading} />
-                <span>Orion · Memória ativa ({memories.length})</span>
+                <OrionMark size={36} active={loading} />
               </div>
               <h1
-                className="font-serif-editorial text-[29px] font-semibold leading-[1.18] text-balance"
+                className="font-serif-editorial text-[29px] font-normal leading-[1.2] text-balance"
                 style={{ color: 'var(--text-primary)' }}
               >
-                Bom ter você de volta,{' '}
-                <span style={{ color: 'var(--accent)' }}>{userName}.</span>
+                O que vamos pensar juntos?
               </h1>
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium"
+                style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+              >
+                Orion v2 · Engine ativa
+              </span>
             </div>
 
             {(() => {
@@ -2247,9 +2271,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 >
                   {isUser ? (
                     <div
-                      className="max-w-[85%] rounded-[22px] rounded-br-[6px] px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
+                      className="max-w-[85%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words"
                       style={{
-                        backgroundColor: 'var(--bg-card-soft)',
+                        backgroundColor: 'var(--bg-user-message)',
                         color: 'var(--text-primary)',
                         border: '1px solid var(--border-subtle)',
                       }}
@@ -2419,11 +2443,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       <div className="flex items-start gap-2.5">
                         <span
-                          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5"
-                          style={{
-                            backgroundColor: 'var(--bg-hero)',
-                            color: 'var(--accent)',
-                          }}
+                          className="w-6 h-6 flex items-center justify-center shrink-0 mt-1"
+                          style={{ color: 'var(--accent)' }}
                           aria-hidden="true"
                         >
                           <OrionMark size={13} active={loading && isLastAssistant} />
@@ -2464,6 +2485,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         onExportSuggestedICS={onExportSuggestedICS}
                         onMarkActionApplied={(msgId) => markActionState(msgId, { aplicado: true })}
                       />
+
+                      {isLastAssistant && !loading && msg.content.trim() && (
+                        <div className="ml-1 flex flex-wrap items-center gap-1 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!navigator.clipboard?.writeText) {
+                                setError('A área de transferência não está disponível neste dispositivo.');
+                                return;
+                              }
+                              void navigator.clipboard.writeText(msg.content).catch(() => {
+                                setError('Não foi possível copiar a resposta. Verifique a permissão da área de transferência.');
+                              });
+                            }}
+                            aria-label="Copiar resposta do Orion"
+                            className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            <Copy size={16} strokeWidth={1.8} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const previousPrompt = messages
+                                .slice(0, msgIdx)
+                                .reverse()
+                                .find((message) => message.role === 'user')?.content;
+                              if (previousPrompt) void sendMessage(previousPrompt);
+                            }}
+                            aria-label="Gerar resposta novamente"
+                            className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            <RefreshCw size={16} strokeWidth={1.8} />
+                          </button>
+                          <p className="basis-full pt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            O Orion pode cometer erros. Confira ações importantes.
+                          </p>
+                        </div>
+                      )}
 
                       {/* Quick reply suggestions (only on latest assistant message) */}
                       {isLastAssistant &&
@@ -2760,10 +2821,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
             e.preventDefault();
             void sendMessage();
           }}
-          className={`border shadow-sm grid grid-cols-[40px_1fr_40px] items-end transition-[border-radius] duration-150 ${
-            isComposerExpanded
-              ? 'rounded-[24px] px-3 pt-3 pb-2 gap-x-2 gap-y-2'
-              : 'rounded-[28px] px-2 py-1.5 gap-x-1.5'
+          className={`border shadow-sm grid grid-cols-[40px_minmax(0,1fr)_40px] items-end transition-[border-radius] duration-150 rounded-[26px] px-3 pt-3 pb-2 gap-x-2 gap-y-2 ${
+            isComposerExpanded ? 'rounded-[24px]' : ''
           }`}
           style={{
             backgroundColor: 'var(--bg-card)',
@@ -2799,9 +2858,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             placeholder="Perguntar ao Orion..."
             aria-label="Mensagem para o Orion"
             className={`w-full min-w-0 bg-transparent text-[15px] leading-[1.45] outline-none resize-none ${
-              isComposerExpanded
-                ? 'col-span-3 row-start-1 px-1 py-0.5'
-                : 'col-start-2 row-start-1 py-2'
+              'col-span-3 row-start-1 px-1 py-0.5'
             }`}
             style={{
               color: 'var(--text-primary)',
@@ -2814,9 +2871,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onClick={() => setShowQuickMenu((v) => !v)}
             aria-label="Atalhos do Orion"
             aria-expanded={showQuickMenu}
-            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 ${
-              isComposerExpanded ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
-            }`}
+            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 col-start-1 row-start-2"
             style={{
               backgroundColor: showQuickMenu ? 'var(--bg-hero)' : 'transparent',
               color: showQuickMenu ? 'var(--accent)' : 'var(--text-secondary)',
@@ -2825,19 +2880,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <Plus size={20} strokeWidth={2} />
           </button>
 
+          <span
+            className="col-start-2 row-start-2 justify-self-start self-center rounded-full px-3 py-1.5 text-[11.5px] font-medium"
+            style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+          >
+            Orion Auto
+          </span>
+
           <button
             type="submit"
             disabled={!input.trim() || loading}
-            aria-label="Enviar mensagem ao Orion"
-            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-40 ${
-              isComposerExpanded ? 'col-start-3 row-start-2' : 'col-start-3 row-start-1'
-            }`}
+            aria-label={loading ? 'Orion está respondendo' : 'Enviar mensagem ao Orion'}
+            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-40 col-start-3 row-start-2"
             style={{
-              backgroundColor: input.trim() ? 'var(--accent)' : 'var(--bg-card-soft)',
-              color: input.trim() ? 'var(--accent-fg)' : 'var(--text-muted)',
+              backgroundColor: input.trim() && !loading ? '#FFFFFF' : 'var(--bg-card-soft)',
+              color: input.trim() && !loading ? '#111110' : 'var(--text-muted)',
             }}
           >
-            {loading ? <Loader2 size={17} className="animate-spin" /> : <ArrowUp size={18} strokeWidth={2.4} />}
+            {loading ? <Square size={12} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.4} />}
           </button>
         </form>
       </div>
@@ -2865,6 +2925,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onDeleteMemory={onDeleteMemory}
         onOpenCalendarConnect={onOpenCalendarConnect}
         onOpenProfile={onOpenProfile}
+        onNavigateTab={onNavigateTab}
         onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
       />
 

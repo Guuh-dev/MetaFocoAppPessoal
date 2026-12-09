@@ -180,7 +180,7 @@ test('T1-08: getThemeMetaColor returns exact hexes for all 4 resolved themes', a
   const { getThemeMetaColor } = await loadThemeHelpers();
   assert.equal(getThemeMetaColor('obsidian'), '#111312');
   assert.equal(getThemeMetaColor('sage'), '#FAF8F5');
-  assert.equal(getThemeMetaColor('claude'), '#141413');
+  assert.equal(getThemeMetaColor('claude'), '#0B0B0A');
   assert.equal(getThemeMetaColor('terracotta'), '#FAF4EC');
 });
 
@@ -617,7 +617,7 @@ test('T1-46: ChatView.tsx surfaces profession mini-suggestions from getProfessio
 
 test('T1-47: ChatView.tsx gracefully handles undefined profession without breaking STARTER_PROMPTS', () => {
   const chatSrc = readRepoFile('src/components/ChatView.tsx');
-  assert.match(chatSrc, /Bom ter você de volta/);
+  assert.match(chatSrc, /O que vamos pensar juntos\?/);
   assert.match(chatSrc, /Montar minha rotina perfeita/);
 });
 
