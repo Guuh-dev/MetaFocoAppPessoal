@@ -2225,7 +2225,7 @@ export default function App() {
             <BottomNav
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
-              hidden={activeTab === 'chat' && isKeyboardOpen}
+              hidden={activeTab === 'chat'}
             />
           </>
         )}
