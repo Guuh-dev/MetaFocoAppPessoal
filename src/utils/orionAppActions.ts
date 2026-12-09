@@ -2935,13 +2935,8 @@ function resolveAnaphoricMissionOperations(
       const storedHasPlaceholders =
         storedBlocks.length > 0 &&
         storedBlocks.some((b) => isGenericPlaceholderBlockTitle(b.title));
-      const storedFocusCount = storedBlocks.filter((b) => b.isFocus !== false).length;
-      const proseFocusCount = proseBlocks.filter((b) => b.isFocus !== false).length;
       const chosenBlocks =
-        storedBlocks.length > 0 &&
-        !storedHasPlaceholders &&
-        (storedBlocks.length >= proseBlocks.length ||
-          (storedFocusCount > 0 && storedFocusCount >= proseFocusCount))
+        storedBlocks.length > 0 && !storedHasPlaceholders
           ? storedBlocks
           : proseBlocks.length > 0
             ? proseBlocks
@@ -3216,6 +3211,7 @@ export function resolveAppOperationsWithFallback(
     legacyAction?: Omit<ChatActionPayload, 'aplicado' | 'recusado'> | null;
     conversationHistory?: ChatMessage[];
     currentTime?: string;
+    engine?: 'v2' | 'legacy';
   },
 ): AppMutationOperation[] {
   if (classifyOrionIntent(userPrompt) === 'ADVISORY_SUGGESTION') return [];
@@ -3266,6 +3262,16 @@ export function resolveAppOperationsWithFallback(
       });
     }
   });
+
+  // Strict 1:1 ExecutionLedger parity for Orion v2:
+  // When engine === 'v2', the backend ExecutionLedger has already executed the tool loop
+  // (`commit_staged_plan`, `create_meta_items`, `delete_meta_items`, `complete_meta_items`).
+  // Never run client-side prose scrapers or anaphoric fallbacks that fabricate phantom missions!
+  if (extraContext?.engine === 'v2') {
+    return normalized.filter(
+      (op) => buildAppPermissionDescriptor([op], state, todayStr) !== null,
+    );
+  }
 
   const normPrompt = normalizeKey(userPrompt);
   const bulkDateScope = resolveOrionDateScope(userPrompt, todayStr);
@@ -3430,7 +3436,14 @@ export function resolveAppOperationsWithFallback(
       normPrompt,
     ) &&
       /\b(cri[ae]\w*|adicion\w*|agend\w*|mont\w*|espelh\w*)\b/.test(normPrompt));
-  if (isAnaphoricCreation && extraContext?.conversationHistory) {
+  const hasExplicitCreateMissionsInNormalized = normalized.some(
+    (op) => op.tipo === 'adicionar_missoes' && Array.isArray(op.missoes) && op.missoes.length > 0,
+  );
+  if (
+    isAnaphoricCreation &&
+    extraContext?.conversationHistory &&
+    !hasExplicitCreateMissionsInNormalized
+  ) {
     const recovered = resolveAnaphoricMissionOperations(
       extraContext.conversationHistory,
       state.attributes,

@@ -128,11 +128,56 @@ export type InlineMarkdownToken =
   | { type: 'code'; content: string };
 
 /**
+ * Normalizes malformed or inline-collapsed Markdown from LLM responses so headings (`#`..`####`),
+ * dividers (`---`), and bulleted bold labels (`* **App META:**` or `App META:*`) always render cleanly.
+ */
+export function normalizeOrionMarkdownFormatting(rawText: string): string {
+  if (!rawText) return '';
+  let text = String(rawText).replace(/\r\n/g, '\n');
+
+  // 1. Repair stray single asterisk after a colon label (e.g., "App META:* 12 missões" or "*App META:*")
+  text = text.replace(
+    /(?:^|(?<=\s))\*(?=[A-Za-zÀ-ÿ0-9])([^*\n:]{1,40}:)\*(?!\*)/g,
+    '**$1**',
+  );
+  text = text.replace(
+    /(?<!\*)\b([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s]{0,30}:)\*(?!\*)/g,
+    '**$1**',
+  );
+
+  // 2. Break inline "* **Label:**" or "- **Label:**" glued after a colon/period onto a new bullet line
+  text = text.replace(/([.!?:])[ \t]+[*•-][ \t]+(\*\*[^*\n]+\*\*)/g, '$1\n- $2');
+
+  // 3. Separate inline "--- ### Heading" into proper divider + heading blocks
+  text = text.replace(/[ \t]*---+[ \t]*(?=#{1,4}\s+)/g, '\n\n---\n\n');
+
+  // 4. Separate inline "---" divider glued between sentences (avoiding table rows or frontmatter)
+  text = text.replace(/([^\n|])[ \t]+---+[ \t]+([^\n|-])/g, '$1\n\n---\n\n$2');
+  text = text.replace(/([^\n|])[ \t]+---+[ \t]*$/gm, '$1\n\n---');
+
+  // 5. Separate inline headings (# to ####) glued after sentence text/punctuation/emojis
+  text = text.replace(/([^\n#])[ \t]+(#{1,4}\s+[^\n]+)/g, '$1\n\n$2');
+
+  // 6. Collapse excessive horizontal spaces while preserving line breaks
+  text = text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return text;
+}
+
+/**
  * Safely tokenizes inline markdown (`code`, **bold**, *italic*) into typed JSX-ready segments.
  */
 export function parseInlineMarkdownTokens(line: string): InlineMarkdownToken[] {
   if (!line) return [];
-  const parts = line.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  const cleanedLine = line
+    .replace(/(?:^|(?<=\s))\*(?=[A-Za-zÀ-ÿ0-9])([^*\n:]{1,40}:)\*(?!\*)/g, '**$1**')
+    .replace(/(?<!\*)\b([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9\s]{0,30}:)\*(?!\*)/g, '**$1**');
+  const parts = cleanedLine.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+(?<!\s)\*)/g);
   const tokens: InlineMarkdownToken[] = [];
   for (const part of parts) {
     if (!part) continue;
@@ -162,7 +207,8 @@ export type MarkdownMessageBlock =
  * headings (# to ####), bullets (- / * / •), ordered lists (1.), dividers (---), and paragraphs.
  */
 export function parseMarkdownMessageBlocks(content: string): MarkdownMessageBlock[] {
-  return content.split(/\r?\n/).map((rawLine) => {
+  const normalizedContent = normalizeOrionMarkdownFormatting(content);
+  return normalizedContent.split(/\r?\n/).map((rawLine) => {
     const line = rawLine.trim();
     if (!line) return { type: 'spacer' };
     if (/^[-*_]{3,}$/.test(line)) return { type: 'hr' };

@@ -3054,7 +3054,7 @@ test('v2.1.0 hotfix: POST /api/ai/chat Turn 2 with proposedBlocks in history ret
       operacoesApp?: unknown[];
       acao?: { tipo?: string };
     };
-    assert.equal(body.orionTelemetry?.modelUsed, 'gemini-3.5-flash');
+    assert.equal(body.orionTelemetry?.modelUsed, 'gemini-3.8-flash');
     assert.equal(body.orionTelemetry?.fallbackUsed, true);
     assert.match(body.orionTelemetry?.fallbackReason || '', /503 high demand/i);
     assert.equal(Array.isArray(body.operacoesApp) && body.operacoesApp.length, 1);
