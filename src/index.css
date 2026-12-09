@@ -41,19 +41,19 @@
   color-scheme: dark;
   --bg-outer: #0B0B0A;
   --bg-app: #141413;
-  --bg-card: #1D1D1B;
-  --bg-card-soft: #222220;
+  --bg-card: #1F1F1D;
+  --bg-card-soft: #282826;
   --bg-hero: #25201D;
   --bg-nav-pill: #2E2622;
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(242, 240, 234, 0.16);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(242, 240, 234, 0.14);
   --accent: #D97757;
   --accent-soft: #2E231E;
   --accent-fg: #141413;
   --text-primary: #F2F0EA;
   --text-secondary: #A6A39B;
   --text-muted: #76736C;
-  --bg-user-message: #1E2631;
+  --bg-user-message: #1E2C3A;
   --ring-track: rgba(217, 119, 87, 0.22);
   --chart-bar-muted: #3A3733;
 

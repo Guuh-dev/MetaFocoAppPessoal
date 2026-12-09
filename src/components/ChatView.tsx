@@ -12,6 +12,7 @@ import {
   Loader2,
   Mail,
   MessageCircle,
+  MoreVertical,
   Plus,
   RefreshCw,
   SlidersHorizontal,
@@ -435,6 +436,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const userScrollDirectionRef = useRef<'up' | 'down' | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingLockRef = useRef(false);
   const consumedPromptKeyRef = useRef<string | null>(null);
@@ -2017,10 +2019,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }`}
       style={{ paddingTop: 'max(4.5rem, calc(env(safe-area-inset-top, 0px) + 4rem))' }}
     >
-      {/* Minimalist Floating Top Controls: Menu (=) on left | New Chat on right */}
+      {/* Claude-style Minimalist Top Bar: Menu (=) | Title | Grouped [New Chat | Menu] Pill */}
       <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
         <div
-          className={`relative w-full pointer-events-none flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
+          className={`relative w-full pointer-events-none flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
             isNativeApp ? '' : 'md:max-w-[430px] md:mt-4'
           }`}
         >
@@ -2029,14 +2031,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             className="absolute inset-x-0 top-0 h-[76px] pointer-events-none -z-10"
             style={{
               background:
-                'linear-gradient(to bottom, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 84%, transparent) 54%, transparent 100%)',
+                'linear-gradient(to bottom, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 88%, transparent) 60%, transparent 100%)',
             }}
           />
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Abrir barra de chats e memória do Orion"
-            className="pointer-events-auto relative w-10 h-10 rounded-full flex items-center justify-center border shrink-0 shadow-sm transition-transform active:scale-95"
+            className="pointer-events-auto relative w-10 h-10 rounded-full flex items-center justify-center border shrink-0 transition-transform active:scale-95"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',
@@ -2051,52 +2053,125 @@ export const ChatView: React.FC<ChatViewProps> = ({
               aria-hidden="true"
             >
               <path
-                d="M3 6.25H15"
+                d="M3.5 6.5H14.5"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
                 strokeLinecap="round"
               />
               <path
-                d="M3 11.75H10.5"
+                d="M3.5 11.5H10.5"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
                 strokeLinecap="round"
               />
             </svg>
-            {memories.length > 0 && (
-              <span
-                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  borderColor: 'var(--bg-app)',
-                }}
-                aria-hidden="true"
-              />
-            )}
           </button>
 
           <span
-            className="pointer-events-auto flex-1 min-w-0 px-2 text-[14px] font-medium truncate"
+            className="pointer-events-auto flex-1 min-w-0 px-1 text-[15.5px] font-medium truncate"
             style={{ color: 'var(--text-primary)' }}
             title={activeThread.title}
           >
             {activeThread.title || 'Nova conversa'}
           </span>
 
-          <button
-            type="button"
-            onClick={() => handleNewChatClick('geral')}
-            aria-label="Novo chat com Orion"
-            title="Novo chat"
-            className="pointer-events-auto w-10 h-10 rounded-full flex items-center justify-center border shrink-0 shadow-sm transition-transform active:scale-95"
+          <div
+            className="pointer-events-auto relative flex items-center rounded-full border shrink-0 overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
             }}
           >
-            <SquarePen size={17} strokeWidth={1.9} />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowHeaderMenu(false);
+                handleNewChatClick('geral');
+              }}
+              aria-label="Novo chat com Orion"
+              title="Novo chat"
+              className="w-10 h-10 flex items-center justify-center transition-colors active:opacity-75"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <SquarePen size={17} strokeWidth={1.8} />
+            </button>
+            <span
+              className="w-px h-5"
+              style={{ backgroundColor: 'var(--border-subtle)' }}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              onClick={() => setShowHeaderMenu((v) => !v)}
+              aria-label="Opções da conversa"
+              aria-expanded={showHeaderMenu}
+              className="w-10 h-10 flex items-center justify-center transition-colors active:opacity-75"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <MoreVertical size={17} strokeWidth={1.8} />
+            </button>
+          </div>
+
+          {showHeaderMenu && (
+            <div
+              className="pointer-events-auto absolute right-4 top-full mt-1 w-52 rounded-[18px] border p-1.5 shadow-xl z-40 space-y-0.5"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-strong)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHeaderMenu(false);
+                  handleNewChatClick('geral');
+                }}
+                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <SquarePen size={15} />
+                Nova conversa
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHeaderMenu(false);
+                  setSidebarOpen(true);
+                }}
+                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Brain size={15} />
+                Memória ({memories.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHeaderMenu(false);
+                  onOpenCalendarConnect();
+                }}
+                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <CalendarPlus size={15} />
+                Google Calendar
+              </button>
+              {onOpenProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowHeaderMenu(false);
+                    onOpenProfile();
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <SlidersHorizontal size={15} />
+                  Configurações
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -2127,11 +2202,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
-      {/* Main Conversational Body */}
+      {/* Main Conversational Body — seamless Claude canvas */}
       <div
         ref={chatContentRef}
-        className="mt-3 flex-1 flex flex-col rounded-t-[28px] border-t px-4 pt-4"
-        style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--border-subtle)' }}
+        className="mt-1 flex-1 flex flex-col px-4 pt-2"
+        style={{ backgroundColor: 'var(--bg-app)' }}
       >
         {messages.length === 0 ? (
           <div className="flex-1 flex flex-col justify-center pb-6 space-y-6 animate-fade-up">
@@ -2141,7 +2216,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 style={{ color: 'var(--accent)' }}
                 aria-hidden="true"
               >
-                <OrionMark size={36} active={loading} />
+                <OrionMark size={34} active={loading} />
               </div>
               <h1
                 className="font-serif-editorial text-[29px] font-normal leading-[1.2] text-balance"
@@ -2149,12 +2224,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
               >
                 O que vamos pensar juntos?
               </h1>
-              <span
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium"
-                style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
-              >
-                Orion v2 · Engine ativa
-              </span>
             </div>
 
             {(() => {
@@ -2271,11 +2340,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 >
                   {isUser ? (
                     <div
-                      className="max-w-[85%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words"
+                      className="max-w-[85%] rounded-[20px] px-4 py-3 text-[15px] leading-[1.45] whitespace-pre-wrap break-words"
                       style={{
                         backgroundColor: 'var(--bg-user-message)',
                         color: 'var(--text-primary)',
-                        border: '1px solid var(--border-subtle)',
                       }}
                     >
                       {msg.content}
@@ -2424,12 +2492,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           />
                         )}
 
-                      {/* Memory Saved Pill (ChatGPT-style subtle notification) */}
+                      {/* Memory Saved Pill */}
                       {Array.isArray(msg.memoriasSalvas) && msg.memoriasSalvas.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setSidebarOpen(true)}
-                          className="ml-9 inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1 rounded-full border"
+                          className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1 rounded-full border"
                           style={{
                             backgroundColor: 'var(--bg-card)',
                             borderColor: 'var(--border-subtle)',
@@ -2441,20 +2509,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </button>
                       )}
 
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          className="w-6 h-6 flex items-center justify-center shrink-0 mt-1"
-                          style={{ color: 'var(--accent)' }}
-                          aria-hidden="true"
-                        >
-                          <OrionMark size={13} active={loading && isLastAssistant} />
-                        </span>
-                        <div
-                          className="flex-1 min-w-0 text-[14.5px] leading-[1.6]"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {renderMessageBody(msg.content)}
-                        </div>
+                      <div
+                        className="w-full text-[15.5px] leading-[1.65]"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {renderMessageBody(msg.content)}
                       </div>
 
                       <ChatActionCards
@@ -2531,7 +2590,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         !loading &&
                         Array.isArray(msg.sugestoesRapidas) &&
                         msg.sugestoesRapidas.length > 0 && (
-                          <div className="ml-9 flex flex-wrap gap-1.5 pt-1">
+                          <div className="flex flex-wrap gap-1.5 pt-1">
                             {msg.sugestoesRapidas.map((suggestion, idx) => (
                               <motion.button
                                 key={suggestion}
@@ -2821,14 +2880,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
             e.preventDefault();
             void sendMessage();
           }}
-          className={`border shadow-sm grid grid-cols-[40px_minmax(0,1fr)_40px] items-end transition-[border-radius] duration-150 rounded-[26px] px-3 pt-3 pb-2 gap-x-2 gap-y-2 ${
-            isComposerExpanded ? 'rounded-[24px]' : ''
-          }`}
+          className="border shadow-sm grid grid-cols-[38px_minmax(0,1fr)_38px] items-center rounded-[28px] px-2 py-1.5 gap-2 transition-all duration-150"
           style={{
             backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-strong)',
+            borderColor: 'var(--border-subtle)',
           }}
         >
+          <button
+            type="button"
+            onClick={() => setShowQuickMenu((v) => !v)}
+            aria-label="Atalhos do Orion"
+            aria-expanded={showQuickMenu}
+            className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 col-start-1 self-end"
+            style={{
+              backgroundColor: showQuickMenu ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+              color: showQuickMenu ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+          >
+            <Plus size={19} strokeWidth={1.9} />
+          </button>
+
           <textarea
             ref={inputRef}
             rows={1}
@@ -2855,11 +2926,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 }
               }
             }}
-            placeholder="Perguntar ao Orion..."
+            placeholder="Pergunte ao Orion"
             aria-label="Mensagem para o Orion"
-            className={`w-full min-w-0 bg-transparent text-[15px] leading-[1.45] outline-none resize-none ${
-              'col-span-3 row-start-1 px-1 py-0.5'
-            }`}
+            className="w-full min-w-0 bg-transparent text-[15.5px] leading-[1.45] outline-none resize-none col-start-2 py-1.5"
             style={{
               color: 'var(--text-primary)',
               maxHeight: '180px',
@@ -2867,37 +2936,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
           />
 
           <button
-            type="button"
-            onClick={() => setShowQuickMenu((v) => !v)}
-            aria-label="Atalhos do Orion"
-            aria-expanded={showQuickMenu}
-            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 col-start-1 row-start-2"
-            style={{
-              backgroundColor: showQuickMenu ? 'var(--bg-hero)' : 'transparent',
-              color: showQuickMenu ? 'var(--accent)' : 'var(--text-secondary)',
-            }}
-          >
-            <Plus size={20} strokeWidth={2} />
-          </button>
-
-          <span
-            className="col-start-2 row-start-2 justify-self-start self-center rounded-full px-3 py-1.5 text-[11.5px] font-medium"
-            style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
-          >
-            Orion Auto
-          </span>
-
-          <button
             type="submit"
             disabled={!input.trim() || loading}
             aria-label={loading ? 'Orion está respondendo' : 'Enviar mensagem ao Orion'}
-            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-40 col-start-3 row-start-2"
+            className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-45 col-start-3 self-end"
             style={{
-              backgroundColor: input.trim() && !loading ? '#FFFFFF' : 'var(--bg-card-soft)',
-              color: input.trim() && !loading ? '#111110' : 'var(--text-muted)',
+              backgroundColor: input.trim() && !loading ? '#F2F0EA' : 'var(--bg-card-soft)',
+              color: input.trim() && !loading ? '#141413' : 'var(--text-secondary)',
             }}
           >
-            {loading ? <Square size={12} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.4} />}
+            {loading ? <Square size={12} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.2} />}
           </button>
         </form>
       </div>
