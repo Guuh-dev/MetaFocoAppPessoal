@@ -142,15 +142,15 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={SPRING_SHEET}
-            className="w-[82%] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden"
+            className="w-[82%] max-w-[320px] h-full flex flex-col border-r shadow-2xl overflow-hidden"
             style={{
               backgroundColor: 'var(--bg-app)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-primary)',
             }}
           >
-        {/* ChatGPT-style Minimalist Drawer Header */}
-        <div className="px-5 pt-[max(1.1rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-2">
+        {/* Claude-style Minimalist Drawer Header */}
+        <div className="px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-2">
           {section === 'memories' ? (
             <button
               type="button"
@@ -162,17 +162,12 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
               <span>Memória do Orion</span>
             </button>
           ) : (
-            <div className="min-w-0">
-              <h2 className="font-serif-editorial text-[25px] font-medium tracking-tight leading-none">
-                META
-              </h2>
-              <p className="mt-1 text-[11px] tracking-wide" style={{ color: 'var(--text-muted)' }}>
-                Orion · foco com intenção
-              </p>
-            </div>
+            <h2 className="font-serif-editorial text-[26px] font-medium tracking-tight leading-none">
+              Orion
+            </h2>
           )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -181,23 +176,13 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
               }}
               aria-label="Buscar conversas ou memórias"
               aria-expanded={searchOpen}
-              className="w-10 h-10 rounded-full flex items-center justify-center border transition-colors"
+              className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
               style={{
-                backgroundColor: searchOpen ? 'var(--bg-hero)' : 'var(--bg-card)',
-                borderColor: searchOpen ? 'var(--accent)' : 'var(--border-subtle)',
-                color: searchOpen ? 'var(--accent)' : 'var(--text-primary)',
+                backgroundColor: searchOpen ? 'var(--bg-card-soft)' : 'transparent',
+                color: searchOpen ? 'var(--accent)' : 'var(--text-secondary)',
               }}
             >
-              <Search size={18} strokeWidth={1.9} />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fechar barra lateral"
-              className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <X size={18} />
+              <Search size={18} strokeWidth={1.8} />
             </button>
           </div>
         </div>
@@ -381,10 +366,10 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                 style={{ backgroundColor: 'var(--border-subtle)' }}
               />
 
-              {/* Borderless Chat History List */}
+              {/* Claude-style Clean Section Label & Active Pill */}
               <div className="space-y-0.5 px-1" aria-label="Histórico de conversas">
                 <p
-                  className="px-2.5 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em]"
+                  className="px-2.5 pt-1 pb-1.5 text-[12px] font-medium"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   Recentes
@@ -404,7 +389,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                     return (
                       <div
                         key={thread.id}
-                        className="group min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-2 transition-colors"
+                        className="group min-h-[42px] px-3 rounded-[12px] flex items-center gap-2 transition-colors"
                         style={{
                           backgroundColor: isActive ? 'var(--bg-card-soft)' : 'transparent',
                         }}
@@ -419,26 +404,21 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                         >
                           <span
                             className={`text-[14.5px] truncate ${
-                              isActive ? 'font-semibold' : 'font-normal'
+                              isActive ? 'font-medium' : 'font-normal'
                             }`}
-                            style={{ color: 'var(--text-primary)' }}
+                            style={{
+                              color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            }}
                           >
                             {thread.title}
                           </span>
-                          {isActive && (
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: 'var(--accent)' }}
-                              aria-label="Conversa atual"
-                            />
-                          )}
                         </button>
                         <button
                           type="button"
                           onClick={() => onDeleteThread(thread.id)}
                           aria-label={`Excluir conversa "${thread.title}"`}
-                          className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 opacity-45 hover:opacity-100 transition-opacity"
-                          style={{ color: 'var(--text-secondary)' }}
+                          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 opacity-0 group-hover:opacity-80 focus:opacity-100 transition-opacity"
+                          style={{ color: 'var(--text-muted)' }}
                         >
                           <Trash2 size={14} />
                         </button>
