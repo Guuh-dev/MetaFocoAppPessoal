@@ -122,7 +122,7 @@ const THEMES: {
   {
     id: 'claude',
     name: 'Carvão & Terracota',
-    subtitle: 'Escuro quente estilo Claude',
+    subtitle: 'Carvão escuro e terracota',
     swatchBg: '#141413',
     swatchAccent: '#D97757',
   },
@@ -158,6 +158,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onResetApp,
 }) => {
   const [activeTab, setActiveTab] = useState<'general' | 'professions' | 'windows'>(initialSection);
+  const [fontStyle, setFontStyle] = useState<'default' | 'editorial' | 'compact'>(() => {
+    try {
+      const saved = localStorage.getItem('meta_font_style_v1');
+      return saved === 'editorial' || saved === 'compact' ? saved : 'default';
+    } catch {
+      return 'default';
+    }
+  });
   const [confirmReset, setConfirmReset] = useState(false);
   const [memoriesExpanded, setMemoriesExpanded] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
@@ -184,6 +192,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  React.useEffect(() => {
+    document.documentElement.dataset.fontStyle = fontStyle;
+    localStorage.setItem('meta_font_style_v1', fontStyle);
+  }, [fontStyle]);
 
   React.useEffect(() => {
     if (open) {
@@ -496,8 +509,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="font-serif-editorial text-[22px] font-semibold">
-              Perfil & Ajustes
+            <h2 className="font-serif-editorial text-[24px] font-medium">
+              Configurações
             </h2>
             <p className="text-[12.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
               Nível {levelInfo.level} · Rank {levelInfo.rank} · {state.totalXp.toLocaleString('pt-BR')} XP
@@ -563,6 +576,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             transition={{ duration: 0.32, ease: META_EASE }}
             className="space-y-5"
           >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
+              Conta
+            </p>
+
             {/* Name */}
             <label className="block space-y-1.5">
               <span className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
@@ -581,6 +598,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 }}
               />
             </label>
+
+            <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
+              Aparência
+            </p>
 
             {/* Quick Dark Mode Toggle */}
             <div
@@ -690,6 +711,60 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 })}
               </div>
             </div>
+
+            <section className="space-y-2" aria-labelledby="font-style-heading">
+              <span
+                id="font-style-heading"
+                className="text-[12.5px] font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Estilo de fonte
+              </span>
+              <div
+                className="grid grid-cols-3 gap-1 rounded-2xl border p-1"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {([
+                  { id: 'default', label: 'Padrão', sample: 'Aa' },
+                  { id: 'editorial', label: 'Editorial', sample: 'Aa' },
+                  { id: 'compact', label: 'Compacto', sample: 'Aa' },
+                ] as const).map((option) => {
+                  const active = fontStyle === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFontStyle(option.id)}
+                      className="min-h-[66px] rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-0.5 border transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-hero)' : 'transparent',
+                        borderColor: active ? 'var(--accent)' : 'transparent',
+                        color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <span
+                        className={option.id === 'editorial' ? 'font-serif-editorial' : ''}
+                        style={{
+                          fontSize: option.id === 'compact' ? '15px' : '19px',
+                          fontWeight: option.id === 'compact' ? 600 : 400,
+                        }}
+                      >
+                        {option.sample}
+                      </span>
+                      <span className="text-[11px] font-medium">{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
+              App
+            </p>
 
             {/* Reminders & Notifications Card */}
             <div
@@ -1045,6 +1120,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </p>
               )}
             </div>
+
+            <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
+              Atualizações OTA
+            </p>
 
             {/* Native OTA Update & Version Card */}
             <div

@@ -4,6 +4,8 @@
 :root,
 [data-theme="sage"] {
   color-scheme: light;
+  --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #EFECE6;
   --bg-app: #FAF8F5;
   --bg-card: #FFFFFF;
@@ -18,6 +20,7 @@
   --text-primary: #1C1917;
   --text-secondary: #6B655E;
   --text-muted: #9B948B;
+  --bg-user-message: #E8EEF4;
   --ring-track: rgba(27, 107, 82, 0.16);
   --chart-bar-muted: #B8C9C1;
 
@@ -36,13 +39,13 @@
 /* Claude-inspired Warm Charcoal Dark Mode */
 [data-theme="claude"] {
   color-scheme: dark;
-  --bg-outer: #0C0C0B;
+  --bg-outer: #0B0B0A;
   --bg-app: #141413;
-  --bg-card: #1F1F1D;
-  --bg-card-soft: #282825;
+  --bg-card: #1D1D1B;
+  --bg-card-soft: #222220;
   --bg-hero: #25201D;
   --bg-nav-pill: #2E2622;
-  --border-subtle: rgba(242, 240, 234, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(242, 240, 234, 0.16);
   --accent: #D97757;
   --accent-soft: #2E231E;
@@ -50,6 +53,7 @@
   --text-primary: #F2F0EA;
   --text-secondary: #A6A39B;
   --text-muted: #76736C;
+  --bg-user-message: #1E2631;
   --ring-track: rgba(217, 119, 87, 0.22);
   --chart-bar-muted: #3A3733;
 
@@ -67,6 +71,8 @@
 
 [data-theme="obsidian"] {
   color-scheme: dark;
+  --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #090A0A;
   --bg-app: #111312;
   --bg-card: #1B1F1D;
@@ -81,6 +87,7 @@
   --text-primary: #F5F3EE;
   --text-secondary: #B4B0A8;
   --text-muted: #7F7C75;
+  --bg-user-message: #1E2631;
   --ring-track: rgba(94, 234, 212, 0.18);
   --chart-bar-muted: #2F403A;
 
@@ -98,6 +105,8 @@
 
 [data-theme="terracotta"] {
   color-scheme: light;
+  --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: 'Newsreader', Georgia, serif;
   --bg-outer: #EFE5D8;
   --bg-app: #FAF4EC;
   --bg-card: #FFFDF9;
@@ -112,6 +121,7 @@
   --text-primary: #2A1E1A;
   --text-secondary: #6E5B53;
   --text-muted: #9E8B82;
+  --bg-user-message: #E8EEF4;
   --ring-track: rgba(184, 74, 44, 0.16);
   --chart-bar-muted: #D8BFB2;
 
@@ -130,9 +140,11 @@
 @layer base {
   html,
   body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-interface);
     background-color: var(--bg-outer);
     color: var(--text-primary);
+    line-height: 1.6;
+    letter-spacing: -0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior-y: none;
@@ -146,8 +158,18 @@
   }
 
   .font-serif-editorial {
-    font-family: 'Fraunces', Georgia, serif;
+    font-family: var(--font-editorial);
     letter-spacing: -0.02em;
+  }
+
+  [data-font-style='editorial'] body {
+    letter-spacing: -0.015em;
+  }
+
+  [data-font-style='compact'] body {
+    font-size: 0.94rem;
+    line-height: 1.45;
+    letter-spacing: 0;
   }
 
   .tabular-nums {

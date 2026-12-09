@@ -2,6 +2,12 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.4.0] - 2026-12-09
+### Changed
+- **Editorial Minimal UI:** Added the Inter + Newsreader typography system, refined warm-charcoal surfaces and terracotta accents, a centered Orion empty state, floating chat composer, message copy/regenerate controls, and responsive safe-area spacing.
+- **Navigation & Appearance:** Refined the META sidebar with direct app navigation and added persistent Default, Editorial, and Compact font-style preferences in settings.
+- **Web-only Release:** Advanced `META_WEB_VERSION` to `2.4.0` while keeping the Android app version frozen at `2.0.0`; chat actions, execution receipts, undo, and Calendar approval flows remain intact.
+
 ## [2.1.0] - 2026-12-07
 ### Added
 - **Tavily & Exa Search Cascade + Read-Only GitHub Portfolio Connector (`serverIntegrations.ts`):** Parallel Tavily (`/search`) and Exa (`/search` with neural highlights) under a 2.5s latency budget with 15-min cache and transparent fallback to official docs/DDG/Wikipedia, plus real-time GitHub repo context injection (`GITHUB_USERNAME` / `GITHUB_TOKEN`).

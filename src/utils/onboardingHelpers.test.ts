@@ -44,7 +44,7 @@ test('themeHelpers dark check, meta colors, guards, and SSR listener behave safe
   assert.equal(getThemeMetaColor('obsidian'), THEME_META_COLORS.obsidian);
   assert.equal(getThemeMetaColor('obsidian'), '#111312');
   assert.equal(getThemeMetaColor('sage'), '#FAF8F5');
-  assert.equal(getThemeMetaColor('claude'), '#141413');
+  assert.equal(getThemeMetaColor('claude'), '#0B0B0A');
   assert.equal(getThemeMetaColor('terracotta'), '#FAF4EC');
 
   assert.equal(isResolvedThemeId('obsidian'), true);

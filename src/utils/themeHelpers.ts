@@ -10,7 +10,7 @@ export const RESOLVED_THEME_IDS: readonly ResolvedThemeId[] = [
 export const THEME_META_COLORS: Record<ResolvedThemeId, string> = {
   obsidian: '#111312',
   sage: '#FAF8F5',
-  claude: '#141413',
+  claude: '#0B0B0A',
   terracotta: '#FAF4EC',
 };
 
