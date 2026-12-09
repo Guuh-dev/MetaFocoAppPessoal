@@ -33,7 +33,7 @@ import type {
 } from '../types/meta';
 import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
 import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
-import { getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
+import { getRememberedThemeVariant, getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { META_APP_VERSION, META_WEB_VERSION } from '../constants/release';
@@ -135,6 +135,22 @@ const THEMES: {
   },
 ];
 
+const InsetGroup: React.FC<{ children: React.ReactNode; className?: string }> = ({
+  children,
+  className = '',
+}) => (
+  <div
+    className={`rounded-[20px] border overflow-hidden ${className}`}
+    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+  >
+    {children}
+  </div>
+);
+
+const InsetDivider: React.FC = () => (
+  <div className="h-px w-full" style={{ backgroundColor: 'var(--border-subtle)' }} aria-hidden="true" />
+);
+
 export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   open,
   initialSection = 'general',
@@ -167,6 +183,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     }
   });
   const [confirmReset, setConfirmReset] = useState(false);
+  const [showAllThemes, setShowAllThemes] = useState(false);
   const [memoriesExpanded, setMemoriesExpanded] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showExactAlarmHelp, setShowExactAlarmHelp] = useState(false);
@@ -233,6 +250,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     typeof systemPrefersLight === 'boolean' ? systemPrefersLight : getSystemPrefersLight();
   const resolvedTheme = resolveTheme(state.profile.theme, effectivePrefersLight);
   const isDark = isDarkResolvedTheme(resolvedTheme);
+  const rememberedDarkTheme = getRememberedThemeVariant('dark') ?? 'obsidian';
+  const rememberedLightTheme = getRememberedThemeVariant('light') ?? 'sage';
+  const isAutoTheme = state.profile.theme === 'system';
+  const darkPreviewTheme: ThemeId =
+    !isAutoTheme && isDark ? state.profile.theme : rememberedDarkTheme;
+  const lightPreviewTheme: ThemeId =
+    !isAutoTheme && !isDark ? state.profile.theme : rememberedLightTheme;
+  const responseFont = state.profile.chatResponseFont ?? 'sans';
 
   const toggleWindow = (dayOfWeek: number) => {
     const updated = state.freeWindows.map((w) =>
@@ -590,187 +615,354 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               Conta
             </p>
 
-            {/* Name */}
-            <label className="block space-y-1.5">
-              <span className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Seu nome
-              </span>
-              <input
-                type="text"
-                value={state.profile.name}
-                onChange={(e) => onUpdateProfile({ name: e.target.value })}
-                placeholder="Como prefere ser chamado?"
-                className="w-full min-h-[46px] rounded-[16px] px-4 text-[14.5px] border outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
+            <InsetGroup>
+              <label className="flex items-center gap-3 px-4 py-3">
+                <span
+                  className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+                  aria-hidden="true"
+                >
+                  <Sparkles size={16} />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span
+                    className="block text-[12.5px] font-semibold"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Seu nome
+                  </span>
+                  <input
+                    type="text"
+                    value={state.profile.name}
+                    onChange={(e) => onUpdateProfile({ name: e.target.value })}
+                    placeholder="Como prefere ser chamado?"
+                    className="w-full min-h-[30px] bg-transparent text-[14.5px] outline-none"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                </span>
+              </label>
+            </InsetGroup>
 
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
               Aparência
             </p>
 
-            {/* Quick Dark Mode Toggle */}
-            <div
-              className="rounded-[18px] p-4 border flex items-center justify-between gap-3"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {isDark ? (
-                  <Moon size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
-                ) : (
-                  <Sun size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <p className="text-[14px] font-semibold">Modo escuro</p>
+            <InsetGroup>
+              {/* Quick Dark Mode Toggle */}
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {isDark ? (
+                    <Moon size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                  ) : (
+                    <Sun size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-semibold">Modo escuro</p>
+                    <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                      {state.profile.theme === 'system'
+                        ? `Automático do sistema (${isDark ? 'Obsidiana ativo' : 'Sálvia ativo'})`
+                        : state.profile.theme === 'claude'
+                          ? 'Carvão & Terracota ativo'
+                          : state.profile.theme === 'terracotta'
+                            ? 'Terracota & Areia ativo'
+                            : isDark
+                              ? 'Obsidiana & Esmeralda ativo'
+                              : 'Sálvia & Creme ativo'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Alternar modo escuro"
+                  aria-checked={isDark}
+                  onClick={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
+                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
+                  style={{
+                    backgroundColor: isDark ? 'var(--accent)' : 'var(--border-strong)',
+                    justifyContent: isDark ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                </button>
+              </div>
+
+              <InsetDivider />
+
+              {/* Response font preference */}
+              <div className="px-4 py-3 space-y-2.5">
+                <div>
+                  <p className="text-[14px] font-semibold">Fonte das respostas</p>
                   <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                    {state.profile.theme === 'system'
-                      ? `Automático do sistema (${isDark ? 'Obsidiana ativo' : 'Sálvia ativo'})`
-                      : state.profile.theme === 'claude'
-                        ? 'Carvão & Terracota ativo'
-                        : state.profile.theme === 'terracotta'
-                          ? 'Terracota & Areia ativo'
-                          : isDark
-                            ? 'Obsidiana & Esmeralda ativo'
-                            : 'Sálvia & Creme ativo'}
+                    Escolha como o Orion escreve no chat
                   </p>
                 </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label="Alternar modo escuro"
-                aria-checked={isDark}
-                onClick={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
-                className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
-                style={{
-                  backgroundColor: isDark ? 'var(--accent)' : 'var(--border-strong)',
-                  justifyContent: isDark ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-              </button>
-            </div>
-
-            {/* Theme Selector */}
-            <div className="space-y-2">
-              <span className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Tema visual
-              </span>
-              <div className="space-y-2">
-                {THEMES.map((t) => {
-                  const active = state.profile.theme === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onUpdateProfile({ theme: t.id })}
-                      aria-pressed={active}
-                      className="w-full min-h-[54px] rounded-[16px] px-4 py-2 border flex items-center justify-between transition-colors text-left gap-2"
-                      style={{
-                        backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card)',
-                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                      }}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className="w-7 h-7 rounded-full border flex items-center justify-center shrink-0"
-                          style={{
-                            background: t.isSystem
-                              ? 'linear-gradient(135deg, #111312 50%, #FAF8F5 50%)'
-                              : t.swatchBg,
-                            borderColor: 'rgba(128,128,128,0.28)',
-                          }}
-                          aria-hidden="true"
-                        >
-                          <span
-                            className="w-3 h-3 rounded-full"
-                            style={{ backgroundColor: t.swatchAccent }}
-                          />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="text-[14px] font-semibold leading-tight">{t.name}</p>
-                            {t.isSystem && (
-                              <span
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
-                                style={{
-                                  backgroundColor: 'var(--bg-card-soft)',
-                                  color: 'var(--accent)',
-                                }}
-                              >
-                                <Monitor size={10} />
-                                {effectivePrefersLight ? 'Claro detectado' : 'Escuro detectado'}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                            {t.subtitle}
-                          </p>
-                        </div>
-                      </div>
-                      {active && <Check size={17} style={{ color: 'var(--accent)' }} className="shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <section className="space-y-2" aria-labelledby="font-style-heading">
-              <span
-                id="font-style-heading"
-                className="text-[12.5px] font-semibold"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Estilo de fonte
-              </span>
-              <div
-                className="grid grid-cols-3 gap-1 rounded-2xl border p-1"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {([
-                  { id: 'default', label: 'Padrão', sample: 'Aa' },
-                  { id: 'editorial', label: 'Editorial', sample: 'Aa' },
-                  { id: 'compact', label: 'Compacto', sample: 'Aa' },
-                ] as const).map((option) => {
-                  const active = fontStyle === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setFontStyle(option.id)}
-                      className="min-h-[66px] rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-0.5 border transition-colors"
-                      style={{
-                        backgroundColor: active ? 'var(--bg-hero)' : 'transparent',
-                        borderColor: active ? 'var(--accent)' : 'transparent',
-                        color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      <span
-                        className={option.id === 'editorial' ? 'font-serif-editorial' : ''}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    { id: 'sans', label: 'Sans', description: 'Inter' },
+                    { id: 'serif', label: 'Serif', description: 'Newsreader' },
+                  ] as const).map((option) => {
+                    const active = responseFont === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateProfile({ chatResponseFont: option.id })}
+                        className="min-h-[56px] rounded-[14px] border px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 transition-colors"
                         style={{
-                          fontSize: option.id === 'compact' ? '15px' : '19px',
-                          fontWeight: option.id === 'compact' ? 600 : 400,
+                          backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
                         }}
                       >
-                        {option.sample}
-                      </span>
-                      <span className="text-[11px] font-medium">{option.label}</span>
-                    </button>
-                  );
-                })}
+                        <span
+                          className={`text-[18px] leading-none ${
+                            option.id === 'serif' ? 'font-serif-editorial' : ''
+                          }`}
+                        >
+                          Aa
+                        </span>
+                        <span className="text-[11.5px] font-semibold">{option.label}</span>
+                        <span className="text-[10px] opacity-75">{option.description}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </section>
+
+              <InsetDivider />
+
+              {/* Theme mini-previews */}
+              <div className="px-4 py-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[14px] font-semibold">Tema visual</span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {THEMES.find((t) => t.id === state.profile.theme)?.name ?? 'Automático (Sistema)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={isAutoTheme}
+                    onClick={() => onUpdateProfile({ theme: 'system' })}
+                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    style={{
+                      borderColor: isAutoTheme ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor: isAutoTheme ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                    }}
+                  >
+                    <span
+                      className="block h-16 rounded-[10px] border"
+                      style={{
+                        background: 'linear-gradient(135deg, #141413 50%, #FAF8F5 50%)',
+                        borderColor: 'rgba(128,128,128,0.22)',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold">
+                      <Monitor size={11} />
+                      Automático
+                    </span>
+                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                      {effectivePrefersLight ? 'Claro' : 'Escuro'} do sistema
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={!isAutoTheme && isDark}
+                    onClick={() => onUpdateProfile({ theme: darkPreviewTheme })}
+                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    style={{
+                      borderColor: !isAutoTheme && isDark ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor:
+                        !isAutoTheme && isDark ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                    }}
+                  >
+                    <span
+                      className="block h-16 rounded-[10px] border relative overflow-hidden"
+                      style={{
+                        background: 'linear-gradient(160deg, #141413 0%, #1F1F1D 100%)',
+                        borderColor: 'rgba(128,128,128,0.22)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="absolute left-2 top-2 w-2 h-2 rounded-full"
+                        style={{ backgroundColor: '#D97757' }}
+                      />
+                      <span
+                        className="absolute left-2 top-6 right-3 h-1.5 rounded-full"
+                        style={{ backgroundColor: '#3A3A37' }}
+                      />
+                      <span
+                        className="absolute left-2 top-9 right-6 h-1.5 rounded-full"
+                        style={{ backgroundColor: '#2B2B28' }}
+                      />
+                    </span>
+                    <span className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold">
+                      <Moon size={11} />
+                      Escuro
+                    </span>
+                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                      {THEMES.find((t) => t.id === darkPreviewTheme)?.name.replace(' (Sistema)', '') ??
+                        'Obsidiana'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={!isAutoTheme && !isDark}
+                    onClick={() => onUpdateProfile({ theme: lightPreviewTheme })}
+                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    style={{
+                      borderColor: !isAutoTheme && !isDark ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor:
+                        !isAutoTheme && !isDark ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                    }}
+                  >
+                    <span
+                      className="block h-16 rounded-[10px] border relative overflow-hidden"
+                      style={{
+                        background: 'linear-gradient(160deg, #FAF8F5 0%, #F4F1EB 100%)',
+                        borderColor: 'rgba(128,128,128,0.22)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="absolute left-2 top-2 w-2 h-2 rounded-full"
+                        style={{ backgroundColor: '#B84A2C' }}
+                      />
+                      <span
+                        className="absolute left-2 top-6 right-3 h-1.5 rounded-full"
+                        style={{ backgroundColor: '#E4DED3' }}
+                      />
+                      <span
+                        className="absolute left-2 top-9 right-6 h-1.5 rounded-full"
+                        style={{ backgroundColor: '#EDE8DE' }}
+                      />
+                    </span>
+                    <span className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold">
+                      <Sun size={11} />
+                      Claro
+                    </span>
+                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                      {THEMES.find((t) => t.id === lightPreviewTheme)?.name.replace(' (Sistema)', '') ??
+                        'Sálvia'}
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAllThemes((v) => !v)}
+                  aria-expanded={showAllThemes}
+                  className="w-full min-h-[34px] rounded-[12px] text-[12px] font-semibold flex items-center justify-center gap-1.5"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {showAllThemes ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {showAllThemes ? 'Ocultar temas' : 'Mais temas'}
+                </button>
+
+                {showAllThemes && (
+                  <div className="space-y-1.5">
+                    {THEMES.map((t) => {
+                      const active = state.profile.theme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => onUpdateProfile({ theme: t.id })}
+                          aria-pressed={active}
+                          className="w-full min-h-[46px] rounded-[14px] px-3 py-1.5 border flex items-center justify-between transition-colors text-left gap-2"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                          }}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-6 h-6 rounded-full border flex items-center justify-center shrink-0"
+                              style={{
+                                background: t.isSystem
+                                  ? 'linear-gradient(135deg, #111312 50%, #FAF8F5 50%)'
+                                  : t.swatchBg,
+                                borderColor: 'rgba(128,128,128,0.28)',
+                              }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full"
+                                style={{ backgroundColor: t.swatchAccent }}
+                              />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-[13px] font-semibold leading-tight">
+                                {t.name}
+                              </span>
+                              <span className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                                {t.subtitle}
+                              </span>
+                            </span>
+                          </span>
+                          {active && (
+                            <Check size={16} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <InsetDivider />
+
+              {/* Interface font style */}
+              <div className="px-4 py-3 space-y-2">
+                <span className="text-[14px] font-semibold">Estilo de fonte</span>
+                <div
+                  className="grid grid-cols-3 gap-1 rounded-2xl border p-1"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {([
+                    { id: 'default', label: 'Padrão', sample: 'Aa' },
+                    { id: 'editorial', label: 'Editorial', sample: 'Aa' },
+                    { id: 'compact', label: 'Compacto', sample: 'Aa' },
+                  ] as const).map((option) => {
+                    const active = fontStyle === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setFontStyle(option.id)}
+                        className="min-h-[60px] rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-0.5 border transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-hero)' : 'transparent',
+                          borderColor: active ? 'var(--accent)' : 'transparent',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        <span
+                          className={option.id === 'editorial' ? 'font-serif-editorial' : ''}
+                          style={{
+                            fontSize: option.id === 'compact' ? '15px' : '19px',
+                            fontWeight: option.id === 'compact' ? 600 : 400,
+                          }}
+                        >
+                          {option.sample}
+                        </span>
+                        <span className="text-[11px] font-medium">{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </InsetGroup>
 
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
               App
