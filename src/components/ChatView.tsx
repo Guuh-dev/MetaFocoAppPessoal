@@ -2017,23 +2017,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
       className={`flex flex-col ${
         isKeyboardOpen ? 'min-h-[100dvh] pb-3' : 'min-h-[calc(100dvh-5.4rem)] pb-[96px]'
       }`}
-      style={{ paddingTop: 'max(4.5rem, calc(env(safe-area-inset-top, 0px) + 4rem))' }}
+      style={{
+        paddingTop:
+          'max(4.75rem, calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)) + 4.25rem))',
+      }}
     >
       {/* Claude-style Minimalist Top Bar: Menu (=) | Title | Grouped [New Chat | Menu] Pill */}
-      <header className="fixed top-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
+      <header className="fixed top-0 left-0 right-0 z-40 flex justify-center pointer-events-none">
         <div
-          className={`relative w-full pointer-events-none flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
-            isNativeApp ? '' : 'md:max-w-[430px] md:mt-4'
+          className={`relative w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 backdrop-blur-md ${
+            isNativeApp ? '' : 'md:max-w-[430px] md:mt-4 md:rounded-t-[36px]'
           }`}
+          style={{
+            backgroundColor: 'color-mix(in srgb, var(--bg-app) 95%, transparent)',
+          }}
         >
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 top-0 h-[76px] pointer-events-none -z-10"
-            style={{
-              background:
-                'linear-gradient(to bottom, var(--bg-app) 0%, color-mix(in srgb, var(--bg-app) 88%, transparent) 60%, transparent 100%)',
-            }}
-          />
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}

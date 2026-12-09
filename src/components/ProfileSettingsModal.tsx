@@ -55,7 +55,7 @@ import {
 } from '../services/otaService';
 import { AnimatePresence, motion } from 'motion/react';
 import { initNativeNotifications, sendTestNotification } from '../services/nativeNotifications';
-import { BottomSheetModal, META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
 
 export interface ProfessionPromptLaunchPayload {
@@ -495,37 +495,47 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     .filter((w): w is FreeWindow => Boolean(w));
 
   return (
-    <BottomSheetModal
-      open={open}
-      ariaLabel="Perfil e Configurações"
-      onBackdropClick={onClose}
-      sheetClassName="w-full md:max-w-[430px] max-h-[88dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5"
-    >
-        <div
-          className="w-10 h-1 rounded-full mx-auto mb-1 sm:hidden"
-          style={{ backgroundColor: 'var(--border-strong)' }}
-          aria-hidden="true"
-        />
-
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-serif-editorial text-[24px] font-medium">
-              Configurações
-            </h2>
-            <p className="text-[12.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              Nível {levelInfo.level} · Rank {levelInfo.rank} · {state.totalXp.toLocaleString('pt-BR')} XP
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar configurações"
-            className="w-10 h-10 rounded-full flex items-center justify-center"
-            style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Perfil e Configurações"
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 18 }}
+          transition={{ duration: 0.24, ease: META_EASE }}
+          className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden"
+          style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
+        >
+          {/* Clean full-viewport header so underlying chat never bleeds through */}
+          <div
+            className="w-full md:max-w-[430px] shrink-0 flex items-center justify-between gap-2 px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 border-b"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--border-subtle)',
+            }}
           >
-            <X size={18} />
-          </button>
-        </div>
+            <div>
+              <h2 className="font-serif-editorial text-[24px] font-medium leading-tight">
+                Configurações
+              </h2>
+              <p className="text-[12.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                Nível {levelInfo.level} · Rank {levelInfo.rank} · {state.totalXp.toLocaleString('pt-BR')} XP
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar configurações"
+              className="w-10 h-10 rounded-full flex items-center justify-center transition-transform active:scale-95"
+              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="w-full md:max-w-[430px] flex-1 overflow-y-auto px-5 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-5">
 
         {/* Sub-tabs */}
         <div
@@ -1653,6 +1663,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           </motion.div>
         )}
         </AnimatePresence>
-    </BottomSheetModal>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
