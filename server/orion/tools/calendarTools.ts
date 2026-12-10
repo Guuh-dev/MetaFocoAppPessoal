@@ -12,6 +12,11 @@ import {
   resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
+import {
+  buildNoMatchRecoveryHint,
+  findFuzzyItemCandidates,
+  formatZodValidationError,
+} from '../toolFeedback';
 import type {
   CalendarEventScope,
   OrionCalendarEventSnapshot,
@@ -94,6 +99,11 @@ export async function executeListCalendarEvents(
 ): Promise<Record<string, unknown>> {
   const parsed = listCalendarEventsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'list_calendar_events',
+      parsed.error,
+      'Informe scopes válidos (today, past, future, all, date_range) e opcionalmente titleQuery, startDate, endDate.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'list_calendar_events',
       args: rawArgs,
@@ -105,9 +115,9 @@ export async function executeListCalendarEvents(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao listar eventos do Google Calendar.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, events: [] };
+    return { ...feedback, events: [] };
   }
 
   const { scopes, titleQuery, startDate, endDate } = parsed.data;
@@ -181,6 +191,11 @@ export async function executeCreateCalendarEvents(
 ): Promise<Record<string, unknown>> {
   const parsed = createCalendarEventsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'create_calendar_events',
+      parsed.error,
+      'Envie events: [{ title, startTime ("HH:mm"), date? ("YYYY-MM-DD"), endTime?, durationMinutes? }] com pelo menos 1 evento.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'create_calendar_events',
       args: rawArgs,
@@ -192,9 +207,9 @@ export async function executeCreateCalendarEvents(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao criar eventos no Google Calendar.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, createdEvents: [] };
+    return { ...feedback, createdEvents: [] };
   }
 
   const { events } = parsed.data;
@@ -307,6 +322,11 @@ export async function executeDeleteCalendarEvents(
 ): Promise<Record<string, unknown>> {
   const parsed = deleteCalendarEventsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'delete_calendar_events',
+      parsed.error,
+      'Informe scopes válidos (today, past, future, all, date_range) e opcionalmente targetIds ou titleMatch.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'delete_calendar_events',
       args: rawArgs,
@@ -318,9 +338,9 @@ export async function executeDeleteCalendarEvents(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao excluir eventos do Google Calendar.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, deletedEvents: [] };
+    return { ...feedback, deletedEvents: [] };
   }
 
   const { scopes, targetIds, titleMatch, startDate, endDate } = parsed.data;
@@ -459,6 +479,28 @@ export async function executeDeleteCalendarEvents(
     warnings,
   });
 
+  const recoveryQuery = titleMatch || (targetIds && targetIds[0]) || '';
+  const suggestedCandidates =
+    matchedEvents.length === 0 && recoveryQuery
+      ? findFuzzyItemCandidates(
+          recoveryQuery,
+          ctx.workingEvents
+            .filter(
+              (ev) =>
+                ev.canEdit !== false &&
+                ev.eventType !== 'birthday' &&
+                ev.eventType !== 'fromGmail'
+            )
+            .map((ev) => ({
+              id: ev.id,
+              title: ev.summary,
+              date: ev.date,
+              scheduledTime: ev.startTime,
+            })),
+          5
+        )
+      : [];
+
   return {
     ok: failedIds.length === 0,
     partial: status === 'partial',
@@ -467,6 +509,17 @@ export async function executeDeleteCalendarEvents(
     deletedCount: deletedIds.length,
     failedCount: failedIds.length,
     humanSummary: detailedSummary,
+    ...(matchedEvents.length === 0 && recoveryQuery
+      ? {
+          errorCode: 'NO_MATCH_FOUND',
+          suggestedCandidates,
+          hint: buildNoMatchRecoveryHint({
+            entityLabel: 'evento editável no Google Calendar',
+            query: recoveryQuery,
+            suggestedCandidates,
+          }),
+        }
+      : {}),
     deletedEvents: deletedEvents.map((e) => ({
       id: e.id,
       title: e.summary,

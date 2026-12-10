@@ -10,6 +10,7 @@ import {
   stageStructuredProposal,
 } from '../planStore';
 import type { OrionTemporalAnchor } from '../timeEngine';
+import { formatZodValidationError } from '../toolFeedback';
 import type {
   ActiveProposal,
   OrionCalendarEventSnapshot,
@@ -39,6 +40,11 @@ export function executeStagePlanOptions(
 ): Record<string, unknown> {
   const parsed = stagePlanOptionsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'stage_plan_options',
+      parsed.error,
+      'Envie topic, recommendedOptionIndex (1..3) e options com canonicalTitle, summary e proposedBlocks válidos.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'stage_plan_options',
       args: rawArgs,
@@ -50,9 +56,9 @@ export function executeStagePlanOptions(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao preparar opções de plano.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message };
+    return feedback as unknown as Record<string, unknown>;
   }
 
   const existingHabits = ctx.workingItems.filter(
@@ -133,6 +139,11 @@ export async function executeCommitStagedPlan(
 ): Promise<Record<string, unknown>> {
   const parsed = commitStagedPlanSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'commit_staged_plan',
+      parsed.error,
+      'Informe optionIndex (ou useRecommended: true) e opcionalmente mirrorToCalendar / mirrorFocusBlocksOnly.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'commit_staged_plan',
       args: rawArgs,
@@ -144,9 +155,9 @@ export async function executeCommitStagedPlan(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao confirmar plano.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message };
+    return feedback as unknown as Record<string, unknown>;
   }
 
   const proposal = getActiveProposal(
@@ -170,7 +181,9 @@ export async function executeCommitStagedPlan(
     });
     return {
       ok: false,
+      errorCode: 'NO_ACTIVE_PROPOSAL',
       error: 'No active proposal found in conversation state.',
+      hint: 'Chame stage_plan_options primeiro ou crie os blocos diretamente com create_meta_items caso o usuário já tenha especificado horários concretos.',
     };
   }
 
