@@ -18,10 +18,13 @@ const RESEARCH_RECOMMEND_RE =
   /\b(meu\s+github|reposit[oó]rios?\s+do\s+github|portf[oó]lio|ideias?\s+de\s+projetos?|me\s+recomenda\s+\d*\s*(?:ideias?|projetos?|op[cç][oõ]es)|sugere\s+\d*\s*projetos?|pesquisa\s+na\s+web|tend[eê]ncias)\b/i;
 
 const PLAN_SCHEDULE_RE =
-  /\b(planej[ae]|organiza\s+minha|monta\s+minha\s+rotina|cronograma|madrugada\s+de\s+c[oó]digo|blocos?\s+de\s+foco|das\s+\d{1,2}(?:h|:\d{2})?\s+[aà]s\s+\d{1,2}(?:h|:\d{2})?|at[eé]\s+(?:as\s+)?\d{1,2}(?:h|:\d{2})|pausa\s+[aà]s\s+\d{1,2}(?:h|:\d{2}))\b/i;
+  /\b(planej[ae]|replanej[ae]|reorganiz[ae]|remanej[ae]|organiza\s+minha|monta\s+minha\s+rotina|encaix[ae]\s+(?:na|minha)\s+(?:rotina|agenda|semana)|distribui\s+(?:minhas?\s+)?(?:tarefas?|miss[oõ]es)|estou\s+atrasad[oa]|cronograma|madrugada\s+de\s+c[oó]digo|blocos?\s+de\s+foco|das\s+\d{1,2}(?:h|:\d{2})?\s+[aà]s\s+\d{1,2}(?:h|:\d{2})?|at[eé]\s+(?:as\s+)?\d{1,2}(?:h|:\d{2})|pausa\s+[aà]s\s+\d{1,2}(?:h|:\d{2}))\b/i;
 
 const MUTATION_VERB_RE =
-  /\b(cria|criar|crie|adiciona|adicionar|adicione|agenda|agendar|agende|exclu[ií]|excluir|exclua|apaga|apagar|apague|remove|remover|remova|limpa|limpar|limpe|deleta|deletar|delete|conclu[ií]|concluir|conclua|marca\s+como\s+conclu[ií]d[ao]|planej[ae]|monta)\b/i;
+  /\b(cria|criar|crie|adiciona|adicionar|adicione|agenda|agendar|agende|exclu[ií]|excluir|exclua|apaga|apagar|apague|remove|remover|remova|limpa|limpar|limpe|deleta|deletar|delete|conclu[ií]|concluir|conclua|marca\s+como\s+conclu[ií]d[ao]|edit[ae]|editar|alter[ae]|alterar|mud[ae]|mudar|mov[ae]|mover|reagend[ae]|reagendar|adi[ae]|adiar|antecip[ae]|antecipar|remanej[ae]|remanejar|troc[ae]|trocar|renomei[ae]|renomear|atualiz[ae]|atualizar|planej[ae]|replanej[ae]|reorganiz[ae]|monta)\b/i;
+
+const HIGH_THINKING_RE =
+  /\b(semana\s+inteira|reorganiz\w*\s+minha\s+semana|replanej\w*\s+(?:a\s+)?semana|compar[ae]|trade-?offs?|arquitetura|estrat[eé]gia|portf[oó]lio|meu\s+github|\d+\s+op[cç][oõ]es|\d+\s+ideias)\b/i;
 
 const FOLLOW_UP_DELETE_RE =
   /\b(pode\s+excluir|exclui\s+tamb[eé]m|apaga\s+tamb[eé]m|remove\s+tamb[eé]m|os\s+dos?\s+dias?\s+passados?|as\s+atrasadas?\s+tamb[eé]m|limpa\s+tudo)\b/i;
@@ -71,6 +74,9 @@ export function routeOrionRequest(params: {
     isConfirmationTurn ||
     isFollowUpDelete ||
     MUTATION_VERB_RE.test(prompt);
+  const planningThinkingLevel: 'MEDIUM' | 'HIGH' = HIGH_THINKING_RE.test(prompt)
+    ? 'HIGH'
+    : 'MEDIUM';
 
   // 1. Confirmation turn -> fast model chain on plan_schedule lane
   if (isConfirmationTurn) {
@@ -108,7 +114,7 @@ export function routeOrionRequest(params: {
       ],
       primaryModel: thinkingModel,
       fallbackModels: thinkingFallbacks,
-      thinkingLevel: 'HIGH',
+      thinkingLevel: planningThinkingLevel,
       disallowFlashLite: true,
     };
   }
@@ -133,12 +139,12 @@ export function routeOrionRequest(params: {
       ],
       primaryModel: thinkingModel,
       fallbackModels: thinkingFallbacks,
-      thinkingLevel: 'HIGH',
+      thinkingLevel: planningThinkingLevel,
       disallowFlashLite: true,
     };
   }
 
-  // 4. Direct CRUD (create/complete/delete missions or calendar events) -> fast_crud lane (Fast chain)
+  // 4. Direct CRUD (create/update/complete/delete missions or calendar events) -> fast_crud lane (Fast chain)
   if (mutationRequestedByUser) {
     return {
       lane: 'fast_crud',
