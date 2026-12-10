@@ -1,3 +1,8 @@
+import {
+  detectScheduleConflicts,
+  formatConflictWarningPtBr,
+  type ScheduleConflict,
+} from '../conflictDetector';
 import type { ExecutionLedger } from '../executionLedger';
 import { sanitizeCanonicalTitle } from '../planLinter';
 import {
@@ -7,7 +12,11 @@ import {
   resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
-import type { CalendarEventScope, OrionCalendarEventSnapshot } from '../types';
+import type {
+  CalendarEventScope,
+  OrionCalendarEventSnapshot,
+  OrionMetaItemSnapshot,
+} from '../types';
 import {
   createCalendarEventsSchema,
   deleteCalendarEventsSchema,
@@ -42,6 +51,7 @@ export interface CalendarServiceAdapter {
 
 export interface CalendarToolsContext {
   workingEvents: OrionCalendarEventSnapshot[];
+  workingItems?: OrionMetaItemSnapshot[];
   anchor: OrionTemporalAnchor;
   ledger: ExecutionLedger;
   adapter?: CalendarServiceAdapter;
@@ -222,6 +232,22 @@ export async function executeCreateCalendarEvents(
     };
   });
 
+  const detectedConflicts: ScheduleConflict[] = [];
+  for (const ev of normalizedInputs) {
+    const conflicts = detectScheduleConflicts({
+      candidate: {
+        title: ev.title,
+        date: ev.date,
+        startTime: ev.startTime,
+        endTime: ev.endTime,
+        surface: 'calendar',
+      },
+      metaItems: ctx.workingItems,
+      calendarEvents: ctx.workingEvents,
+    });
+    detectedConflicts.push(...conflicts);
+  }
+
   let createdSnapshots: OrionCalendarEventSnapshot[] = [];
   if (ctx.adapter?.createEvents) {
     createdSnapshots = await ctx.adapter.createEvents(normalizedInputs);
@@ -245,6 +271,8 @@ export async function executeCreateCalendarEvents(
       ? `Agendamento no Google Calendar: ${createdSnapshots[0].summary} (${createdSnapshots[0].startTime}–${createdSnapshots[0].endTime})`
       : `${createdSnapshots.length} eventos agendados no Google Calendar`;
 
+  const conflictWarnings = detectedConflicts.map(formatConflictWarningPtBr);
+
   ctx.ledger.recordCalendarCreation({
     events: normalizedInputs,
     humanSummary,
@@ -261,12 +289,14 @@ export async function executeCreateCalendarEvents(
     resolvedIds: createdSnapshots.map((e) => e.id),
     failedIds: [],
     humanSummary,
-    warnings: [],
+    warnings: conflictWarnings,
   });
 
   return {
     ok: true,
     createdCount: createdSnapshots.length,
+    conflicts: detectedConflicts,
+    warnings: conflictWarnings,
     createdEvents: normalizedInputs,
   };
 }

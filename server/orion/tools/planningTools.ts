@@ -1,3 +1,7 @@
+import {
+  detectScheduleConflicts,
+  type ScheduleConflict,
+} from '../conflictDetector';
 import type { ExecutionLedger } from '../executionLedger';
 import { lintAndCoalescePlanBlocks, sanitizeCanonicalTitle } from '../planLinter';
 import {
@@ -80,17 +84,46 @@ export function executeStagePlanOptions(
     warnings: [],
   });
 
-  return {
-    ok: true,
-    proposalId: proposal.proposalId,
-    recommendedOptionIndex: proposal.recommendedOptionIndex,
-    options: proposal.options.map((o) => ({
+  const optionSummaries = proposal.options.map((o) => {
+    const optionConflicts: ScheduleConflict[] = [];
+    for (const blk of o.proposedBlocks) {
+      if (blk.isBreak) continue;
+      optionConflicts.push(
+        ...detectScheduleConflicts({
+          candidate: {
+            title: blk.canonicalTitle || blk.title,
+            date: blk.date,
+            startTime: blk.startTime,
+            endTime: blk.endTime,
+            durationMinutes: blk.durationMinutes,
+            surface: 'proposal',
+          },
+          metaItems: ctx.workingItems,
+          calendarEvents: ctx.workingEvents,
+        })
+      );
+    }
+    return {
       optionIndex: o.optionIndex,
       canonicalTitle: o.canonicalTitle,
       summary: o.summary,
       proposedBlocksCount: o.proposedBlocks.length,
       proposedBlocks: o.proposedBlocks,
-    })),
+      conflicts: optionConflicts,
+    };
+  });
+
+  const totalConflicts = optionSummaries.reduce(
+    (acc, opt) => acc + opt.conflicts.length,
+    0
+  );
+
+  return {
+    ok: true,
+    proposalId: proposal.proposalId,
+    recommendedOptionIndex: proposal.recommendedOptionIndex,
+    conflictCount: totalConflicts,
+    options: optionSummaries,
   };
 }
 
@@ -204,6 +237,7 @@ export async function executeCommitStagedPlan(
     },
     {
       workingItems: ctx.workingItems,
+      workingEvents: ctx.workingEvents,
       anchor: ctx.anchor,
       ledger: ctx.ledger,
     }
@@ -240,6 +274,7 @@ export async function executeCommitStagedPlan(
       },
       {
         workingEvents: ctx.workingEvents,
+        workingItems: ctx.workingItems,
         anchor: ctx.anchor,
         ledger: ctx.ledger,
         adapter: ctx.calendarAdapter,
