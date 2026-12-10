@@ -203,6 +203,10 @@ export async function runOrionAgentLoop(
       appSummary: input.appSummary,
       recentFocusSessions: input.recentFocusSessions,
       latestSundayReview: input.latestSundayReview,
+      stepBudget: {
+        currentStep: step,
+        maxSteps: ORION_MAX_TOOL_STEPS,
+      },
     });
 
     const stepOutput = await driver.generateStep({
@@ -1076,16 +1080,39 @@ export function adaptOrionLoopOutputToChatResponse(params: {
       ? executionAudit.records.map((r) => r.humanSummary).join(' · ')
       : `Processado pelo Orion Engine v2 (${executionAudit.lane}).`);
 
+  const calendarAlreadyTouched =
+    calCreates.length > 0 ||
+    calDeletes.length > 0 ||
+    acao.tipo === 'gerenciar_google_calendar';
+  const hasOverdueMissions = loopOutput.workingMetaItems.some(
+    (item) =>
+      !item.completed &&
+      !item.isHabit &&
+      item.kind !== 'habit' &&
+      Boolean(item.date) &&
+      item.date! < todayDate
+  );
+
   const sugestoesRapidas =
     operacoesApp.length > 0
-      ? ['Iniciar foco agora', 'Ver minha semana', 'Espelhar no Google Calendar']
+      ? calendarAlreadyTouched
+        ? [
+            'Iniciar foco agora',
+            'Ver minha semana',
+            hasOverdueMissions
+              ? 'Reorganizar atrasadas'
+              : 'Planejar próxima sessão',
+          ]
+        : ['Iniciar foco agora', 'Ver minha semana', 'Espelhar no Google Calendar']
       : proposedBlocks && proposedBlocks.length > 0
         ? [
             'Curti a opção 1, cria esses blocos',
             'Escolho a opção 2',
             'Ver minha semana',
           ]
-        : ['Ver minha semana', 'Iniciar foco agora', 'Planejar próxima sessão'];
+        : hasOverdueMissions
+          ? ['Reorganizar atrasadas', 'Ver minha semana', 'Iniciar foco agora']
+          : ['Ver minha semana', 'Iniciar foco agora', 'Planejar próxima sessão'];
 
   const orionTelemetry = {
     engine: 'v2' as const,

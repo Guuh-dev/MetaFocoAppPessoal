@@ -1,3 +1,4 @@
+import { detectActiveDayConflicts } from './conflictDetector';
 import {
   classifyCalendarEventBucket,
   classifyMetaDateBucket,
@@ -56,6 +57,7 @@ export function buildOrionSystemInstruction(params: {
   appSummary?: OrionAppSummarySnapshot;
   recentFocusSessions?: OrionRecentFocusSessionSnapshot[];
   latestSundayReview?: OrionSundayReviewSnapshot | null;
+  stepBudget?: { currentStep: number; maxSteps: number };
   isSynthesisStep?: boolean;
   executionReceipt?: ExecutionReceipt;
 }): string {
@@ -71,6 +73,7 @@ export function buildOrionSystemInstruction(params: {
     appSummary,
     recentFocusSessions,
     latestSundayReview,
+    stepBudget,
     isSynthesisStep,
     executionReceipt,
   } = params;
@@ -181,6 +184,12 @@ export function buildOrionSystemInstruction(params: {
     );
   }
 
+  const activeTodayConflicts = detectActiveDayConflicts({
+    date: anchor.todayDate,
+    metaItems,
+    calendarEvents,
+  });
+
   sections.push(
     ``,
     `### SNAPSHOT DO ESTADO ATUAL NO META`,
@@ -189,6 +198,17 @@ export function buildOrionSystemInstruction(params: {
         ? ' [ALERTA: carga alta/acúmulo — evite sobrecarregar sem avisar]'
         : ''
     }`,
+    ...(activeTodayConflicts.length > 0
+      ? [
+          `- CONFLITOS ATIVOS HOJE (${activeTodayConflicts.length}): ${activeTodayConflicts
+            .slice(0, 3)
+            .map(
+              (c) =>
+                `"${c.candidateTitle}" (${c.candidateStartTime}–${c.candidateEndTime}) × "${c.title}" (${c.startTime}–${c.endTime})`
+            )
+            .join('; ')} — alerte brevemente se relevante, sem verbosidade.`,
+        ]
+      : []),
     `- Hábitos diários ativos (${habits.length}): ${
       habits.length > 0
         ? habits.map((h) => `[id=${h.id}] "${h.title}"`).join(', ')
@@ -286,8 +306,21 @@ export function buildOrionSystemInstruction(params: {
     `4. **Zero Spam na Home (R5):** Para sessões longas (ex: 5h de código), crie 1 Macro-Bloco consolidado com sub-etapas internas, e NUNCA crie missões repetidas de "Beber água" se o hábito "Hidratação & Pausas Ativas" já existir.`,
     `5. **Pesquisa Limpa (R6):** Ao recomendar ideias baseadas no GitHub, chame primeiro \`fetch_github_portfolio\`, depois \`search_web_tavily\` (isolando ferramentas de trabalho como "Antigravity" ou "Cursor" em \`userWorkToolToExclude\`) e chame \`stage_plan_options\` com as opções estruturadas.`,
     `6. **Virada de Meia-Noite e Linguagem Humana (R7):** Sessões ou lembretes de madrugada (00:00..05:59, ex: "às 01:15" pedidos à noite ou 23:04 até 01:30 com pausa às 00:40) avançam automaticamente para D+1 (${anchor.tomorrowDate}). NUNCA mencione strings técnicas como "1970-01-01" ou "auto_resolved_range".`,
-    `7. **Memória Durável Seletiva:** Quando o usuário declarar explicitamente uma preferência estável, rotina recorrente, restrição de horário ou meta de médio/longo prazo (ex: "anota que eu acordo às 6h", "não marco reuniões após 19h"), chame \`save_user_memory\` com o fato conciso. NUNCA salve tarefas pontuais de um único dia como memória permanente.`
+    `7. **Memória Durável Seletiva:** Quando o usuário declarar explicitamente uma preferência estável, rotina recorrente, restrição de horário ou meta de médio/longo prazo (ex: "anota que eu acordo às 6h", "não marco reuniões após 19h"), chame \`save_user_memory\` com o fato conciso. NUNCA salve tarefas pontuais de um único dia como memória permanente.`,
+    `8. **Auto-Correção de Ferramentas:** Se alguma tool retornar \`INVALID_TOOL_ARGS\` ou \`NO_MATCH_FOUND\` com \`suggestedCandidates\` / \`hint\`, corrija os parâmetros ou use o \`id\` sugerido imediatamente no próximo passo sem inventar sucesso.`
   );
+
+  if (
+    stepBudget &&
+    !isSynthesisStep &&
+    stepBudget.currentStep >= stepBudget.maxSteps
+  ) {
+    sections.push(
+      ``,
+      `### ORÇAMENTO DE PASSOS (${stepBudget.currentStep}/${stepBudget.maxSteps})`,
+      `- ÚLTIMO PASSO DE TOOLS: execute apenas a mutação final estritamente necessária ou responda diretamente ao usuário sem novas leituras redundantes.`
+    );
+  }
 
   if (isSynthesisStep && executionReceipt) {
     sections.push(
