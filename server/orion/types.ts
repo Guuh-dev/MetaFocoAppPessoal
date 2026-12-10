@@ -15,7 +15,8 @@ export type OrionToolName =
   | 'stage_plan_options'
   | 'commit_staged_plan'
   | 'fetch_github_portfolio'
-  | 'search_web_tavily';
+  | 'search_web_tavily'
+  | 'save_user_memory';
 
 export type MetaItemKind = 'mission' | 'habit' | 'goal';
 export type MetaItemScope = 'today' | 'overdue' | 'future' | 'all' | 'date_range';
@@ -51,6 +52,65 @@ export interface OrionCalendarEventSnapshot {
   accountEmail?: string;
   canEdit?: boolean;
   eventType?: string;
+}
+
+export type OrionMemoryCategory =
+  | 'rotina'
+  | 'objetivo'
+  | 'preferencia'
+  | 'estudo'
+  | 'restricao';
+
+export type OrionMemoryLayer = 'semantic' | 'episodic' | 'procedural';
+
+export interface OrionMemorySnapshot {
+  content: string;
+  category: OrionMemoryCategory;
+  layer?: OrionMemoryLayer;
+}
+
+export interface OrionUserProfileContext {
+  name?: string;
+  profession?: string;
+  primaryGoal?: string;
+  weeklyReviewReminderEnabled?: boolean;
+}
+
+export interface OrionFreeWindowSnapshot {
+  dayOfWeek?: number;
+  day: string;
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+export interface OrionAppSummarySnapshot {
+  level?: number;
+  rank?: string;
+  weeklyCompletionPercent?: number;
+  weeklyCompletedMissions?: number;
+  weeklyTotalMissions?: number;
+  overdueCount?: number;
+  todayPendingCount?: number;
+  todayDoneCount?: number;
+  weeklyFocusMinutes?: number;
+  activeDaysThisWeek?: number;
+  topAttributeName?: string;
+}
+
+export interface OrionRecentFocusSessionSnapshot {
+  missionTitle: string;
+  durationMin: number;
+  distractionsBlocked?: number;
+  completedAt?: string;
+}
+
+export interface OrionSundayReviewSnapshot {
+  weekStart?: string;
+  whatWorked?: string;
+  whatBlocked?: string;
+  deliveries?: string;
+  conversations?: string;
 }
 
 export interface ProposedScheduleBlock {
