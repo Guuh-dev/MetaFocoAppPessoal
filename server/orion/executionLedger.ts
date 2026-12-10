@@ -23,6 +23,7 @@ export class ExecutionLedger {
 
   private metaCreatedTitles: string[] = [];
   private metaUpdatedCount = 0;
+  private metaUpdatedTitles: string[] = [];
   private metaCompletedTitles: string[] = [];
   private metaDeletedTitles: string[] = [];
   private metaMatchedForDeleteCount = 0;
@@ -83,6 +84,9 @@ export class ExecutionLedger {
       if (op.title) this.metaCreatedTitles.push(op.title);
     } else if (op.action === 'update_task' || op.action === 'update_goal') {
       this.metaUpdatedCount += 1;
+      if (op.title || op.targetTitle) {
+        this.metaUpdatedTitles.push(op.title || op.targetTitle || 'Missão');
+      }
     } else if (op.action === 'complete_task') {
       if (op.title || op.targetTitle) {
         this.metaCompletedTitles.push(op.title || op.targetTitle || 'Missão');
@@ -214,6 +218,7 @@ export class ExecutionLedger {
   public buildReceipt(): ExecutionReceipt {
     const mutationTools = new Set<OrionToolName>([
       'create_meta_items',
+      'update_meta_items',
       'complete_meta_items',
       'delete_meta_items',
       'create_calendar_events',
@@ -276,6 +281,12 @@ export class ExecutionLedger {
       );
     }
 
+    if (this.metaUpdatedTitles.length > 0) {
+      truthDirectives.push(
+        `META items updated (${this.metaUpdatedTitles.length}): ${this.metaUpdatedTitles.map((t) => `"${t}"`).join(', ')}.`
+      );
+    }
+
     if (this.metaDeletedTitles.length > 0) {
       truthDirectives.push(
         `META items deleted (${this.metaDeletedTitles.length} of ${this.metaMatchedForDeleteCount}): ${this.metaDeletedTitles.map((t) => `"${t}"`).join(', ')}.`
@@ -313,6 +324,7 @@ export class ExecutionLedger {
         deletedCount: this.metaDeletedTitles.length,
         matchedForDeleteCount: this.metaMatchedForDeleteCount,
         createdTitles: [...this.metaCreatedTitles],
+        updatedTitles: [...this.metaUpdatedTitles],
         deletedTitles: [...this.metaDeletedTitles],
         completedTitles: [...this.metaCompletedTitles],
       },

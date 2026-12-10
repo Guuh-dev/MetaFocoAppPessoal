@@ -7,6 +7,7 @@ export type OrionLane =
 export type OrionToolName =
   | 'list_meta_items'
   | 'create_meta_items'
+  | 'update_meta_items'
   | 'complete_meta_items'
   | 'delete_meta_items'
   | 'list_calendar_events'
@@ -242,6 +243,7 @@ export interface ExecutionReceipt {
     deletedCount: number;
     matchedForDeleteCount: number;
     createdTitles: string[];
+    updatedTitles?: string[];
     deletedTitles: string[];
     completedTitles: string[];
   };
