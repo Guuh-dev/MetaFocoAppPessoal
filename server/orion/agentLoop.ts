@@ -55,6 +55,13 @@ import type {
 export const ORION_MAX_TOOL_STEPS = 4;
 export const ORION_GLOBAL_TIMEOUT_MS = 25_000;
 
+const READ_ONLY_TOOLS = new Set<OrionToolName>([
+  'list_meta_items',
+  'list_calendar_events',
+  'fetch_github_portfolio',
+  'search_web_tavily',
+]);
+
 export interface OrionAgentLoopInput {
   requestId?: string;
   conversationId?: string | null;
@@ -160,6 +167,7 @@ export async function runOrionAgentLoop(
   const previousSteps: Array<{
     toolCalls: LLMToolCallRequest[];
     toolResponses: Array<{
+      id?: string;
       name: OrionToolName;
       response: Record<string, unknown>;
     }>;
@@ -251,19 +259,20 @@ export async function runOrionAgentLoop(
     }
 
     const toolResponses: Array<{
+      id?: string;
       name: OrionToolName;
       response: Record<string, unknown>;
     }> = [];
 
-    for (const tc of effectiveToolCalls) {
+    const executeSingleToolCall = async (tc: LLMToolCallRequest) => {
       if (!route.allowedTools.includes(tc.name)) {
         const deniedMsg = `Tool "${tc.name}" is not allowed in lane "${route.lane}".`;
         ledger.addWarning(deniedMsg);
-        toolResponses.push({
+        return {
+          ...(tc.id ? { id: tc.id } : {}),
           name: tc.name,
           response: { ok: false, error: deniedMsg },
-        });
-        continue;
+        };
       }
 
       const response = await dispatchOrionToolCall(tc, {
@@ -280,10 +289,38 @@ export async function runOrionAgentLoop(
         researchCtx,
       });
 
-      toolResponses.push({
+      return {
+        ...(tc.id ? { id: tc.id } : {}),
         name: tc.name,
         response,
-      });
+      };
+    };
+
+    // Execute contiguous read-only tool batches concurrently for lower latency,
+    // while keeping every mutating tool strictly sequential in declared order.
+    let idx = 0;
+    while (idx < effectiveToolCalls.length) {
+      if (READ_ONLY_TOOLS.has(effectiveToolCalls[idx].name)) {
+        const readBatch: LLMToolCallRequest[] = [];
+        while (
+          idx < effectiveToolCalls.length &&
+          READ_ONLY_TOOLS.has(effectiveToolCalls[idx].name)
+        ) {
+          readBatch.push(effectiveToolCalls[idx]);
+          idx += 1;
+        }
+        if (readBatch.length > 1) {
+          const batchResponses = await Promise.all(
+            readBatch.map((tc) => executeSingleToolCall(tc))
+          );
+          toolResponses.push(...batchResponses);
+        } else {
+          toolResponses.push(await executeSingleToolCall(readBatch[0]));
+        }
+      } else {
+        toolResponses.push(await executeSingleToolCall(effectiveToolCalls[idx]));
+        idx += 1;
+      }
     }
 
     previousSteps.push({
