@@ -595,3 +595,259 @@ test('Eval PR2-4 — read-only tool batches execute in parallel and preserve fun
   );
 });
 
+test('Eval PR3-1 — multi-step self-healing recovers from typo via suggestedCandidates in update_meta_items', async () => {
+  const selfHealDriver = new ScriptedLLMDriver([
+    (input) => ({
+      modelUsed: input.model,
+      toolCalls: [
+        {
+          id: 'heal-step-1',
+          name: 'update_meta_items',
+          args: {
+            updates: [
+              {
+                titleMatch: 'Revsar PR',
+                newTime: '22:00',
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    (input) => {
+      const resp1 = input.previousSteps[0]?.toolResponses[0]?.response as {
+        errorCode?: string;
+        suggestedCandidates?: Array<{ id: string; title: string }>;
+        hint?: string;
+      };
+      assert.equal(resp1.errorCode, 'NO_MATCH_FOUND');
+      assert.ok(resp1.suggestedCandidates && resp1.suggestedCandidates.length >= 1);
+      assert.equal(resp1.suggestedCandidates[0].id, 'mission-pr-42');
+      assert.ok(resp1.hint && resp1.hint.includes('mission-pr-42'));
+
+      return {
+        modelUsed: input.model,
+        toolCalls: [
+          {
+            id: 'heal-step-2',
+            name: 'update_meta_items',
+            args: {
+              updates: [
+                {
+                  targetId: resp1.suggestedCandidates[0].id,
+                  newTime: '22:00',
+                },
+              ],
+            },
+          },
+        ],
+      };
+    },
+    (input) => ({
+      modelUsed: input.model,
+      text: 'Pronto! Reagendei Revisar PRs para hoje às 22:00.',
+      toolCalls: [],
+    }),
+  ]);
+
+  const out = await runOrionAgentLoop({
+    conversationId: 'eval-self-heal-thread',
+    userPrompt: 'Muda a missão Revsar PR para 22:00',
+    referenceNow: '2026-12-10T18:00:00-03:00',
+    timezone: 'America/Sao_Paulo',
+    metaItems: [
+      {
+        id: 'mission-pr-42',
+        kind: 'mission',
+        title: 'Revisar PRs',
+        date: '2026-12-10',
+        scheduledTime: '19:00',
+        durationMinutes: 40,
+        completed: false,
+      },
+    ],
+    driver: selfHealDriver,
+  });
+
+  assert.equal(out.executionAudit.metaSummary.updatedCount, 1);
+  assert.equal(out.workingMetaItems[0].scheduledTime, '22:00');
+  assert.equal(selfHealDriver.capturedInputs.length, 3);
+});
+
+test('Eval PR3-2 — invalid Zod tool args return structured INVALID_TOOL_ARGS error with issues and recovery hint', async () => {
+  const zodRecoveryDriver = new ScriptedLLMDriver([
+    (input) => ({
+      modelUsed: input.model,
+      toolCalls: [
+        {
+          id: 'bad-create-1',
+          name: 'create_meta_items',
+          args: {
+            items: [],
+          },
+        },
+      ],
+    }),
+    (input) => {
+      const resp = input.previousSteps[0]?.toolResponses[0]?.response as {
+        ok?: boolean;
+        errorCode?: string;
+        issues?: Array<{ path: string; message: string }>;
+        hint?: string;
+      };
+      assert.equal(resp.ok, false);
+      assert.equal(resp.errorCode, 'INVALID_TOOL_ARGS');
+      assert.ok(Array.isArray(resp.issues) && resp.issues.length > 0);
+      assert.ok(typeof resp.hint === 'string' && resp.hint.length > 10);
+
+      return {
+        modelUsed: input.model,
+        toolCalls: [
+          {
+            id: 'fixed-create-2',
+            name: 'create_meta_items',
+            args: {
+              items: [
+                {
+                  kind: 'mission',
+                  title: 'Escrever testes de contrato',
+                  scheduledTime: '20:00',
+                  durationMinutes: 45,
+                },
+              ],
+              coalesceMacroBlocks: false,
+            },
+          },
+        ],
+      };
+    },
+    (input) => ({
+      modelUsed: input.model,
+      text: 'Criei a missão Escrever testes de contrato às 20:00.',
+      toolCalls: [],
+    }),
+  ]);
+
+  const out = await runOrionAgentLoop({
+    conversationId: 'eval-zod-recovery',
+    userPrompt: 'Cria missão Escrever testes de contrato às 20:00',
+    referenceNow: '2026-12-10T18:00:00-03:00',
+    timezone: 'America/Sao_Paulo',
+    driver: zodRecoveryDriver,
+  });
+
+  assert.equal(out.executionAudit.metaSummary.createdCount, 1);
+  assert.equal(out.workingMetaItems[0].title, 'Escrever testes de contrato');
+});
+
+test('Eval PR3-3 — contextBuilder surfaces active-day conflicts and final step-budget convergence hint', () => {
+  const anchor = buildTemporalAnchor('2026-12-10T14:00:00-03:00', 'America/Sao_Paulo');
+  const instruction = buildOrionSystemInstruction({
+    lane: 'plan_schedule',
+    anchor,
+    stepBudget: { currentStep: 4, maxSteps: 4 },
+    metaItems: [
+      {
+        id: 'm-1',
+        kind: 'mission',
+        title: 'Build Orion',
+        date: '2026-12-10',
+        scheduledTime: '16:15',
+        durationMinutes: 60,
+        completed: false,
+      },
+    ],
+    calendarEvents: [
+      {
+        id: 'ev-1',
+        summary: 'Product Sync',
+        date: '2026-12-10',
+        startTime: '16:00',
+        endTime: '17:00',
+        startIso: '2026-12-10T16:00:00-03:00',
+        endIso: '2026-12-10T17:00:00-03:00',
+      },
+    ],
+  });
+
+  assert.match(instruction, /CONFLITOS ATIVOS HOJE \(1\)/);
+  assert.match(instruction, /"Build Orion" \(16:15–17:15\) × "Product Sync" \(16:00–17:00\)/);
+  assert.match(instruction, /ORÇAMENTO DE PASSOS \(4\/4\)/);
+  assert.match(instruction, /ÚLTIMO PASSO DE TOOLS/);
+});
+
+test('Eval PR3-4 — context-aware quick replies suppress redundant Calendar chip and surface overdue cleanup', async () => {
+  const driver = new ScriptedLLMDriver([
+    (input) => ({
+      modelUsed: input.model,
+      toolCalls: [
+        {
+          id: 'cm-1',
+          name: 'create_meta_items',
+          args: {
+            items: [
+              {
+                kind: 'mission',
+                title: 'Sessão Arquitetura',
+                date: '2026-12-10',
+                scheduledTime: '20:00',
+                durationMinutes: 60,
+              },
+            ],
+            coalesceMacroBlocks: false,
+          },
+        },
+        {
+          id: 'cc-1',
+          name: 'create_calendar_events',
+          args: {
+            events: [
+              {
+                title: 'Sessão Arquitetura',
+                date: '2026-12-10',
+                startTime: '20:00',
+                durationMinutes: 60,
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    (input) => ({
+      modelUsed: input.model,
+      text: 'Criei Sessão Arquitetura no META e no Google Calendar às 20:00.',
+      toolCalls: [],
+    }),
+  ]);
+
+  const loopOutput = await runOrionAgentLoop({
+    conversationId: 'eval-quick-replies',
+    userPrompt: 'Cria Sessão Arquitetura hoje às 20:00 no META e no Google Calendar',
+    referenceNow: '2026-12-10T18:00:00-03:00',
+    timezone: 'America/Sao_Paulo',
+    metaItems: [
+      {
+        id: 'old-1',
+        kind: 'mission',
+        title: 'Pendência antiga',
+        date: '2026-12-07',
+        completed: false,
+      },
+    ],
+    driver,
+  });
+
+  const adapted = adaptOrionLoopOutputToChatResponse({
+    loopOutput,
+    todayDate: '2026-12-10',
+    googleConnected: true,
+    userPrompt: 'Cria Sessão Arquitetura hoje às 20:00 no META e no Google Calendar',
+    latencyMs: 110,
+  });
+
+  const chips = adapted.sugestoesRapidas as string[];
+  assert.ok(!chips.includes('Espelhar no Google Calendar'));
+  assert.ok(chips.includes('Reorganizar atrasadas'));
+});
+
+
