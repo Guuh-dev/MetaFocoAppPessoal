@@ -328,7 +328,11 @@ export interface LLMGenerateStepInput {
   allowedTools: OrionToolName[];
   previousSteps: Array<{
     toolCalls: LLMToolCallRequest[];
-    toolResponses: Array<{ name: OrionToolName; response: Record<string, unknown> }>;
+    toolResponses: Array<{
+      id?: string;
+      name: OrionToolName;
+      response: Record<string, unknown>;
+    }>;
     rawModelContent?: unknown;
   }>;
   isSynthesisStep?: boolean;

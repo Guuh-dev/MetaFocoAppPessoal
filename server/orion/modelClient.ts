@@ -101,6 +101,7 @@ export class GeminiNativeLLMDriver implements LLMDriver {
 
       const frParts: Part[] = step.toolResponses.map((tr) => ({
         functionResponse: {
+          ...(tr.id ? { id: tr.id } : {}),
           name: tr.name,
           response: tr.response,
         },
