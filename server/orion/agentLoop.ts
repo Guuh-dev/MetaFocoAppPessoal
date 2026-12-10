@@ -1122,12 +1122,14 @@ async function dispatchOrionToolCall(
     case 'create_meta_items':
       return executeCreateMetaItems(tc.args, {
         workingItems: ctx.workingItems,
+        workingEvents: ctx.workingEvents,
         anchor: ctx.anchor,
         ledger: ctx.ledger,
       });
     case 'update_meta_items':
       return executeUpdateMetaItems(tc.args, {
         workingItems: ctx.workingItems,
+        workingEvents: ctx.workingEvents,
         anchor: ctx.anchor,
         ledger: ctx.ledger,
       });
@@ -1153,6 +1155,7 @@ async function dispatchOrionToolCall(
     case 'create_calendar_events':
       return executeCreateCalendarEvents(tc.args, {
         workingEvents: ctx.workingEvents,
+        workingItems: ctx.workingItems,
         anchor: ctx.anchor,
         ledger: ctx.ledger,
         adapter: ctx.calendarAdapter,

@@ -1,3 +1,8 @@
+import {
+  detectScheduleConflicts,
+  formatConflictWarningPtBr,
+  type ScheduleConflict,
+} from '../conflictDetector';
 import type { ExecutionLedger } from '../executionLedger';
 import { lintAndCoalescePlanBlocks, sanitizeCanonicalTitle } from '../planLinter';
 import {
@@ -7,7 +12,11 @@ import {
   resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
-import type { MetaItemScope, OrionMetaItemSnapshot } from '../types';
+import type {
+  MetaItemScope,
+  OrionCalendarEventSnapshot,
+  OrionMetaItemSnapshot,
+} from '../types';
 import {
   completeMetaItemsSchema,
   createMetaItemsSchema,
@@ -18,6 +27,7 @@ import {
 
 export interface MetaToolsContext {
   workingItems: OrionMetaItemSnapshot[];
+  workingEvents?: OrionCalendarEventSnapshot[];
   anchor: OrionTemporalAnchor;
   ledger: ExecutionLedger;
 }
@@ -205,6 +215,7 @@ export function executeCreateMetaItems(
   });
 
   const createdItems: OrionMetaItemSnapshot[] = [];
+  const detectedConflicts: ScheduleConflict[] = [];
 
   for (let i = 0; i < lintResult.blocks.length; i++) {
     const blk = lintResult.blocks[i];
@@ -219,6 +230,22 @@ export function executeCreateMetaItems(
 
     const cleanTitle = sanitizeCanonicalTitle(blk.canonicalTitle || blk.title);
     const id = `meta-${Date.now()}-${i + 1}`;
+
+    if (resolvedStart && !isHabit) {
+      const conflicts = detectScheduleConflicts({
+        candidate: {
+          title: cleanTitle,
+          date: resolvedDate,
+          startTime: resolvedStart,
+          endTime: resolvedEnd,
+          durationMinutes: resolvedDuration,
+          surface: 'meta',
+        },
+        metaItems: ctx.workingItems,
+        calendarEvents: ctx.workingEvents,
+      });
+      detectedConflicts.push(...conflicts);
+    }
 
     const snapshotItem: OrionMetaItemSnapshot = {
       id,
@@ -260,6 +287,9 @@ export function executeCreateMetaItems(
     });
   }
 
+  const conflictWarnings = detectedConflicts.map(formatConflictWarningPtBr);
+  const allWarnings = [...lintResult.warnings, ...conflictWarnings];
+
   ctx.ledger.recordToolCall({
     toolName: 'create_meta_items',
     args: parsed.data,
@@ -274,7 +304,7 @@ export function executeCreateMetaItems(
       createdItems.length === 1
         ? `1 missão criada no META: ${createdItems[0].title}`
         : `${createdItems.length} missões criadas no META`,
-    warnings: lintResult.warnings,
+    warnings: allWarnings,
   });
 
   return {
@@ -282,7 +312,8 @@ export function executeCreateMetaItems(
     createdCount: createdItems.length,
     coalescedFromCount: items.length,
     deduplicatedHabits: lintResult.deduplicatedHabitNotes,
-    warnings: lintResult.warnings,
+    warnings: allWarnings,
+    conflicts: detectedConflicts,
     createdItems: createdItems.map((c) => ({
       id: c.id,
       title: c.title,
@@ -330,6 +361,7 @@ export function executeUpdateMetaItems(
     priority?: 'high' | 'medium' | 'low';
   }> = [];
   const notFoundTargets: string[] = [];
+  const detectedConflicts: ScheduleConflict[] = [];
 
   for (const patch of parsed.data.updates) {
     let target: OrionMetaItemSnapshot | undefined;
@@ -385,6 +417,23 @@ export function executeUpdateMetaItems(
       nextEndTime = win.endTime;
     }
 
+    if (nextTime && !target.isHabit && target.kind !== 'habit') {
+      const conflicts = detectScheduleConflicts({
+        candidate: {
+          title: nextTitle,
+          date: nextDate,
+          startTime: nextTime,
+          endTime: nextEndTime,
+          durationMinutes: nextDuration,
+          surface: 'meta',
+        },
+        metaItems: ctx.workingItems,
+        calendarEvents: ctx.workingEvents,
+        excludeMetaIds: [target.id],
+      });
+      detectedConflicts.push(...conflicts);
+    }
+
     target.title = nextTitle;
     target.date = nextDate;
     target.scheduledTime = nextTime;
@@ -430,10 +479,12 @@ export function executeUpdateMetaItems(
         ? 'partial'
         : 'applied';
 
-  const warnings =
-    notFoundTargets.length > 0
+  const warnings: string[] = [
+    ...(notFoundTargets.length > 0
       ? [`Missão(ões) não encontrada(s) para edição: ${notFoundTargets.join(', ')}.`]
-      : [];
+      : []),
+    ...detectedConflicts.map(formatConflictWarningPtBr),
+  ];
 
   ctx.ledger.recordToolCall({
     toolName: 'update_meta_items',
@@ -460,6 +511,8 @@ export function executeUpdateMetaItems(
     updatedCount: updatedItems.length,
     notFoundCount: notFoundTargets.length,
     notFoundTargets,
+    conflicts: detectedConflicts,
+    warnings,
     updatedItems,
   };
 }
