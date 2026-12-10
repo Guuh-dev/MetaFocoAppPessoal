@@ -161,6 +161,14 @@ export const searchWebTavilySchema = z.object({
   userWorkToolToExclude: z.string().optional(),
 });
 
+export const saveUserMemorySchema = z.object({
+  content: z.string().trim().min(5).max(300),
+  category: z
+    .enum(['rotina', 'objetivo', 'preferencia', 'estudo', 'restricao'])
+    .default('preferencia'),
+  layer: z.enum(['semantic', 'episodic', 'procedural']).optional(),
+});
+
 export const ORION_TOOL_ZOD_SCHEMAS: Record<OrionToolName, z.ZodTypeAny> = {
   list_meta_items: listMetaItemsSchema,
   create_meta_items: createMetaItemsSchema,
@@ -173,6 +181,7 @@ export const ORION_TOOL_ZOD_SCHEMAS: Record<OrionToolName, z.ZodTypeAny> = {
   commit_staged_plan: commitStagedPlanSchema,
   fetch_github_portfolio: fetchGithubPortfolioSchema,
   search_web_tavily: searchWebTavilySchema,
+  save_user_memory: saveUserMemorySchema,
 };
 
 export const ORION_FUNCTION_DECLARATIONS: Record<OrionToolName, FunctionDeclaration> = {
@@ -604,6 +613,32 @@ export const ORION_FUNCTION_DECLARATIONS: Record<OrionToolName, FunctionDeclarat
         },
       },
       required: ['topic'],
+    },
+  },
+  save_user_memory: {
+    name: 'save_user_memory',
+    description:
+      'Salva uma preferência, restrição, rotina ou objetivo durável do usuário na memória permanente do Orion. Use APENAS para fatos estáveis e reutilizáveis entre conversas (nunca para tarefas pontuais).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        content: {
+          type: Type.STRING,
+          description:
+            'Fato durável conciso e objetivo em português (ex: "Prefere blocos de foco de 50/10 min à noite", "Acorda às 06:30 nos dias úteis").',
+        },
+        category: {
+          type: Type.STRING,
+          description:
+            'Categoria da memória: rotina, objetivo, preferencia, estudo ou restricao.',
+        },
+        layer: {
+          type: Type.STRING,
+          description:
+            'Camada opcional: procedural (regras/rotina), semantic (perfil/stack/objetivo) ou episodic (marco recente).',
+        },
+      },
+      required: ['content'],
     },
   },
 };
