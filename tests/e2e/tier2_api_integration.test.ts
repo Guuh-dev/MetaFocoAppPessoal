@@ -187,3 +187,38 @@ test('T2-API-10: POST /api/whatsapp/send returns 400 JSON when required fields a
   const data = (await res.json()) as { error?: unknown };
   assert.equal(typeof data.error, 'string');
 });
+
+test('T2-API-11: POST /api/ai/chat accepts conversationId, tiered memories, freeWindows and appSummary without schema failure', async () => {
+  const res = await fetch(`${getBaseUrl()}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      conversationId: 'contract-conv-246',
+      messages: [{ role: 'user', content: 'Oi Orion' }],
+      preferredMode: 'geral',
+      todayDate: '2026-12-10',
+      currentTime: '18:00',
+      memories: [
+        {
+          content: 'Prefere blocos de 50/10 min à noite',
+          category: 'preferencia',
+          layer: 'procedural',
+        },
+      ],
+      freeWindows: [
+        { dayOfWeek: 4, day: 'Quinta-feira', enabled: true, start: '19:00', end: '22:00' },
+      ],
+      appSummary: {
+        weeklyCompletionPercent: 78,
+        weeklyCompletedMissions: 11,
+        weeklyTotalMissions: 14,
+        weeklyFocusMinutes: 280,
+      },
+    }),
+  });
+  assert.notEqual(res.status, 400, 'Must not fail schema validation with 400');
+  assert.notEqual(res.status, 500, 'Must not crash with unhandled 500');
+  const data = (await res.json()) as Record<string, unknown>;
+  assert.ok('resposta' in data || 'error' in data);
+});
+
