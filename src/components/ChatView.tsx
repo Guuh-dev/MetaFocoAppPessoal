@@ -1366,6 +1366,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
 
       const response = await requestOrionChat({
+        conversationId: activeThread.id,
         messages: nextHistory,
         preferredMode: targetMode,
         state,

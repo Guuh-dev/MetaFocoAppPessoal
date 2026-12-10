@@ -20,7 +20,10 @@ import {
 import type { WeeklySummary } from '../utils/metaEngine';
 import { getRankSummary } from '../utils/rankHelpers';
 import { getProfessionById } from '../utils/professionsData';
-import { buildConversationTurnSummary } from '../utils/orionMemoryHelpers';
+import {
+  buildConversationTurnSummary,
+  rankMemoriesForPrompt,
+} from '../utils/orionMemoryHelpers';
 import { apiFetch, isCapacitorNativeRuntime, resolveApiUrl } from './apiClient';
 
 function resolveUserProfessionLabel(state: AppState): string | undefined {
@@ -190,6 +193,7 @@ export async function requestWeeklyDiagnostic(params: {
 }
 
 export async function requestOrionChat(params: {
+  conversationId?: string;
   messages: Pick<
     ChatMessage,
     | 'role'
@@ -239,8 +243,16 @@ export async function requestOrionChat(params: {
   });
 
   const latestReview = params.state.sundayReviews[0];
+  const latestUserPrompt =
+    [...params.messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const rankedMemories = rankMemoriesForPrompt(
+    params.state.orionMemories || [],
+    latestUserPrompt,
+    24,
+  );
 
   const payload = {
+    ...(params.conversationId ? { conversationId: params.conversationId } : {}),
     messages: params.messages.slice(-12).map((m) => ({
       role: m.role,
       content: buildConversationTurnSummary(m),
@@ -277,9 +289,10 @@ export async function requestOrionChat(params: {
       activeDaysThisWeek: weeklySummary.activeDays,
       topAttributeName: weeklySummary.topAttributeName,
     },
-    memories: (params.state.orionMemories || []).slice(0, 40).map((m) => ({
+    memories: rankedMemories.map((m) => ({
       content: m.content,
       category: m.category,
+      ...(m.layer ? { layer: m.layer } : {}),
     })),
     attributes: params.state.attributes.map((a) => ({
       id: a.id,
@@ -346,7 +359,7 @@ export async function requestOrionChat(params: {
     calendarDiagnostics: params.calendarDiagnostics || null,
     calendarEvents: (() => {
       const list = params.calendarEvents || [];
-      if (list.length <= 450) return list;
+      if (list.length <= 180) return list;
       const todayMs = new Date(`${todayDate}T12:00:00Z`).getTime();
       return [...list]
         .sort((a, b) => {
@@ -354,7 +367,7 @@ export async function requestOrionChat(params: {
           const db = Math.abs(new Date(`${b.date}T12:00:00Z`).getTime() - todayMs);
           return da - db;
         })
-        .slice(0, 450)
+        .slice(0, 180)
         .sort((a, b) =>
           `${a.date} ${a.startTime || '00:00'}`.localeCompare(`${b.date} ${b.startTime || '00:00'}`),
         );
@@ -373,7 +386,7 @@ export async function requestOrionChat(params: {
       fromMeta: Boolean(e.fromMeta),
       colorId: e.colorId,
       location: e.location,
-      description: e.description ? e.description.slice(0, 240) : undefined,
+      description: e.description ? e.description.slice(0, 160) : undefined,
     })),
   };
 
