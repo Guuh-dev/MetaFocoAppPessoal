@@ -128,6 +128,7 @@ export function routeOrionRequest(params: {
       allowedTools: [
         'list_meta_items',
         'create_meta_items',
+        'update_meta_items',
         'complete_meta_items',
         'delete_meta_items',
         'list_calendar_events',
@@ -153,6 +154,7 @@ export function routeOrionRequest(params: {
       allowedTools: [
         'list_meta_items',
         'create_meta_items',
+        'update_meta_items',
         'complete_meta_items',
         'delete_meta_items',
         'list_calendar_events',

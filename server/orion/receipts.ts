@@ -53,6 +53,21 @@ export function buildRenderReceipt(receipt: ExecutionReceipt): RenderReceipt {
     metaCardSummary = sanitizeHumanReceiptText(line);
   }
 
+  if (metaSummary.updatedCount > 0) {
+    const updatedNames = (metaSummary.updatedTitles || []).slice(0, 3).join(', ');
+    const suffix =
+      metaSummary.updatedCount > 3 ? ` (+${metaSummary.updatedCount - 3})` : '';
+    const namePart = updatedNames ? `: ${updatedNames}${suffix}` : '';
+    const line =
+      metaSummary.updatedCount === 1
+        ? `1 missão atualizada no META${namePart}`
+        : `${metaSummary.updatedCount} missões atualizadas no META${namePart}`;
+    bullets.push(sanitizeHumanReceiptText(line));
+    metaCardSummary = metaCardSummary
+      ? `${metaCardSummary} • ${sanitizeHumanReceiptText(line)}`
+      : sanitizeHumanReceiptText(line);
+  }
+
   if (metaSummary.completedCount > 0) {
     const names = metaSummary.completedTitles.slice(0, 3).join(', ');
     const line =

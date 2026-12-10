@@ -66,6 +66,34 @@ export const createMetaItemsSchema = z.object({
   coalesceMacroBlocks: z.boolean().default(true),
 });
 
+export const updateMetaItemPatchSchema = z.object({
+  targetId: z.string().optional(),
+  titleMatch: z.string().optional(),
+  newTitle: z.string().min(2).optional(),
+  newDate: z.string().optional(),
+  newTime: z.string().optional(),
+  scheduledTime: z.string().optional(),
+  durationMinutes: z.number().int().positive().max(480).optional(),
+  category: z.string().optional(),
+  priority: z
+    .string()
+    .optional()
+    .transform((val): 'high' | 'medium' | 'low' | undefined => {
+      if (!val) return undefined;
+      const norm = val.trim().toLowerCase();
+      if (norm === 'low' || norm === 'baixa') return 'low';
+      if (norm === 'medium' || norm === 'media' || norm === 'média') return 'medium';
+      if (norm === 'high' || norm === 'alta') return 'high';
+      return undefined;
+    }),
+  notes: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+export const updateMetaItemsSchema = z.object({
+  updates: z.array(updateMetaItemPatchSchema).min(1),
+});
+
 export const completeMetaItemsSchema = z.object({
   targetIds: z.array(z.string()).optional(),
   titleMatch: z.string().optional(),
@@ -172,6 +200,7 @@ export const saveUserMemorySchema = z.object({
 export const ORION_TOOL_ZOD_SCHEMAS: Record<OrionToolName, z.ZodTypeAny> = {
   list_meta_items: listMetaItemsSchema,
   create_meta_items: createMetaItemsSchema,
+  update_meta_items: updateMetaItemsSchema,
   complete_meta_items: completeMetaItemsSchema,
   delete_meta_items: deleteMetaItemsSchema,
   list_calendar_events: listCalendarEventsSchema,
@@ -289,6 +318,65 @@ export const ORION_FUNCTION_DECLARATIONS: Record<OrionToolName, FunctionDeclarat
         },
       },
       required: ['items'],
+    },
+  },
+  update_meta_items: {
+    name: 'update_meta_items',
+    description:
+      'Edita, renomeia, reagenda (data/horário/duração), muda prioridade ou atualiza notas de uma ou mais missões existentes no aplicativo META por ID ou título.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        updates: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              targetId: {
+                type: Type.STRING,
+                description: 'ID exato da missão no snapshot do META (preferencial quando conhecido).',
+              },
+              titleMatch: {
+                type: Type.STRING,
+                description: 'Título atual (ou trecho único) da missão a atualizar caso o ID não tenha sido informado.',
+              },
+              newTitle: {
+                type: Type.STRING,
+                description: 'Novo título canônico da missão, se for renomear.',
+              },
+              newDate: {
+                type: Type.STRING,
+                description: 'Nova data YYYY-MM-DD, se for reagendar o dia.',
+              },
+              newTime: {
+                type: Type.STRING,
+                description: 'Novo horário HH:mm, se for mudar o horário.',
+              },
+              durationMinutes: {
+                type: Type.NUMBER,
+                description: 'Nova duração em minutos (10–480).',
+              },
+              category: {
+                type: Type.STRING,
+                description: 'Nova categoria/atributo da missão.',
+              },
+              priority: {
+                type: Type.STRING,
+                description: 'Nova prioridade: high, medium ou low.',
+              },
+              notes: {
+                type: Type.STRING,
+                description: 'Novas notas/descrição da missão.',
+              },
+              reason: {
+                type: Type.STRING,
+                description: 'Motivo breve da edição.',
+              },
+            },
+          },
+        },
+      },
+      required: ['updates'],
     },
   },
   complete_meta_items: {

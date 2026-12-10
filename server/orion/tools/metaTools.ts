@@ -4,6 +4,7 @@ import {
   classifyMetaDateBucket,
   formatHumanScopeSummaryPtBr,
   parseHmToMinutes,
+  resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
 import type { MetaItemScope, OrionMetaItemSnapshot } from '../types';
@@ -12,6 +13,7 @@ import {
   createMetaItemsSchema,
   deleteMetaItemsSchema,
   listMetaItemsSchema,
+  updateMetaItemsSchema,
 } from './schemas';
 
 export interface MetaToolsContext {
@@ -291,6 +293,174 @@ export function executeCreateMetaItems(
       subtasks: (c.subtasks || []).map((s) => s.title),
       notes: c.notes,
     })),
+  };
+}
+
+export function executeUpdateMetaItems(
+  rawArgs: Record<string, unknown>,
+  ctx: MetaToolsContext
+): Record<string, unknown> {
+  const parsed = updateMetaItemsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    ctx.ledger.recordToolCall({
+      toolName: 'update_meta_items',
+      args: rawArgs,
+      status: 'failed',
+      requestedCount: 0,
+      matchedCount: 0,
+      appliedCount: 0,
+      failedCount: 1,
+      resolvedIds: [],
+      failedIds: [],
+      humanSummary: 'Parâmetros inválidos ao atualizar missões no META.',
+      warnings: [parsed.error.message],
+    });
+    return { ok: false, error: parsed.error.message, updatedItems: [] };
+  }
+
+  const updatedItems: Array<{
+    id: string;
+    previousTitle: string;
+    title: string;
+    date?: string;
+    scheduledTime?: string;
+    endTime?: string;
+    durationMinutes?: number;
+    category?: string;
+    priority?: 'high' | 'medium' | 'low';
+  }> = [];
+  const notFoundTargets: string[] = [];
+
+  for (const patch of parsed.data.updates) {
+    let target: OrionMetaItemSnapshot | undefined;
+    if (patch.targetId) {
+      target = ctx.workingItems.find((i) => i.id === patch.targetId);
+    }
+    if (!target && patch.titleMatch) {
+      const needle = normalizeTitleForMatch(patch.titleMatch);
+      const nonHabits = ctx.workingItems.filter((i) => !i.isHabit && i.kind !== 'habit');
+      const pool = nonHabits.length > 0 ? nonHabits : ctx.workingItems;
+      target =
+        pool.find((i) => !i.completed && normalizeTitleForMatch(i.title) === needle) ||
+        pool.find((i) => !i.completed && normalizeTitleForMatch(i.title).includes(needle)) ||
+        pool.find((i) => normalizeTitleForMatch(i.title).includes(needle));
+    }
+
+    if (!target) {
+      notFoundTargets.push(patch.targetId || patch.titleMatch || 'item não especificado');
+      continue;
+    }
+
+    const previousTitle = target.title;
+    const nextTitle = patch.newTitle
+      ? sanitizeCanonicalTitle(patch.newTitle, previousTitle)
+      : previousTitle;
+    const rawNextTime = patch.newTime || patch.scheduledTime;
+    const nextDuration =
+      typeof patch.durationMinutes === 'number'
+        ? patch.durationMinutes
+        : target.durationMinutes || 50;
+
+    let nextDate = patch.newDate || target.date || ctx.anchor.todayDate;
+    let nextTime = target.scheduledTime;
+    let nextEndTime = target.endTime;
+
+    if (rawNextTime) {
+      const win = resolveTimeWindow({
+        baseDate: patch.newDate || target.date,
+        startTime: rawNextTime,
+        durationMinutes: nextDuration,
+        anchor: ctx.anchor,
+      });
+      nextDate = win.anchorDate;
+      nextTime = win.startTime;
+      nextEndTime = win.endTime;
+    } else if (patch.durationMinutes && target.scheduledTime) {
+      const win = resolveTimeWindow({
+        baseDate: nextDate,
+        startTime: target.scheduledTime,
+        durationMinutes: nextDuration,
+        anchor: ctx.anchor,
+      });
+      nextEndTime = win.endTime;
+    }
+
+    target.title = nextTitle;
+    target.date = nextDate;
+    target.scheduledTime = nextTime;
+    target.endTime = nextEndTime;
+    target.durationMinutes = nextDuration;
+    if (patch.category) target.category = patch.category;
+    if (patch.priority) target.priority = patch.priority;
+    if (patch.notes !== undefined) target.notes = patch.notes;
+
+    ctx.ledger.addAppOperation({
+      action: target.kind === 'goal' ? 'update_goal' : 'update_task',
+      entityType: target.isHabit ? 'habit' : target.kind === 'goal' ? 'goal' : 'task',
+      targetId: target.id,
+      targetTitle: previousTitle,
+      title: nextTitle,
+      date: nextDate,
+      scheduledTime: nextTime,
+      endTime: nextEndTime,
+      durationMinutes: nextDuration,
+      category: target.category,
+      priority: target.priority,
+      notes: target.notes,
+      reason: patch.reason || 'Atualização solicitada pelo usuário',
+    });
+
+    updatedItems.push({
+      id: target.id,
+      previousTitle,
+      title: nextTitle,
+      date: nextDate,
+      scheduledTime: nextTime,
+      endTime: nextEndTime,
+      durationMinutes: nextDuration,
+      category: target.category,
+      priority: target.priority,
+    });
+  }
+
+  const status: 'applied' | 'partial' | 'noop' =
+    updatedItems.length === 0
+      ? 'noop'
+      : notFoundTargets.length > 0
+        ? 'partial'
+        : 'applied';
+
+  const warnings =
+    notFoundTargets.length > 0
+      ? [`Missão(ões) não encontrada(s) para edição: ${notFoundTargets.join(', ')}.`]
+      : [];
+
+  ctx.ledger.recordToolCall({
+    toolName: 'update_meta_items',
+    args: parsed.data,
+    status,
+    requestedCount: parsed.data.updates.length,
+    matchedCount: updatedItems.length,
+    appliedCount: updatedItems.length,
+    failedCount: notFoundTargets.length,
+    resolvedIds: updatedItems.map((u) => u.id),
+    failedIds: notFoundTargets,
+    humanSummary:
+      updatedItems.length === 1
+        ? `1 missão atualizada no META: ${updatedItems[0].title}`
+        : updatedItems.length > 1
+          ? `${updatedItems.length} missões atualizadas no META`
+          : 'Nenhuma missão correspondente encontrada para atualizar',
+    warnings,
+  });
+
+  return {
+    ok: updatedItems.length > 0 && notFoundTargets.length === 0,
+    partial: status === 'partial',
+    updatedCount: updatedItems.length,
+    notFoundCount: notFoundTargets.length,
+    notFoundTargets,
+    updatedItems,
   };
 }
 

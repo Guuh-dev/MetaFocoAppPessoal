@@ -21,6 +21,7 @@ import {
   executeCreateMetaItems,
   executeDeleteMetaItems,
   executeListMetaItems,
+  executeUpdateMetaItems,
 } from './tools/metaTools';
 import {
   executeCommitStagedPlan,
@@ -856,6 +857,33 @@ export function adaptOrionLoopOutputToChatResponse(params: {
     });
   }
 
+  const updatedTasks = appOperations.filter(
+    (op) => op.action === 'update_task' || op.action === 'update_goal'
+  );
+  if (updatedTasks.length > 0) {
+    operacoesApp.push({
+      tipo: 'editar_missoes',
+      motivo:
+        updatedTasks.length === 1
+          ? `Atualizar missão "${updatedTasks[0].title || updatedTasks[0].targetTitle || 'Missão'}" no app META`
+          : `Atualizar ${updatedTasks.length} missões no app META`,
+      edicoesMissoes: updatedTasks.map((op) => ({
+        ...(op.targetId ? { missionId: op.targetId } : {}),
+        tituloAtual: op.targetTitle || op.title || 'Missão',
+        ...(op.title && op.title !== op.targetTitle ? { novoTitulo: op.title } : {}),
+        ...(op.date ? { novaData: op.date } : {}),
+        ...(op.scheduledTime ? { novoHorario: op.scheduledTime } : {}),
+        ...(typeof op.durationMinutes === 'number' && op.durationMinutes > 0
+          ? { novaDuracaoMin: op.durationMinutes }
+          : {}),
+        ...(op.category ? { atributo: op.category } : {}),
+        ...(op.priority ? { prioridade: op.priority === 'high' } : {}),
+        ...(op.notes !== undefined ? { notas: op.notes } : {}),
+        ...(op.reason ? { motivo: op.reason } : {}),
+      })),
+    });
+  }
+
   const completedTasks = appOperations.filter(
     (op) => op.action === 'complete_task'
   );
@@ -1093,6 +1121,12 @@ async function dispatchOrionToolCall(
       });
     case 'create_meta_items':
       return executeCreateMetaItems(tc.args, {
+        workingItems: ctx.workingItems,
+        anchor: ctx.anchor,
+        ledger: ctx.ledger,
+      });
+    case 'update_meta_items':
+      return executeUpdateMetaItems(tc.args, {
         workingItems: ctx.workingItems,
         anchor: ctx.anchor,
         ledger: ctx.ledger,
