@@ -2,6 +2,13 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.4.6] - 2026-12-10
+### Added
+- **Orion Context Engineering & Persistent Memory (`#91`):** Added relevance ranking + contradiction superseding (`orionMemoryHelpers.ts`), native `save_user_memory` tool, `conversationId` thread isolation for staged proposals, compact chat/Calendar context trimming, and full profile/tiered memory/free-window/daily-load injection into `contextBuilder.ts`.
+- **Smart Routing, Native Mission Editing & Conflict Pre-Flight (`#93`):** Refined `router.ts` tiers (edit/reschedule CRUD vs. single-day `MEDIUM` planning vs. weekly `HIGH` replanning), introduced native `update_meta_items` mapped 1:1 to `editar_missoes` and `ExecutionReceipts`, added cross-surface META ↔ Google Calendar schedule conflict detection (`conflictDetector.ts`), and parallelized contiguous read-only tool batches while preserving Gemini `functionCall.id`.
+- **Structured Tool Self-Healing & Lean Proactivity (`#94`):** Added structured `INVALID_TOOL_ARGS` validation errors and fuzzy candidate recovery (`toolFeedback.ts`) across META, Calendar, Planning, and Research tools, plus active-day conflict alerts, final-step convergence directives, context-aware quick replies, and 11 automated Orion intelligence evals (`orionIntelligenceEvals.test.ts`).
+- **Web-only Release:** Advanced `META_WEB_VERSION` to `2.4.6` while keeping `META_APP_VERSION` frozen at `2.0.0` with zero edits in `android/`.
+
 ## [2.4.5] - 2026-12-09
 ### Changed
 - **Claude Mobile UI Parity:** Chat now occupies the full viewport without the bottom navigation, greets users with a time-aware editorial empty state, and moves composer shortcuts into a monochrome plus popover with a Mais bottom sheet.
