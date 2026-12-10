@@ -2257,8 +2257,158 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       const v2Anchor = buildTemporalAnchor(referenceNowIsoV2, 'America/Sao_Paulo');
       const conversationIdV2 =
         typeof req.body.conversationId === 'string' && req.body.conversationId.trim()
-          ? req.body.conversationId.trim()
+          ? req.body.conversationId.trim().slice(0, 128)
           : undefined;
+
+      const validMemoryCategories = new Set([
+        'rotina',
+        'objetivo',
+        'preferencia',
+        'estudo',
+        'restricao',
+      ]);
+      const validMemoryLayers = new Set(['semantic', 'episodic', 'procedural']);
+      const v2Memories = (Array.isArray(memories) ? memories : [])
+        .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+        .slice(0, 30)
+        .map((m) => {
+          const content = String(m.content || '').trim().slice(0, 500);
+          const rawCategory = String(m.category || 'rotina');
+          const category = (validMemoryCategories.has(rawCategory)
+            ? rawCategory
+            : 'rotina') as 'rotina' | 'objetivo' | 'preferencia' | 'estudo' | 'restricao';
+          const rawLayer = typeof m.layer === 'string' ? m.layer : undefined;
+          const layer =
+            rawLayer && validMemoryLayers.has(rawLayer)
+              ? (rawLayer as 'semantic' | 'episodic' | 'procedural')
+              : undefined;
+          return { content, category, ...(layer ? { layer } : {}) };
+        })
+        .filter((m) => m.content.length >= 3);
+
+      const v2UserProfile = {
+        name:
+          typeof userName === 'string' && userName.trim()
+            ? userName.trim().slice(0, 80)
+            : undefined,
+        profession:
+          typeof userProfession === 'string' && userProfession.trim()
+            ? userProfession.trim().slice(0, 120)
+            : undefined,
+        primaryGoal:
+          typeof userPrimaryGoal === 'string' && userPrimaryGoal.trim()
+            ? userPrimaryGoal.trim().slice(0, 200)
+            : undefined,
+        weeklyReviewReminderEnabled:
+          typeof weeklyReviewReminderEnabled === 'boolean'
+            ? weeklyReviewReminderEnabled
+            : undefined,
+      };
+
+      const v2FreeWindows = (Array.isArray(freeWindows) ? freeWindows : [])
+        .filter((w): w is Record<string, unknown> => Boolean(w) && typeof w === 'object')
+        .slice(0, 14)
+        .map((w) => ({
+          dayOfWeek: typeof w.dayOfWeek === 'number' ? w.dayOfWeek : undefined,
+          day: String(w.day || '').trim().slice(0, 32),
+          enabled: Boolean(w.enabled),
+          start: String(w.start || '').trim().slice(0, 10),
+          end: String(w.end || '').trim().slice(0, 10),
+        }))
+        .filter((w) => w.day.length > 0 && w.start.length > 0 && w.end.length > 0);
+
+      const v2AppSummary =
+        appSummary && typeof appSummary === 'object' && !Array.isArray(appSummary)
+          ? {
+              level:
+                typeof appSummary.level === 'number' ? appSummary.level : undefined,
+              rank:
+                typeof appSummary.rank === 'string'
+                  ? appSummary.rank.slice(0, 40)
+                  : undefined,
+              weeklyCompletionPercent:
+                typeof appSummary.weeklyCompletionPercent === 'number'
+                  ? appSummary.weeklyCompletionPercent
+                  : undefined,
+              weeklyCompletedMissions:
+                typeof appSummary.weeklyCompletedMissions === 'number'
+                  ? appSummary.weeklyCompletedMissions
+                  : undefined,
+              weeklyTotalMissions:
+                typeof appSummary.weeklyTotalMissions === 'number'
+                  ? appSummary.weeklyTotalMissions
+                  : undefined,
+              overdueCount:
+                typeof appSummary.overdueCount === 'number'
+                  ? appSummary.overdueCount
+                  : undefined,
+              todayPendingCount:
+                typeof appSummary.todayPendingCount === 'number'
+                  ? appSummary.todayPendingCount
+                  : undefined,
+              todayDoneCount:
+                typeof appSummary.todayDoneCount === 'number'
+                  ? appSummary.todayDoneCount
+                  : undefined,
+              weeklyFocusMinutes:
+                typeof appSummary.weeklyFocusMinutes === 'number'
+                  ? appSummary.weeklyFocusMinutes
+                  : undefined,
+              activeDaysThisWeek:
+                typeof appSummary.activeDaysThisWeek === 'number'
+                  ? appSummary.activeDaysThisWeek
+                  : undefined,
+              topAttributeName:
+                typeof appSummary.topAttributeName === 'string'
+                  ? appSummary.topAttributeName.slice(0, 60)
+                  : undefined,
+            }
+          : undefined;
+
+      const v2RecentFocusSessions = (
+        Array.isArray(recentFocusSessions) ? recentFocusSessions : []
+      )
+        .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === 'object')
+        .slice(0, 8)
+        .map((s) => ({
+          missionTitle: String(s.missionTitle || '').trim().slice(0, 120),
+          durationMin: typeof s.durationMin === 'number' ? s.durationMin : 0,
+          distractionsBlocked:
+            typeof s.distractionsBlocked === 'number'
+              ? s.distractionsBlocked
+              : undefined,
+          completedAt:
+            typeof s.completedAt === 'string' ? s.completedAt.slice(0, 40) : undefined,
+        }))
+        .filter((s) => s.missionTitle.length > 0 && s.durationMin > 0);
+
+      const v2LatestSundayReview =
+        latestSundayReview &&
+        typeof latestSundayReview === 'object' &&
+        !Array.isArray(latestSundayReview)
+          ? {
+              weekStart:
+                typeof latestSundayReview.weekStart === 'string'
+                  ? latestSundayReview.weekStart.slice(0, 20)
+                  : undefined,
+              whatWorked:
+                typeof latestSundayReview.whatWorked === 'string'
+                  ? latestSundayReview.whatWorked.slice(0, 240)
+                  : undefined,
+              whatBlocked:
+                typeof latestSundayReview.whatBlocked === 'string'
+                  ? latestSundayReview.whatBlocked.slice(0, 240)
+                  : undefined,
+              deliveries:
+                typeof latestSundayReview.deliveries === 'string'
+                  ? latestSundayReview.deliveries.slice(0, 240)
+                  : undefined,
+              conversations:
+                typeof latestSundayReview.conversations === 'string'
+                  ? latestSundayReview.conversations.slice(0, 240)
+                  : undefined,
+            }
+          : null;
 
       const v2MetaItems: OrionMetaItemSnapshot[] = [
         ...(Array.isArray(missions) ? missions : [])
@@ -2426,6 +2576,12 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
           metaItems: v2MetaItems,
           calendarEvents: v2CalendarEvents,
           activeProposal: reconstructedProposal,
+          userProfile: v2UserProfile,
+          memories: v2Memories,
+          freeWindows: v2FreeWindows,
+          appSummary: v2AppSummary,
+          recentFocusSessions: v2RecentFocusSessions,
+          latestSundayReview: v2LatestSundayReview,
           apiKey:
             env.GEMINI_API_KEY?.trim() ||
             process.env.GEMINI_API_KEY?.trim() ||

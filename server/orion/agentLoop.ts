@@ -31,16 +31,23 @@ import {
   executeSearchWebTavily,
   type ResearchToolsContext,
 } from './tools/researchTools';
+import { executeSaveUserMemory } from './tools/memoryTools';
 import type {
   ActiveProposal,
   ExecutionReceipt,
   LLMDriver,
   LLMToolCallRequest,
   OrionAppOperation,
+  OrionAppSummarySnapshot,
   OrionCalendarEventSnapshot,
   OrionCalendarMutation,
+  OrionFreeWindowSnapshot,
+  OrionMemorySnapshot,
   OrionMetaItemSnapshot,
+  OrionRecentFocusSessionSnapshot,
+  OrionSundayReviewSnapshot,
   OrionToolName,
+  OrionUserProfileContext,
   RenderReceipt,
 } from './types';
 
@@ -57,6 +64,12 @@ export interface OrionAgentLoopInput {
   metaItems?: OrionMetaItemSnapshot[];
   calendarEvents?: OrionCalendarEventSnapshot[];
   activeProposal?: ActiveProposal | null;
+  userProfile?: OrionUserProfileContext;
+  memories?: OrionMemorySnapshot[];
+  freeWindows?: OrionFreeWindowSnapshot[];
+  appSummary?: OrionAppSummarySnapshot;
+  recentFocusSessions?: OrionRecentFocusSessionSnapshot[];
+  latestSundayReview?: OrionSundayReviewSnapshot | null;
   calendarAdapter?: CalendarServiceAdapter;
   githubUsername?: string;
   seedRepos?: GitHubRepoRaw[];
@@ -70,6 +83,7 @@ export interface OrionAgentLoopOutput {
   renderReceipt: RenderReceipt;
   appOperations: OrionAppOperation[];
   calendarMutations: OrionCalendarMutation[];
+  savedMemories: OrionMemorySnapshot[];
   activeProposal?: ActiveProposal;
   workingMetaItems: OrionMetaItemSnapshot[];
   workingCalendarEvents: OrionCalendarEventSnapshot[];
@@ -123,6 +137,11 @@ export async function runOrionAgentLoop(
     input.calendarEvents || []
   ).map((ev) => ({ ...ev }));
 
+  const existingMemories: OrionMemorySnapshot[] = (input.memories || []).map(
+    (m) => ({ ...m })
+  );
+  const savedMemories: OrionMemorySnapshot[] = [];
+
   const researchCtx: ResearchToolsContext = {
     ledger,
     githubUsername: input.githubUsername,
@@ -169,6 +188,12 @@ export async function runOrionAgentLoop(
       metaItems: workingItems,
       calendarEvents: workingEvents,
       activeProposal: currentProposal,
+      userProfile: input.userProfile,
+      memories: [...savedMemories, ...existingMemories],
+      freeWindows: input.freeWindows,
+      appSummary: input.appSummary,
+      recentFocusSessions: input.recentFocusSessions,
+      latestSundayReview: input.latestSundayReview,
     });
 
     const stepOutput = await driver.generateStep({
@@ -245,6 +270,8 @@ export async function runOrionAgentLoop(
         userPrompt: input.userPrompt,
         workingItems,
         workingEvents,
+        existingMemories,
+        savedMemories,
         anchor,
         ledger,
         calendarAdapter: input.calendarAdapter,
@@ -308,6 +335,12 @@ export async function runOrionAgentLoop(
           metaItems: workingItems,
           calendarEvents: workingEvents,
           activeProposal: currentProposal,
+          userProfile: input.userProfile,
+          memories: [...savedMemories, ...existingMemories],
+          freeWindows: input.freeWindows,
+          appSummary: input.appSummary,
+          recentFocusSessions: input.recentFocusSessions,
+          latestSundayReview: input.latestSundayReview,
           isSynthesisStep: true,
           executionReceipt: receipt,
         });
@@ -347,6 +380,7 @@ export async function runOrionAgentLoop(
     renderReceipt,
     appOperations: ledger.getAppOperations(),
     calendarMutations: ledger.getCalendarMutations(),
+    savedMemories,
     activeProposal: updatedProposal,
     workingMetaItems: workingItems,
     workingCalendarEvents: workingEvents,
@@ -1019,6 +1053,15 @@ export function adaptOrionLoopOutputToChatResponse(params: {
     executionAudit.webSearchResults.length > 0
       ? { webSearchResults: executionAudit.webSearchResults }
       : {}),
+    ...(loopOutput.savedMemories && loopOutput.savedMemories.length > 0
+      ? {
+          memoriasParaSalvar: loopOutput.savedMemories.map((m) => ({
+            content: m.content,
+            category: m.category,
+            ...(m.layer ? { layer: m.layer } : {}),
+          })),
+        }
+      : {}),
     orionTelemetry,
     executionAudit,
     renderReceipt,
@@ -1032,6 +1075,8 @@ async function dispatchOrionToolCall(
     userPrompt: string;
     workingItems: OrionMetaItemSnapshot[];
     workingEvents: OrionCalendarEventSnapshot[];
+    existingMemories: OrionMemorySnapshot[];
+    savedMemories: OrionMemorySnapshot[];
     anchor: ReturnType<typeof buildTemporalAnchor>;
     ledger: ExecutionLedger;
     calendarAdapter?: CalendarServiceAdapter;
@@ -1111,6 +1156,12 @@ async function dispatchOrionToolCall(
       return executeFetchGithubPortfolio(tc.args, ctx.researchCtx);
     case 'search_web_tavily':
       return executeSearchWebTavily(tc.args, ctx.researchCtx);
+    case 'save_user_memory':
+      return executeSaveUserMemory(tc.args, {
+        existingMemories: ctx.existingMemories,
+        savedMemories: ctx.savedMemories,
+        ledger: ctx.ledger,
+      });
     default:
       return { ok: false, error: `Unknown tool: ${String(tc.name)}` };
   }

@@ -6,10 +6,43 @@ import {
 import type {
   ActiveProposal,
   ExecutionReceipt,
+  OrionAppSummarySnapshot,
   OrionCalendarEventSnapshot,
+  OrionFreeWindowSnapshot,
   OrionLane,
+  OrionMemorySnapshot,
   OrionMetaItemSnapshot,
+  OrionRecentFocusSessionSnapshot,
+  OrionSundayReviewSnapshot,
+  OrionUserProfileContext,
 } from './types';
+import { formatMemoriesByLayer } from '../../src/utils/orionMemoryHelpers';
+
+function parseTimeToMinutes(hm?: string): number | null {
+  if (!hm || !/^\d{2}:\d{2}$/.test(hm)) return null;
+  const [hh, mm] = hm.split(':').map(Number);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  return hh * 60 + mm;
+}
+
+function estimateEventDurationMinutes(ev: OrionCalendarEventSnapshot): number {
+  if (ev.isAllDay) return 0;
+  const start = parseTimeToMinutes(ev.startTime);
+  const end = parseTimeToMinutes(ev.endTime);
+  if (start === null || end === null) return 45;
+  let diff = end - start;
+  if (diff <= 0) diff += 1440;
+  return Math.min(720, Math.max(15, diff));
+}
+
+function formatDurationHoursMin(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}min`;
+  if (m === 0) return `${h}h`;
+  return `${h}h${String(m).padStart(2, '0')}`;
+}
 
 export function buildOrionSystemInstruction(params: {
   lane: OrionLane;
@@ -17,6 +50,12 @@ export function buildOrionSystemInstruction(params: {
   metaItems: OrionMetaItemSnapshot[];
   calendarEvents: OrionCalendarEventSnapshot[];
   activeProposal?: ActiveProposal;
+  userProfile?: OrionUserProfileContext;
+  memories?: OrionMemorySnapshot[];
+  freeWindows?: OrionFreeWindowSnapshot[];
+  appSummary?: OrionAppSummarySnapshot;
+  recentFocusSessions?: OrionRecentFocusSessionSnapshot[];
+  latestSundayReview?: OrionSundayReviewSnapshot | null;
   isSynthesisStep?: boolean;
   executionReceipt?: ExecutionReceipt;
 }): string {
@@ -26,6 +65,12 @@ export function buildOrionSystemInstruction(params: {
     metaItems,
     calendarEvents,
     activeProposal,
+    userProfile,
+    memories,
+    freeWindows,
+    appSummary,
+    recentFocusSessions,
+    latestSundayReview,
     isSynthesisStep,
     executionReceipt,
   } = params;
@@ -56,16 +101,94 @@ export function buildOrionSystemInstruction(params: {
     (e) => classifyCalendarEventBucket(e, anchor) === 'future'
   );
 
+  const todayMetaMinutes = todayMissions.reduce(
+    (acc, m) => acc + (typeof m.durationMinutes === 'number' && m.durationMinutes > 0 ? m.durationMinutes : 45),
+    0
+  );
+  const todayCalendarMinutes = todayEvents.reduce(
+    (acc, e) => acc + estimateEventDurationMinutes(e),
+    0
+  );
+  const combinedLoadMinutes = Math.max(todayMetaMinutes, todayCalendarMinutes);
+
   const sections: string[] = [
-    `Você é o **Orion v2.3.0**, assistente executivo de rotina, foco e agenda do aplicativo **META**.`,
+    `Você é o **Orion v2**, assistente executivo de rotina, foco e agenda do aplicativo **META**.`,
     `Responda sempre em português brasileiro (pt-BR), de forma direta, humana e precisa.`,
     ``,
     `### ÂNCORA TEMPORAL (Fuso IANA: ${anchor.timezone})`,
     `- Data de hoje: ${anchor.todayDate} (${anchor.humanFullDatePtBr}, ${anchor.weekdayPtBr})`,
     `- Horário local atual: ${anchor.currentTimeHm}`,
     `- Amanhã (D+1): ${anchor.tomorrowDate} | Ontem (D-1): ${anchor.yesterdayDate}`,
+  ];
+
+  // User profile, free windows, weekly momentum & review context
+  const profileLines: string[] = [];
+  if (userProfile?.name) {
+    const profPart = userProfile.profession ? ` · ${userProfile.profession}` : '';
+    profileLines.push(`- Usuário: ${userProfile.name}${profPart}`);
+  } else if (userProfile?.profession) {
+    profileLines.push(`- Área/Profissão: ${userProfile.profession}`);
+  }
+  if (userProfile?.primaryGoal) {
+    profileLines.push(`- Objetivo principal atual: ${userProfile.primaryGoal}`);
+  }
+  const enabledWindows = (freeWindows || []).filter((w) => w.enabled);
+  if (enabledWindows.length > 0) {
+    profileLines.push(
+      `- Janelas livres configuradas: ${enabledWindows
+        .slice(0, 7)
+        .map((w) => `${w.day} ${w.start}–${w.end}`)
+        .join('; ')}`
+    );
+  }
+  if (appSummary) {
+    const summaryParts = [
+      typeof appSummary.weeklyCompletionPercent === 'number'
+        ? `semana ${appSummary.weeklyCompletionPercent}% (${appSummary.weeklyCompletedMissions ?? 0}/${appSummary.weeklyTotalMissions ?? 0})`
+        : null,
+      typeof appSummary.weeklyFocusMinutes === 'number'
+        ? `foco semanal ${formatDurationHoursMin(appSummary.weeklyFocusMinutes)}`
+        : null,
+      appSummary.topAttributeName ? `pilar destaque: ${appSummary.topAttributeName}` : null,
+    ].filter(Boolean);
+    if (summaryParts.length > 0) {
+      profileLines.push(`- Ritmo atual no META: ${summaryParts.join(' · ')}`);
+    }
+  }
+  if (recentFocusSessions && recentFocusSessions.length > 0) {
+    profileLines.push(
+      `- Sessões de foco recentes: ${recentFocusSessions
+        .slice(0, 3)
+        .map((s) => `"${s.missionTitle}" (${s.durationMin}min)`)
+        .join('; ')}`
+    );
+  }
+  if (latestSundayReview?.whatBlocked?.trim()) {
+    profileLines.push(
+      `- Última revisão semanal (bloqueio): ${latestSundayReview.whatBlocked.trim().slice(0, 140)}`
+    );
+  }
+  if (profileLines.length > 0) {
+    sections.push(``, `### PERFIL & RITMO DO USUÁRIO`, ...profileLines);
+  }
+
+  // Persistent tiered memories (procedural / semantic / episodic)
+  if (Array.isArray(memories) && memories.length > 0) {
+    sections.push(
+      ``,
+      `### MEMÓRIAS PERMANENTES DO USUÁRIO (respeite estas preferências e restrições)`,
+      formatMemoriesByLayer(memories.slice(0, 24))
+    );
+  }
+
+  sections.push(
     ``,
     `### SNAPSHOT DO ESTADO ATUAL NO META`,
+    `- Carga estimada de HOJE: ${todayMissions.length} missões pendentes (${formatDurationHoursMin(todayMetaMinutes)}) · ${todayEvents.length} eventos na agenda (${formatDurationHoursMin(todayCalendarMinutes)}) · ${overdueMissions.length} atrasadas${
+      combinedLoadMinutes >= 360 || overdueMissions.length >= 3
+        ? ' [ALERTA: carga alta/acúmulo — evite sobrecarregar sem avisar]'
+        : ''
+    }`,
     `- Hábitos diários ativos (${habits.length}): ${
       habits.length > 0
         ? habits.map((h) => `[id=${h.id}] "${h.title}"`).join(', ')
@@ -75,10 +198,18 @@ export function buildOrionSystemInstruction(params: {
       todayMissions.length > 0
         ? todayMissions
             .slice(0, 15)
-            .map(
-              (m) =>
-                `[id=${m.id}] "${m.title}" (${m.scheduledTime || 'sem hora'})`
-            )
+            .map((m) => {
+              const dur =
+                typeof m.durationMinutes === 'number' && m.durationMinutes > 0
+                  ? `, ${m.durationMinutes}min`
+                  : '';
+              const timeLabel = m.scheduledTime
+                ? m.endTime
+                  ? `${m.scheduledTime}–${m.endTime}`
+                  : `${m.scheduledTime}${dur}`
+                : `sem hora${dur}`;
+              return `[id=${m.id}] "${m.title}" (${timeLabel})`;
+            })
             .join('; ')
         : 'nenhuma'
     }`,
@@ -86,7 +217,7 @@ export function buildOrionSystemInstruction(params: {
       overdueMissions.length > 0
         ? overdueMissions
             .slice(0, 15)
-            .map((m) => `[id=${m.id}] "${m.title}" (${m.date})`)
+            .map((m) => `[id=${m.id}] "${m.title}" (${m.date}${m.scheduledTime ? ` ${m.scheduledTime}` : ''})`)
             .join('; ')
         : 'nenhuma'
     }`,
@@ -94,7 +225,7 @@ export function buildOrionSystemInstruction(params: {
       futureMissions.length > 0
         ? futureMissions
             .slice(0, 10)
-            .map((m) => `[id=${m.id}] "${m.title}" (${m.date})`)
+            .map((m) => `[id=${m.id}] "${m.title}" (${m.date}${m.scheduledTime ? ` ${m.scheduledTime}` : ''})`)
             .join('; ')
         : 'nenhuma'
     }`,
@@ -104,10 +235,14 @@ export function buildOrionSystemInstruction(params: {
       todayEvents.length > 0
         ? todayEvents
             .slice(0, 15)
-            .map(
-              (e) =>
-                `[id=${e.id}] "${e.summary}" (${e.startTime || e.date})`
-            )
+            .map((e) => {
+              const span = e.isAllDay
+                ? 'dia todo'
+                : e.startTime && e.endTime
+                  ? `${e.startTime}–${e.endTime}`
+                  : e.startTime || e.date;
+              return `[id=${e.id}] "${e.summary}" (${span})`;
+            })
             .join('; ')
         : 'nenhum'
     }`,
@@ -123,11 +258,11 @@ export function buildOrionSystemInstruction(params: {
       futureEvents.length > 0
         ? futureEvents
             .slice(0, 10)
-            .map((e) => `[id=${e.id}] "${e.summary}" (${e.date})`)
+            .map((e) => `[id=${e.id}] "${e.summary}" (${e.date}${e.startTime ? ` ${e.startTime}` : ''})`)
             .join('; ')
         : 'nenhum'
     }`,
-  ];
+  );
 
   if (activeProposal && activeProposal.options.length > 0) {
     sections.push(
@@ -150,7 +285,8 @@ export function buildOrionSystemInstruction(params: {
     `3. **Títulos Canônicos e Paridade 1:1 (R4):** Jamais use títulos genéricos ("Bloco de foco 1", "do Novo Projeto", "Opção 1") ou duplicados ("X — X"). Quando criar um bloco na rotina e na agenda, use exatamente o mesmo título canônico em ambos.`,
     `4. **Zero Spam na Home (R5):** Para sessões longas (ex: 5h de código), crie 1 Macro-Bloco consolidado com sub-etapas internas, e NUNCA crie missões repetidas de "Beber água" se o hábito "Hidratação & Pausas Ativas" já existir.`,
     `5. **Pesquisa Limpa (R6):** Ao recomendar ideias baseadas no GitHub, chame primeiro \`fetch_github_portfolio\`, depois \`search_web_tavily\` (isolando ferramentas de trabalho como "Antigravity" ou "Cursor" em \`userWorkToolToExclude\`) e chame \`stage_plan_options\` com as opções estruturadas.`,
-    `6. **Virada de Meia-Noite e Linguagem Humana (R7):** Sessões ou lembretes de madrugada (00:00..05:59, ex: "às 01:15" pedidos à noite ou 23:04 até 01:30 com pausa às 00:40) avançam automaticamente para D+1 (${anchor.tomorrowDate}). NUNCA mencione strings técnicas como "1970-01-01" ou "auto_resolved_range".`
+    `6. **Virada de Meia-Noite e Linguagem Humana (R7):** Sessões ou lembretes de madrugada (00:00..05:59, ex: "às 01:15" pedidos à noite ou 23:04 até 01:30 com pausa às 00:40) avançam automaticamente para D+1 (${anchor.tomorrowDate}). NUNCA mencione strings técnicas como "1970-01-01" ou "auto_resolved_range".`,
+    `7. **Memória Durável Seletiva:** Quando o usuário declarar explicitamente uma preferência estável, rotina recorrente, restrição de horário ou meta de médio/longo prazo (ex: "anota que eu acordo às 6h", "não marco reuniões após 19h"), chame \`save_user_memory\` com o fato conciso. NUNCA salve tarefas pontuais de um único dia como memória permanente.`
   );
 
   if (isSynthesisStep && executionReceipt) {
@@ -159,7 +295,7 @@ export function buildOrionSystemInstruction(params: {
       `### RECIBO AUDITADO DE EXECUÇÃO (FONTE ÚNICA DA VERDADE PARA SUA RESPOSTA)`,
       `- Status geral: ${executionReceipt.overallStatus}`,
       `- Tools executadas neste turno: ${executionReceipt.toolCallsCount} (${executionReceipt.mutationToolCallsCount} de mutação)`,
-      `- META: ${executionReceipt.metaSummary.createdCount} criada(s), ${executionReceipt.metaSummary.completedCount} concluída(s), ${executionReceipt.metaSummary.deletedCount}/${executionReceipt.metaSummary.matchedForDeleteCount} removida(s).`,
+      `- META: ${executionReceipt.metaSummary.createdCount} criada(s), ${executionReceipt.metaSummary.updatedCount} atualizada(s), ${executionReceipt.metaSummary.completedCount} concluída(s), ${executionReceipt.metaSummary.deletedCount}/${executionReceipt.metaSummary.matchedForDeleteCount} removida(s).`,
       `- Google Calendar: ${executionReceipt.calendarSummary.createdCount} criada(s), ${executionReceipt.calendarSummary.deletedCount}/${executionReceipt.calendarSummary.matchedForDeleteCount} removida(s) (${executionReceipt.calendarSummary.failedDeleteCount} falharam).`,
       ...executionReceipt.truthDirectives.map((d) => `- DIRETIVA OBRIGATÓRIA: ${d}`)
     );
