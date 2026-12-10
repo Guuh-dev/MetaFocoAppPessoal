@@ -4,6 +4,7 @@ import {
   fetchGitHubPortfolioWithCache,
   type GitHubRepoRaw,
 } from '../researchAgent';
+import { formatZodValidationError } from '../toolFeedback';
 import type { GitHubPortfolioProfile } from '../types';
 import { fetchGithubPortfolioSchema, searchWebTavilySchema } from './schemas';
 
@@ -21,6 +22,11 @@ export async function executeFetchGithubPortfolio(
 ): Promise<Record<string, unknown>> {
   const parsed = fetchGithubPortfolioSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'fetch_github_portfolio',
+      parsed.error,
+      'Envie opcionalmente username (string) e forceRefresh (boolean).'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'fetch_github_portfolio',
       args: rawArgs,
@@ -32,9 +38,9 @@ export async function executeFetchGithubPortfolio(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao buscar portfólio do GitHub.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message };
+    return feedback as unknown as Record<string, unknown>;
   }
 
   const profile = await fetchGitHubPortfolioWithCache({
@@ -78,6 +84,11 @@ export async function executeSearchWebTavily(
 ): Promise<Record<string, unknown>> {
   const parsed = searchWebTavilySchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'search_web_tavily',
+      parsed.error,
+      'Informe topic (string não vazia) e opcionalmente stackFocus, domainGap e userWorkToolToExclude.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'search_web_tavily',
       args: rawArgs,
@@ -89,9 +100,9 @@ export async function executeSearchWebTavily(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos na busca web Tavily.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message };
+    return feedback as unknown as Record<string, unknown>;
   }
 
   const result = await executeCleanTavilySearch({

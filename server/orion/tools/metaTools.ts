@@ -12,6 +12,12 @@ import {
   resolveTimeWindow,
   type OrionTemporalAnchor,
 } from '../timeEngine';
+import {
+  buildNoMatchRecoveryHint,
+  findFuzzyItemCandidates,
+  formatZodValidationError,
+  type FuzzyCandidateMatch,
+} from '../toolFeedback';
 import type {
   MetaItemScope,
   OrionCalendarEventSnapshot,
@@ -75,6 +81,11 @@ export function executeListMetaItems(
 ): Record<string, unknown> {
   const parsed = listMetaItemsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'list_meta_items',
+      parsed.error,
+      'Informe scopes válidos (today, overdue, future, all, date_range) e opcionalmente status/kind/titleQuery.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'list_meta_items',
       args: rawArgs,
@@ -86,9 +97,9 @@ export function executeListMetaItems(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao listar missões do META.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, items: [] };
+    return { ...feedback, items: [] };
   }
 
   const { scopes, status, kind, titleQuery, startDate, endDate } = parsed.data;
@@ -146,6 +157,11 @@ export function executeCreateMetaItems(
 ): Record<string, unknown> {
   const parsed = createMetaItemsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'create_meta_items',
+      parsed.error,
+      'Envie items: [{ title, kind?, scheduledTime? ("HH:mm"), date? ("YYYY-MM-DD"), durationMinutes? }] com pelo menos 1 item válido.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'create_meta_items',
       args: rawArgs,
@@ -157,9 +173,9 @@ export function executeCreateMetaItems(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao criar missões no META.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, createdItems: [] };
+    return { ...feedback, createdItems: [] };
   }
 
   const { items, coalesceMacroBlocks } = parsed.data;
@@ -333,6 +349,11 @@ export function executeUpdateMetaItems(
 ): Record<string, unknown> {
   const parsed = updateMetaItemsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'update_meta_items',
+      parsed.error,
+      'Envie updates: [{ targetId ou titleMatch, newTitle?, newDate?, newTime?, durationMinutes?, priority?, category?, notes? }] com pelo menos 1 item.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'update_meta_items',
       args: rawArgs,
@@ -344,9 +365,9 @@ export function executeUpdateMetaItems(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao atualizar missões no META.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, updatedItems: [] };
+    return { ...feedback, updatedItems: [] };
   }
 
   const updatedItems: Array<{
@@ -505,12 +526,44 @@ export function executeUpdateMetaItems(
     warnings,
   });
 
+  const suggestedCandidates: FuzzyCandidateMatch[] = [];
+  if (notFoundTargets.length > 0) {
+    const candidatePool = ctx.workingItems
+      .filter((i) => !i.isHabit && i.kind !== 'habit')
+      .map((i) => ({
+        id: i.id,
+        title: i.title,
+        date: i.date,
+        scheduledTime: i.scheduledTime,
+      }));
+    const seenIds = new Set<string>();
+    for (const missed of notFoundTargets) {
+      for (const match of findFuzzyItemCandidates(missed, candidatePool, 5)) {
+        if (!seenIds.has(match.id)) {
+          seenIds.add(match.id);
+          suggestedCandidates.push(match);
+        }
+      }
+    }
+  }
+
   return {
     ok: updatedItems.length > 0 && notFoundTargets.length === 0,
+    ...(updatedItems.length === 0 ? { errorCode: 'NO_MATCH_FOUND' } : {}),
     partial: status === 'partial',
     updatedCount: updatedItems.length,
     notFoundCount: notFoundTargets.length,
     notFoundTargets,
+    ...(notFoundTargets.length > 0
+      ? {
+          suggestedCandidates: suggestedCandidates.slice(0, 5),
+          hint: buildNoMatchRecoveryHint({
+            entityLabel: 'missão',
+            query: notFoundTargets.join(', '),
+            suggestedCandidates,
+          }),
+        }
+      : {}),
     conflicts: detectedConflicts,
     warnings,
     updatedItems,
@@ -523,6 +576,11 @@ export function executeCompleteMetaItems(
 ): Record<string, unknown> {
   const parsed = completeMetaItemsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'complete_meta_items',
+      parsed.error,
+      'Informe targetIds (array de IDs), titleMatch ou scopes válidos para concluir missões pendentes.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'complete_meta_items',
       args: rawArgs,
@@ -534,9 +592,9 @@ export function executeCompleteMetaItems(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao concluir missões no META.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, completedItems: [] };
+    return { ...feedback, completedItems: [] };
   }
 
   const { targetIds, titleMatch, scopes } = parsed.data;
@@ -583,9 +641,37 @@ export function executeCompleteMetaItems(
     warnings: [],
   });
 
+  const recoveryQuery = titleMatch || (targetIds && targetIds[0]) || '';
+  const suggestedCandidates =
+    matched.length === 0 && recoveryQuery
+      ? findFuzzyItemCandidates(
+          recoveryQuery,
+          ctx.workingItems
+            .filter((i) => !i.completed)
+            .map((i) => ({
+              id: i.id,
+              title: i.title,
+              date: i.date,
+              scheduledTime: i.scheduledTime,
+            })),
+          5
+        )
+      : [];
+
   return {
     ok: true,
     completedCount: matched.length,
+    ...(matched.length === 0 && recoveryQuery
+      ? {
+          errorCode: 'NO_MATCH_FOUND',
+          suggestedCandidates,
+          hint: buildNoMatchRecoveryHint({
+            entityLabel: 'missão pendente',
+            query: recoveryQuery,
+            suggestedCandidates,
+          }),
+        }
+      : {}),
     completedItems: matched.map((m) => ({ id: m.id, title: m.title })),
   };
 }
@@ -596,6 +682,11 @@ export function executeDeleteMetaItems(
 ): Record<string, unknown> {
   const parsed = deleteMetaItemsSchema.safeParse(rawArgs);
   if (!parsed.success) {
+    const feedback = formatZodValidationError(
+      'delete_meta_items',
+      parsed.error,
+      'Informe scopes válidos (today, overdue, future, all, date_range) e opcionalmente targetIds ou titleMatch.'
+    );
     ctx.ledger.recordToolCall({
       toolName: 'delete_meta_items',
       args: rawArgs,
@@ -607,9 +698,9 @@ export function executeDeleteMetaItems(
       resolvedIds: [],
       failedIds: [],
       humanSummary: 'Parâmetros inválidos ao excluir missões no META.',
-      warnings: [parsed.error.message],
+      warnings: [feedback.error],
     });
-    return { ok: false, error: parsed.error.message, deletedItems: [] };
+    return { ...feedback, deletedItems: [] };
   }
 
   const { scopes, targetIds, titleMatch, includeHabits, startDate, endDate } =
@@ -690,11 +781,39 @@ export function executeDeleteMetaItems(
     warnings: [],
   });
 
+  const recoveryQuery = titleMatch || (targetIds && targetIds[0]) || '';
+  const suggestedCandidates =
+    toDelete.length === 0 && recoveryQuery
+      ? findFuzzyItemCandidates(
+          recoveryQuery,
+          ctx.workingItems
+            .filter((i) => includeHabits || (!i.isHabit && i.kind !== 'habit'))
+            .map((i) => ({
+              id: i.id,
+              title: i.title,
+              date: i.date,
+              scheduledTime: i.scheduledTime,
+            })),
+          5
+        )
+      : [];
+
   return {
     ok: true,
     scopes,
     matchedCount: toDelete.length,
     deletedCount: toDelete.length,
+    ...(toDelete.length === 0 && recoveryQuery
+      ? {
+          errorCode: 'NO_MATCH_FOUND',
+          suggestedCandidates,
+          hint: buildNoMatchRecoveryHint({
+            entityLabel: 'missão',
+            query: recoveryQuery,
+            suggestedCandidates,
+          }),
+        }
+      : {}),
     remainingTodayCount: ctx.workingItems.filter(
       (i) =>
         !i.isHabit &&
