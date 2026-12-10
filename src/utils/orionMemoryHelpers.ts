@@ -141,8 +141,140 @@ export function formatMemoriesByLayer(
   return sections.join('\n') || 'Nenhuma memória permanente salva ainda.';
 }
 
+const MEMORY_STOP_WORDS = new Set([
+  'para', 'como', 'mais', 'menos', 'muito', 'muita', 'tudo', 'todos', 'todas',
+  'isso', 'essa', 'esse', 'aqui', 'hoje', 'amanha', 'ontem', 'agora', 'depois',
+  'antes', 'sobre', 'entre', 'onde', 'quando', 'quero', 'preciso', 'fazer',
+  'minha', 'meus', 'minhas', 'seus', 'suas', 'voce', 'comigo', 'pelo', 'pela',
+]);
+
 /**
- * Deduplicates incoming memories against existing ones (case/accent/whitespace insensitive)
+ * Identifies a canonical routine/preference slot for contradiction superseding.
+ * Only returns a slot for clearly exclusive single-valued facts (e.g. wake time,
+ * sleep time, workout window, focus cadence) so unrelated memories are never evicted.
+ */
+export function extractMemoryTopicSlot(
+  content: string,
+  category?: MemoryCategory | string,
+): string | null {
+  const norm = (content || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+  if (!norm) return null;
+
+  const hasTimeOrPeriod =
+    /\b(?:\d{1,2}(?::\d{2}|h\d{0,2})?|pela\s+manha|de\s+manha|a\s+tarde|a\s+noite|de\s+madrugada)\b/.test(
+      norm,
+    );
+
+  if (/\bacord\w*\b/.test(norm) && hasTimeOrPeriod) return 'routine:wake_time';
+  if (/\b(?:durm\w*|dorm\w*|vai\s+dormir|hora\s+de\s+dormir)\b/.test(norm) && hasTimeOrPeriod) {
+    return 'routine:sleep_time';
+  }
+  if (/\b(?:trein\w*|academia|musculac\w*)\b/.test(norm) && hasTimeOrPeriod) {
+    return 'routine:workout_time';
+  }
+  if (/\balmoc\w*\b/.test(norm) && hasTimeOrPeriod) return 'routine:lunch_time';
+  if (
+    /\b(?:bloco\w*\s+de\s+foco|ciclo\w*\s+de\s+foco|pomodoro)\b/.test(norm) &&
+    /\b(?:\d{2}\/\d{1,2}|\d{2,3}\s*min)\b/.test(norm)
+  ) {
+    return 'preference:focus_cadence';
+  }
+  if (
+    (category === 'objetivo' || !category) &&
+    /\b(?:meta\s+principal|objetivo\s+principal|foco\s+principal)\b/.test(norm)
+  ) {
+    return 'goal:primary_goal';
+  }
+  return null;
+}
+
+/**
+ * Ranks persistent memories by relevance to the current user prompt, memory layer
+ * importance (procedural/restrictions first), and recency.
+ */
+export function rankMemoriesForPrompt<
+  T extends {
+    content: string;
+    category?: MemoryCategory | string;
+    layer?: MemoryLayer;
+    updatedAt?: string;
+    createdAt?: string;
+  },
+>(memories: ReadonlyArray<T>, userPrompt = '', limit = 24): T[] {
+  if (!Array.isArray(memories) || memories.length === 0) return [];
+  const cap = Math.max(1, Math.min(40, Math.floor(limit)));
+
+  const promptTokens = Array.from(
+    new Set(
+      (userPrompt || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .split(/[^a-z0-9]+/)
+        .filter((tok) => tok.length >= 3 && !MEMORY_STOP_WORDS.has(tok)),
+    ),
+  );
+
+  const categoryWeight: Record<string, number> = {
+    restricao: 4,
+    preferencia: 3,
+    rotina: 3,
+    objetivo: 2.5,
+    estudo: 2,
+  };
+  const layerWeight: Record<MemoryLayer, number> = {
+    procedural: 5,
+    semantic: 4,
+    episodic: 2.5,
+  };
+
+  return memories
+    .map((memory, index) => {
+      const contentNorm = (memory.content || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const layer =
+        normalizeMemoryLayer(memory.layer) ??
+        classifyMemoryLayer(memory.content, memory.category);
+
+      let lexicalHits = 0;
+      for (const tok of promptTokens) {
+        if (contentNorm.includes(tok)) lexicalHits += 1;
+      }
+
+      const lexicalScore = Math.min(24, lexicalHits * 6);
+      const baseScore =
+        (layerWeight[layer] ?? 2) + (categoryWeight[memory.category || 'rotina'] ?? 1.5);
+      const ts = Date.parse(memory.updatedAt || memory.createdAt || '');
+      const recencyTieBreaker = Number.isFinite(ts) ? ts : 0;
+
+      return {
+        memory,
+        score: lexicalScore + baseScore,
+        recencyTieBreaker,
+        index,
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.recencyTieBreaker !== a.recencyTieBreaker) {
+        return b.recencyTieBreaker - a.recencyTieBreaker;
+      }
+      return a.index - b.index;
+    })
+    .slice(0, cap)
+    .map((entry) => entry.memory);
+}
+
+/**
+ * Deduplicates incoming memories against existing ones (case/accent/whitespace insensitive),
+ * supersedes outdated memories sharing the same exclusive routine/preference slot,
  * and enforces the 500-char blueprint limit.
  */
 export function mergeUniqueMemories(
@@ -160,6 +292,7 @@ export function mergeUniqueMemories(
 
   const seen = new Set(existing.map((m) => norm(m.content)));
   const added: OrionMemory[] = [];
+  const supersededSlots = new Set<string>();
 
   incoming.forEach((item, idx) => {
     const trimmed = item.content.trim().slice(0, 500);
@@ -169,6 +302,16 @@ export function mergeUniqueMemories(
     seen.add(key);
     const category = normalizeMemoryCategory(item.category);
     const layer = normalizeMemoryLayer(item.layer) ?? classifyMemoryLayer(trimmed, category);
+    const slot = extractMemoryTopicSlot(trimmed, category);
+    if (slot) {
+      supersededSlots.add(slot);
+      // If multiple incoming entries hit the same slot, keep only the latest one
+      for (let i = added.length - 1; i >= 0; i--) {
+        if (extractMemoryTopicSlot(added[i].content, added[i].category) === slot) {
+          added.splice(i, 1);
+        }
+      }
+    }
     added.push({
       id: sanitizeFirestoreId(`mem_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`),
       content: trimmed,
@@ -180,8 +323,16 @@ export function mergeUniqueMemories(
     });
   });
 
+  const retainedExisting =
+    supersededSlots.size === 0
+      ? existing
+      : existing.filter((m) => {
+          const slot = extractMemoryTopicSlot(m.content, m.category);
+          return !slot || !supersededSlots.has(slot);
+        });
+
   return {
-    nextMemories: [...added, ...existing].slice(0, 80),
+    nextMemories: [...added, ...retainedExisting].slice(0, 80),
     added,
   };
 }

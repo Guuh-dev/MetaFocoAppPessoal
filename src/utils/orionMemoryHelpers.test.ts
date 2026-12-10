@@ -6,8 +6,10 @@ import {
   buildConversationTurnSummary,
   deriveChatTitle,
   extractImplicitUserMemories,
+  extractMemoryTopicSlot,
   findDuplicateCalendarEvents,
   mergeUniqueMemories,
+  rankMemoriesForPrompt,
   resolveCalendarActionWithFallback,
   sanitizeFirestoreId,
   sanitizeQuickReplies,
@@ -1411,6 +1413,84 @@ test('v1.9.0: buildCalendarReverseDeleteAction queues Calendar reverse-delete wh
   assert.equal(reverseAction.eventosGoogleParaExcluir?.length, 1);
   assert.equal(reverseAction.eventosGoogleParaExcluir?.[0].googleEventId, 'g-ev-1');
   assert.equal(reverseAction.eventosGoogleParaExcluir?.[0].calendarId, 'primary');
+});
+
+test('mergeUniqueMemories supersedes contradictory routine slot facts while preserving unrelated memories', () => {
+  assert.equal(extractMemoryTopicSlot('Acorda às 07:00 todos os dias', 'rotina'), 'routine:wake_time');
+  assert.equal(extractMemoryTopicSlot('Treina musculação à noite', 'rotina'), 'routine:workout_time');
+  assert.equal(extractMemoryTopicSlot('Gosta de TypeScript e React', 'estudo'), null);
+
+  const existing: OrionMemory[] = [
+    {
+      id: 'mem-wake-old',
+      content: 'Acorda às 07:00 todos os dias',
+      category: 'rotina',
+      layer: 'procedural',
+      source: 'orion',
+      createdAt: '2026-12-01T08:00:00Z',
+      updatedAt: '2026-12-01T08:00:00Z',
+    },
+    {
+      id: 'mem-stack',
+      content: 'Foco técnico em TypeScript e Node.js',
+      category: 'estudo',
+      layer: 'semantic',
+      source: 'orion',
+      createdAt: '2026-12-01T08:00:00Z',
+      updatedAt: '2026-12-01T08:00:00Z',
+    },
+  ];
+
+  const { nextMemories, added } = mergeUniqueMemories(
+    existing,
+    [
+      { content: 'Acorda às 06:00 de segunda a sexta', category: 'rotina' },
+    ],
+    '2026-12-10T08:00:00Z',
+  );
+
+  assert.equal(added.length, 1);
+  assert.equal(nextMemories.length, 2);
+  assert.ok(nextMemories.some((m) => m.content.includes('06:00')));
+  assert.ok(!nextMemories.some((m) => m.content.includes('07:00')));
+  assert.ok(nextMemories.some((m) => m.id === 'mem-stack'));
+});
+
+test('rankMemoriesForPrompt prioritizes prompt-relevant memories and procedural restrictions first', () => {
+  const memories: OrionMemory[] = [
+    {
+      id: 'm-epi',
+      content: 'Concluiu maratona de estudos ontem',
+      category: 'estudo',
+      layer: 'episodic',
+      source: 'orion',
+      createdAt: '2026-12-05T10:00:00Z',
+      updatedAt: '2026-12-05T10:00:00Z',
+    },
+    {
+      id: 'm-rest',
+      content: 'Não pode fazer reuniões depois das 19:00',
+      category: 'restricao',
+      layer: 'procedural',
+      source: 'usuario',
+      createdAt: '2026-12-06T10:00:00Z',
+      updatedAt: '2026-12-06T10:00:00Z',
+    },
+    {
+      id: 'm-github',
+      content: 'Desenvolve projetos open source em Rust e TypeScript no GitHub',
+      category: 'objetivo',
+      layer: 'semantic',
+      source: 'orion',
+      createdAt: '2026-12-07T10:00:00Z',
+      updatedAt: '2026-12-07T10:00:00Z',
+    },
+  ];
+
+  const ranked = rankMemoriesForPrompt(memories, 'Me sugere ideias em Rust para o GitHub', 2);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].id, 'm-github');
+  assert.equal(ranked[1].id, 'm-rest');
 });
 
 
