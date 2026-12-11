@@ -2,10 +2,10 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Crown, WifiOff } from 'lucide-react';
+import { Crown, Plug, WifiOff } from 'lucide-react';
 import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
 import type {
   AppMutationOperation,
@@ -85,6 +85,7 @@ import {
   deleteMissionFromGoogleCalendar,
   getAccessTokenForGoogleAccount,
   getCalendarAccessToken,
+  getPrimaryGoogleSessionHandle,
   initGoogleCalendarAuth,
   listUpcomingGoogleEventsWithDiagnostics,
   removeExtraGoogleAccount,
@@ -111,6 +112,7 @@ import { ChatView } from './components/ChatView';
 import { RpgShopView } from './components/RpgShopView';
 import { WeekView } from './components/WeekView';
 import { InsightsView } from './components/InsightsView';
+import { McpView } from './components/McpView';
 import { MissionModal } from './components/MissionModal';
 import { AIPlannerModal } from './components/AIPlannerModal';
 import { FocusModeModal } from './components/FocusModeModal';
@@ -129,6 +131,13 @@ import { CalendarSyncModal } from './components/CalendarSyncModal';
 import { WhatsAppConnectModal } from './components/WhatsAppConnectModal';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
 import { fetchWhatsAppStatus } from './services/whatsappService';
+import {
+  McpApiError,
+  type McpClientPendingOp,
+  buildMcpWorkspacePayload,
+  reconcileMcpPendingOps,
+  syncMcpWorkspace,
+} from './services/mcpService';
 
 const TAB_ORDER: Record<TabId, number> = {
   home: 0,
@@ -136,6 +145,7 @@ const TAB_ORDER: Record<TabId, number> = {
   rpg: 2,
   week: 3,
   insights: 4,
+  mcp: 5,
 };
 
 function loadInitialState(): AppState {
@@ -345,6 +355,14 @@ export default function App() {
   const loadedGoogleTokenRef = useRef<string | null>(null);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
   const [whatsappConnectedLabel, setWhatsappConnectedLabel] = useState<string | null>(null);
+  const [pendingMcpApprovals, setPendingMcpApprovals] = useState<number>(0);
+  const mcpSyncInFlightRef = useRef(false);
+  const mcpAuthBlockedRef = useRef(false);
+  const pendingMcpAckIdsRef = useRef<Set<string>>(new Set());
+  const latestGoogleEventsRef = useRef<GoogleCalendarEvent[]>(googleEvents);
+  latestGoogleEventsRef.current = googleEvents;
+  const latestGoogleUserRef = useRef<GoogleCalendarUser | null>(googleUser);
+  latestGoogleUserRef.current = googleUser;
 
   useEffect(() => {
     if (!profileModalOpen) return;
@@ -488,6 +506,79 @@ export default function App() {
       },
     });
   }, []);
+
+  const applyMcpPendingOps = useCallback((ops: McpClientPendingOp[]) => {
+    if (!Array.isArray(ops) || ops.length === 0) return;
+    const preview = reconcileMcpPendingOps(nativeStateRef.current, ops);
+    for (const id of preview.appliedOpIds) {
+      pendingMcpAckIdsRef.current.add(id);
+    }
+    if (preview.changed) {
+      setState((prev) => reconcileMcpPendingOps(prev, ops).nextState);
+    }
+  }, []);
+
+  const syncWorkspaceWithMcp = useCallback(async (options?: { force?: boolean }) => {
+    if (!isOnline || mcpSyncInFlightRef.current) return;
+    if (options?.force) {
+      mcpAuthBlockedRef.current = false;
+    } else if (mcpAuthBlockedRef.current) {
+      return;
+    }
+    mcpSyncInFlightRef.current = true;
+    try {
+      const ackIds = Array.from(pendingMcpAckIdsRef.current);
+      const payload = buildMcpWorkspacePayload(nativeStateRef.current, {
+        calendarEvents: latestGoogleEventsRef.current,
+        googleConnected: Boolean(latestGoogleUserRef.current),
+        googleUserEmail: latestGoogleUserRef.current?.email,
+        googleSessionHandle: getPrimaryGoogleSessionHandle(),
+      });
+      const res = await syncMcpWorkspace(payload, ackIds);
+      mcpAuthBlockedRef.current = false;
+      for (const id of ackIds) {
+        pendingMcpAckIdsRef.current.delete(id);
+      }
+      setPendingMcpApprovals(res.pendingApprovalsCount);
+      if (Array.isArray(res.pendingClientOps) && res.pendingClientOps.length > 0) {
+        applyMcpPendingOps(res.pendingClientOps);
+      }
+    } catch (err) {
+      if (err instanceof McpApiError && (err.status === 401 || err.status === 403)) {
+        mcpAuthBlockedRef.current = true;
+      }
+      // Silent background sync failure when backend is unreachable or requires API key
+    } finally {
+      mcpSyncInFlightRef.current = false;
+    }
+  }, [applyMcpPendingOps, isOnline]);
+
+  // Debounced sync to Remote MCP Server whenever workspace or Google events change
+  useEffect(() => {
+    if (!isOnline || showOnboarding) return;
+    const timer = window.setTimeout(() => {
+      void syncWorkspaceWithMcp();
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [state, googleEvents, googleUser, isOnline, showOnboarding, syncWorkspaceWithMcp]);
+
+  // Periodic background poll for incoming MCP HITL approval requests while visible
+  useEffect(() => {
+    if (!isOnline || showOnboarding) return;
+    const handleFocus = () => {
+      void syncWorkspaceWithMcp();
+    };
+    window.addEventListener('focus', handleFocus);
+    const intervalId = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncWorkspaceWithMcp();
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [isOnline, showOnboarding, syncWorkspaceWithMcp]);
 
   // Listen for Google Calendar token state + Firebase Auth user (for Firestore cloud memory & chats)
   useEffect(() => {
@@ -2037,9 +2128,39 @@ export default function App() {
           />
         ) : (
           <>
+            {pendingMcpApprovals > 0 && activeTab !== 'mcp' && (
+              <div
+                role="status"
+                className="mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-3"
+                style={{
+                  backgroundColor: 'var(--bg-hero)',
+                  borderColor: 'var(--accent)',
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Plug size={16} style={{ color: 'var(--accent)' }} className="shrink-0" aria-hidden="true" />
+                  <p className="text-[12.5px] font-semibold truncate tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {pendingMcpApprovals}{' '}
+                    {pendingMcpApprovals === 1 ? 'ação MCP aguardando aprovação' : 'ações MCP aguardando aprovação'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('mcp')}
+                  className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Revisar
+                </button>
+              </div>
+            )}
+
             <main
               className={
-                isOnline
+                isOnline && !(pendingMcpApprovals > 0 && activeTab !== 'mcp')
                   ? 'px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))]'
                   : 'px-5 pt-3'
               }
@@ -2155,6 +2276,7 @@ export default function App() {
                   onConsumePendingOrionPrompt={() =>
                     setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
                   }
+                  pendingMcpApprovals={pendingMcpApprovals}
                 />
               )}
 
@@ -2217,6 +2339,20 @@ export default function App() {
                   state={state}
                   todayStr={todayStr}
                   onSaveSundayReview={handleSaveSundayReview}
+                />
+              )}
+
+              {activeTab === 'mcp' && (
+                <McpView
+                  onBack={() => handleSelectTab('home')}
+                  onSyncNow={syncWorkspaceWithMcp}
+                  onApplyPendingOps={applyMcpPendingOps}
+                  onPendingCountChange={setPendingMcpApprovals}
+                  onOpenSettings={() => {
+                    setProfileSection('general');
+                    setProfileModalOpen(true);
+                  }}
+                  onNotify={showToast}
                 />
               )}
               </div>
@@ -2379,13 +2515,18 @@ export default function App() {
         googleConnected={Boolean(googleUser)}
         googleUserEmail={googleUser?.email}
         whatsappConnectedLabel={whatsappConnectedLabel}
-        onClose={() => setProfileModalOpen(false)}
+        pendingMcpApprovals={pendingMcpApprovals}
+        onClose={() => {
+          setProfileModalOpen(false);
+          mcpAuthBlockedRef.current = false;
+        }}
         onOpenCalendarSync={() => {
           setCalendarAuthError(null);
           setPendingSyncMissions(null);
           setCalendarModalOpen(true);
         }}
         onOpenWhatsApp={() => setWhatsappModalOpen(true)}
+        onOpenMcp={() => handleSelectTab('mcp')}
         onUpdateProfile={(patch) =>
           setState((prev) => ({ ...prev, profile: { ...prev.profile, ...patch } }))
         }

@@ -43,7 +43,7 @@ export type IconKey =
 
 export type Difficulty = 'P' | 'M' | 'G';
 
-export type TabId = 'home' | 'chat' | 'rpg' | 'week' | 'insights';
+export type TabId = 'home' | 'chat' | 'rpg' | 'week' | 'insights' | 'mcp';
 
 export interface Attribute {
   id: string;

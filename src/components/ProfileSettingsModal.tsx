@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Monitor,
   Moon,
+  Plug,
   RefreshCw,
   RotateCcw,
   Server,
@@ -75,9 +76,11 @@ interface ProfileSettingsModalProps {
   googleConnected: boolean;
   googleUserEmail?: string | null;
   whatsappConnectedLabel?: string | null;
+  pendingMcpApprovals?: number;
   onClose: () => void;
   onOpenCalendarSync: () => void;
   onOpenWhatsApp?: () => void;
+  onOpenMcp?: () => void;
   onUpdateProfile: (patch: Partial<AppState['profile']>) => void;
   onUpdateFreeWindows: (windows: FreeWindow[]) => void;
   onLaunchProfessionPrompt: (payload: ProfessionPromptLaunchPayload) => void;
@@ -160,9 +163,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   googleConnected,
   googleUserEmail,
   whatsappConnectedLabel,
+  pendingMcpApprovals = 0,
   onClose,
   onOpenCalendarSync,
   onOpenWhatsApp,
+  onOpenMcp,
   onUpdateProfile,
   onUpdateFreeWindows,
   onLaunchProfessionPrompt,
@@ -1234,6 +1239,45 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     }}
                   >
                     {whatsappConnectedLabel ? 'Gerenciar' : 'Conectar'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Remote MCP Server Integration Card */}
+            {onOpenMcp && (
+              <div
+                className="rounded-[18px] p-4 border space-y-2.5"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Plug size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold">Servidor MCP (Muse AI & Clientes)</p>
+                      <p className="text-[12px] truncate tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        {pendingMcpApprovals > 0
+                          ? `${pendingMcpApprovals} ${pendingMcpApprovals === 1 ? 'aprovação pendente' : 'aprovações pendentes'} na fila HITL`
+                          : 'Tokens Bearer, permissões por domínio e aprovações HITL'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMcp();
+                    }}
+                    className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-hero)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    Abrir
                   </button>
                 </div>
               </div>
