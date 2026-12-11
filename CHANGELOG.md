@@ -2,6 +2,13 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.4.7] - 2026-12-11
+### Added
+- **Remote MCP Server (`/mcp`, Streamable HTTP + SHA-256 Bearer Auth, `#97` & `#99`):** Implemented a complete Model Context Protocol `2025-03-26` server over Streamable HTTP (`POST`/`GET` SSE/`DELETE` with `Mcp-Session-Id` and rate limiting), exposing 20 META tools (routine, missions, habits, RPG/focus/rewards, Google Calendar, memories, receipts, and Undo) and 6 read-only resources (`meta://today`, `meta://week`, `meta://rpg`, `meta://calendar/upcoming`, `meta://memories`, `meta://receipts/recent`), reusing `timeEngine`, `planLinter`, `conflictDetector`, and `ExecutionLedger`.
+- **Per-Domain Permissions & HITL Approval Queue (`server/mcp/`):** Added atomic persisted store (`.meta-mcp-data/store.json`), one-time SHA-256 hashed Bearer tokens with scope validation and revocation, configurable domain policies (`allow` | `ask` | `deny`), dry-run diff previews with schedule-conflict warnings, 30-minute expiring HITL approvals, and reversible audit logs with 1-tap Undo.
+- **Dedicated MCP App Tab (`McpView.tsx`, `#100`):** Added the **Servidor MCP** screen (accessible from the Orion sidebar, Profile Settings, and a live pending-approval banner) with endpoint URL + Muse AI JSON snippet, one-time token generator & revoker, live HITL approval queue with diff preview, domain permission matrix, call history with Undo, and bidirectional `/api/mcp/sync` workspace reconciliation.
+- **Web-only Release:** Advanced `META_WEB_VERSION` to `2.4.7` while keeping `META_APP_VERSION` frozen at `2.0.0` with zero edits in `android/`.
+
 ## [2.4.6] - 2026-12-10
 ### Added
 - **Orion Context Engineering & Persistent Memory (`#91`):** Added relevance ranking + contradiction superseding (`orionMemoryHelpers.ts`), native `save_user_memory` tool, `conversationId` thread isolation for staged proposals, compact chat/Calendar context trimming, and full profile/tiered memory/free-window/daily-load injection into `contextBuilder.ts`.
