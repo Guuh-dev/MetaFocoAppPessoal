@@ -48,6 +48,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       ok: true,
       endpointUrl: resolvePublicMcpUrl(req, env),
       protocolVersion: MCP_PROTOCOL_VERSION,
+      storageMode: deps.store.getStorageMode(),
       staticTokenConfigured: Boolean((env.MCP_STATIC_TOKEN_HASH || '').trim()),
       tokens: deps.tokenService.listTokens(),
       policies,
@@ -85,7 +86,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     });
   });
 
-  router.post('/tokens', (req, res) => {
+  router.post('/tokens', async (req, res) => {
     try {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
       const scopes = Array.isArray(req.body?.scopes)
@@ -95,6 +96,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
         typeof req.body?.expiresInDays === 'number' ? req.body.expiresInDays : null;
 
       const created = deps.tokenService.createToken({ label, scopes, expiresInDays });
+      await deps.store.flush();
       res.status(201).json({
         ok: true,
         token: created.token,
@@ -108,20 +110,22 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     }
   });
 
-  router.delete('/tokens/:id', (req, res) => {
+  router.delete('/tokens/:id', async (req, res) => {
     const revoked = deps.tokenService.revokeToken(req.params.id);
     if (!revoked) {
       res.status(404).json({ ok: false, error: 'Token MCP não encontrado.' });
       return;
     }
+    await deps.store.flush();
     res.status(200).json({ ok: true, record: revoked });
   });
 
-  router.put('/policies', (req, res) => {
+  router.put('/policies', async (req, res) => {
     const updated = deps.policyEngine.updatePolicies({
       policies: req.body?.policies,
       toolOverrides: req.body?.toolOverrides,
     });
+    await deps.store.flush();
     res.status(200).json({
       ok: true,
       policies: updated.policies,
@@ -192,6 +196,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
           entry.id,
           execResult.error || execResult.summary,
         );
+        await deps.store.flush();
         res.status(422).json({
           ok: false,
           error: execResult.error || execResult.summary,
@@ -212,6 +217,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
         receipt: execResult.receipt,
         auditLogId: auditEntry.id,
       });
+      await deps.store.flush();
 
       res.status(200).json({
         ok: true,
@@ -224,6 +230,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erro interno ao executar ação aprovada.';
       const failedApproval = deps.approvalQueue.markFailed(entry.id, message);
+      await deps.store.flush();
       res.status(500).json({
         ok: false,
         error: message,
@@ -232,7 +239,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     }
   });
 
-  router.post('/approvals/:id/reject', (req, res) => {
+  router.post('/approvals/:id/reject', async (req, res) => {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
     const rejected = deps.approvalQueue.reject(req.params.id, reason);
     if (!rejected.ok) {
@@ -256,6 +263,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       approvalId: rejected.entry.id,
       summary: `Recusado pelo usuário: ${rejected.entry.preview.summary}`,
     });
+    await deps.store.flush();
 
     res.status(200).json({ ok: true, approval: rejected.entry });
   });
@@ -287,6 +295,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       res.status(400).json({ ok: false, error: result.error || result.summary });
       return;
     }
+    await deps.store.flush();
     res.status(200).json({
       ok: true,
       summary: result.summary,
@@ -294,7 +303,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     });
   });
 
-  router.post('/sync', (req, res) => {
+  router.post('/sync', async (req, res) => {
     const workspacePatch =
       req.body?.workspace && typeof req.body.workspace === 'object'
         ? (req.body.workspace as Partial<McpWorkspaceSnapshot>)
@@ -305,6 +314,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
 
     const synced = deps.store.syncWorkspaceFromClient(workspacePatch, ackOpIds);
     const pendingApprovalsCount = deps.approvalQueue.countPending();
+    await deps.store.flush();
 
     res.status(200).json({
       ok: true,

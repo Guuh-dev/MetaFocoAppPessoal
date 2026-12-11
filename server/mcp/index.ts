@@ -21,7 +21,8 @@ export interface McpSubsystem {
   executor: McpToolExecutor;
   mcpRouter: express.Router;
   adminRouter: express.Router;
-  dispose: () => void;
+  init: () => Promise<void>;
+  dispose: () => Promise<void>;
 }
 
 export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsystem {
@@ -30,6 +31,10 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
     dataDir: options.dataDir,
     filePath: options.filePath,
     inMemory: options.inMemory,
+    databaseUrl: options.databaseUrl,
+    pgPool: options.pgPool,
+    pgBackend: options.pgBackend,
+    env,
     nowFn: options.nowFn,
   });
   const tokenService = new McpTokenService(store, env);
@@ -81,8 +86,10 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
     executor,
     mcpRouter,
     adminRouter,
-    dispose: () => {
+    init: () => store.init(),
+    dispose: async () => {
       clearInterval(sweepInterval);
+      await store.close();
     },
   };
 }
