@@ -102,7 +102,7 @@ export function workspaceToOrionMetaItems(ws: McpWorkspaceSnapshot): OrionMetaIt
     title: m.title,
     kind: 'mission',
     date: m.date,
-    startTime: m.time,
+    scheduledTime: m.time,
     durationMinutes: m.durationMin,
     category: attrNameById.get(m.attributeId) || 'Foco',
     priority: m.priority ? 'high' : 'medium',
@@ -184,7 +184,7 @@ export class McpToolExecutor {
     const meta = getMcpToolMeta(toolName);
     const ledger = new ExecutionLedger({
       requestId,
-      lane: 'fast_action',
+      lane: 'fast_crud',
       modelUsed: 'mcp-server',
       mutationRequestedByUser: meta ? !meta.annotations.readOnlyHint : false,
     });
@@ -204,11 +204,14 @@ export class McpToolExecutor {
 
         const workingItems = workspaceToOrionMetaItems(ws);
         const conflicts = detectScheduleConflicts({
-          candidateDate: targetDate,
-          candidateStartTime: anchor.currentTimeHm,
-          candidateDurationMinutes: 30,
-          existingItems: workingItems,
-          existingEvents: ws.calendarEvents,
+          candidate: {
+            title: 'Verificação de janela atual',
+            date: targetDate,
+            startTime: anchor.currentTimeHm,
+            durationMinutes: 30,
+          },
+          metaItems: workingItems,
+          calendarEvents: ws.calendarEvents,
         });
 
         const habitsToday = ws.habits.map((h) => ({
@@ -280,7 +283,20 @@ export class McpToolExecutor {
           { workingItems, workingEvents: ws.calendarEvents, anchor, ledger },
         );
 
-        if (toolResult.ok === false || !Array.isArray(toolResult.created) || toolResult.created.length === 0) {
+        const createdRaw = Array.isArray(toolResult.createdItems)
+          ? (toolResult.createdItems as Array<{
+              id: string;
+              title: string;
+              date?: string;
+              scheduledTime?: string;
+              durationMinutes?: number;
+              category?: string;
+              priority?: 'high' | 'medium' | 'low';
+              notes?: string;
+            }>)
+          : [];
+
+        if (toolResult.ok === false || createdRaw.length === 0) {
           return {
             ok: false,
             summary: 'Não foi possível criar missões com os parâmetros informados.',
@@ -290,17 +306,6 @@ export class McpToolExecutor {
           };
         }
 
-        const createdRaw = toolResult.created as Array<{
-          id: string;
-          title: string;
-          date: string;
-          startTime: string;
-          durationMinutes: number;
-          category?: string;
-          priority?: 'high' | 'medium' | 'low';
-          notes?: string;
-        }>;
-
         const newMissions: McpMissionRecord[] = createdRaw.map((item) => {
           const duration = Math.max(15, Math.min(240, Math.round(item.durationMinutes || 30)));
           const difficulty = durationToDifficulty(duration);
@@ -309,8 +314,8 @@ export class McpToolExecutor {
             id: item.id || `m-mcp-${crypto.randomUUID().slice(0, 8)}`,
             title: item.title,
             attributeId: resolveAttributeId(ws.attributes, item.category),
-            date: item.date,
-            time: item.startTime,
+            date: item.date || anchor.todayDate,
+            time: item.scheduledTime || anchor.currentTimeHm,
             durationMin: duration,
             difficulty,
             xp: reward.xp,
@@ -357,18 +362,39 @@ export class McpToolExecutor {
       case 'meta_update_mission': {
         const previousMissions = structuredClone(ws.missions);
         const workingItems = workspaceToOrionMetaItems(ws).filter((i) => i.kind === 'mission');
-        const updates = Array.isArray(args.updates) ? args.updates : [];
+        const rawUpdates = Array.isArray(args.updates)
+          ? (args.updates as Array<Record<string, unknown>>)
+          : [];
+        const mappedUpdates = rawUpdates.map((u) => ({
+          ...(typeof u.id === 'string' ? { targetId: u.id } : typeof u.targetId === 'string' ? { targetId: u.targetId } : {}),
+          ...(typeof u.targetTitle === 'string'
+            ? { titleMatch: u.targetTitle }
+            : typeof u.titleMatch === 'string'
+              ? { titleMatch: u.titleMatch }
+              : {}),
+          ...(typeof u.title === 'string' ? { newTitle: u.title } : typeof u.newTitle === 'string' ? { newTitle: u.newTitle } : {}),
+          ...(typeof u.date === 'string' ? { newDate: u.date } : typeof u.newDate === 'string' ? { newDate: u.newDate } : {}),
+          ...(typeof u.startTime === 'string'
+            ? { newTime: u.startTime }
+            : typeof u.newTime === 'string'
+              ? { newTime: u.newTime }
+              : {}),
+          ...(typeof u.durationMinutes === 'number' ? { durationMinutes: u.durationMinutes } : {}),
+          ...(typeof u.category === 'string' ? { category: u.category } : {}),
+          ...(typeof u.priority === 'string' ? { priority: u.priority } : {}),
+          ...(typeof u.notes === 'string' ? { notes: u.notes } : {}),
+        }));
         const toolResult = executeUpdateMetaItems(
-          { updates },
+          { updates: mappedUpdates },
           { workingItems, workingEvents: ws.calendarEvents, anchor, ledger },
         );
 
-        const updatedItems = Array.isArray(toolResult.updated)
-          ? (toolResult.updated as Array<{
+        const updatedItems = Array.isArray(toolResult.updatedItems)
+          ? (toolResult.updatedItems as Array<{
               id: string;
               title: string;
               date?: string;
-              startTime?: string;
+              scheduledTime?: string;
               durationMinutes?: number;
               category?: string;
               priority?: 'high' | 'medium' | 'low';
@@ -401,7 +427,7 @@ export class McpToolExecutor {
               ...m,
               title: patch.title || m.title,
               date: patch.date || m.date,
-              time: patch.startTime || m.time,
+              time: patch.scheduledTime || m.time,
               durationMin: duration,
               difficulty,
               xp: patch.durationMinutes ? reward.xp : m.xp,
@@ -565,23 +591,30 @@ export class McpToolExecutor {
       case 'meta_delete_missions': {
         const previousMissions = structuredClone(ws.missions);
         const workingItems = workspaceToOrionMetaItems(ws).filter((i) => i.kind === 'mission');
+        const scopes =
+          Array.isArray(args.scopes) && args.scopes.length > 0 ? args.scopes : ['all'];
+        const titleMatch =
+          Array.isArray(args.titleQueries) && args.titleQueries.length > 0
+            ? String(args.titleQueries[0])
+            : typeof args.titleMatch === 'string'
+              ? args.titleMatch
+              : undefined;
         const toolResult = executeDeleteMetaItems(
           {
-            ...(Array.isArray(args.scopes) ? { scopes: args.scopes } : {}),
-            ...(Array.isArray(args.itemIds) ? { itemIds: args.itemIds } : {}),
-            ...(Array.isArray(args.titleQueries) ? { titleQueries: args.titleQueries } : {}),
+            scopes,
+            ...(Array.isArray(args.itemIds) ? { targetIds: args.itemIds } : {}),
+            ...(titleMatch ? { titleMatch } : {}),
             ...(typeof args.startDate === 'string' ? { startDate: args.startDate } : {}),
             ...(typeof args.endDate === 'string' ? { endDate: args.endDate } : {}),
           },
           { workingItems, workingEvents: ws.calendarEvents, anchor, ledger },
         );
 
-        const deletedIds = Array.isArray(toolResult.deletedIds)
-          ? (toolResult.deletedIds as string[])
+        const deletedItems = Array.isArray(toolResult.deletedItems)
+          ? (toolResult.deletedItems as Array<{ id: string; title: string }>)
           : [];
-        const deletedTitles = Array.isArray(toolResult.deletedTitles)
-          ? (toolResult.deletedTitles as string[])
-          : [];
+        const deletedIds = deletedItems.map((d) => d.id);
+        const deletedTitles = deletedItems.map((d) => d.title);
 
         if (deletedIds.length === 0) {
           const receipt = ledger.buildReceipt();
@@ -1129,8 +1162,8 @@ export class McpToolExecutor {
           },
         );
 
-        const created = Array.isArray(toolResult.created)
-          ? (toolResult.created as Array<{
+        const created = Array.isArray(toolResult.createdEvents)
+          ? (toolResult.createdEvents as Array<{
               id: string;
               title: string;
               date: string;
@@ -1187,11 +1220,19 @@ export class McpToolExecutor {
         const adapter = this.calendarAdapterFactory?.(ws);
         const workingEvents = structuredClone(ws.calendarEvents);
         const snapshotBeforeDelete = structuredClone(ws.calendarEvents);
+        const scopes =
+          Array.isArray(args.scopes) && args.scopes.length > 0 ? args.scopes : ['all'];
+        const titleMatch =
+          Array.isArray(args.titleQueries) && args.titleQueries.length > 0
+            ? String(args.titleQueries[0])
+            : typeof args.titleMatch === 'string'
+              ? args.titleMatch
+              : undefined;
         const toolResult = await executeDeleteCalendarEvents(
           {
-            ...(Array.isArray(args.scopes) ? { scopes: args.scopes } : {}),
-            ...(Array.isArray(args.eventIds) ? { eventIds: args.eventIds } : {}),
-            ...(Array.isArray(args.titleQueries) ? { titleQueries: args.titleQueries } : {}),
+            scopes,
+            ...(Array.isArray(args.eventIds) ? { targetIds: args.eventIds } : {}),
+            ...(titleMatch ? { titleMatch } : {}),
             ...(typeof args.startDate === 'string' ? { startDate: args.startDate } : {}),
             ...(typeof args.endDate === 'string' ? { endDate: args.endDate } : {}),
           },
@@ -1204,12 +1245,11 @@ export class McpToolExecutor {
           },
         );
 
-        const deletedIds = Array.isArray(toolResult.deletedIds)
-          ? (toolResult.deletedIds as string[])
+        const deletedEvents = Array.isArray(toolResult.deletedEvents)
+          ? (toolResult.deletedEvents as Array<{ id: string; title: string }>)
           : [];
-        const deletedTitles = Array.isArray(toolResult.deletedTitles)
-          ? (toolResult.deletedTitles as string[])
-          : [];
+        const deletedIds = deletedEvents.map((e) => e.id);
+        const deletedTitles = deletedEvents.map((e) => e.title);
 
         if (deletedIds.length === 0) {
           const receipt = ledger.buildReceipt();
@@ -1226,7 +1266,7 @@ export class McpToolExecutor {
           .filter((ev) => deletedIdSet.has(ev.id))
           .map((ev) => ({
             id: ev.id,
-            title: ev.title,
+            title: ev.summary,
             date: ev.date || anchor.todayDate,
             startTime: ev.startTime,
             endTime: ev.endTime,
@@ -1580,7 +1620,7 @@ export class McpToolExecutor {
           for (const ev of eventsToRestore) {
             draftWs.calendarEvents.push({
               id: `cal-restore-${crypto.randomUUID().slice(0, 8)}`,
-              title: ev.title,
+              summary: ev.title,
               date: ev.date,
               startTime: ev.startTime,
               endTime: ev.endTime,

@@ -426,30 +426,42 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
       return;
     }
 
-    if (Array.isArray(body)) {
-      if (body.length === 0 || body.length > 20) {
-        res.status(400).json(makeJsonRpcError(null, -32600, 'Batch size must be between 1 and 20.'));
+    try {
+      if (Array.isArray(body)) {
+        if (body.length === 0 || body.length > 20) {
+          res.status(400).json(makeJsonRpcError(null, -32600, 'Batch size must be between 1 and 20.'));
+          return;
+        }
+        const responses: JsonRpcResponse[] = [];
+        for (const item of body) {
+          const out = await dispatchSingleRpc(item as JsonRpcRequest, token, req, res);
+          if (out) responses.push(out);
+        }
+        if (responses.length === 0) {
+          res.status(202).end();
+          return;
+        }
+        res.status(200).json(responses);
         return;
       }
-      const responses: JsonRpcResponse[] = [];
-      for (const item of body) {
-        const out = await dispatchSingleRpc(item as JsonRpcRequest, token, req, res);
-        if (out) responses.push(out);
-      }
-      if (responses.length === 0) {
+
+      const out = await dispatchSingleRpc(body as JsonRpcRequest, token, req, res);
+      if (!out) {
         res.status(202).end();
         return;
       }
-      res.status(200).json(responses);
-      return;
+      res.status(200).json(out);
+    } catch (err) {
+      res
+        .status(500)
+        .json(
+          makeJsonRpcError(
+            null,
+            -32603,
+            err instanceof Error ? err.message : 'Internal MCP server error.',
+          ),
+        );
     }
-
-    const out = await dispatchSingleRpc(body as JsonRpcRequest, token, req, res);
-    if (!out) {
-      res.status(202).end();
-      return;
-    }
-    res.status(200).json(out);
   });
 
   router.get('/', (req, res) => {
