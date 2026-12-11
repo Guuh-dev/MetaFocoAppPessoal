@@ -13,6 +13,7 @@ import {
   Home,
   MessageSquare,
   Moon,
+  Plug,
   Plus,
   Search,
   Settings,
@@ -48,6 +49,7 @@ interface ChatSidebarDrawerProps {
   onOpenProfile?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   onRevokeAlwaysAllow: () => void;
+  pendingMcpApprovals?: number;
 }
 
 const CATEGORIES: MemoryCategory[] = ['rotina', 'objetivo', 'estudo', 'preferencia', 'restricao'];
@@ -84,6 +86,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
   onOpenProfile,
   onNavigateTab,
   onRevokeAlwaysAllow,
+  pendingMcpApprovals = 0,
 }) => {
   const [section, setSection] = useState<'chats' | 'memories'>('chats');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -310,6 +313,35 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
                     }}
                   >
                     {googleCalendarConnected ? 'Ativo' : 'Conectar'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigateTab?.('mcp');
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
+                    <Plug
+                      size={19}
+                      strokeWidth={1.85}
+                      style={{ color: pendingMcpApprovals > 0 ? 'var(--accent)' : 'var(--text-secondary)' }}
+                    />
+                    Servidor MCP
+                  </span>
+                  <span
+                    className="text-[11.5px] font-semibold tabular-nums"
+                    style={{
+                      color: pendingMcpApprovals > 0 ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {pendingMcpApprovals > 0
+                      ? `${pendingMcpApprovals} ${pendingMcpApprovals === 1 ? 'pendente' : 'pendentes'}`
+                      : 'Configurar'}
                   </span>
                 </button>
 

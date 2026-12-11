@@ -152,6 +152,7 @@ interface ChatViewProps {
   onOpenProfile?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   onConsumePendingOrionPrompt?: () => void;
+  pendingMcpApprovals?: number;
 }
 
 const STARTER_PROMPTS: {
@@ -373,6 +374,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenProfile,
   onNavigateTab,
   onConsumePendingOrionPrompt,
+  pendingMcpApprovals = 0,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const messages = activeThread.messages || [];
@@ -3107,6 +3109,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onOpenProfile={onOpenProfile}
         onNavigateTab={onNavigateTab}
         onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
+        pendingMcpApprovals={pendingMcpApprovals}
       />
 
       {/* Claude Desktop-style Tool Permission Popup (META App, Calendar, Gmail & WhatsApp) */}
