@@ -23,6 +23,7 @@ import {
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { createMcpSubsystem } from './server/mcp/index.ts';
+import type { PgPoolLike } from './server/mcp/pgBackend.ts';
 import type { CalendarServiceAdapter } from './server/orion/tools/calendarTools.ts';
 import {
   PHANTOM_APPLIED_IN_META_SENTENCE_RE,
@@ -1752,6 +1753,8 @@ export interface CreateMetaAppOptions {
   nowFn?: () => number;
   mcpDataDir?: string;
   mcpInMemory?: boolean;
+  mcpDatabaseUrl?: string;
+  mcpPgPool?: PgPoolLike;
   mcpApprovalTtlMs?: number;
 }
 
@@ -1796,6 +1799,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api', createCorsMiddleware({ env }));
   app.use('/api', createApiAuthMiddleware({ env }));
 
+  let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -1803,6 +1808,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       authRequired: Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
       mcpEnabled: true,
+      mcpStorage: mcpStorageMode,
       version: META_APP_VERSION,
     });
   });
@@ -1989,6 +1995,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     env,
     dataDir: options.mcpDataDir,
     inMemory: options.mcpInMemory,
+    databaseUrl: options.mcpDatabaseUrl,
+    pgPool: options.mcpPgPool,
     approvalTtlMs: options.mcpApprovalTtlMs,
     nowFn: options.nowFn,
     calendarAdapterFactory: (workspace): CalendarServiceAdapter | undefined => {
@@ -2060,6 +2068,10 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       };
     },
   });
+  await mcpSubsystem.init();
+  mcpStorageMode = mcpSubsystem.store.getStorageMode();
+  app.locals.mcpStorageMode = mcpStorageMode;
+  app.locals.disposeMcp = mcpSubsystem.dispose;
   app.use('/mcp', mcpSubsystem.mcpRouter);
   app.use('/api/mcp', mcpSubsystem.adminRouter);
 
@@ -4704,6 +4716,7 @@ export async function startServer() {
       geminiConfigured: Boolean(getGeminiClient(process.env)),
       apiKeyProtected: Boolean(getConfiguredApiKey(process.env)),
       googleOAuthConfigured: getGoogleOAuthConfig(process.env).configured,
+      mcpStorage: app.locals.mcpStorageMode || 'file',
       webSearchEnabled: true,
       whatsappEnabled: true,
     };
@@ -4721,8 +4734,15 @@ export async function startServer() {
     }, 5_000);
     forceTimer.unref();
     server.close(() => {
-      clearTimeout(forceTimer);
-      process.exit(0);
+      const disposeMcp = app.locals.disposeMcp as (() => Promise<void>) | undefined;
+      Promise.resolve(disposeMcp ? disposeMcp() : undefined)
+        .catch(() => {
+          // Ignore MCP store close errors on shutdown
+        })
+        .finally(() => {
+          clearTimeout(forceTimer);
+          process.exit(0);
+        });
     });
   };
 

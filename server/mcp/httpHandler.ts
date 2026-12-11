@@ -437,6 +437,7 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
           const out = await dispatchSingleRpc(item as JsonRpcRequest, token, req, res);
           if (out) responses.push(out);
         }
+        await deps.store.flush();
         if (responses.length === 0) {
           res.status(202).end();
           return;
@@ -446,6 +447,7 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
       }
 
       const out = await dispatchSingleRpc(body as JsonRpcRequest, token, req, res);
+      await deps.store.flush();
       if (!out) {
         res.status(202).end();
         return;

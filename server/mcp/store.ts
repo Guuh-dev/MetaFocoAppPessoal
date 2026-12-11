@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_ORION_TIMEZONE } from '../orion/timeEngine';
+import { McpPostgresBackend, type PgPoolLike } from './pgBackend';
 import {
   ALL_MCP_DOMAINS,
   DEFAULT_MCP_POLICIES,
@@ -146,37 +148,117 @@ function hydrateStoreData(raw: unknown): McpStoreData {
   };
 }
 
+export type McpStorageMode = 'postgres' | 'file' | 'memory';
+
+export function resolveDefaultMcpDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = (env.MCP_DATA_DIR || '').trim();
+  if (configured) {
+    return configured;
+  }
+  return path.join(os.tmpdir(), 'meta-mcp-data');
+}
+
 export interface McpStoreOptions {
   dataDir?: string;
   filePath?: string;
   inMemory?: boolean;
+  databaseUrl?: string;
+  pgPool?: PgPoolLike;
+  pgBackend?: McpPostgresBackend;
+  env?: NodeJS.ProcessEnv;
   nowFn?: () => number;
 }
 
 export class McpStore {
   private readonly filePath: string | null;
+  private readonly pgBackend: McpPostgresBackend | null;
+  private readonly storageMode: McpStorageMode;
   private readonly nowFn: () => number;
   private data: McpStoreData;
   private writeChain: Promise<void> = Promise.resolve();
+  private initPromise: Promise<void> | null = null;
+  private lastPersistError: Error | null = null;
 
   constructor(options: McpStoreOptions = {}) {
     this.nowFn = options.nowFn ?? (() => Date.now());
+    const env = options.env ?? process.env;
+
     if (options.inMemory) {
+      this.storageMode = 'memory';
       this.filePath = null;
+      this.pgBackend = null;
       this.data = createDefaultStoreData(new Date(this.nowFn()).toISOString());
       return;
     }
 
-    const baseDir =
-      options.dataDir ||
-      process.env.MCP_DATA_DIR ||
-      path.join(process.cwd(), '.meta-mcp-data');
+    const explicitFileMode = Boolean(options.dataDir || options.filePath);
+    const explicitPgUrl = (options.databaseUrl || '').trim();
+    const envPgUrl = (env.DATABASE_URL || '').trim();
+    const shouldUsePostgres = Boolean(
+      options.pgBackend ||
+        options.pgPool ||
+        explicitPgUrl ||
+        (!explicitFileMode && envPgUrl),
+    );
+
+    if (shouldUsePostgres) {
+      this.storageMode = 'postgres';
+      this.filePath = null;
+      this.pgBackend =
+        options.pgBackend ??
+        new McpPostgresBackend({
+          connectionString: explicitPgUrl || envPgUrl,
+          env,
+          pool: options.pgPool,
+        });
+      this.data = createDefaultStoreData(new Date(this.nowFn()).toISOString());
+      return;
+    }
+
+    this.storageMode = 'file';
+    this.pgBackend = null;
+    const baseDir = options.dataDir || resolveDefaultMcpDataDir(env);
     this.filePath = options.filePath || path.join(baseDir, 'mcp-store.json');
     this.data = this.loadFromDisk();
   }
 
+  public getStorageMode(): McpStorageMode {
+    return this.storageMode;
+  }
+
   public getFilePath(): string | null {
     return this.filePath;
+  }
+
+  public getLastPersistError(): Error | null {
+    return this.lastPersistError;
+  }
+
+  public async init(): Promise<void> {
+    if (!this.pgBackend) {
+      return;
+    }
+    if (!this.initPromise) {
+      const backend = this.pgBackend;
+      this.initPromise = (async () => {
+        await backend.migrate();
+        const loaded = await backend.loadSnapshot(this.data);
+        this.data = hydrateStoreData(loaded);
+      })();
+    }
+    try {
+      await this.initPromise;
+    } catch (err) {
+      this.initPromise = null;
+      throw err;
+    }
+  }
+
+  public async close(): Promise<void> {
+    await this.flush();
+    if (this.pgBackend) {
+      await this.pgBackend.close();
+    }
   }
 
   public nowMs(): number {
@@ -224,7 +306,26 @@ export class McpStore {
     return this.writeChain;
   }
 
+  private schedulePostgresPersist(): void {
+    if (!this.pgBackend) return;
+    const backend = this.pgBackend;
+    const snapshot = structuredClone(this.data);
+    this.writeChain = this.writeChain
+      .then(async () => {
+        await backend.saveSnapshot(snapshot);
+        this.lastPersistError = null;
+      })
+      .catch((err) => {
+        this.lastPersistError = err instanceof Error ? err : new Error(String(err));
+        console.error('[META MCP Postgres] Failed to persist snapshot:', this.lastPersistError.message);
+      });
+  }
+
   private schedulePersist(): void {
+    if (this.pgBackend) {
+      this.schedulePostgresPersist();
+      return;
+    }
     if (!this.filePath) return;
     this.writeChain = this.writeChain
       .then(() => {
@@ -281,7 +382,11 @@ export class McpStore {
     this.data.auditLogs = this.data.auditLogs.slice(0, MAX_AUDIT_LOGS);
     this.data.pendingClientOps = this.data.pendingClientOps.slice(-MAX_PENDING_CLIENT_OPS);
     this.data.updatedAt = this.nowIso();
-    this.persistSync();
+    if (this.pgBackend) {
+      this.schedulePostgresPersist();
+    } else {
+      this.persistSync();
+    }
     return this.getSnapshot();
   }
 
