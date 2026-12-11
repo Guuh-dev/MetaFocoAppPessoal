@@ -54,14 +54,18 @@ export function buildHitlDiffPreview(params: {
 
       const added = lint.blocks.map((blk) => {
         const conflicts = detectScheduleConflicts({
-          candidateDate: blk.date,
-          candidateStartTime: blk.startTime,
-          candidateDurationMinutes: blk.durationMinutes,
-          existingItems: workingItems,
-          existingEvents: ws.calendarEvents,
+          candidate: {
+            title: blk.title,
+            date: blk.date,
+            startTime: blk.startTime,
+            durationMinutes: blk.durationMinutes,
+            surface: 'meta',
+          },
+          metaItems: workingItems,
+          calendarEvents: ws.calendarEvents,
         });
         if (conflicts.length > 0) {
-          warnings.push(formatConflictWarningPtBr(conflicts));
+          warnings.push(formatConflictWarningPtBr(conflicts[0]));
         }
         return `${blk.title} · ${blk.date} às ${blk.startTime}–${blk.endTime} (${blk.durationMinutes} min)`;
       });
@@ -246,14 +250,18 @@ export function buildHitlDiffPreview(params: {
           anchor,
         });
         const conflicts = detectScheduleConflicts({
-          candidateDate: win.anchorDate,
-          candidateStartTime: win.startTime,
-          candidateDurationMinutes: win.durationMinutes,
-          existingItems: workingItems,
-          existingEvents: ws.calendarEvents,
+          candidate: {
+            title: cleanTitle,
+            date: win.anchorDate,
+            startTime: win.startTime,
+            durationMinutes: win.durationMinutes,
+            surface: 'calendar',
+          },
+          metaItems: workingItems,
+          calendarEvents: ws.calendarEvents,
         });
         if (conflicts.length > 0) {
-          warnings.push(formatConflictWarningPtBr(conflicts));
+          warnings.push(formatConflictWarningPtBr(conflicts[0]));
         }
         return `${cleanTitle} · ${win.anchorDate} ${win.startTime}–${win.endTime}`;
       });
@@ -275,7 +283,7 @@ export function buildHitlDiffPreview(params: {
 
       const matched = ws.calendarEvents.filter((ev) => {
         if (ids.size > 0 && ids.has(ev.id)) return true;
-        if (queries.length > 0 && queries.some((q) => normalizeText(ev.title).includes(q))) return true;
+        if (queries.length > 0 && queries.some((q) => normalizeText(ev.summary).includes(q))) return true;
         if (scopes.length > 0) {
           if (scopes.includes('all')) return true;
           const bucket = classifyCalendarEventBucket(ev, anchor);
@@ -290,7 +298,7 @@ export function buildHitlDiffPreview(params: {
         summary: `Remover ${matched.length} evento(s) do Google Calendar`,
         domain,
         toolName,
-        removed: matched.slice(0, 10).map((ev) => `${ev.title} (${ev.date || ''}${ev.startTime ? ` às ${ev.startTime}` : ''})`),
+        removed: matched.slice(0, 10).map((ev) => `${ev.summary} (${ev.date || ''}${ev.startTime ? ` às ${ev.startTime}` : ''})`),
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     }

@@ -24,7 +24,6 @@ import {
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { createMcpSubsystem } from './server/mcp/index.ts';
 import type { CalendarServiceAdapter } from './server/orion/tools/calendarTools.ts';
-import type { OrionCalendarEventSnapshot } from './server/orion/types.ts';
 import {
   PHANTOM_APPLIED_IN_META_SENTENCE_RE,
   removePhantomAppActionLines,
@@ -2022,7 +2021,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
             if (calRes.ok && data?.id) {
               created.push({
                 id: data.id,
-                title: ev.title,
+                summary: ev.title,
                 date: ev.date,
                 startTime: ev.startTime,
                 endTime: ev.endTime,
