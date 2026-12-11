@@ -1,15 +1,21 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-07 (`META_WEB_VERSION = 2.1.0` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-11 (`META_WEB_VERSION = 2.4.7` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
 
-**META** é um app pessoal de produtividade gamificada (missões, hábitos, foco, XP/moedas/ranks, revisão de domingo, assistente de IA "Orion", sincronização com Google Calendar/Gmail, WhatsApp).
-Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript + Tailwind, backend Express (`server.ts`, `serverIntegrations.ts`), Firebase (Auth/Firestore), Gemini (IA), Capacitor 8 + Android nativo Kotlin.
+**META** é um app pessoal de produtividade gamificada (missões, hábitos, foco, XP/moedas/ranks, revisão de domingo, assistente de IA "Orion", sincronização com Google Calendar/Gmail, WhatsApp e Servidor MCP remoto).
+Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript + Tailwind, backend Express (`server.ts`, `serverIntegrations.ts`, `server/orion/`, `server/mcp/`), Firebase (Auth/Firestore), Gemini (IA), Capacitor 8 + Android nativo Kotlin.
 
 ## 2. Histórico recente (marcos)
 
+- **v2.4.7 (`2026-12-11` — Remote MCP Server + Aba MCP HITL, OTA-only):**
+  - **Servidor MCP Remoto (`/mcp`):** Protocolo MCP Streamable HTTP (`2025-03-26`, JSON-RPC 2.0 + SSE + `Mcp-Session-Id`), autenticação Bearer com hash SHA-256 (`server/mcp/tokenService.ts`), 20 tools e 6 resources (`meta://today`, `meta://week`, `meta://rpg`, `meta://calendar/upcoming`, `meta://memories`, `meta://receipts/recent`) reutilizando `timeEngine`, `planLinter`, `conflictDetector` e `ExecutionLedger`.
+  - **Segurança HITL & Permissões (`server/mcp/`):** Políticas configuráveis por domínio (`allow` | `ask` | `deny`), fila de aprovações com preview/diff e expiração automática (30 min), e histórico de auditoria com Undo reversível.
+  - **Aba MCP no App (`src/components/McpView.tsx`, `src/services/mcpService.ts`):** Acessível pela barra lateral do Orion, Configurações e banner ao vivo de pendências; gera/revoga tokens (segredo exibido 1x + snippet pronto para Muse AI), aprova/recusa ações HITL com diff, edita permissões por domínio, desfaz chamadas e sincroniza o estado bidirecionalmente via `/api/mcp/sync`.
+  - **Zero mudanças em `android/`:** `META_APP_VERSION` permanece congelada em `2.0.0` e `META_WEB_VERSION` sobe para `2.4.7`.
+- **v2.4.6 (`2026-12-10` — Orion Intelligence Mini-Update):** Engenharia de contexto, memória persistente (`save_user_memory`), edição nativa `update_meta_items`, detecção de conflitos META ↔ Calendar (`conflictDetector.ts`), feedback estruturado auto-corretivo (`toolFeedback.ts`) e 11 evals automatizadas.
 - **v1.0.0:** App Android nativo `app.metafoco.android` (Capacitor + Kotlin, widget, notificações nativas, OTA e APK) e suíte de 9 workflows GitHub Actions integrados na `main`.
 - **v1.0.1 – v1.0.13:** Sessão OAuth nativa do Google com bridge no servidor, leitura de múltiplos calendários ±30 dias, sincronização Google Calendar, scroll de teclado Android, notificações nativas e símbolos/lembretes por missão.
 - **v1.5.0 (`2026-12-06`, atual — Orion Core v2):**
