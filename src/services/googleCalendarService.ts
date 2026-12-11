@@ -1077,6 +1077,10 @@ export function getCalendarAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export function getPrimaryGoogleSessionHandle(): string | null {
+  return cachedPrimarySessionHandle;
+}
+
 export function getExtraGoogleAccounts(): Array<{ email: string; displayName: string | null }> {
   return extraGoogleAccounts.map(({ email, displayName }) => ({ email, displayName }));
 }
