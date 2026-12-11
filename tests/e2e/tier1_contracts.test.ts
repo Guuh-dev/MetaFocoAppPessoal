@@ -1005,12 +1005,29 @@ test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps al
   assert.match(settingsSrc, /InsetGroup/);
 });
 
-test('T1-67: v2.4.6 keeps native 2.0.0 frozen and release metadata consistent', () => {
+test('T1-67: v2.4.7 keeps native 2.0.0 frozen and release metadata consistent', () => {
   const releaseSrc = readRepoFile('src/constants/release.ts');
   const releaseCheck = readRepoFile('scripts/release-check.mjs');
   assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
-  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.6'/);
-  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.6'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.7'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.7'/);
 });
+
+test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL approval and Undo', () => {
+  const serverSrc = readRepoFile('server.ts');
+  const appSrc = readRepoFile('src/App.tsx');
+  const mcpViewSrc = readRepoFile('src/components/McpView.tsx');
+  const drawerSrc = readRepoFile('src/components/ChatSidebarDrawer.tsx');
+  assert.match(serverSrc, /app\.use\('\/mcp',\s*mcpSubsystem\.mcpRouter\)/);
+  assert.match(serverSrc, /app\.use\('\/api\/mcp',\s*mcpSubsystem\.adminRouter\)/);
+  assert.match(appSrc, /activeTab === 'mcp'/);
+  assert.match(appSrc, /syncWorkspaceWithMcp/);
+  assert.match(drawerSrc, /Servidor MCP/);
+  assert.match(mcpViewSrc, /Fila de aprovações/);
+  assert.match(mcpViewSrc, /Permissões por domínio/);
+  assert.match(mcpViewSrc, /Histórico de chamadas/);
+  assert.match(mcpViewSrc, /Desfazer/);
+});
+
 
 
