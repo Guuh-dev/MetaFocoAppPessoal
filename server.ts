@@ -22,6 +22,9 @@ import {
   tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
+import { createMcpSubsystem } from './server/mcp/index.ts';
+import type { CalendarServiceAdapter } from './server/orion/tools/calendarTools.ts';
+import type { OrionCalendarEventSnapshot } from './server/orion/types.ts';
 import {
   PHANTOM_APPLIED_IN_META_SENTENCE_RE,
   removePhantomAppActionLines,
@@ -1704,11 +1707,41 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
     }
   };
 
+  const mintAccessTokenFromHandle = async (sessionHandle: string): Promise<string | null> => {
+    const cfg = getConfig();
+    if (!cfg.configured || !sessionHandle) return null;
+    const unsealed = unsealSessionHandle(sessionHandle);
+    if (!unsealed) return null;
+    try {
+      const refreshBody = new URLSearchParams({
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        refresh_token: unsealed.rt,
+        grant_type: 'refresh_token',
+      });
+      const tokenRes = await fetchFn('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: refreshBody.toString(),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const tokenData = (await tokenRes.json().catch(() => null)) as {
+        access_token?: string;
+      } | null;
+      return tokenRes.ok && typeof tokenData?.access_token === 'string' && tokenData.access_token
+        ? tokenData.access_token
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
   return {
     handleStart,
     handleCallback,
     handleExchange,
     handleRefresh,
+    mintAccessTokenFromHandle,
   };
 }
 
@@ -1718,6 +1751,9 @@ export interface CreateMetaAppOptions {
   restoreWhatsApp?: boolean;
   fetchImpl?: typeof fetch;
   nowFn?: () => number;
+  mcpDataDir?: string;
+  mcpInMemory?: boolean;
+  mcpApprovalTtlMs?: number;
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -1767,6 +1803,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       aiConfigured: Boolean(getGeminiClient(env)),
       authRequired: Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
+      mcpEnabled: true,
       version: META_APP_VERSION,
     });
   });
@@ -1947,6 +1984,85 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.get('/api/auth/google/callback', googleOAuthBridge.handleCallback);
   app.post('/api/auth/google/exchange', googleOAuthBridge.handleExchange);
   app.post('/api/auth/google/refresh', googleOAuthBridge.handleRefresh);
+
+  // Remote MCP Server (/mcp Streamable HTTP with Bearer SHA-256 auth + /api/mcp admin bridge)
+  const mcpSubsystem = createMcpSubsystem({
+    env,
+    dataDir: options.mcpDataDir,
+    inMemory: options.mcpInMemory,
+    approvalTtlMs: options.mcpApprovalTtlMs,
+    nowFn: options.nowFn,
+    calendarAdapterFactory: (workspace): CalendarServiceAdapter | undefined => {
+      const handle = workspace.googleSessionHandle?.trim();
+      if (!handle) return undefined;
+      return {
+        createEvents: async (events) => {
+          const accessToken = await googleOAuthBridge.mintAccessTokenFromHandle(handle);
+          if (!accessToken) return [];
+          const created: OrionCalendarEventSnapshot[] = [];
+          for (const ev of events) {
+            const calRes = await fetchImpl(
+              'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  summary: ev.title,
+                  description: ev.description || 'Agendado via META Remote MCP Server',
+                  start: { dateTime: ev.startIso, timeZone: workspace.timezone || 'America/Sao_Paulo' },
+                  end: { dateTime: ev.endIso, timeZone: workspace.timezone || 'America/Sao_Paulo' },
+                }),
+                signal: AbortSignal.timeout(12_000),
+              },
+            );
+            const data = (await calRes.json().catch(() => null)) as { id?: string; htmlLink?: string } | null;
+            if (calRes.ok && data?.id) {
+              created.push({
+                id: data.id,
+                title: ev.title,
+                date: ev.date,
+                startTime: ev.startTime,
+                endTime: ev.endTime,
+                startIso: ev.startIso,
+                endIso: ev.endIso,
+                description: ev.description,
+              });
+            }
+          }
+          return created;
+        },
+        deleteEventsByIds: async (eventIds) => {
+          const accessToken = await googleOAuthBridge.mintAccessTokenFromHandle(handle);
+          if (!accessToken) {
+            return { deletedIds: [], failedIds: eventIds };
+          }
+          const deletedIds: string[] = [];
+          const failedIds: string[] = [];
+          for (const id of eventIds) {
+            const delRes = await fetchImpl(
+              `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`,
+              {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${accessToken}` },
+                signal: AbortSignal.timeout(10_000),
+              },
+            );
+            if (delRes.ok || delRes.status === 404 || delRes.status === 410) {
+              deletedIds.push(id);
+            } else {
+              failedIds.push(id);
+            }
+          }
+          return { deletedIds, failedIds };
+        },
+      };
+    },
+  });
+  app.use('/mcp', mcpSubsystem.mcpRouter);
+  app.use('/api/mcp', mcpSubsystem.adminRouter);
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
