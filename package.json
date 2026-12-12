@@ -41,7 +41,7 @@
     "@google/genai": "^3.6.1",
     "@types/luxon": "^3.7.6",
     "@types/pg": "^8.23.1",
-    "@whiskeysockets/baileys": "^7.0.0",
+    "@whiskeysockets/baileys": "^7.2.0",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "firebase": "^13.4.0",
