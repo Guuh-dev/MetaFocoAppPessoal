@@ -38,7 +38,7 @@
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
-    "@google/genai": "^3.6.1",
+    "@google/genai": "^3.8.0",
     "@types/luxon": "^3.7.6",
     "@types/pg": "^8.23.1",
     "@whiskeysockets/baileys": "^7.0.0",
