@@ -12,10 +12,12 @@ import {
   STORAGE_KEY,
   apiFetch,
   buildApiHeaders,
+  canAutoAccessProtectedBackend,
   clearServerConnectionConfig,
   coerceBackendUrlInput,
   getServerConnectionConfig,
   normalizeBackendUrl,
+  resetProtectedBackendAuthCache,
   resolveApiUrl,
   saveServerConnectionConfig,
   testServerConnection,
@@ -554,3 +556,69 @@ test('src/constants/release.ts contract constants match v2.0.0 native release in
   assert.equal(META_APP_NAME, 'META');
   assert.equal(META_DEEP_LINK_SCHEME, 'metafoco');
 });
+
+test('canAutoAccessProtectedBackend blocks background 401 calls when authRequired is true, caches probes, and resets on config changes', async () => {
+  const storage = createMemoryStorage();
+  resetProtectedBackendAuthCache();
+  let probeCalls = 0;
+  let authRequiredFlag = true;
+
+  const mockFetch = (async (input: string | URL | Request) => {
+    probeCalls += 1;
+    assert.equal(String(input), 'https://boot-guard.metafoco.app/api/health');
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        authRequired: authRequiredFlag,
+        aiConfigured: true,
+        googleOAuthConfigured: false,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  await withBrowserEnv({ storage, fetchImpl: mockFetch }, async () => {
+    // 1. Protected backend without local apiKey -> false, single /api/health probe cached
+    saveServerConnectionConfig({ backendUrl: 'https://boot-guard.metafoco.app', apiKey: '' });
+    assert.equal(await canAutoAccessProtectedBackend(), false);
+    assert.equal(await canAutoAccessProtectedBackend(), false);
+    assert.equal(probeCalls, 1);
+
+    // 2. Explicit or stored apiKey bypasses health probe -> true immediately
+    saveServerConnectionConfig({ backendUrl: 'https://boot-guard.metafoco.app', apiKey: 'secret-key' });
+    assert.equal(await canAutoAccessProtectedBackend(), true);
+    assert.equal(probeCalls, 1);
+
+    // 3. Clearing config resets cache so next probe runs cleanly against open backend
+    authRequiredFlag = false;
+    clearServerConnectionConfig();
+    saveServerConnectionConfig({ backendUrl: 'https://boot-guard.metafoco.app', apiKey: '' });
+    assert.equal(await canAutoAccessProtectedBackend(), true);
+    assert.equal(probeCalls, 2);
+
+    // 4. Manual reset triggers fresh probe
+    authRequiredFlag = true;
+    resetProtectedBackendAuthCache();
+    assert.equal(await canAutoAccessProtectedBackend(), false);
+    assert.equal(probeCalls, 3);
+  });
+
+  // 5. Native runtime without backendUrl -> immediate false with zero fetch calls
+  resetProtectedBackendAuthCache();
+  let nativeFetchCalled = false;
+  await withBrowserEnv(
+    {
+      storage: createMemoryStorage(),
+      isNative: true,
+      fetchImpl: (async () => {
+        nativeFetchCalled = true;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+    },
+    async () => {
+      assert.equal(await canAutoAccessProtectedBackend({ backendUrl: '', apiKey: '' }), false);
+      assert.equal(nativeFetchCalled, false);
+    },
+  );
+});
+

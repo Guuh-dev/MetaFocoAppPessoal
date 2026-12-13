@@ -4,9 +4,18 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
 import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
+import {
+  type TabDirection,
+  buildTabTransitionMotionProps,
+  resolveTabDirection,
+} from './utils/tabNavigationHelpers';
+import {
+  canAutoAccessProtectedBackend,
+  resetProtectedBackendAuthCache,
+} from './services/apiClient';
 import type {
   AppMutationOperation,
   AppState,
@@ -138,15 +147,6 @@ import {
   reconcileMcpPendingOps,
   syncMcpWorkspace,
 } from './services/mcpService';
-
-const TAB_ORDER: Record<TabId, number> = {
-  home: 0,
-  chat: 1,
-  rpg: 2,
-  week: 3,
-  insights: 4,
-  mcp: 5,
-};
 
 function loadInitialState(): AppState {
   try {
@@ -293,9 +293,10 @@ function normalizeStateWithThreads(raw: AppState): AppState {
 }
 
 export default function App() {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
   const [activeTab, setActiveTab] = useState<TabId>('home');
-  const [tabDirection, setTabDirection] = useState<number>(0);
+  const [tabDirection, setTabDirection] = useState<TabDirection>(0);
   const [now, setNow] = useState<Date>(() => new Date());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -366,15 +367,24 @@ export default function App() {
 
   useEffect(() => {
     if (!profileModalOpen) return;
-    void fetchWhatsAppStatus()
-      .then((s) => {
+    let cancelled = false;
+    void (async () => {
+      if (!(await canAutoAccessProtectedBackend()) || cancelled) return;
+      try {
+        const s = await fetchWhatsAppStatus();
+        if (cancelled) return;
         if (s.status === 'connected') {
           setWhatsappConnectedLabel(s.name || s.phoneNumber || 'Ativo');
         } else {
           setWhatsappConnectedLabel(null);
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [profileModalOpen]);
 
   const todayStr = formatDateISO(now);
@@ -521,12 +531,18 @@ export default function App() {
   const syncWorkspaceWithMcp = useCallback(async (options?: { force?: boolean }) => {
     if (!isOnline || mcpSyncInFlightRef.current) return;
     if (options?.force) {
+      resetProtectedBackendAuthCache();
       mcpAuthBlockedRef.current = false;
     } else if (mcpAuthBlockedRef.current) {
       return;
     }
     mcpSyncInFlightRef.current = true;
     try {
+      const canAccess = await canAutoAccessProtectedBackend();
+      if (!canAccess) {
+        mcpAuthBlockedRef.current = true;
+        return;
+      }
       const ackIds = Array.from(pendingMcpAckIdsRef.current);
       const payload = buildMcpWorkspacePayload(nativeStateRef.current, {
         calendarEvents: latestGoogleEventsRef.current,
@@ -2029,7 +2045,7 @@ export default function App() {
 
   const handleSelectTab = (nextTab: TabId, skipScroll = false) => {
     if (nextTab === activeTab) return;
-    setTabDirection(TAB_ORDER[nextTab] >= TAB_ORDER[activeTab] ? 1 : -1);
+    setTabDirection(resolveTabDirection(activeTab, nextTab));
     setActiveTab(nextTab);
     if (!skipScroll && typeof window !== 'undefined' && window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2044,14 +2060,11 @@ export default function App() {
   };
 
   const pendingMissionsForFocus = state.missions.filter((m) => !m.completed);
-  const tabAnimClass =
-    activeTab === 'chat'
-      ? 'animate-tab-fade'
-      : tabDirection === 0
-        ? 'animate-tab-fade'
-        : tabDirection > 0
-          ? 'animate-tab-right'
-          : 'animate-tab-left';
+  const tabMotionProps = buildTabTransitionMotionProps({
+    direction: tabDirection,
+    isChat: activeTab === 'chat',
+    prefersReducedMotion,
+  });
 
   const handleToggleDarkMode = () => {
     const nextTheme: ThemeId = resolveToggledThemeVariant(resolvedTheme);
@@ -2165,7 +2178,12 @@ export default function App() {
                   : 'px-5 pt-3'
               }
             >
-              <div key={activeTab} className={tabAnimClass}>
+              <motion.div
+                key={activeTab}
+                initial={tabMotionProps.initial}
+                animate={tabMotionProps.animate}
+                transition={tabMotionProps.transition}
+              >
               {activeTab === 'home' && (
                 <HomeView
                   state={state}
@@ -2355,7 +2373,7 @@ export default function App() {
                   onNotify={showToast}
                 />
               )}
-              </div>
+              </motion.div>
             </main>
 
             <BottomNav
@@ -2518,6 +2536,7 @@ export default function App() {
         pendingMcpApprovals={pendingMcpApprovals}
         onClose={() => {
           setProfileModalOpen(false);
+          resetProtectedBackendAuthCache();
           mcpAuthBlockedRef.current = false;
         }}
         onOpenCalendarSync={() => {

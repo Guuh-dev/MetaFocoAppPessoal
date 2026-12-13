@@ -486,14 +486,27 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
 
         {state.rewards.length === 0 ? (
           <div
-            className="rounded-[20px] p-5 border text-center text-[13px]"
+            className="rounded-[20px] p-5 border flex flex-col items-center text-center gap-3"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
             }}
           >
-            Cadastre seus lazeres favoritos para resgatar sem culpa usando suas moedas.
+            <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+              Cadastre seus lazeres favoritos para resgatar sem culpa usando suas moedas.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewReward}
+              className="min-h-[40px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Plus size={15} strokeWidth={2.3} />
+              Criar recompensa
+            </button>
           </div>
         ) : (
           <div className="space-y-3">

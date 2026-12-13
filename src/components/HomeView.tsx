@@ -813,14 +813,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {state.habits.length === 0 ? (
           <div
-            className="rounded-[20px] p-4 border text-[13px]"
+            className="rounded-[20px] p-4 border flex items-center justify-between gap-3"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
             }}
           >
-            Adicione pequenos hábitos diários para acumular constância (+10 XP por dia).
+            <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+              Adicione pequenos hábitos diários para acumular constância (+10 XP por dia).
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewHabit}
+              className="min-h-[38px] px-3.5 rounded-full text-[12.5px] font-semibold shrink-0 whitespace-nowrap flex items-center gap-1.5"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Plus size={14} strokeWidth={2.3} />
+              Criar hábito
+            </button>
           </div>
         ) : (
           <div className="space-y-2">

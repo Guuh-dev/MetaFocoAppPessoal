@@ -1005,12 +1005,12 @@ test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps al
   assert.match(settingsSrc, /InsetGroup/);
 });
 
-test('T1-67: v2.4.7 keeps native 2.0.0 frozen and release metadata consistent', () => {
+test('T1-67: v2.4.8 keeps native 2.0.0 frozen and release metadata consistent', () => {
   const releaseSrc = readRepoFile('src/constants/release.ts');
   const releaseCheck = readRepoFile('scripts/release-check.mjs');
   assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
-  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.7'/);
-  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.7'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.8'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.8'/);
 });
 
 test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL approval and Undo', () => {
@@ -1027,6 +1027,39 @@ test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL 
   assert.match(mcpViewSrc, /Permissões por domínio/);
   assert.match(mcpViewSrc, /Histórico de chamadas/);
   assert.match(mcpViewSrc, /Desfazer/);
+});
+
+test('T1-69: Floating Sliding Pill BottomNav uses asymmetric edge springs, ResizeObserver [hidden]-only guard, and directional tab transitions', () => {
+  const bottomNavSrc = readRepoFile('src/components/BottomNav.tsx');
+  const motionSrc = readRepoFile('src/components/MotionPrimitives.tsx');
+  const cssSrc = readRepoFile('src/index.css');
+  const appSrc = readRepoFile('src/App.tsx');
+
+  assert.match(motionSrc, /SLIDING_PILL_LEADING_SPRING/);
+  assert.match(motionSrc, /SLIDING_PILL_TRAILING_SPRING/);
+  assert.match(motionSrc, /TAB_TRANSITION_TIMING/);
+  assert.match(cssSrc, /--nav-dock-bg:/);
+  assert.match(cssSrc, /--nav-dock-pill:/);
+  assert.match(bottomNavSrc, /data-testid="bottom-nav-sliding-pill"/);
+  assert.match(bottomNavSrc, /resolvePillEdgeTransitions/);
+  assert.match(bottomNavSrc, /observer\.disconnect\(\);\s*\},\s*\[hidden\]\)/);
+  assert.match(bottomNavSrc, /useReducedMotion/);
+  assert.match(appSrc, /buildTabTransitionMotionProps/);
+});
+
+test('T1-70: Background backend probes are guarded against unauthenticated 401s and empty states expose creation CTAs', () => {
+  const apiClientSrc = readRepoFile('src/services/apiClient.ts');
+  const appSrc = readRepoFile('src/App.tsx');
+  const chatSrc = readRepoFile('src/components/ChatView.tsx');
+  const homeSrc = readRepoFile('src/components/HomeView.tsx');
+  const rpgSrc = readRepoFile('src/components/RpgShopView.tsx');
+
+  assert.match(apiClientSrc, /export async function canAutoAccessProtectedBackend/);
+  assert.match(apiClientSrc, /export function resetProtectedBackendAuthCache/);
+  assert.match(appSrc, /canAutoAccessProtectedBackend/);
+  assert.match(chatSrc, /canAutoAccessProtectedBackend/);
+  assert.match(homeSrc, /onClick=\{onOpenNewHabit\}[\s\S]*?Criar hábito/);
+  assert.match(rpgSrc, /onClick=\{onOpenNewReward\}[\s\S]*?Criar recompensa/);
 });
 
 

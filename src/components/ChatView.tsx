@@ -87,6 +87,7 @@ import {
   modifyGmailMessage,
   sendGmailMessage,
 } from '../services/gmailService';
+import { canAutoAccessProtectedBackend } from '../services/apiClient';
 import {
   fetchWhatsAppStatus,
   sendWhatsAppMessage,
@@ -511,11 +512,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [getScrollTarget]);
 
   useEffect(() => {
-    void fetchWhatsAppStatus()
-      .then((s) => {
-        setWhatsappConnected(s.status === 'connected');
-      })
-      .catch(() => {});
+    let cancelled = false;
+    void (async () => {
+      if (!(await canAutoAccessProtectedBackend()) || cancelled) return;
+      try {
+        const s = await fetchWhatsAppStatus();
+        if (!cancelled) {
+          setWhatsappConnected(s.status === 'connected');
+        }
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -1359,9 +1370,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         /\bwhatsapp\b|\bwpp\b|\bzap\b|\bmensagem\b|\benviar para\b|\bmandar para\b/i.test(text);
       if (mentionsWhatsApp || !isWhatsAppConnectedNow) {
         try {
-          const waStatus = await fetchWhatsAppStatus();
-          isWhatsAppConnectedNow = waStatus.status === 'connected';
-          setWhatsappConnected(isWhatsAppConnectedNow);
+          if (await canAutoAccessProtectedBackend()) {
+            const waStatus = await fetchWhatsAppStatus();
+            isWhatsAppConnectedNow = waStatus.status === 'connected';
+            setWhatsappConnected(isWhatsAppConnectedNow);
+          }
         } catch {
           // Non-fatal
         }

@@ -25,6 +25,34 @@ export const SPRING_GENTLE = {
   mass: 1.1,
 };
 
+/**
+ * Asymmetric dual-spring physics for the floating Sliding Pill dock:
+ * - Leading edge (omega ~ 19 rad/s, zeta ~ 0.55): fast launch with subtle overshoot.
+ * - Trailing edge (omega ~ 11 rad/s, zeta ~ 0.72): gentler catch-up that stretches the pill in flight.
+ */
+export const SLIDING_PILL_LEADING_SPRING = {
+  type: 'spring' as const,
+  stiffness: 361,
+  damping: 21,
+  mass: 1,
+};
+
+export const SLIDING_PILL_TRAILING_SPRING = {
+  type: 'spring' as const,
+  stiffness: 121,
+  damping: 16,
+  mass: 1,
+};
+
+export const TAB_TRANSITION_TIMING = {
+  durationSec: 0.24,
+  durationMs: 240,
+  fadeDurationSec: 0.22,
+  reducedDurationSec: 0.08,
+  slideOffsetPx: 18,
+  ease: META_EASE,
+} as const;
+
 interface BottomSheetModalProps {
   open: boolean;
   ariaLabel: string;

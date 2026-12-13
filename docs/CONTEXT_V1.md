@@ -1,6 +1,6 @@
 # META — Contexto completo e próximos passos (handoff)
 
-> Atualizado em 2026-12-11 (`META_WEB_VERSION = 2.4.7` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
+> Atualizado em 2026-12-13 (`META_WEB_VERSION = 2.4.8` / `META_APP_VERSION = 2.0.0`). Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Idioma com o usuário: **português (pt-BR)**, respostas concisas. Usuário: Gustavo (GitHub `Guuh-dev`).
 
 ## 1. O projeto
@@ -10,6 +10,10 @@ Repo: `Guuh-dev/MetaFocoAppPessoal` (privado). Stack: React + Vite + TypeScript 
 
 ## 2. Histórico recente (marcos)
 
+- **v2.4.8 (`2026-12-13` — Sliding Pill BottomNav + Boot 401 & Empty-State Fixes, OTA-only):**
+  - **Sliding Pill Bottom Bar (`BottomNav.tsx`, `MotionPrimitives.tsx`, `tabNavigationHelpers.ts`, `index.css`):** Capsule flutuante icon-only com tokens `--nav-dock-*` nos 4 temas, springs assimétricos por borda (`SLIDING_PILL_LEADING_SPRING` / `SLIDING_PILL_TRAILING_SPRING`), `ResizeObserver` seguro por refs (`[hidden]` apenas), micro-pop no ícone ativo, transição direcional entre abas (240ms + fade), `prefers-reduced-motion` e safe-area mobile.
+  - **Boot sem 401 & Empty States acionáveis (`apiClient.ts`, `App.tsx`, `ChatView.tsx`, `HomeView.tsx`, `RpgShopView.tsx`):** `canAutoAccessProtectedBackend()` + `resetProtectedBackendAuthCache()` evitam chamadas passivas `401` no boot/chat quando `META_API_KEY` está ativa sem chave local; botões `+ Criar hábito` e `+ Criar recompensa` nos estados vazios.
+  - **Zero mudanças em `android/`:** `META_APP_VERSION` permanece congelada em `2.0.0` e `META_WEB_VERSION` sobe para `2.4.8`.
 - **v2.4.7 (`2026-12-11` — Remote MCP Server + Aba MCP HITL, OTA-only):**
   - **Servidor MCP Remoto (`/mcp`):** Protocolo MCP Streamable HTTP (`2025-03-26`, JSON-RPC 2.0 + SSE + `Mcp-Session-Id`), autenticação Bearer com hash SHA-256 (`server/mcp/tokenService.ts`), 20 tools e 6 resources (`meta://today`, `meta://week`, `meta://rpg`, `meta://calendar/upcoming`, `meta://memories`, `meta://receipts/recent`) reutilizando `timeEngine`, `planLinter`, `conflictDetector` e `ExecutionLedger`.
   - **Segurança HITL & Permissões (`server/mcp/`):** Políticas configuráveis por domínio (`allow` | `ask` | `deny`), fila de aprovações com preview/diff e expiração automática (30 min), e histórico de auditoria com Undo reversível.

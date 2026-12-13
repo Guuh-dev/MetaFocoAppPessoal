@@ -2,6 +2,17 @@
 
 All notable web, Orion AI, backend, and DevOps changes to **META (`MetaFocoAppPessoal`)** are documented in this file.
 
+## [2.4.8] - 2026-12-13
+### Added
+- **Floating Sliding Pill Bottom Bar (`BottomNav.tsx`, `MotionPrimitives.tsx`, `tabNavigationHelpers.ts`, `index.css`):** Replaced the legacy bottom bar with a centered, icon-only floating capsule using `--nav-dock-*` tokens across all four themes (`sage`, `claude`, `obsidian`, `terracotta`), subtle active-icon scale pop, dimmed inactive icons, mobile safe-area inset padding, `prefers-reduced-motion` support, and directional 240ms screen fade/slide transitions (`TAB_TRANSITION_TIMING`).
+- **Asymmetric Dual-Spring Pill Physics:** Added `SLIDING_PILL_LEADING_SPRING` ($\omega \approx 19, \zeta \approx 0.55$) and `SLIDING_PILL_TRAILING_SPRING` ($\omega \approx 11, \zeta \approx 0.72$) with directional edge assignment (`resolvePillEdgeTransitions`) so the active pill stretches smoothly during tab hops and settles cleanly with subtle overshoot.
+
+### Fixed
+- **Zero Background 401 Errors on Boot (`apiClient.ts`, `App.tsx`, `ChatView.tsx`):** Added cached backend capability probing via `canAutoAccessProtectedBackend()` and `resetProtectedBackendAuthCache()` so passive boot/mount/polling calls (`syncWorkspaceWithMcp`, `fetchWhatsAppStatus`) do not trigger browser `401` errors when `META_API_KEY` is enforced without a configured local key.
+- **Sliding Pill `ResizeObserver` Cancellation Fix (`BottomNav.tsx`):** Removed active-tab state dependencies from the `ResizeObserver` effect (keeping `[hidden]` only and using `activeTabRef` / `lastTrackWidthRef` + flight-direction ref) so tab switches never disconnect or cancel active Framer Motion pill springs.
+- **Actionable Empty States (`HomeView.tsx`, `RpgShopView.tsx`):** Added direct `+ Criar hábito` and `+ Criar recompensa` action buttons inside empty habit and reward cards.
+- **Web-only Release:** Advanced `META_WEB_VERSION` to `2.4.8` while keeping `META_APP_VERSION` frozen at `2.0.0` with zero edits in `android/`.
+
 ## [2.4.7] - 2026-12-11
 ### Added
 - **Remote MCP Server (`/mcp`, Streamable HTTP + SHA-256 Bearer Auth, `#97` & `#99`):** Implemented a complete Model Context Protocol `2025-03-26` server over Streamable HTTP (`POST`/`GET` SSE/`DELETE` with `Mcp-Session-Id` and rate limiting), exposing 20 META tools (routine, missions, habits, RPG/focus/rewards, Google Calendar, memories, receipts, and Undo) and 6 read-only resources (`meta://today`, `meta://week`, `meta://rpg`, `meta://calendar/upcoming`, `meta://memories`, `meta://receipts/recent`), reusing `timeEngine`, `planLinter`, `conflictDetector`, and `ExecutionLedger`.

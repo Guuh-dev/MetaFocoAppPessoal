@@ -186,17 +186,20 @@ export function saveServerConnectionConfig(
     }
   }
 
+  resetProtectedBackendAuthCache();
   return normalized;
 }
 
 export function clearServerConnectionConfig(): void {
   const storage = getSafeStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore storage removal errors
+  if (storage) {
+    try {
+      storage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
   }
+  resetProtectedBackendAuthCache();
 }
 
 export function resolveApiUrl(
@@ -295,9 +298,92 @@ export function isCapacitorNativeRuntime(): boolean {
   }
 }
 
+const PROTECTED_AUTH_CACHE_OK_TTL_MS = 60_000;
+const PROTECTED_AUTH_CACHE_FAIL_TTL_MS = 15_000;
+
+interface ProtectedAuthCacheEntry {
+  canAutoAccess: boolean;
+  expiresAt: number;
+}
+
+const protectedAuthCache = new Map<string, ProtectedAuthCacheEntry>();
+const protectedAuthInFlight = new Map<string, Promise<boolean>>();
+
+export function resetProtectedBackendAuthCache(): void {
+  protectedAuthCache.clear();
+  protectedAuthInFlight.clear();
+}
+
+/**
+ * Checks whether background / non-explicit API calls (e.g. boot MCP sync or passive
+ * WhatsApp status checks) can access protected `/api/*` endpoints without triggering 401
+ * errors in browser dev/prod when `META_API_KEY` is enforced and no local API key is set.
+ */
+export async function canAutoAccessProtectedBackend(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<boolean> {
+  const endpoint = resolveApiUrl('/api/health', overrideConfig);
+
+  if (isCapacitorNativeRuntime() && endpoint.startsWith('/')) {
+    return false;
+  }
+
+  const rawApiKey =
+    overrideConfig && overrideConfig.apiKey !== undefined
+      ? overrideConfig.apiKey
+      : getServerConnectionConfig().apiKey;
+  if (typeof rawApiKey === 'string' && rawApiKey.trim().length > 0) {
+    return true;
+  }
+
+  const cached = protectedAuthCache.get(endpoint);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.canAutoAccess;
+  }
+
+  const pending = protectedAuthInFlight.get(endpoint);
+  if (pending) {
+    return pending;
+  }
+
+  const probePromise = (async (): Promise<boolean> => {
+    try {
+      const res = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || contentType.includes('text/html')) {
+        protectedAuthCache.set(endpoint, {
+          canAutoAccess: false,
+          expiresAt: Date.now() + PROTECTED_AUTH_CACHE_FAIL_TTL_MS,
+        });
+        return false;
+      }
+
+      const payload = (await res.json().catch(() => null)) as ServerHealthPayload | null;
+      const canAccess = Boolean(payload && payload.ok === true && payload.authRequired === false);
+      protectedAuthCache.set(endpoint, {
+        canAutoAccess: canAccess,
+        expiresAt: Date.now() + PROTECTED_AUTH_CACHE_OK_TTL_MS,
+      });
+      return canAccess;
+    } catch {
+      protectedAuthCache.set(endpoint, {
+        canAutoAccess: false,
+        expiresAt: Date.now() + PROTECTED_AUTH_CACHE_FAIL_TTL_MS,
+      });
+      return false;
+    } finally {
+      protectedAuthInFlight.delete(endpoint);
+    }
+  })();
+
+  protectedAuthInFlight.set(endpoint, probePromise);
+  return probePromise;
+}
+
 export async function testServerConnection(
   overrideConfig?: Partial<ServerConnectionConfig>,
 ): Promise<ServerConnectionTestResult> {
+  resetProtectedBackendAuthCache();
   const endpoint = resolveApiUrl('/api/health', overrideConfig);
 
   if (isCapacitorNativeRuntime() && endpoint.startsWith('/')) {
