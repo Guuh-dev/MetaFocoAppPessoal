@@ -53,6 +53,52 @@ export const TAB_TRANSITION_TIMING = {
   ease: META_EASE,
 } as const;
 
+/**
+ * Native Claude mobile spring & easing physics:
+ * - CLAUDE_SPRING_COMPOSER: crisp 1-row pill -> 2-row card morph with zero bounce.
+ * - CLAUDE_SPRING_DRAWER: smooth left edge navigation drawer glide.
+ * - CLAUDE_SPRING_POPOVER: snappy anchored floating menu scale + fade.
+ * - CLAUDE_SPRING_SHEET: weighted mobile bottom sheet and full-screen modal transition.
+ * - CLAUDE_SPRING_TAB_PILL: fluid sliding active indicator in the 4-tab bottom bar.
+ * - CLAUDE_GHOST_EASE: expressive arc deceleration curve for the flying ghost transition.
+ */
+export const CLAUDE_SPRING_COMPOSER = {
+  type: 'spring' as const,
+  stiffness: 440,
+  damping: 36,
+  mass: 0.85,
+};
+
+export const CLAUDE_SPRING_DRAWER = {
+  type: 'spring' as const,
+  stiffness: 380,
+  damping: 38,
+  mass: 0.92,
+};
+
+export const CLAUDE_SPRING_POPOVER = {
+  type: 'spring' as const,
+  stiffness: 480,
+  damping: 34,
+  mass: 0.75,
+};
+
+export const CLAUDE_SPRING_SHEET = {
+  type: 'spring' as const,
+  stiffness: 350,
+  damping: 34,
+  mass: 0.95,
+};
+
+export const CLAUDE_SPRING_TAB_PILL = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 33,
+  mass: 0.85,
+};
+
+export const CLAUDE_GHOST_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 interface BottomSheetModalProps {
   open: boolean;
   ariaLabel: string;
