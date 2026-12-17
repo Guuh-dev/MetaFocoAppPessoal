@@ -41,6 +41,29 @@
   --pastel-rose-fg: #A83242;
   --pastel-slate-bg: #DDEAF4;
   --pastel-slate-fg: #2B648A;
+
+  /* Native Claude Mobile surfaces (Light) */
+  --claude-shell-outer: #EBE8E2;
+  --claude-card-inset: #FAF8F5;
+  --claude-pill-surface: #EFECE6;
+  --claude-composer-bg: #F0EDE7;
+  --claude-composer-focused: #FFFFFF;
+  --claude-popover-bg: #FFFFFF;
+  --claude-sheet-bg: #FAF8F5;
+  --claude-settings-card: #FFFFFF;
+  --claude-coral: #D97757;
+  --claude-blue: #2563EB;
+  --claude-blue-focus: #3B82F6;
+  --claude-border: rgba(28, 25, 23, 0.09);
+  --claude-border-strong: rgba(28, 25, 23, 0.16);
+  --claude-text-primary: #1C1917;
+  --claude-text-secondary: #6B655E;
+  --claude-text-muted: #9B948B;
+  --claude-cta-bg: #1C1917;
+  --claude-cta-fg: #FAF8F5;
+  --claude-tab-active-pill: #E2DED6;
+  --claude-shimmer-base: #ECE9E2;
+  --claude-shimmer-highlight: #FAF8F5;
 }
 
 /* Claude-inspired Warm Charcoal Dark Mode */
@@ -81,6 +104,29 @@
   --pastel-rose-fg: #F59DA8;
   --pastel-slate-bg: #1E2833;
   --pastel-slate-fg: #8CC8F5;
+
+  /* Native Claude Mobile surfaces (Dark) */
+  --claude-shell-outer: #000000;
+  --claude-card-inset: #141413;
+  --claude-pill-surface: #1E1E1D;
+  --claude-composer-bg: #222220;
+  --claude-composer-focused: #252523;
+  --claude-popover-bg: #262624;
+  --claude-sheet-bg: #171716;
+  --claude-settings-card: #1C1C1A;
+  --claude-coral: #D97757;
+  --claude-blue: #2563EB;
+  --claude-blue-focus: #3B82F6;
+  --claude-border: rgba(255, 255, 255, 0.08);
+  --claude-border-strong: rgba(255, 255, 255, 0.14);
+  --claude-text-primary: #F2F0EA;
+  --claude-text-secondary: #A6A39B;
+  --claude-text-muted: #76736C;
+  --claude-cta-bg: #F2F0EA;
+  --claude-cta-fg: #141413;
+  --claude-tab-active-pill: #222220;
+  --claude-shimmer-base: #1E1E1C;
+  --claude-shimmer-highlight: #2A2A27;
 }
 
 [data-theme="obsidian"] {
@@ -122,6 +168,29 @@
   --pastel-rose-fg: #FDA4AF;
   --pastel-slate-bg: #1B2C38;
   --pastel-slate-fg: #7DD3FC;
+
+  /* Native Claude Mobile surfaces (Obsidian Dark) */
+  --claude-shell-outer: #000000;
+  --claude-card-inset: #141413;
+  --claude-pill-surface: #1E1E1D;
+  --claude-composer-bg: #222220;
+  --claude-composer-focused: #252523;
+  --claude-popover-bg: #262624;
+  --claude-sheet-bg: #171716;
+  --claude-settings-card: #1C1C1A;
+  --claude-coral: #D97757;
+  --claude-blue: #2563EB;
+  --claude-blue-focus: #3B82F6;
+  --claude-border: rgba(255, 255, 255, 0.08);
+  --claude-border-strong: rgba(255, 255, 255, 0.14);
+  --claude-text-primary: #F5F3EE;
+  --claude-text-secondary: #B4B0A8;
+  --claude-text-muted: #7F7C75;
+  --claude-cta-bg: #F5F3EE;
+  --claude-cta-fg: #141413;
+  --claude-tab-active-pill: #222220;
+  --claude-shimmer-base: #1E1E1C;
+  --claude-shimmer-highlight: #2A2A27;
 }
 
 [data-theme="terracotta"] {
@@ -163,6 +232,29 @@
   --pastel-rose-fg: #A83242;
   --pastel-slate-bg: #DCE8F0;
   --pastel-slate-fg: #2B5E82;
+
+  /* Native Claude Mobile surfaces (Terracotta Light) */
+  --claude-shell-outer: #EBE8E2;
+  --claude-card-inset: #FAF8F5;
+  --claude-pill-surface: #EFECE6;
+  --claude-composer-bg: #F0EDE7;
+  --claude-composer-focused: #FFFFFF;
+  --claude-popover-bg: #FFFFFF;
+  --claude-sheet-bg: #FAF8F5;
+  --claude-settings-card: #FFFFFF;
+  --claude-coral: #D97757;
+  --claude-blue: #2563EB;
+  --claude-blue-focus: #3B82F6;
+  --claude-border: rgba(28, 25, 23, 0.09);
+  --claude-border-strong: rgba(28, 25, 23, 0.16);
+  --claude-text-primary: #2A1E1A;
+  --claude-text-secondary: #6E5B53;
+  --claude-text-muted: #9E8B82;
+  --claude-cta-bg: #2A1E1A;
+  --claude-cta-fg: #FAF8F5;
+  --claude-tab-active-pill: #EAE1D5;
+  --claude-shimmer-base: #EFE7DC;
+  --claude-shimmer-highlight: #FAF4EC;
 }
 
 @layer base {
@@ -206,10 +298,12 @@
 }
 
 /* Hide scrollbars cleanly for horizontal filter/action strips */
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
-.no-scrollbar {
+.no-scrollbar,
+.scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -304,6 +398,27 @@
 
 .claude-dot {
   animation: claudeDotWave 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes claudeShimmerSweep {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: -100% 50%;
+  }
+}
+
+.claude-shimmer {
+  background-color: var(--claude-shimmer-base, #1E1E1C);
+  background-image: linear-gradient(
+    90deg,
+    var(--claude-shimmer-base, #1E1E1C) 0%,
+    var(--claude-shimmer-highlight, #2A2A27) 50%,
+    var(--claude-shimmer-base, #1E1E1C) 100%
+  );
+  background-size: 220% 100%;
+  animation: claudeShimmerSweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
