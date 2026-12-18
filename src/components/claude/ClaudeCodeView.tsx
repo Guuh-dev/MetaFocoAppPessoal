@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React from 'react';
 import { GitBranch, ShieldCheck, Sparkles, Terminal } from 'lucide-react';
 
 export interface ClaudeCodeViewProps {
@@ -22,65 +21,106 @@ const HamburgerButtonIcon: React.FC = () => (
   </svg>
 );
 
-type MascotFrame = 0 | 1 | 2 | 3;
+const ORION_CODE_MASCOT_STYLES = `
+@keyframes orionMascotBodyStride {
+  0%, 28% { transform: translate3d(0, 0, 0); }
+  45%, 58% { transform: translate3d(2px, -1px, 0); }
+  72%, 84% { transform: translate3d(4px, 1.5px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes orionMascotEyeShift {
+  0%, 24% { transform: translate3d(0, 0, 0) scaleY(1); }
+  28% { transform: translate3d(0, 0, 0) scaleY(0.18); }
+  33% { transform: translate3d(0, 0, 0) scaleY(1); }
+  45%, 82% { transform: translate3d(4px, 0, 0) scaleY(1); }
+  100% { transform: translate3d(0, 0, 0) scaleY(1); }
+}
+@keyframes orionMascotLegPairA {
+  0%, 35% { transform: translate3d(0, 0, 0); }
+  52% { transform: translate3d(-1.5px, -2.5px, 0); }
+  76% { transform: translate3d(1.5px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes orionMascotLegPairB {
+  0%, 35% { transform: translate3d(0, 0, 0); }
+  52% { transform: translate3d(1.5px, 0, 0); }
+  76% { transform: translate3d(-1.5px, -2.5px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes orionGlyphFloatA {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -3px, 0); }
+}
+@keyframes orionGlyphFloatB {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, 2.5px, 0); }
+}
+.orion-mascot-body {
+  animation: orionMascotBodyStride 2.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  will-change: transform;
+}
+.orion-mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orionMascotEyeShift 2.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  will-change: transform;
+}
+.orion-mascot-legs-a {
+  animation: orionMascotLegPairA 2.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  will-change: transform;
+}
+.orion-mascot-legs-b {
+  animation: orionMascotLegPairB 2.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  will-change: transform;
+}
+.orion-glyph-float-a {
+  animation: orionGlyphFloatA 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+.orion-glyph-float-b {
+  animation: orionGlyphFloatB 3.9s ease-in-out infinite;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orion-mascot-body,
+  .orion-mascot-eyes,
+  .orion-mascot-legs-a,
+  .orion-mascot-legs-b,
+  .orion-glyph-float-a,
+  .orion-glyph-float-b {
+    animation: none !important;
+  }
+}
+`;
 
 /**
- * Authentic multi-frame terracotta (#D97757) pixel-art mascot matching 00:31 -> 00:34:
- * - Frame 0: front-facing idle stance, eyes centered
- * - Frame 1: subtle blink / look right preparation
- * - Frame 2: stepping right (alternating pixel legs + shifted eyes, 00:33)
- * - Frame 3: mid-stride walk cycle crouch/step (00:34)
+ * Pure CSS GPU-composited terracotta (#D97757) pixel-art mascot:
+ * Zero setInterval, zero React state ticks, 60fps transform-only walk/blink cycle.
  */
-const AnimatedTerracottaPixelMascot: React.FC<{ reducedMotion: boolean }> = ({
-  reducedMotion,
-}) => {
-  const [frame, setFrame] = useState<MascotFrame>(0);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      setFrame(0);
-      return;
-    }
-    const sequence: MascotFrame[] = [0, 0, 1, 2, 3, 2, 0];
-    let idx = 0;
-    const timer = window.setInterval(() => {
-      idx = (idx + 1) % sequence.length;
-      setFrame(sequence[idx]);
-    }, 480);
-    return () => window.clearInterval(timer);
-  }, [reducedMotion]);
-
+const AnimatedTerracottaPixelMascot: React.FC = React.memo(() => {
   const coral = 'var(--claude-coral, #D97757)';
   const eyeFill = 'var(--claude-card-inset, #141413)';
 
-  // Body & eye offsets per frame (grid of 4px pixel blocks inside 88x64 viewBox)
-  const bodyOffsetX = frame === 2 ? 2 : frame === 3 ? 4 : 0;
-  const bodyOffsetY = frame === 3 ? 2 : 0;
-  const eyeShiftX = frame === 2 || frame === 3 ? 4 : 0;
-  const isBlink = frame === 1;
-
   return (
     <div className="relative flex h-[126px] w-[240px] items-center justify-center">
-      {/* Subtle Floating Code & Git Glyphs Halo (00:31 - 00:34) */}
-      <motion.span
+      <style>{ORION_CODE_MASCOT_STYLES}</style>
+
+      {/* Subtle Floating Code & Git Glyphs Halo */}
+      <span
         aria-hidden="true"
-        animate={reducedMotion ? undefined : { y: [0, -2.5, 0] }}
-        transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
-        className="pointer-events-none absolute left-5 top-5 font-mono text-[14px] font-semibold tracking-tighter opacity-25"
+        className="orion-glyph-float-a pointer-events-none absolute left-5 top-5 font-mono text-[14px] font-semibold tracking-tighter opacity-25"
         style={{ color: 'var(--text-secondary, #A6A39B)' }}
       >
         {'</>'}
-      </motion.span>
+      </span>
 
-      <motion.span
+      <span
         aria-hidden="true"
-        animate={reducedMotion ? undefined : { y: [0, 2, 0] }}
-        transition={{ duration: 3.8, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
-        className="pointer-events-none absolute left-2 bottom-7 font-mono text-[13px] font-semibold opacity-20"
-        style={{ color: 'var(--text-secondary, #A6A39B)' }}
+        className="orion-glyph-float-b pointer-events-none absolute left-2 bottom-7 font-mono text-[13px] font-semibold opacity-20"
+        style={{ color: 'var(--text-secondary, #A6A39B)', animationDelay: '0.4s' }}
       >
         {'{ }'}
-      </motion.span>
+      </span>
 
       <span
         aria-hidden="true"
@@ -90,25 +130,21 @@ const AnimatedTerracottaPixelMascot: React.FC<{ reducedMotion: boolean }> = ({
         <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
       </span>
 
-      <motion.span
+      <span
         aria-hidden="true"
-        animate={reducedMotion ? undefined : { y: [0, -2, 0] }}
-        transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut', delay: 0.2 }}
-        className="pointer-events-none absolute right-12 top-2 opacity-22"
-        style={{ color: 'var(--text-secondary, #A6A39B)' }}
+        className="orion-glyph-float-a pointer-events-none absolute right-12 top-2 opacity-22"
+        style={{ color: 'var(--text-secondary, #A6A39B)', animationDelay: '0.2s' }}
       >
         <Terminal className="h-4 w-4" strokeWidth={1.75} />
-      </motion.span>
+      </span>
 
-      <motion.span
+      <span
         aria-hidden="true"
-        animate={reducedMotion ? undefined : { y: [0, 2.5, 0] }}
-        transition={{ duration: 4.1, repeat: Infinity, ease: 'easeInOut', delay: 0.7 }}
-        className="pointer-events-none absolute right-4 top-8 opacity-25"
-        style={{ color: 'var(--text-secondary, #A6A39B)' }}
+        className="orion-glyph-float-b pointer-events-none absolute right-4 top-8 opacity-25"
+        style={{ color: 'var(--text-secondary, #A6A39B)', animationDelay: '0.7s' }}
       >
         <GitBranch className="h-4 w-4" strokeWidth={1.75} />
-      </motion.span>
+      </span>
 
       <span
         aria-hidden="true"
@@ -128,71 +164,38 @@ const AnimatedTerracottaPixelMascot: React.FC<{ reducedMotion: boolean }> = ({
         role="img"
         shapeRendering="crispEdges"
       >
-        <g transform={`translate(${bodyOffsetX}, ${bodyOffsetY})`}>
+        <g className="orion-mascot-body">
           {/* Top pixel crown / head block */}
           <rect x="20" y="12" width="48" height="24" fill={coral} />
-
-          {/* Left & right pixel arms / side ears */}
-          {frame === 3 ? (
-            <>
-              <rect x="14" y="22" width="6" height="10" fill={coral} />
-              <rect x="68" y="18" width="8" height="10" fill={coral} />
-            </>
-          ) : (
-            <>
-              <rect x="12" y="18" width="8" height="10" fill={coral} />
-              <rect x="68" y="18" width="8" height="10" fill={coral} />
-            </>
-          )}
-
+          {/* Left & right pixel arms */}
+          <rect x="12" y="18" width="8" height="10" fill={coral} />
+          <rect x="68" y="18" width="8" height="10" fill={coral} />
           {/* Lower torso trim */}
           <rect x="20" y="36" width="48" height="6" fill={coral} />
 
-          {/* Pixel eyes */}
-          {isBlink ? (
-            <>
-              <rect x={31 + eyeShiftX} y="24" width="6" height="2.5" fill={eyeFill} />
-              <rect x={51 + eyeShiftX} y="24" width="6" height="2.5" fill={eyeFill} />
-            </>
-          ) : (
-            <>
-              <rect x={31 + eyeShiftX} y="21" width="5.5" height="8" fill={eyeFill} />
-              <rect x={51 + eyeShiftX} y="21" width="5.5" height="8" fill={eyeFill} />
-            </>
-          )}
+          {/* Pixel eyes (blink + shift purely in CSS GPU transform) */}
+          <g className="orion-mascot-eyes">
+            <rect x="31" y="21" width="5.5" height="8" fill={eyeFill} />
+            <rect x="51" y="21" width="5.5" height="8" fill={eyeFill} />
+          </g>
 
-          {/* 4 Pixel Legs with Walking Cycle across frames */}
-          {frame === 0 || frame === 1 ? (
-            <>
-              <rect x="22" y="42" width="6" height="14" fill={coral} />
-              <rect x="33" y="42" width="6" height="14" fill={coral} />
-              <rect x="49" y="42" width="6" height="14" fill={coral} />
-              <rect x="60" y="42" width="6" height="14" fill={coral} />
-            </>
-          ) : frame === 2 ? (
-            <>
-              {/* Step 1: outer-left & inner-right lifted/forward */}
-              <rect x="20" y="42" width="6" height="11" fill={coral} />
-              <rect x="33" y="42" width="6" height="15" fill={coral} />
-              <rect x="49" y="42" width="6" height="10" fill={coral} />
-              <rect x="62" y="42" width="6" height="15" fill={coral} />
-            </>
-          ) : (
-            <>
-              {/* Step 2: scissored stride (00:34) */}
-              <rect x="18" y="42" width="6" height="13" fill={coral} />
-              <rect x="31" y="42" width="6" height="10" fill={coral} />
-              <rect x="51" y="42" width="6" height="14" fill={coral} />
-              <rect x="64" y="42" width="6" height="10" fill={coral} />
-            </>
-          )}
+          {/* 4 Pixel Legs alternating in CSS GPU walk cycle */}
+          <g className="orion-mascot-legs-a">
+            <rect x="22" y="42" width="6" height="14" fill={coral} />
+            <rect x="49" y="42" width="6" height="14" fill={coral} />
+          </g>
+          <g className="orion-mascot-legs-b">
+            <rect x="33" y="42" width="6" height="14" fill={coral} />
+            <rect x="60" y="42" width="6" height="14" fill={coral} />
+          </g>
         </g>
       </svg>
     </div>
   );
-};
+});
+AnimatedTerracottaPixelMascot.displayName = 'AnimatedTerracottaPixelMascot';
 
-export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
+const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
   onOpenDrawer,
   onOpenMcpTab,
   onStartCodeChat,
@@ -200,8 +203,6 @@ export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
   hideShellHeader = false,
   className = '',
 }) => {
-  const prefersReducedMotion = Boolean(useReducedMotion());
-
   return (
     <div
       className={`relative flex flex-1 min-h-0 w-full flex-col select-none ${className}`}
@@ -210,7 +211,7 @@ export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
         color: 'var(--text-primary, #F2F0EA)',
       }}
     >
-      {/* Outer #000000 Header (00:32) */}
+      {/* Outer #000000 Header */}
       {!hideShellHeader && (
         <header className="shrink-0 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5">
           <div className="flex items-center justify-between">
@@ -256,7 +257,7 @@ export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
         </header>
       )}
 
-      {/* Inset #141413 Rounded-28px Card (00:31 - 00:34) */}
+      {/* Inset #141413 Rounded-28px Card */}
       <div
         className="mx-1.5 flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto rounded-[28px] px-6 py-8 text-center"
         style={{
@@ -264,7 +265,7 @@ export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
           border: '1px solid var(--claude-border, rgba(255,255,255,0.06))',
         }}
       >
-        <AnimatedTerracottaPixelMascot reducedMotion={prefersReducedMotion} />
+        <AnimatedTerracottaPixelMascot />
 
         <h2 className="mt-2 text-[18.5px] font-semibold tracking-[-0.015em]">
           Crie com o Orion Code &amp; MCP
@@ -320,5 +321,8 @@ export const ClaudeCodeView: React.FC<ClaudeCodeViewProps> = ({
     </div>
   );
 };
+
+export const ClaudeCodeView = React.memo(ClaudeCodeViewInner);
+ClaudeCodeView.displayName = 'ClaudeCodeView';
 
 export default ClaudeCodeView;
