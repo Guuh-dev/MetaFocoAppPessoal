@@ -9,7 +9,7 @@ import {
   Plug,
   Plus,
 } from 'lucide-react';
-import { META_EASE, SPRING_SHEET } from '../MotionPrimitives';
+const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export const CLAUDE_CONNECTOR_SUGGESTIONS_STORAGE_KEY = 'meta_claude_connector_suggestions_v1';
 
@@ -169,7 +169,7 @@ const DriveAppTile: React.FC = () => (
   </span>
 );
 
-export const ClaudeConnectorsSheet: React.FC<ClaudeConnectorsSheetProps> = ({
+const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
   open,
   isDarkMode,
   googleCalendarConnected,
@@ -259,11 +259,14 @@ export const ClaudeConnectorsSheet: React.FC<ClaudeConnectorsSheetProps> = ({
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
-          transition={prefersReducedMotion ? { duration: 0.05 } : SPRING_SHEET}
+          transition={
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+          }
           className="fixed inset-0 z-50 flex flex-col overflow-hidden"
           style={{
             backgroundColor: sheetBg,
             color: primaryText,
+            willChange: 'transform, opacity',
           }}
         >
           {/* Top Bar (00:45-00:47, 01:11) */}
@@ -311,7 +314,7 @@ export const ClaudeConnectorsSheet: React.FC<ClaudeConnectorsSheetProps> = ({
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: META_EASE }}
+                transition={{ duration: 0.2, ease: IOS_SHEET_EASE }}
                 className="rounded-[14px] px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3 border"
                 style={{
                   backgroundColor: 'rgba(59, 130, 246, 0.12)',
@@ -637,3 +640,6 @@ export const ClaudeConnectorsSheet: React.FC<ClaudeConnectorsSheetProps> = ({
     </AnimatePresence>
   );
 };
+
+export const ClaudeConnectorsSheet = React.memo(ClaudeConnectorsSheetComponent);
+ClaudeConnectorsSheet.displayName = 'ClaudeConnectorsSheet';
