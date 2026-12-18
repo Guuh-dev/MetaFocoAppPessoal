@@ -46,19 +46,7 @@ export interface ClaudeMoreBottomSheetProps {
   videoActionLabel?: string;
 }
 
-const POPOVER_SPRING = {
-  type: 'spring' as const,
-  stiffness: 450,
-  damping: 32,
-  mass: 0.78,
-};
-
-const SHEET_SPRING = {
-  type: 'spring' as const,
-  stiffness: 360,
-  damping: 32,
-  mass: 0.9,
-};
+const IOS_NATIVE_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 const TEXT_FILE_EXTENSIONS = /\.(txt|md|markdown|csv|json|ts|tsx|js|jsx|html|css|yml|yaml|xml|sql|py|log)$/i;
 const MAX_TEXT_PREVIEW_CHARS = 16000;
@@ -135,7 +123,7 @@ interface AnchorPlacement {
   origin: string;
 }
 
-export const ClaudePlusPopover: React.FC<ClaudePlusPopoverProps> = ({
+const ClaudePlusPopoverInner: React.FC<ClaudePlusPopoverProps> = ({
   open,
   onClose,
   onAddAttachments,
@@ -362,9 +350,14 @@ export const ClaudePlusPopover: React.FC<ClaudePlusPopoverProps> = ({
                   ? { opacity: 0 }
                   : { opacity: 0, scale: 0.95, y: placement.top !== undefined ? -4 : 4 }
               }
-              transition={prefersReducedMotion ? { duration: 0.08 } : POPOVER_SPRING}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.08 }
+                  : { duration: 0.22, ease: IOS_NATIVE_EASE }
+              }
               style={{
                 ...popoverPositionStyle,
+                willChange: 'transform, opacity',
                 backgroundColor: 'var(--claude-popover-bg, #262624)',
                 borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.09))',
                 boxShadow:
@@ -399,6 +392,9 @@ export const ClaudePlusPopover: React.FC<ClaudePlusPopoverProps> = ({
     </>
   );
 };
+
+export const ClaudePlusPopover = React.memo(ClaudePlusPopoverInner);
+ClaudePlusPopover.displayName = 'ClaudePlusPopover';
 
 const MemoryOrbitalGlyph: React.FC = () => (
   <svg
@@ -441,19 +437,19 @@ const ClaudeIosSwitch: React.FC<ClaudeIosSwitchProps> = ({
     }}
     className="relative inline-flex h-[27px] w-[46px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
   >
-    <motion.span
-      animate={{ x: checked ? 19 : 0 }}
-      transition={
-        reducedMotion
-          ? { duration: 0 }
-          : { type: 'spring', stiffness: 520, damping: 34, mass: 0.7 }
-      }
+    <span
+      style={{
+        transform: checked ? 'translate3d(19px, 0, 0)' : 'translate3d(0, 0, 0)',
+        transition: reducedMotion
+          ? 'none'
+          : 'transform 200ms cubic-bezier(0.32, 0.72, 0, 1)',
+      }}
       className="pointer-events-none block h-[23px] w-[23px] rounded-full bg-white shadow-sm"
     />
   </button>
 );
 
-export const ClaudeMoreBottomSheet: React.FC<ClaudeMoreBottomSheetProps> = ({
+const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
   open,
   onClose,
   webSearchEnabled,
@@ -517,14 +513,20 @@ export const ClaudeMoreBottomSheet: React.FC<ClaudeMoreBottomSheetProps> = ({
                 onClose();
               }
             }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)' }}
+            className="fixed inset-0 z-50 flex items-end justify-center"
           >
             <motion.div
               initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
               animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
               exit={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
-              transition={prefersReducedMotion ? { duration: 0.1 } : SHEET_SPRING}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.1 }
+                  : { duration: 0.26, ease: IOS_NATIVE_EASE }
+              }
               style={{
+                willChange: 'transform',
                 backgroundColor: 'var(--claude-sheet-bg, #171716)',
                 borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.08))',
                 color: 'var(--text-primary, #F2F0EA)',
@@ -639,3 +641,6 @@ export const ClaudeMoreBottomSheet: React.FC<ClaudeMoreBottomSheetProps> = ({
     </>
   );
 };
+
+export const ClaudeMoreBottomSheet = React.memo(ClaudeMoreBottomSheetInner);
+ClaudeMoreBottomSheet.displayName = 'ClaudeMoreBottomSheet';
