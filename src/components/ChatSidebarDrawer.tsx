@@ -1,33 +1,25 @@
-import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowLeft,
   BarChart3,
-  Brain,
   CalendarDays,
-  CalendarCheck,
-  CalendarPlus,
-  Cloud,
-  CloudOff,
+  ChevronRight,
+  FileText,
   Gamepad2,
   Home,
-  MessageSquare,
-  Moon,
+  Pin,
+  PinOff,
   Plug,
-  Plus,
-  Search,
   Settings,
-  ShieldCheck,
   SquarePen,
-  Sun,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { ChatMode, ChatThread, MemoryCategory, OrionMemory, TabId } from '../types/meta';
-import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
 import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
 
-interface ChatSidebarDrawerProps {
+export const CLAUDE_PINNED_CHATS_STORAGE_KEY = 'meta_claude_pinned_chats_v1';
+
+export interface ChatSidebarDrawerProps {
   open: boolean;
   userName: string;
   threads: ChatThread[];
@@ -50,79 +42,185 @@ interface ChatSidebarDrawerProps {
   onNavigateTab?: (tab: TabId) => void;
   onRevokeAlwaysAllow: () => void;
   pendingMcpApprovals?: number;
+  brandTitle?: string;
+  pinnedChatIds?: string[];
+  onTogglePinThread?: (chatId: string) => void;
+  onOpenSearchAll?: () => void;
+  onOpenConnectors?: () => void;
+  onOpenSettings?: () => void;
 }
 
-const CATEGORIES: MemoryCategory[] = ['rotina', 'objetivo', 'estudo', 'preferencia', 'restricao'];
-
-function getUserInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return 'GU';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+function readStoredPinnedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CLAUDE_PINNED_CHATS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+  } catch {
+    return [];
+  }
 }
+
+/**
+ * Exact 2x2 geometric Connectors icon from Claude mobile (circle, plus, square, diamond/tile).
+ */
+export const ClaudeConnectorsGlyph: React.FC<{ size?: number; className?: string }> = ({
+  size = 19,
+  className = '',
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 20 20"
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 ${className}`}
+  >
+    <circle cx="5.75" cy="5.75" r="2.6" stroke="currentColor" strokeWidth="1.6" />
+    <path
+      d="M14.25 3.2V8.3M11.7 5.75H16.8"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+    <rect
+      x="3.2"
+      y="11.7"
+      width="5.1"
+      height="5.1"
+      rx="1.2"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    />
+    <rect
+      x="11.7"
+      y="11.7"
+      width="5.1"
+      height="5.1"
+      rx="1.6"
+      stroke="currentColor"
+      strokeWidth="1.6"
+    />
+  </svg>
+);
+
+/**
+ * Centered 3-bar funnel filter icon matching `00:44` right of "Recentes".
+ */
+const ClaudeFilterBarsIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden="true">
+    <path
+      d="M2.5 4.5H15.5M4.75 9H13.25M7.25 13.5H10.75"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+  </svg>
+);
 
 export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
   open,
-  userName,
   threads,
   activeChatId,
-  memories,
-  cloudSynced,
-  cloudUserEmail,
-  googleCalendarConnected,
-  alwaysAllowCalendarWrites,
   isDarkMode,
-  onToggleDarkMode,
   onClose,
   onSelectThread,
   onNewChat,
   onDeleteThread,
-  onAddMemory,
-  onDeleteMemory,
   onOpenCalendarConnect,
   onOpenProfile,
   onNavigateTab,
-  onRevokeAlwaysAllow,
   pendingMcpApprovals = 0,
+  brandTitle = 'Claude',
+  pinnedChatIds,
+  onTogglePinThread,
+  onOpenSearchAll,
+  onOpenConnectors,
+  onOpenSettings,
 }) => {
-  const [section, setSection] = useState<'chats' | 'memories'>('chats');
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showAllThreads, setShowAllThreads] = useState(false);
-  const [newMemoryText, setNewMemoryText] = useState('');
-  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('rotina');
+  const prefersReducedMotion = useReducedMotion();
+  const [internalPinnedIds, setInternalPinnedIds] = useState<string[]>(() => readStoredPinnedIds());
+  const [filterMode, setFilterMode] = useState<'all' | 'nonEmpty'>('all');
+  const [showAllInline, setShowAllInline] = useState(false);
 
-  const filteredThreads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.messages.some((m) => m.content.toLowerCase().includes(q)),
-    );
-  }, [threads, searchQuery]);
+  useEffect(() => {
+    if (pinnedChatIds !== undefined) return;
+    setInternalPinnedIds(readStoredPinnedIds());
+  }, [open, pinnedChatIds]);
 
-  const filteredMemories = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return memories;
-    return memories.filter((m) => m.content.toLowerCase().includes(q));
-  }, [memories, searchQuery]);
+  const effectivePinnedIds = pinnedChatIds ?? internalPinnedIds;
+  const pinnedSet = useMemo(() => new Set(effectivePinnedIds), [effectivePinnedIds]);
 
-  const visibleThreads =
-    searchQuery.trim() || showAllThreads ? filteredThreads : filteredThreads.slice(0, 10);
-  const hasMoreThreads = !searchQuery.trim() && !showAllThreads && filteredThreads.length > 10;
-  const initials = getUserInitials(userName);
-
-  const handleSaveManualMemory = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newMemoryText.trim();
-    if (trimmed.length < 3) return;
-    onAddMemory(trimmed, newMemoryCategory);
-    setNewMemoryText('');
+  const handleTogglePin = (chatId: string) => {
+    if (onTogglePinThread) {
+      onTogglePinThread(chatId);
+      return;
+    }
+    setInternalPinnedIds((prev) => {
+      const exists = prev.includes(chatId);
+      const next = exists ? prev.filter((id) => id !== chatId) : [chatId, ...prev];
+      try {
+        window.localStorage.setItem(CLAUDE_PINNED_CHATS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   };
+
+  const filteredSourceThreads = useMemo(() => {
+    if (filterMode === 'nonEmpty') {
+      const withMessages = threads.filter((t) => t.messages.length > 0);
+      return withMessages.length > 0 ? withMessages : threads;
+    }
+    return threads;
+  }, [threads, filterMode]);
+
+  const pinnedThreads = useMemo(
+    () => filteredSourceThreads.filter((t) => pinnedSet.has(t.id)),
+    [filteredSourceThreads, pinnedSet],
+  );
+
+  const recentThreads = useMemo(
+    () => filteredSourceThreads.filter((t) => !pinnedSet.has(t.id)),
+    [filteredSourceThreads, pinnedSet],
+  );
+
+  const visibleRecentThreads = showAllInline ? recentThreads : recentThreads.slice(0, 10);
+
+  const drawerBg = isDarkMode
+    ? 'var(--claude-drawer-bg, #0F0F0E)'
+    : 'var(--claude-card-inset, #FAF8F5)';
+  const drawerBorder = isDarkMode
+    ? 'var(--claude-border, rgba(255, 255, 255, 0.08))'
+    : 'var(--claude-border, rgba(28, 25, 23, 0.09))';
+  const primaryText = isDarkMode ? '#F2F0EA' : '#1C1917';
+  const itemText = isDarkMode ? '#DCD9D0' : '#2E2A27';
+  const mutedText = isDarkMode ? '#8E8A82' : '#6B655E';
+  const activeRowBg = isDarkMode ? '#1E1E1C' : '#ECE8E0';
+  const circleBtnBg = isDarkMode ? '#1E1E1C' : '#ECE8E0';
+  const newChatBtnBg = isDarkMode ? '#F2F0EA' : '#1C1917';
+  const newChatBtnFg = isDarkMode ? '#141413' : '#FAF8F5';
+
+  const metaTabs: ReadonlyArray<{
+    id: TabId;
+    label: string;
+    icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+    badge?: number;
+  }> = [
+    { id: 'home', label: 'Hoje', icon: Home },
+    { id: 'week', label: 'Semana', icon: CalendarDays },
+    { id: 'insights', label: 'Insights', icon: BarChart3 },
+    { id: 'rpg', label: 'Loja & RPG', icon: Gamepad2 },
+    {
+      id: 'mcp',
+      label: 'Servidor MCP',
+      icon: Plug,
+      badge: pendingMcpApprovals > 0 ? pendingMcpApprovals : undefined,
+    },
+  ];
 
   return (
     <AnimatePresence>
@@ -130,531 +228,342 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Barra lateral de conversas e memória do Orion"
+          aria-label="Menu lateral de conversas, conectores e navegação"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.34, ease: META_EASE }}
-          className="fixed inset-0 z-50 flex justify-start bg-black/50"
+          transition={
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.24, ease: META_EASE }
+          }
+          className="fixed inset-0 z-50 flex justify-start bg-black/60"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.aside
-            initial={{ x: '-100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '-100%' }}
-            transition={SPRING_SHEET}
-            className="w-[82%] max-w-[320px] h-full flex flex-col border-r shadow-2xl overflow-hidden"
+            initial={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
+            transition={prefersReducedMotion ? { duration: 0.05 } : SPRING_SHEET}
+            className="w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none"
             style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
+              backgroundColor: drawerBg,
+              borderColor: drawerBorder,
+              color: primaryText,
             }}
           >
-        {/* Claude-style Minimalist Drawer Header */}
-        <div className="px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 flex items-center justify-between gap-2">
-          {section === 'memories' ? (
-            <button
-              type="button"
-              onClick={() => setSection('chats')}
-              className="flex items-center gap-2 text-[16px] font-semibold min-h-[40px]"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <ArrowLeft size={18} />
-              <span>Memória do Orion</span>
-            </button>
-          ) : (
-            <h2 className="font-serif-editorial text-[26px] font-medium tracking-tight leading-none">
-              Orion
-            </h2>
-          )}
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen((v) => !v);
-                if (searchOpen) setSearchQuery('');
-              }}
-              aria-label="Buscar conversas ou memórias"
-              aria-expanded={searchOpen}
-              className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
-              style={{
-                backgroundColor: searchOpen ? 'var(--bg-card-soft)' : 'transparent',
-                color: searchOpen ? 'var(--accent)' : 'var(--text-secondary)',
-              }}
-            >
-              <Search size={18} strokeWidth={1.8} />
-            </button>
-          </div>
-        </div>
-
-        {/* Optional Inline Search Input */}
-        {searchOpen && (
-          <div className="px-5 pb-3">
-            <div
-              className="flex items-center gap-2 px-3.5 min-h-[40px] rounded-full border"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
-              }}
-            >
-              <Search size={15} style={{ color: 'var(--text-muted)' }} />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  section === 'memories' ? 'Buscar memória...' : 'Buscar conversa...'
-                }
-                aria-label="Campo de busca do Orion"
-                autoFocus
-                className="flex-1 min-w-0 bg-transparent text-[13.5px] outline-none"
-                style={{ color: 'var(--text-primary)' }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Limpar busca"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Main Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-3 pb-4">
-          {section === 'chats' ? (
-            <>
-              {/* ChatGPT-style Clean Quick Action List (no heavy boxes) */}
-              <nav aria-label="Navegação principal" className="space-y-0.5 px-1">
-                {([
-                  { label: 'Conversas', icon: MessageSquare, tab: null },
-                  { label: 'Home', icon: Home, tab: 'home' },
-                  { label: 'Semana', icon: CalendarDays, tab: 'week' },
-                  { label: 'RPG', icon: Gamepad2, tab: 'rpg' },
-                  { label: 'Insights', icon: BarChart3, tab: 'insights' },
-                ] as const).map(({ label, icon: Icon, tab }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => {
-                      if (tab) {
-                        onNavigateTab?.(tab);
-                        onClose();
-                      } else {
-                        setSection('chats');
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center gap-3.5 text-left text-[14.5px] font-medium transition-colors active:opacity-75"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    <Icon size={19} strokeWidth={1.7} style={{ color: 'var(--text-secondary)' }} />
-                    {label}
-                  </button>
-                ))}
-              </nav>
-
-              <p
-                className="px-3 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em]"
-                style={{ color: 'var(--text-muted)' }}
+            {/* Top-left Editorial Serif Brand Header (00:44 & 00:49) */}
+            <div className="px-5 pt-[max(1.35rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between">
+              <h2
+                className="text-[26px] font-medium tracking-[-0.02em] leading-none"
+                style={{ fontFamily: 'var(--font-editorial)', color: primaryText }}
               >
-                Orion
-              </p>
-              <nav aria-label="Atalhos do Orion" className="space-y-0.5 px-1">
-                <button
-                  type="button"
-                  onClick={() => setSection('memories')}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
-                    <Brain size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
-                    Memória permanente
-                  </span>
-                  <span
-                    className="min-w-[24px] h-[22px] px-1.5 rounded-full text-[11.5px] font-semibold flex items-center justify-center tabular-nums"
-                    style={{
-                      backgroundColor: memories.length > 0 ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-                      color: memories.length > 0 ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {memories.length}
-                  </span>
-                </button>
+                {brandTitle}
+              </h2>
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenCalendarConnect();
-                  }}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
-                    {googleCalendarConnected ? (
-                      <CalendarCheck size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
-                    ) : (
-                      <CalendarPlus size={19} strokeWidth={1.85} style={{ color: 'var(--text-secondary)' }} />
-                    )}
-                    Google Calendar
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto no-scrollbar px-3 pb-4">
+              {/* Fixados Section (00:44) */}
+              <section aria-label="Conversas fixadas" className="pt-1 pb-2">
+                <div className="px-2.5 pb-1.5 flex items-center justify-between">
+                  <span className="text-[13px] font-normal" style={{ color: mutedText }}>
+                    Fixados
                   </span>
-                  <span
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: googleCalendarConnected ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-                      color: googleCalendarConnected ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {googleCalendarConnected ? 'Ativo' : 'Conectar'}
-                  </span>
-                </button>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNavigateTab?.('mcp');
-                    onClose();
-                  }}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
-                    <Plug
-                      size={19}
-                      strokeWidth={1.85}
-                      style={{ color: pendingMcpApprovals > 0 ? 'var(--accent)' : 'var(--text-secondary)' }}
-                    />
-                    Servidor MCP
-                  </span>
-                  <span
-                    className="text-[11.5px] font-semibold tabular-nums"
-                    style={{
-                      color: pendingMcpApprovals > 0 ? 'var(--accent)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {pendingMcpApprovals > 0
-                      ? `${pendingMcpApprovals} ${pendingMcpApprovals === 1 ? 'pendente' : 'pendentes'}`
-                      : 'Configurar'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleDarkMode}
-                  aria-pressed={isDarkMode}
-                  aria-label={isDarkMode ? 'Alternar para modo claro' : 'Alternar para modo escuro'}
-                  className="w-full min-h-[44px] px-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left transition-colors active:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <span className="flex items-center gap-3.5 text-[14.5px] font-medium">
-                    {isDarkMode ? (
-                      <Moon size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
-                    ) : (
-                      <Sun size={19} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
-                    )}
-                    {isDarkMode ? 'Modo escuro' : 'Modo claro'}
-                  </span>
-                  <span
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: 'var(--bg-hero)',
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    Ativo
-                  </span>
-                </button>
-
-                {alwaysAllowCalendarWrites && (
-                  <div
-                    className="mt-1 px-2.5 py-2 rounded-[12px] flex items-center justify-between gap-2 text-[12px]"
-                    style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
-                  >
-                    <span className="flex items-center gap-2 font-semibold truncate">
-                      <ShieldCheck size={15} className="shrink-0" />
-                      Sempre permitir (Calendar)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onRevokeAlwaysAllow}
-                      className="underline font-semibold shrink-0"
-                    >
-                      Revogar
-                    </button>
-                  </div>
-                )}
-              </nav>
-
-              {/* Hairline Divider (like ChatGPT sidebar) */}
-              <div
-                className="my-3.5 mx-2.5 h-px"
-                style={{ backgroundColor: 'var(--border-subtle)' }}
-              />
-
-              {/* Claude-style Clean Section Label & Active Pill */}
-              <div className="space-y-0.5 px-1" aria-label="Histórico de conversas">
-                <p
-                  className="px-2.5 pt-1 pb-1.5 text-[12px] font-medium"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Recentes
-                </p>
-                {visibleThreads.length === 0 ? (
+                {pinnedThreads.length === 0 ? (
                   <p
-                    className="px-2.5 py-4 text-[13.5px]"
-                    style={{ color: 'var(--text-secondary)' }}
+                    className="px-2.5 py-1.5 text-[13px] leading-snug"
+                    style={{ color: mutedText }}
                   >
-                    {searchQuery.trim()
-                      ? 'Nenhuma conversa encontrada.'
-                      : 'Suas conversas com o Orion aparecerão aqui.'}
+                    Fixe conversas importantes para acesso rápido.
                   </p>
                 ) : (
-                  visibleThreads.map((thread) => {
-                    const isActive = thread.id === activeChatId;
-                    return (
-                      <div
-                        key={thread.id}
-                        className="group min-h-[42px] px-3 rounded-[12px] flex items-center gap-2 transition-colors"
-                        style={{
-                          backgroundColor: isActive ? 'var(--bg-card-soft)' : 'transparent',
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectThread(thread.id);
-                            onClose();
+                  <div className="space-y-0.5">
+                    {pinnedThreads.map((thread) => {
+                      const isActive = thread.id === activeChatId;
+                      return (
+                        <div
+                          key={thread.id}
+                          className="group min-h-[40px] px-2.5 rounded-[11px] flex items-center gap-2 transition-colors"
+                          style={{
+                            backgroundColor: isActive ? activeRowBg : 'transparent',
                           }}
-                          className="flex-1 min-w-0 py-2 text-left flex items-center justify-between gap-2"
                         >
-                          <span
-                            className={`text-[14.5px] truncate ${
-                              isActive ? 'font-medium' : 'font-normal'
-                            }`}
-                            style={{
-                              color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectThread(thread.id);
+                              onClose();
                             }}
+                            className="flex-1 min-w-0 py-2 text-left flex items-center gap-2.5"
                           >
-                            {thread.title}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteThread(thread.id)}
-                          aria-label={`Excluir conversa "${thread.title}"`}
-                          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 opacity-0 group-hover:opacity-80 focus:opacity-100 transition-opacity"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
+                            <FileText
+                              size={16}
+                              strokeWidth={1.7}
+                              className="shrink-0"
+                              style={{ color: mutedText }}
+                            />
+                            <span
+                              className={`text-[14.5px] truncate ${
+                                isActive ? 'font-medium' : 'font-normal'
+                              }`}
+                              style={{ color: isActive ? primaryText : itemText }}
+                            >
+                              {thread.title}
+                            </span>
+                          </button>
 
-                {hasMoreThreads && (
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePin(thread.id)}
+                            aria-label={`Desafixar conversa "${thread.title}"`}
+                            title="Desafixar"
+                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 opacity-70 hover:opacity-100 transition-opacity"
+                            style={{ color: mutedText }}
+                          >
+                            <PinOff size={13.5} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Recentes Section (00:44 & 00:49) */}
+              <section aria-label="Conversas recentes" className="pt-3">
+                <div className="px-2.5 pb-1.5 flex items-center justify-between">
+                  <span className="text-[13px] font-normal" style={{ color: mutedText }}>
+                    Recentes
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setShowAllThreads(true)}
-                    className="w-full min-h-[40px] px-2.5 text-left text-[13.5px] font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    Ver todos ({filteredThreads.length})...
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            /* Memory Management Subview */
-            <div className="px-2 space-y-3">
-              <p className="text-[12.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
-                O Orion lembra automaticamente dos seus horários, projetos e preferências em todos os chats.
-              </p>
-
-              {/* Add Memory Form */}
-              <form
-                onSubmit={handleSaveManualMemory}
-                className="rounded-[18px] p-3 border space-y-2"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <input
-                  type="text"
-                  value={newMemoryText}
-                  onChange={(e) => setNewMemoryText(e.target.value)}
-                  maxLength={200}
-                  placeholder="Ex.: Dormir às 23:00 e focar à tarde"
-                  aria-label="Adicionar nova memória para o Orion"
-                  className="w-full min-h-[38px] rounded-[12px] px-3 text-[13px] border outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-app)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <select
-                    value={newMemoryCategory}
-                    onChange={(e) => setNewMemoryCategory(e.target.value as MemoryCategory)}
-                    aria-label="Categoria da memória"
-                    className="min-h-[34px] rounded-full px-2.5 text-[11.5px] font-semibold border outline-none"
+                    onClick={() =>
+                      setFilterMode((prev) => (prev === 'all' ? 'nonEmpty' : 'all'))
+                    }
+                    aria-label={
+                      filterMode === 'nonEmpty'
+                        ? 'Mostrar todas as conversas recentes'
+                        : 'Filtrar apenas conversas com mensagens'
+                    }
+                    aria-pressed={filterMode === 'nonEmpty'}
+                    title={
+                      filterMode === 'nonEmpty'
+                        ? 'Filtro ativo: com mensagens'
+                        : 'Filtrar conversas recentes'
+                    }
+                    className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
                     style={{
-                      backgroundColor: 'var(--bg-card-soft)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
+                      backgroundColor:
+                        filterMode === 'nonEmpty' ? 'rgba(59, 130, 246, 0.16)' : 'transparent',
+                      color: filterMode === 'nonEmpty' ? '#3B82F6' : mutedText,
                     }}
                   >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {MEMORY_CATEGORY_LABELS[c]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={newMemoryText.trim().length < 3}
-                    className="min-h-[34px] px-3.5 rounded-full text-[12px] font-semibold flex items-center gap-1 disabled:opacity-40"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
-                    }}
-                  >
-                    <Plus size={13} />
-                    Salvar
+                    <ClaudeFilterBarsIcon size={16} />
                   </button>
                 </div>
-              </form>
 
-              {filteredMemories.length === 0 ? (
-                <div
-                  className="rounded-[16px] p-4 text-center text-[12.5px]"
-                  style={{ backgroundColor: 'var(--bg-card)', color: 'var(--text-secondary)' }}
-                >
-                  {searchQuery.trim()
-                    ? 'Nenhuma memória corresponde à busca.'
-                    : 'Nenhuma memória salva ainda. Converse com o Orion ou adicione acima.'}
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {filteredMemories.map((mem) => (
-                    <div
-                      key={mem.id}
-                      className="rounded-[16px] p-3 border flex items-start gap-2"
-                      style={{
-                        backgroundColor: 'var(--bg-card)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <span
-                          className="inline-block text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
+                {visibleRecentThreads.length === 0 ? (
+                  <p className="px-2.5 py-2.5 text-[13.5px]" style={{ color: mutedText }}>
+                    Suas conversas recentes aparecerão aqui.
+                  </p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {visibleRecentThreads.map((thread) => {
+                      const isActive = thread.id === activeChatId;
+                      return (
+                        <div
+                          key={thread.id}
+                          className="group min-h-[40px] px-2.5 rounded-[11px] flex items-center gap-1 transition-colors"
                           style={{
-                            backgroundColor: 'var(--bg-hero)',
-                            color: 'var(--accent)',
+                            backgroundColor: isActive ? activeRowBg : 'transparent',
                           }}
                         >
-                          {MEMORY_CATEGORY_LABELS[mem.category] || 'Rotina'}
-                        </span>
-                        <p className="text-[13px] leading-snug break-words">{mem.content}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteMemory(mem.id)}
-                        aria-label={`Esquecer memória "${mem.content}"`}
-                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 opacity-60 hover:opacity-100"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectThread(thread.id);
+                              onClose();
+                            }}
+                            className="flex-1 min-w-0 py-2 text-left flex items-center"
+                          >
+                            <span
+                              className={`text-[14.5px] truncate ${
+                                isActive ? 'font-medium' : 'font-normal'
+                              }`}
+                              style={{ color: isActive ? primaryText : itemText }}
+                            >
+                              {thread.title}
+                            </span>
+                          </button>
+
+                          <div className="flex items-center gap-0.5 shrink-0 opacity-65 md:opacity-0 md:group-hover:opacity-90 focus-within:opacity-100 transition-opacity">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePin(thread.id)}
+                              aria-label={`Fixar conversa "${thread.title}"`}
+                              title="Fixar conversa"
+                              className="w-7 h-7 rounded-full flex items-center justify-center transition-opacity hover:opacity-100"
+                              style={{ color: mutedText }}
+                            >
+                              <Pin size={13.5} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteThread(thread.id)}
+                              aria-label={`Excluir conversa "${thread.title}"`}
+                              title="Excluir conversa"
+                              className="w-7 h-7 rounded-full flex items-center justify-center transition-opacity hover:opacity-100"
+                              style={{ color: mutedText }}
+                            >
+                              <Trash2 size={13.5} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* "Ver tudo >" row (00:44 & 00:49) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenSearchAll) {
+                      onClose();
+                      onOpenSearchAll();
+                    } else {
+                      setShowAllInline((v) => !v);
+                    }
+                  }}
+                  className="mt-1 w-full min-h-[40px] px-2.5 rounded-[11px] flex items-center justify-between text-[13.5px] transition-colors active:opacity-75"
+                  style={{ color: mutedText }}
+                >
+                  <span>{showAllInline && !onOpenSearchAll ? 'Mostrar menos' : 'Ver tudo'}</span>
+                  <ChevronRight size={16} strokeWidth={1.8} />
+                </button>
+              </section>
+
+              {/* Hairline Divider */}
+              <div
+                className="my-3 mx-2.5 h-px"
+                style={{ backgroundColor: drawerBorder }}
+                aria-hidden="true"
+              />
+
+              {/* "Mais" Section: Conectores + Abas do META */}
+              <section aria-label="Mais opções e navegação META">
+                <p className="px-2.5 pb-1.5 text-[13px] font-normal" style={{ color: mutedText }}>
+                  Mais
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    if (onOpenConnectors) {
+                      onOpenConnectors();
+                    } else {
+                      onOpenCalendarConnect();
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-2.5 rounded-[11px] flex items-center gap-3 text-left text-[15px] font-normal transition-colors active:opacity-75"
+                  style={{ color: primaryText }}
+                >
+                  <span style={{ color: itemText }}>
+                    <ClaudeConnectorsGlyph size={19} />
+                  </span>
+                  <span>Conectores</span>
+                </button>
+
+                {onNavigateTab && (
+                  <div className="pt-3">
+                    <p
+                      className="px-2.5 pb-1 text-[13px] font-normal"
+                      style={{ color: mutedText }}
+                    >
+                      Abas do META
+                    </p>
+                    <nav aria-label="Abas do META" className="space-y-0.5">
+                      {metaTabs.map(({ id, label, icon: Icon, badge }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            onNavigateTab(id);
+                            onClose();
+                          }}
+                          className="w-full min-h-[40px] px-2.5 rounded-[11px] flex items-center justify-between gap-2 text-left text-[14.5px] font-normal transition-colors active:opacity-75"
+                          style={{ color: itemText }}
+                        >
+                          <span className="flex items-center gap-3 min-w-0">
+                            <span style={{ color: mutedText }}>
+                              <Icon size={17} strokeWidth={1.75} />
+                            </span>
+                            <span className="truncate">{label}</span>
+                          </span>
+                          {badge !== undefined && (
+                            <span
+                              className="min-w-[22px] h-[20px] px-1.5 rounded-full text-[11.5px] font-semibold flex items-center justify-center tabular-nums"
+                              style={{
+                                backgroundColor: 'rgba(59, 130, 246, 0.16)',
+                                color: '#3B82F6',
+                              }}
+                            >
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </nav>
+                  </div>
+                )}
+              </section>
             </div>
-          )}
-        </div>
 
-        {/* Sticky controls remain reachable above the device safe area. */}
-        <div
-          className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between gap-3"
-          style={{
-            borderColor: 'var(--border-subtle)',
-            backgroundColor: 'var(--bg-app)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenProfile?.();
-            }}
-            aria-label="Abrir configurações"
-            className="w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-transform active:scale-95"
-            style={{
-              backgroundColor: 'var(--bg-card-soft)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <Settings size={18} strokeWidth={1.8} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              if (onOpenProfile) {
-                onOpenProfile();
-              } else {
-                onOpenCalendarConnect();
-              }
-            }}
-            aria-label={
-              cloudSynced
-                ? `Conta ${userName}, nuvem Firebase ativa (${cloudUserEmail || 'sincronizado'})`
-                : `Conta ${userName}, salvo localmente`
-            }
-            title={
-              cloudSynced
-                ? `Firebase ativo · ${cloudUserEmail || 'sincronizado'}`
-                : 'Salvo no celular · Conecte Google p/ nuvem'
-            }
-            className="flex-1 min-w-0 flex items-center justify-center gap-1.5 min-h-[40px] rounded-full transition-opacity active:opacity-80"
-          >
-            <span
-              className="text-[11px] font-medium flex items-center gap-1 max-w-[96px] truncate"
-              style={{ color: cloudSynced ? 'var(--accent)' : 'var(--text-muted)' }}
+            {/* Bottom Sticky Bar: Circular 40px Settings (left) & Circular 40px New Chat (right) (00:44 & 00:49) */}
+            <div
+              className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between"
+              style={{ backgroundColor: drawerBg }}
             >
-              {cloudSynced ? <Cloud size={12} className="shrink-0" /> : <CloudOff size={12} className="shrink-0" />}
-              {cloudSynced ? 'Nuvem' : 'Local'}
-            </span>
-            <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-              {cloudUserEmail || initials}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onOpenSettings) {
+                    onOpenSettings();
+                  } else {
+                    onOpenProfile?.();
+                  }
+                }}
+                aria-label="Abrir configurações"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                style={{
+                  backgroundColor: circleBtnBg,
+                  color: primaryText,
+                }}
+              >
+                <Settings size={19} strokeWidth={1.8} />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onNewChat('geral');
-              onClose();
-            }}
-            aria-label="Nova conversa"
-            className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-sm transition-transform active:scale-95"
-            style={{ backgroundColor: '#FFFFFF', color: '#111110' }}
-          >
-            <SquarePen size={18} strokeWidth={1.9} />
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onNewChat('geral');
+                  onClose();
+                }}
+                aria-label="Nova conversa"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm transition-transform active:scale-95"
+                style={{
+                  backgroundColor: newChatBtnBg,
+                  color: newChatBtnFg,
+                }}
+              >
+                <SquarePen size={18} strokeWidth={2} />
+              </button>
+            </div>
           </motion.aside>
         </motion.div>
       )}
