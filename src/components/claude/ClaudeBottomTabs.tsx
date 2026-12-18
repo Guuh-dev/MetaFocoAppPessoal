@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
 
 export type ClaudeSubTabId = 'chat' | 'projects' | 'code' | 'artifacts';
 
@@ -11,13 +11,6 @@ export interface ClaudeBottomTabsProps {
   badges?: Partial<Record<ClaudeSubTabId, number>>;
   className?: string;
 }
-
-const SUBTAB_SPRING = {
-  type: 'spring' as const,
-  stiffness: 420,
-  damping: 32,
-  mass: 0.85,
-};
 
 const ChatSpeechNodeIcon: React.FC<{ active: boolean }> = ({ active }) => {
   if (active) {
@@ -199,7 +192,7 @@ const SUBTABS: Array<{
   },
 ];
 
-export const ClaudeBottomTabs: React.FC<ClaudeBottomTabsProps> = ({
+const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
   activeSubTab,
   onSelectSubTab,
   onHaptic,
@@ -207,21 +200,55 @@ export const ClaudeBottomTabs: React.FC<ClaudeBottomTabsProps> = ({
   badges,
   className = '',
 }) => {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = Boolean(useReducedMotion());
 
   if (hidden) {
     return null;
   }
 
+  const activeIndex = Math.max(
+    0,
+    SUBTABS.findIndex((t) => t.id === activeSubTab)
+  );
+
   return (
     <nav
-      aria-label="Navegação inferior do Claude"
+      aria-label="Navegação inferior do Orion"
       className={`w-full shrink-0 select-none pt-2 pb-[max(0.55rem,env(safe-area-inset-bottom))] ${className}`}
       style={{
         backgroundColor: 'var(--claude-shell-outer, #000000)',
       }}
     >
-      <div className="mx-auto flex w-full max-w-[360px] items-center justify-around px-4">
+      <div
+        role="tablist"
+        aria-label="Seções do Orion"
+        className="relative mx-auto grid w-full max-w-[360px] grid-cols-4 items-center px-4"
+      >
+        {/* Pure GPU-composited sliding active pill (zero layout thrashing) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-4 right-4"
+        >
+          <div
+            className="flex h-full w-1/4 items-center justify-center"
+            style={{
+              transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+              transition: prefersReducedMotion
+                ? 'none'
+                : 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)',
+              willChange: 'transform',
+            }}
+          >
+            <span
+              className="h-9 w-14 rounded-full"
+              style={{
+                backgroundColor:
+                  'var(--claude-tab-active-pill, var(--claude-composer-bg, #222220))',
+              }}
+            />
+          </div>
+        </div>
+
         {SUBTABS.map((tab) => {
           const isActive = activeSubTab === tab.id;
           const badgeCount = badges?.[tab.id] ?? 0;
@@ -239,25 +266,10 @@ export const ClaudeBottomTabs: React.FC<ClaudeBottomTabsProps> = ({
                 }
                 onSelectSubTab(tab.id);
               }}
-              className="relative flex h-10 w-16 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.95] transition-transform duration-150"
+              className="relative z-10 mx-auto flex h-10 w-16 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.95] transition-transform duration-150"
             >
-              {isActive && (
-                <motion.span
-                  layoutId="claude-subtab-pill"
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0.08 }
-                      : SUBTAB_SPRING
-                  }
-                  className="absolute inset-x-1 inset-y-0.5 mx-auto h-9 w-14 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--claude-composer-bg, #222220)',
-                  }}
-                />
-              )}
-
               <span
-                className="relative z-10 flex items-center justify-center transition-colors duration-150"
+                className="relative flex items-center justify-center transition-colors duration-150"
                 style={{
                   color: isActive
                     ? 'var(--text-primary, #F2F0EA)'
@@ -285,5 +297,8 @@ export const ClaudeBottomTabs: React.FC<ClaudeBottomTabsProps> = ({
     </nav>
   );
 };
+
+export const ClaudeBottomTabs = React.memo(ClaudeBottomTabsInner);
+ClaudeBottomTabs.displayName = 'ClaudeBottomTabs';
 
 export default ClaudeBottomTabs;
