@@ -17,7 +17,7 @@ import {
   SquarePen,
   X,
 } from 'lucide-react';
-import { CLAUDE_SPRING_SHEET, META_EASE } from './MotionPrimitives';
+import { META_EASE, ORION_FAST_TRANSITION, ORION_SHEET_EASE, ORION_SHEET_TRANSITION } from './MotionPrimitives';
 import type {
   AppMutationOperation,
   AppState,
@@ -2258,9 +2258,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <span className="flex-1" aria-hidden="true" />
             )}
 
-            {/* Merged Top-Right Pill: [ 🔍 | 👻 ] expanding to [ 🔍 | 👻 | ✕ ] in Anonymous Mode */}
-            <motion.div
-              layout
+            {/* Merged Top-Right Pill: [ 🔍 | 👻 ] expanding to [ 🔍 | 👻 | ✕ ] in Anonymous Mode (zero layout thrash) */}
+            <div
               className="flex shrink-0 items-center rounded-full border overflow-hidden"
               style={{
                 backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
@@ -2304,11 +2303,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {isAnonymousMode && (
                   <motion.div
                     key="anon-close-slot"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
-                    animate={prefersReducedMotion ? { opacity: 1 } : { width: 'auto', opacity: 1 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
-                    transition={{ duration: 0.18, ease: META_EASE }}
-                    className="flex items-center overflow-hidden"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    transition={prefersReducedMotion ? { duration: 0.08 } : ORION_FAST_TRANSITION}
+                    style={{ willChange: 'transform, opacity' }}
+                    className="flex items-center"
                   >
                     <span
                       className="h-4 w-px"
@@ -2329,11 +2329,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {!isAnonymousMode && messages.length > 0 && (
                   <motion.div
                     key="new-chat-slot"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
-                    animate={prefersReducedMotion ? { opacity: 1 } : { width: 'auto', opacity: 1 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
-                    transition={{ duration: 0.18, ease: META_EASE }}
-                    className="flex items-center overflow-hidden"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    transition={prefersReducedMotion ? { duration: 0.08 } : ORION_FAST_TRANSITION}
+                    style={{ willChange: 'transform, opacity' }}
+                    className="flex items-center"
                   >
                     <span
                       className="h-4 w-px"
@@ -2353,7 +2354,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </motion.div>
                 )}
               </AnimatePresence>
-            </motion.div>
+            </div>
           </header>
 
           {/* Inset #141413 Rounded-28px Card Stage (00:00 - 00:18) */}
@@ -2410,12 +2411,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               {messages.length === 0 ? (
                 isAnonymousMode ? (
-                  /* Native Claude Anonymous Mode Empty State (00:09) */
+                  /* Native Orion Anonymous Mode Empty State (00:09) */
                   <motion.div
                     key="claude-anonymous-empty"
                     initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.24, ease: META_EASE }}
+                    transition={{ duration: 0.22, ease: ORION_SHEET_EASE }}
+                    style={{ willChange: 'transform, opacity' }}
                     className="flex-1 flex flex-col items-center justify-center text-center px-4 pb-8"
                   >
                     <div
@@ -2434,7 +2436,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       className="mt-2 max-w-[292px] text-[13.5px] leading-[1.48]"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      As conversas anônimas ficam fora do seu histórico e da pesquisa e não são usadas para salvar memórias.
+                      As conversas anônimas ficam fora do seu histórico e da pesquisa do Orion e não são usadas para salvar memórias.
                     </p>
                     <button
                       type="button"
@@ -3153,7 +3155,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 isLoading={loading}
                 mode={selectedChatMode}
                 onModeChange={setSelectedChatMode}
-                placeholder={isAnonymousMode ? 'Pergunte ao Claude' : 'Pergunte ao Claude'}
+                placeholder={isAnonymousMode ? 'Pergunte anonimamente ao Orion' : 'Pergunte ao Orion'}
                 attachments={attachments}
                 onRemoveAttachment={handleRemoveComposerAttachment}
                 isPlusMenuOpen={showQuickMenu}
@@ -3394,18 +3396,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
               aria-label="Fechar informações do modo anônimo"
               onClick={() => setShowAnonymousInfoSheet(false)}
               className="absolute inset-0"
-              style={{ backgroundColor: 'rgba(0, 0, 0, 0.56)' }}
+              style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)' }}
             />
             <motion.div
               initial={prefersReducedMotion ? false : { y: 28, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
-              transition={prefersReducedMotion ? { duration: 0.08 } : CLAUDE_SPRING_SHEET}
+              transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_TRANSITION}
               className="relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] space-y-3"
               style={{
                 backgroundColor: 'var(--claude-sheet-bg, #171716)',
                 borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
                 color: 'var(--text-primary)',
+                willChange: 'transform, opacity',
               }}
             >
               <div className="flex items-center justify-between">
