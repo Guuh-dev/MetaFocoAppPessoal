@@ -39,7 +39,8 @@ import {
   resolveTheme,
 } from '../../utils/themeHelpers';
 import { ClaudeConnectorsGlyph } from '../ChatSidebarDrawer';
-import { META_EASE, SPRING_SHEET } from '../MotionPrimitives';
+
+const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export const CLAUDE_SETTINGS_STORAGE_KEYS = {
   customInstructions: 'meta_claude_custom_instructions_v1',
@@ -299,7 +300,7 @@ const RESPONSE_FONT_LABELS: Record<ClaudeResponseFontMode, string> = {
 
 const VOICE_SPEEDS = ['0.9x', 'Normal', '1.15x', '1.25x'] as const;
 
-export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
+const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
   open,
   initialScreen = 'root',
   userName,
@@ -484,8 +485,8 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
     account: 'Conta',
     cloud: 'Sincronização & Cloud',
     appearance: 'Aparência',
-    assistant: 'Seu Claude / Orion',
-    memory: 'Memória',
+    assistant: 'Seu Orion',
+    memory: 'Memória do Orion',
     features: 'Recursos',
     notifications: 'Notificações',
     privacy: 'Privacidade',
@@ -498,12 +499,12 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
     enter: (dir: 1 | -1) =>
       prefersReducedMotion
         ? { opacity: 0 }
-        : { opacity: 0, x: dir > 0 ? '32%' : '-22%' },
+        : { opacity: 0, x: dir > 0 ? '100%' : '-28%' },
     center: prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 },
     exit: (dir: 1 | -1) =>
       prefersReducedMotion
         ? { opacity: 0 }
-        : { opacity: 0, x: dir > 0 ? '-18%' : '28%' },
+        : { opacity: 0, x: dir > 0 ? '-24%' : '100%' },
   };
 
   return (
@@ -516,9 +517,15 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
-          transition={prefersReducedMotion ? { duration: 0.05 } : SPRING_SHEET}
+          transition={
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+          }
           className="fixed inset-0 z-50 flex flex-col overflow-hidden"
-          style={{ backgroundColor: sheetBg, color: primaryText }}
+          style={{
+            backgroundColor: sheetBg,
+            color: primaryText,
+            willChange: 'transform, opacity',
+          }}
         >
           {/* Top Navigation Bar (00:51-01:19) */}
           <header className="px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 shrink-0">
@@ -558,9 +565,9 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
             )}
           </header>
 
-          {/* Animated Sub-Screen Stage */}
+          {/* Animated Sub-Screen Stage (pure GPU transform + opacity, zero layout measurement) */}
           <div className="flex-1 relative overflow-hidden">
-            <AnimatePresence mode="popLayout" initial={false} custom={navState.dir}>
+            <AnimatePresence mode="sync" initial={false} custom={navState.dir}>
               <motion.div
                 key={navState.screen}
                 custom={navState.dir}
@@ -571,9 +578,10 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                 transition={
                   prefersReducedMotion
                     ? { duration: 0.05 }
-                    : { duration: 0.24, ease: META_EASE }
+                    : { duration: 0.24, ease: IOS_SHEET_EASE }
                 }
-                className="h-full overflow-y-auto no-scrollbar px-4 pb-[max(2rem,env(safe-area-inset-bottom))]"
+                className="absolute inset-0 overflow-y-auto no-scrollbar px-4 pb-[max(2rem,env(safe-area-inset-bottom))]"
+                style={{ willChange: 'transform, opacity' }}
               >
                 <div className="max-w-[640px] w-full mx-auto space-y-3.5">
                   {/* ================= ROOT SCREEN (00:51-00:52) ================= */}
@@ -649,7 +657,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                         </button>
                       </div>
 
-                      {/* Group 2: Aparência, Seu Claude / Orion, Recursos, Notificações, Privacidade, Bem-estar */}
+                      {/* Group 2: Aparência, Seu Orion, Recursos, Notificações, Privacidade, Bem-estar */}
                       <div
                         className="rounded-[18px] border overflow-hidden"
                         style={{ backgroundColor: cardBg, borderColor: borderCol }}
@@ -657,7 +665,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                         {(
                           [
                             { id: 'appearance', label: 'Aparência', icon: Contrast },
-                            { id: 'assistant', label: 'Seu Claude / Orion', icon: Inbox },
+                            { id: 'assistant', label: 'Seu Orion', icon: Inbox },
                             { id: 'features', label: 'Recursos', icon: Layers },
                             { id: 'notifications', label: 'Notificações', icon: Bell },
                             { id: 'privacy', label: 'Privacidade', icon: Lock },
@@ -941,7 +949,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                     </div>
                   )}
 
-                  {/* ================= SEU CLAUDE / ORION (01:02) ================= */}
+                  {/* ================= SEU ORION (01:02) ================= */}
                   {navState.screen === 'assistant' && (
                     <div className="space-y-5">
                       <section className="space-y-2">
@@ -1050,7 +1058,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                             className="w-full p-4 flex items-center justify-between gap-3 text-left transition-colors active:opacity-80"
                           >
                             <div className="space-y-0.5 min-w-0">
-                              <p className="text-[15.5px] font-medium">Memória</p>
+                              <p className="text-[15.5px] font-medium">Memória do Orion</p>
                               <p className="text-[13px]" style={{ color: secondaryText }}>
                                 Veja, adicione ou exclua o que está na memória ({memories.length})
                               </p>
@@ -1200,7 +1208,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                     >
                       <div className="p-4 space-y-2">
                         <label
-                          htmlFor="claude-settings-name-input"
+                          htmlFor="orion-settings-name-input"
                           className="block text-[13px] font-medium"
                           style={{ color: secondaryText }}
                         >
@@ -1208,7 +1216,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                         </label>
                         <div className="flex items-center gap-2">
                           <input
-                            id="claude-settings-name-input"
+                            id="orion-settings-name-input"
                             type="text"
                             value={editNameValue}
                             onChange={(e) => setEditNameValue(e.target.value)}
@@ -1496,7 +1504,7 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                         className="rounded-[18px] p-4 border space-y-1.5"
                         style={{ backgroundColor: cardBg, borderColor: borderCol }}
                       >
-                        <p className="text-[15.5px] font-semibold">Privacidade de dados</p>
+                        <p className="text-[15.5px] font-semibold">Privacidade do Orion</p>
                         <p className="text-[13.5px] leading-snug" style={{ color: secondaryText }}>
                           Manter seus dados seguros é prioridade. Suas missões, conversas e
                           memórias permanecem sob seu controle local e na sua conta privada, com
@@ -1823,14 +1831,15 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
                                       voice,
                                     );
                                   }}
-                                  className="rounded-[24px] border flex items-center justify-center font-semibold transition-transform active:scale-95"
+                                  className="w-[132px] h-[132px] rounded-[24px] border flex items-center justify-center text-[16px] font-semibold transition-transform active:scale-95"
                                   style={{
-                                    width: selected ? 136 : 104,
-                                    height: selected ? 136 : 104,
                                     backgroundColor: cardBg,
                                     borderColor: selected ? '#3B82F6' : borderCol,
                                     color: primaryText,
-                                    fontSize: selected ? '16px' : '14.5px',
+                                    transform: selected
+                                      ? 'scale(1) translateZ(0)'
+                                      : 'scale(0.82) translateZ(0)',
+                                    willChange: 'transform',
                                   }}
                                 >
                                   {voice}
@@ -1989,3 +1998,6 @@ export const ClaudeSettingsSheet: React.FC<ClaudeSettingsSheetProps> = ({
     </AnimatePresence>
   );
 };
+
+export const ClaudeSettingsSheet = React.memo(ClaudeSettingsSheetComponent);
+ClaudeSettingsSheet.displayName = 'ClaudeSettingsSheet';
