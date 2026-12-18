@@ -306,7 +306,9 @@ function renderArtifactTypeIcon(type: ClaudeArtifactType, className = 'h-4 w-4')
   }
 }
 
-export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
+const NATIVE_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
   onOpenDrawer,
   threads = [],
   onSendArtifactPrompt,
@@ -783,12 +785,13 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
                               ? { opacity: 0 }
                               : { opacity: 0, scale: 0.96, y: -4 }
                           }
-                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          transition={{ duration: 0.18, ease: NATIVE_SHEET_EASE }}
                           className="no-scrollbar absolute right-0 top-11 z-40 max-h-[74dvh] w-[252px] overflow-y-auto rounded-[20px] py-1.5 shadow-2xl"
                           style={{
                             backgroundColor: 'var(--claude-popover-bg, #262624)',
                             border:
                               '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                            willChange: 'transform, opacity',
                           }}
                         >
                           {/* + Nova pasta */}
@@ -1372,17 +1375,41 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+            transition={{
+              duration: prefersReducedMotion ? 0.08 : 0.18,
+              ease: NATIVE_SHEET_EASE,
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            style={{
+              backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              willChange: 'opacity',
+            }}
             onClick={(e) => {
               if (e.target === e.currentTarget) setFolderModalOpen(false);
             }}
           >
-            <form
+            <motion.form
               onSubmit={handleCreateFolder}
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.96, y: 8 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.96, y: 6 }
+              }
+              transition={{
+                duration: prefersReducedMotion ? 0.08 : 0.2,
+                ease: NATIVE_SHEET_EASE,
+              }}
               className="w-full max-w-[360px] rounded-[22px] p-5 shadow-2xl"
               style={{
                 backgroundColor: 'var(--claude-popover-bg, #222220)',
                 border: '1px solid var(--claude-border, rgba(255,255,255,0.1))',
+                willChange: 'transform, opacity',
               }}
             >
               <div className="flex items-center justify-between">
@@ -1426,7 +1453,7 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
                   Criar
                 </button>
               </div>
-            </form>
+            </motion.form>
           </motion.div>
         )}
       </AnimatePresence>
@@ -1441,7 +1468,15 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/70"
+            transition={{
+              duration: prefersReducedMotion ? 0.08 : 0.2,
+              ease: NATIVE_SHEET_EASE,
+            }}
+            className="fixed inset-0 z-50 flex flex-col justify-end"
+            style={{
+              backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              willChange: 'opacity',
+            }}
             onClick={(e) => {
               if (e.target === e.currentTarget) setOpenArtifactId(null);
             }}
@@ -1453,7 +1488,7 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }
+                  : { duration: 0.26, ease: NATIVE_SHEET_EASE }
               }
               className="mx-auto flex h-[92dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-[28px]"
               style={{
@@ -1461,6 +1496,7 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
                 color: 'var(--text-primary, #F2F0EA)',
                 borderTop:
                   '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                willChange: 'transform',
               }}
             >
               {/* Reader Toolbar */}
@@ -1687,5 +1723,8 @@ export const ClaudeArtifactsView: React.FC<ClaudeArtifactsViewProps> = ({
     </div>
   );
 };
+
+export const ClaudeArtifactsView = React.memo(ClaudeArtifactsViewInner);
+ClaudeArtifactsView.displayName = 'ClaudeArtifactsView';
 
 export default ClaudeArtifactsView;
