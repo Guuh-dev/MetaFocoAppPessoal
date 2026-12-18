@@ -29,7 +29,7 @@ const PT_BR_SHORT_MONTHS = [
   'dez.',
 ] as const;
 
-const OVERLAY_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const OVERLAY_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 function normalizeSearchText(input: string): string {
   return input
@@ -40,7 +40,7 @@ function normalizeSearchText(input: string): string {
 }
 
 /**
- * Formats thread timestamps identically to Claude mobile pt-BR ("agora", "15 min", "3h", "2d", "4d", "9 de dez.").
+ * Formats thread timestamps in compact pt-BR ("agora", "15 min", "3h", "2d", "4d", "9 de dez.").
  */
 export function formatClaudeRelativeDatePtBr(
   isoDate: string,
@@ -78,7 +78,7 @@ interface FilteredThreadEntry {
   matchedSnippet: string | null;
 }
 
-export const ClaudeSearchOverlay: React.FC<ClaudeSearchOverlayProps> = ({
+const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
   open,
   threads,
   activeChatId,
@@ -185,14 +185,15 @@ export const ClaudeSearchOverlay: React.FC<ClaudeSearchOverlayProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Pesquisar conversas"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
           transition={{
-            duration: prefersReducedMotion ? 0.08 : 0.2,
+            duration: prefersReducedMotion ? 0.08 : 0.24,
             ease: OVERLAY_EASE,
           }}
           style={{
+            willChange: 'transform, opacity',
             backgroundColor: 'var(--claude-card-inset, var(--bg-app, #141413))',
             color: 'var(--text-primary, #F2F0EA)',
           }}
@@ -374,3 +375,6 @@ export const ClaudeSearchOverlay: React.FC<ClaudeSearchOverlayProps> = ({
     </AnimatePresence>
   );
 };
+
+export const ClaudeSearchOverlay = React.memo(ClaudeSearchOverlayInner);
+ClaudeSearchOverlay.displayName = 'ClaudeSearchOverlay';
