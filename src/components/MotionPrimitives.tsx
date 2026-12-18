@@ -54,50 +54,63 @@ export const TAB_TRANSITION_TIMING = {
 } as const;
 
 /**
- * Native Claude mobile spring & easing physics:
- * - CLAUDE_SPRING_COMPOSER: crisp 1-row pill -> 2-row card morph with zero bounce.
+ * Native mobile 60fps spring & easing physics for Orion chat surfaces:
+ * - ORION_SHEET_EASE: Apple native sheet/drawer deceleration curve (220ms–260ms).
+ * - CLAUDE_SPRING_COMPOSER: crisp 1-row pill -> 2-row card transition with zero bounce.
  * - CLAUDE_SPRING_DRAWER: smooth left edge navigation drawer glide.
  * - CLAUDE_SPRING_POPOVER: snappy anchored floating menu scale + fade.
- * - CLAUDE_SPRING_SHEET: weighted mobile bottom sheet and full-screen modal transition.
+ * - CLAUDE_SPRING_SHEET: responsive mobile bottom sheet and full-screen modal transition.
  * - CLAUDE_SPRING_TAB_PILL: fluid sliding active indicator in the 4-tab bottom bar.
- * - CLAUDE_GHOST_EASE: expressive arc deceleration curve for the flying ghost transition.
+ * - CLAUDE_GHOST_EASE: smooth GPU flight deceleration curve for anonymous mode transition.
  */
+export const ORION_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+export const ORION_SHEET_TRANSITION = {
+  duration: 0.25,
+  ease: ORION_SHEET_EASE,
+} as const;
+
+export const ORION_FAST_TRANSITION = {
+  duration: 0.2,
+  ease: ORION_SHEET_EASE,
+} as const;
+
 export const CLAUDE_SPRING_COMPOSER = {
   type: 'spring' as const,
-  stiffness: 440,
+  stiffness: 420,
   damping: 36,
-  mass: 0.85,
+  mass: 0.65,
 };
 
 export const CLAUDE_SPRING_DRAWER = {
   type: 'spring' as const,
-  stiffness: 380,
+  stiffness: 400,
   damping: 38,
-  mass: 0.92,
+  mass: 0.68,
 };
 
 export const CLAUDE_SPRING_POPOVER = {
   type: 'spring' as const,
   stiffness: 480,
-  damping: 34,
-  mass: 0.75,
+  damping: 35,
+  mass: 0.6,
 };
 
 export const CLAUDE_SPRING_SHEET = {
   type: 'spring' as const,
-  stiffness: 350,
-  damping: 34,
-  mass: 0.95,
+  stiffness: 400,
+  damping: 36,
+  mass: 0.68,
 };
 
 export const CLAUDE_SPRING_TAB_PILL = {
   type: 'spring' as const,
-  stiffness: 420,
-  damping: 33,
-  mass: 0.85,
+  stiffness: 440,
+  damping: 35,
+  mass: 0.65,
 };
 
-export const CLAUDE_GHOST_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+export const CLAUDE_GHOST_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 interface BottomSheetModalProps {
   open: boolean;
