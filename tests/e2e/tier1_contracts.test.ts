@@ -962,12 +962,13 @@ test('T1-62: App hides BottomNav on chat and ChatView renders a time-aware edito
 
 test('T1-63: ChatView plus popover is vertical and secondary actions live in a Mais sheet', () => {
   const chatSrc = readRepoFile('src/components/ChatView.tsx');
-  assert.match(chatSrc, /absolute bottom-full left-0 mb-3 z-30 w-60 rounded-\[20px\]/);
+  const menusSrc = readRepoFile('src/components/claude/ClaudeAttachmentMenus.tsx');
+  assert.match(chatSrc, /ClaudePlusPopover/);
   assert.match(chatSrc, /setShowMoreSheet\(true\)/);
-  assert.match(chatSrc, /showMoreSheet && \(/);
-  assert.match(chatSrc, /Mais/);
+  assert.match(chatSrc, /ClaudeMoreBottomSheet/);
+  assert.match(menusSrc, /Mais/);
   assert.ok(
-    !/pastel-lavender-bg/.test(chatSrc.split('showQuickMenu && (')[1]?.split('</form>')[0] || ''),
+    !/pastel-lavender-bg/.test(menusSrc),
     'Composer shortcuts must use monochrome tokens instead of pastel pills',
   );
 });
@@ -1005,12 +1006,12 @@ test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps al
   assert.match(settingsSrc, /InsetGroup/);
 });
 
-test('T1-67: v2.4.8 keeps native 2.0.0 frozen and release metadata consistent', () => {
+test('T1-67: v2.5.0 keeps native 2.0.0 frozen and release metadata consistent', () => {
   const releaseSrc = readRepoFile('src/constants/release.ts');
   const releaseCheck = readRepoFile('scripts/release-check.mjs');
   assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
-  assert.match(releaseSrc, /META_WEB_VERSION = '2\.4\.8'/);
-  assert.match(releaseCheck, /const expectedWebVersion = '2\.4\.8'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.5\.0'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.5\.0'/);
 });
 
 test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL approval and Undo', () => {
