@@ -2792,9 +2792,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                             <div
                               className={`w-full text-[15.5px] leading-[1.65] ${
-                                state.profile.chatResponseFont === 'serif'
-                                  ? 'font-serif-editorial'
-                                  : ''
+                                state.profile.chatResponseFont === 'serif' ? 'font-serif-editorial' : ''
                               }`}
                               style={{ color: 'var(--text-primary)' }}
                             >
