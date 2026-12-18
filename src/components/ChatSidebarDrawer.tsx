@@ -15,7 +15,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ChatMode, ChatThread, MemoryCategory, OrionMemory, TabId } from '../types/meta';
-import { META_EASE, SPRING_SHEET } from './MotionPrimitives';
+
+const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export const CLAUDE_PINNED_CHATS_STORAGE_KEY = 'meta_claude_pinned_chats_v1';
 
@@ -64,7 +65,7 @@ function readStoredPinnedIds(): string[] {
 }
 
 /**
- * Exact 2x2 geometric Connectors icon from Claude mobile (circle, plus, square, diamond/tile).
+ * Exact 2x2 geometric Connectors icon (circle, plus, square, rounded tile).
  */
 export const ClaudeConnectorsGlyph: React.FC<{ size?: number; className?: string }> = ({
   size = 19,
@@ -120,7 +121,7 @@ const ClaudeFilterBarsIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
   </svg>
 );
 
-export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
+const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
   open,
   threads,
   activeChatId,
@@ -133,7 +134,7 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
   onOpenProfile,
   onNavigateTab,
   pendingMcpApprovals = 0,
-  brandTitle = 'Claude',
+  brandTitle = 'Orion',
   pinnedChatIds,
   onTogglePinThread,
   onOpenSearchAll,
@@ -233,9 +234,10 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.24, ease: META_EASE }
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.2, ease: IOS_SHEET_EASE }
           }
-          className="fixed inset-0 z-50 flex justify-start bg-black/60"
+          className="fixed inset-0 z-50 flex justify-start"
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)', willChange: 'opacity' }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -244,12 +246,15 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
             initial={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
             animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
-            transition={prefersReducedMotion ? { duration: 0.05 } : SPRING_SHEET}
+            transition={
+              prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+            }
             className="w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none"
             style={{
               backgroundColor: drawerBg,
               borderColor: drawerBorder,
               color: primaryText,
+              willChange: 'transform',
             }}
           >
             {/* Top-left Editorial Serif Brand Header (00:44 & 00:49) */}
@@ -570,3 +575,6 @@ export const ChatSidebarDrawer: React.FC<ChatSidebarDrawerProps> = ({
     </AnimatePresence>
   );
 };
+
+export const ChatSidebarDrawer = React.memo(ChatSidebarDrawerComponent);
+ChatSidebarDrawer.displayName = 'ChatSidebarDrawer';
