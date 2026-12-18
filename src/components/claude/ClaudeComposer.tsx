@@ -90,8 +90,8 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
 const DEFAULT_MODEL_MODE_OPTIONS: ClaudeModelModeOption[] = [
   {
     mode: 'geral',
-    label: 'Sonnet 4.6 Médio',
-    shortLabel: 'Sonnet 4.6 Médio',
+    label: 'Orion 2.5 Médio',
+    shortLabel: 'Orion 2.5 Médio',
     description: 'Equilíbrio rápido para conversas e tarefas do dia a dia',
   },
   {
@@ -114,19 +114,7 @@ const DEFAULT_MODEL_MODE_OPTIONS: ClaudeModelModeOption[] = [
   },
 ];
 
-const COMPOSER_MORPH_SPRING = {
-  type: 'spring' as const,
-  stiffness: 420,
-  damping: 34,
-  mass: 0.85,
-};
-
-const POPOVER_SPRING = {
-  type: 'spring' as const,
-  stiffness: 440,
-  damping: 32,
-  mass: 0.8,
-};
+const IOS_NATIVE_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 function formatAttachmentBytes(bytes?: number): string | null {
   if (typeof bytes !== 'number' || Number.isNaN(bytes) || bytes <= 0) return null;
@@ -190,7 +178,7 @@ const WaveformBarsGlyph: React.FC = () => (
   </svg>
 );
 
-export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
+const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
   value,
   onChange,
   onSubmit,
@@ -201,7 +189,7 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
   onModeChange,
   modelLabel,
   modelOptions = DEFAULT_MODEL_MODE_OPTIONS,
-  placeholder = 'Pergunte ao Claude',
+  placeholder = 'Pergunte ao Orion',
   attachments = [],
   onRemoveAttachment,
   isPlusMenuOpen = false,
@@ -383,8 +371,6 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
     [onFocusChange],
   );
 
-  const morphTransition = prefersReducedMotion ? { duration: 0 } : COMPOSER_MORPH_SPRING;
-
   return (
     <div
       ref={containerRef}
@@ -406,7 +392,7 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
               initial={
                 prefersReducedMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, scale: 0.94, y: 8 }
+                  : { opacity: 0, scale: 0.95, y: 8 }
               }
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={
@@ -414,9 +400,14 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                   ? { opacity: 0 }
                   : { opacity: 0, scale: 0.96, y: 6 }
               }
-              transition={prefersReducedMotion ? { duration: 0.1 } : POPOVER_SPRING}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0.08 }
+                  : { duration: 0.22, ease: IOS_NATIVE_EASE }
+              }
               style={{
                 transformOrigin: 'bottom left',
+                willChange: 'transform, opacity',
                 backgroundColor: 'var(--claude-popover-bg, #262624)',
                 borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.09))',
                 boxShadow:
@@ -481,19 +472,18 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Morphing Composer Surface: 1-row pill (00:00) <-> 2-row card (00:01-00:02) */}
-      <motion.div
-        layout={!prefersReducedMotion}
-        transition={morphTransition}
+      {/* Zero-layout-thrash Composer Surface: 1-row pill <-> 2-row card */}
+      <div
         style={{
           backgroundColor: isExpanded
             ? 'var(--claude-composer-focused, var(--claude-composer-bg, #252523))'
             : 'var(--claude-composer-bg, #222220)',
           borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.08))',
-          borderRadius: isExpanded ? 22 : 26,
         }}
         className={`w-full border transition-colors duration-150 ${
-          isExpanded ? 'px-3.5 pt-3 pb-2.5' : 'min-h-[50px] px-2 py-1.5 flex items-center gap-1.5'
+          isExpanded
+            ? 'rounded-[22px] px-3.5 pt-3 pb-2.5'
+            : 'rounded-[26px] min-h-[50px] px-2 py-1.5 flex items-center gap-1.5'
         }`}
       >
         {!isExpanded ? (
@@ -569,8 +559,18 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
             )}
           </>
         ) : (
-          /* EXPANDED 2-ROW CARD (00:01-00:02 & 00:16-00:17) */
-          <div className="flex flex-col">
+          /* EXPANDED 2-ROW CARD */
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0.72, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.2, ease: IOS_NATIVE_EASE }
+            }
+            style={{ willChange: 'transform, opacity' }}
+            className="flex flex-col"
+          >
             {/* Optional Removable Attachment Chips Row */}
             {hasAttachments && (
               <div
@@ -673,7 +673,7 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
               className="w-full max-h-[160px] min-h-[26px] resize-none bg-transparent outline-none border-0 p-0 text-[15.5px] leading-[1.45] placeholder:text-[var(--text-muted,#88857E)] overflow-y-auto"
             />
 
-            {/* Row 2 Toolbar: [+] [Sonnet 4.6 Médio]  ...  [🎙️] [(|||) / ↑ / ■] */}
+            {/* Row 2 Toolbar: [+] [Orion 2.5 Médio]  ...  [🎙️] [(|||) / ↑ / ■] */}
             <div className="flex items-center justify-between gap-2 pt-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
@@ -693,15 +693,13 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                   }}
                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-40"
                 >
-                  <motion.span
-                    animate={{ rotate: isPlusMenuOpen ? 45 : 0 }}
-                    transition={
-                      prefersReducedMotion ? { duration: 0 } : { duration: 0.16 }
-                    }
-                    className="flex items-center justify-center"
+                  <span
+                    className={`flex items-center justify-center transition-transform duration-150 ${
+                      isPlusMenuOpen ? 'rotate-45' : 'rotate-0'
+                    }`}
                   >
                     <Plus size={18} strokeWidth={2} />
-                  </motion.span>
+                  </span>
                 </button>
 
                 <button
@@ -733,15 +731,12 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                   className="relative w-8 h-8 rounded-full flex items-center justify-center transition-opacity hover:opacity-85 active:scale-95 disabled:opacity-40"
                 >
                   {activeDictating && !prefersReducedMotion && (
-                    <motion.span
+                    <span
                       aria-hidden="true"
-                      initial={{ scale: 0.85, opacity: 0.55 }}
-                      animate={{ scale: [0.9, 1.32, 0.9], opacity: [0.5, 0.15, 0.5] }}
-                      transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
-                      className="absolute inset-0 rounded-full"
+                      className="absolute inset-0 rounded-full animate-ping opacity-45"
                       style={{
                         backgroundColor:
-                          'color-mix(in srgb, var(--claude-coral, #D97757) 26%, transparent)',
+                          'color-mix(in srgb, var(--claude-coral, #D97757) 32%, transparent)',
                       }}
                     />
                   )}
@@ -803,8 +798,9 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                       initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       exit={prefersReducedMotion ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
-                      transition={{ duration: 0.14 }}
+                      transition={{ duration: 0.14, ease: IOS_NATIVE_EASE }}
                       style={{
+                        willChange: 'transform, opacity',
                         backgroundColor: 'var(--text-primary, #F2F0EA)',
                         color: 'var(--bg-app, #141413)',
                       }}
@@ -816,9 +812,12 @@ export const ClaudeComposer: React.FC<ClaudeComposerProps> = ({
                 </AnimatePresence>
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
-      </motion.div>
+      </div>
     </div>
   );
 };
+
+export const ClaudeComposer = React.memo(ClaudeComposerInner);
+ClaudeComposer.displayName = 'ClaudeComposer';
