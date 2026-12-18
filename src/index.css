@@ -402,23 +402,204 @@
 
 @keyframes claudeShimmerSweep {
   0% {
-    background-position: 100% 50%;
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    background-position: -100% 50%;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 .claude-shimmer {
+  position: relative;
+  overflow: hidden;
   background-color: var(--claude-shimmer-base, #1E1E1C);
+}
+
+.claude-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background-image: linear-gradient(
     90deg,
-    var(--claude-shimmer-base, #1E1E1C) 0%,
+    transparent 0%,
     var(--claude-shimmer-highlight, #2A2A27) 50%,
-    var(--claude-shimmer-base, #1E1E1C) 100%
+    transparent 100%
   );
-  background-size: 220% 100%;
-  animation: claudeShimmerSweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+  animation: claudeShimmerSweep 1.2s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+
+.gpu-accelerated {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+/* Pure CSS GPU brand & ambient animations (zero React state ticks / zero setInterval) */
+@keyframes orionStarburstEnter {
+  from {
+    opacity: 0;
+    transform: scale3d(0.78, 0.78, 1) rotate(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1) rotate(0deg);
+  }
+}
+
+@keyframes orionStarburstBreathe {
+  0%, 100% {
+    transform: scale3d(1, 1, 1);
+  }
+  50% {
+    transform: scale3d(1.035, 1.035, 1);
+  }
+}
+
+@keyframes orionStarburstSpin {
+  0% {
+    transform: rotate(0deg) scale3d(1, 1, 1);
+  }
+  50% {
+    transform: rotate(180deg) scale3d(1.06, 1.06, 1);
+  }
+  100% {
+    transform: rotate(360deg) scale3d(1, 1, 1);
+  }
+}
+
+.orion-starburst-enter {
+  will-change: transform, opacity;
+  animation: orionStarburstEnter 260ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.orion-starburst-breathe {
+  will-change: transform;
+  animation: orionStarburstBreathe 4.2s ease-in-out infinite;
+}
+
+.orion-starburst-spin {
+  will-change: transform;
+  animation: orionStarburstSpin 2.2s linear infinite;
+}
+
+@keyframes orionGhostFlyIn {
+  0% {
+    opacity: 0.94;
+    transform: translate3d(38vw, -28vh, 0) scale3d(0.52, 0.52, 1) rotate(-18deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(12vw, -12vh, 0) scale3d(0.92, 0.92, 1) rotate(-10deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale3d(1.02, 1.02, 1) rotate(0deg);
+  }
+}
+
+@keyframes orionGhostFlyOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(10deg);
+  }
+  55% {
+    opacity: 0.96;
+    transform: translate3d(15vw, -14vh, 0) scale3d(0.84, 0.84, 1) rotate(16deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(38vw, -28vh, 0) scale3d(0.46, 0.46, 1) rotate(6deg);
+  }
+}
+
+.orion-ghost-fly-in {
+  will-change: transform, opacity;
+  animation: orionGhostFlyIn 420ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+
+.orion-ghost-fly-out {
+  will-change: transform, opacity;
+  animation: orionGhostFlyOut 420ms cubic-bezier(0.32, 0.72, 0, 1) forwards;
+}
+
+@keyframes orionMascotFrame0 {
+  0%, 24.99% { opacity: 1; }
+  25%, 100% { opacity: 0; }
+}
+@keyframes orionMascotFrame1 {
+  0%, 24.99% { opacity: 0; }
+  25%, 49.99% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+@keyframes orionMascotFrame2 {
+  0%, 49.99% { opacity: 0; }
+  50%, 74.99% { opacity: 1; }
+  75%, 100% { opacity: 0; }
+}
+@keyframes orionMascotFrame3 {
+  0%, 74.99% { opacity: 0; }
+  75%, 100% { opacity: 1; }
+}
+
+.orion-mascot-frame-0 {
+  animation: orionMascotFrame0 1.76s steps(1, end) infinite;
+}
+.orion-mascot-frame-1 {
+  opacity: 0;
+  animation: orionMascotFrame1 1.76s steps(1, end) infinite;
+}
+.orion-mascot-frame-2 {
+  opacity: 0;
+  animation: orionMascotFrame2 1.76s steps(1, end) infinite;
+}
+.orion-mascot-frame-3 {
+  opacity: 0;
+  animation: orionMascotFrame3 1.76s steps(1, end) infinite;
+}
+
+@keyframes orionGlyphFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0);
+  }
+}
+
+@keyframes orionGlyphFloatB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 2.5px, 0);
+  }
+}
+
+.orion-glyph-float-a {
+  will-change: transform;
+  animation: orionGlyphFloatA 3.6s ease-in-out infinite;
+}
+
+.orion-glyph-float-b {
+  will-change: transform;
+  animation: orionGlyphFloatB 3.9s ease-in-out 0.4s infinite;
+}
+
+@keyframes orionWaveBarPulse {
+  0%, 100% {
+    transform: scaleY(0.55);
+  }
+  50% {
+    transform: scaleY(1.22);
+  }
+}
+
+.orion-wave-bar-active {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+  animation: orionWaveBarPulse 0.68s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -428,5 +609,22 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .claude-shimmer::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  .orion-mascot-frame-0 {
+    opacity: 1 !important;
+    animation: none !important;
+  }
+
+  .orion-mascot-frame-1,
+  .orion-mascot-frame-2,
+  .orion-mascot-frame-3 {
+    opacity: 0 !important;
+    animation: none !important;
   }
 }
