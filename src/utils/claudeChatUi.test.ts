@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ChatMessage, ChatThread } from '../types/meta';
 import {
   ANONYMOUS_THREAD_PREFIX,
@@ -209,4 +212,67 @@ test('deriveArtifactsFromThreads extracts structured markdown assistant response
   assert.equal(derived[0].sourceMessageId, 'a-1');
   assert.match(derived[0].title, /Orion v2\.5/);
   assert.equal(derived[0].type, 'docs');
+});
+
+test('chat UI components contain zero user-facing Claude, Anthropic, or Sonnet copy and zero backdrop-blur', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const componentsDir = path.resolve(testDir, '../components');
+  const claudeDir = path.join(componentsDir, 'claude');
+
+  const files = [
+    path.join(componentsDir, 'ChatView.tsx'),
+    path.join(componentsDir, 'ChatSidebarDrawer.tsx'),
+    ...fs
+      .readdirSync(claudeDir)
+      .filter((name) => name.endsWith('.tsx'))
+      .map((name) => path.join(claudeDir, name)),
+  ];
+
+  const brandingViolations: string[] = [];
+  const blurViolations: string[] = [];
+
+  for (const filePath of files) {
+    const rel = path.relative(componentsDir, filePath);
+    const src = fs.readFileSync(filePath, 'utf8');
+
+    if (/backdrop-blur/.test(src)) {
+      blurViolations.push(rel);
+    }
+
+    const lines = src.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const cleaned = line
+        .replace(/\/\/.*$/, '')
+        .replace(/\/\*.*?\*\//g, '')
+        .replace(/--claude-[a-z0-9-]+/gi, '')
+        .replace(/meta[_-]claude[_-][a-z0-9_-]+/gi, '')
+        .replace(/\.\/claude\/[A-Za-z0-9_]+/g, '')
+        .replace(/data-theme=['"]claude['"]/g, '')
+        .replace(/theme\s*===\s*['"]claude['"]/g, '')
+        .replace(/targetTheme\s*=\s*['"]claude['"]/g, '')
+        .replace(
+          /claude-shimmer|claude-anonymous-empty|claude-project-[a-z-]+|claude-artifact-[a-z-]+|claude-dot/g,
+          '',
+        );
+
+      const quotedMatches =
+        cleaned.match(/(['"`])(?:(?!\1).)*\b(Claude|Anthropic|Sonnet)\b(?:(?!\1).)*\1/gi) || [];
+      const jsxMatches = cleaned.match(/>[^<{]*\b(Claude|Anthropic|Sonnet)\b[^<{]*/gi) || [];
+
+      for (const match of [...quotedMatches, ...jsxMatches]) {
+        brandingViolations.push(`${rel}:${idx + 1} -> ${match.trim()}`);
+      }
+    });
+  }
+
+  assert.deepEqual(
+    brandingViolations,
+    [],
+    `Found user-facing Claude/Anthropic/Sonnet copy:\n${brandingViolations.join('\n')}`,
+  );
+  assert.deepEqual(
+    blurViolations,
+    [],
+    `Found backdrop-blur in animated chat UI files: ${blurViolations.join(', ')}`,
+  );
 });
