@@ -3,25 +3,21 @@ import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
-  ArrowUp,
   BookOpen,
   Brain,
   CalendarPlus,
   Compass,
   Copy,
-  Loader2,
-  Mail,
-  MessageCircle,
-  MoreVertical,
-  Plus,
+  FolderKanban,
+  Info,
   RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
-  Square,
   SquarePen,
   X,
 } from 'lucide-react';
-import { META_EASE } from './MotionPrimitives';
+import { CLAUDE_SPRING_SHEET, META_EASE } from './MotionPrimitives';
 import type {
   AppMutationOperation,
   AppState,
@@ -39,6 +35,8 @@ import type {
   OrionTraceStep,
   SuggestedMission,
   TabId,
+  ThemeId,
+  UserProfile,
   WhatsAppActionPayload,
 } from '../types/meta';
 import { detectCalendarIntentInPrompt } from '../utils/calendarHelpers';
@@ -92,7 +90,7 @@ import {
   fetchWhatsAppStatus,
   sendWhatsAppMessage,
 } from '../services/whatsappService';
-import { ChatSidebarDrawer } from './ChatSidebarDrawer';
+import { ChatSidebarDrawer, CLAUDE_PINNED_CHATS_STORAGE_KEY } from './ChatSidebarDrawer';
 import { ChatActionCards } from './ChatActionCards';
 import { OrionPermissionModal } from './OrionPermissionModal';
 import { WhatsAppConnectModal } from './WhatsAppConnectModal';
@@ -104,6 +102,44 @@ import {
   OrionTraceSummarySheet,
   OrionWhatsAppConnectCard,
 } from './OrionActivityTrace';
+import {
+  ClaudeFlyingGhostOverlay,
+  ClaudeGhostIcon,
+  ClaudeHamburgerIcon,
+  ClaudeStarburstMark,
+} from './claude/ClaudeBrandIcons';
+import {
+  ClaudeComposer,
+  type ClaudeComposerAttachment,
+} from './claude/ClaudeComposer';
+import {
+  ClaudeMoreBottomSheet,
+  ClaudePlusPopover,
+  type ClaudeAttachmentPayload,
+} from './claude/ClaudeAttachmentMenus';
+import { ClaudeSearchOverlay } from './claude/ClaudeSearchOverlay';
+import {
+  ClaudeBottomTabs,
+  type ClaudeSubTabId,
+} from './claude/ClaudeBottomTabs';
+import {
+  ClaudeProjectsView,
+  loadClaudeProjects,
+  type ClaudeProject,
+} from './claude/ClaudeProjectsView';
+import { ClaudeCodeView } from './claude/ClaudeCodeView';
+import { ClaudeArtifactsView } from './claude/ClaudeArtifactsView';
+import { ClaudeConnectorsSheet } from './claude/ClaudeConnectorsSheet';
+import {
+  ClaudeSettingsSheet,
+  readClaudeSettingsPreferences,
+} from './claude/ClaudeSettingsSheet';
+import {
+  createAnonymousSessionId,
+  extractFirstName,
+  shouldPersistMemoriesForTurn,
+  togglePinnedThreadId,
+} from '../utils/claudeChatHelpers';
 
 interface ChatViewProps {
   state: AppState;
@@ -121,6 +157,8 @@ interface ChatViewProps {
   isDarkMode: boolean;
   isKeyboardOpen?: boolean;
   onToggleDarkMode: () => void;
+  onSelectTheme?: (theme: ThemeId) => void;
+  onUpdateProfile?: (patch: Partial<UserProfile>) => void;
   onSelectThread: (chatId: string) => void;
   onCreateNewChat: (mode?: ChatMode) => void;
   onDeleteThread: (chatId: string) => void;
@@ -355,6 +393,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   isDarkMode,
   isKeyboardOpen = false,
   onToggleDarkMode,
+  onSelectTheme,
+  onUpdateProfile,
   onSelectThread,
   onCreateNewChat,
   onDeleteThread,
@@ -378,15 +418,126 @@ export const ChatView: React.FC<ChatViewProps> = ({
   pendingMcpApprovals = 0,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const messages = activeThread.messages || [];
+  const [activeSubTab, setActiveSubTab] = useState<ClaudeSubTabId>('chat');
+  const [isAnonymousMode, setIsAnonymousMode] = useState(false);
+  const [ghostFlightKey, setGhostFlightKey] = useState(0);
+  const [anonymousSessionId, setAnonymousSessionId] = useState(() => createAnonymousSessionId());
+  const [anonymousMessages, setAnonymousMessages] = useState<ChatMessage[]>([]);
+  const [showAnonymousInfoSheet, setShowAnonymousInfoSheet] = useState(false);
+
+  const messages = isAnonymousMode ? anonymousMessages : activeThread.messages || [];
   const [input, setInput] = useState('');
+  const [selectedChatMode, setSelectedChatMode] = useState<ChatMode>(activeThread.mode || 'geral');
+  const [attachments, setAttachments] = useState<ClaudeComposerAttachment[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [showQuickMenu, setShowQuickMenu] = useState(false);
   const [showMoreSheet, setShowMoreSheet] = useState(false);
+  const [showStarterSuggestions, setShowStarterSuggestions] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isComposerExpanded, setIsComposerExpanded] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [activeProject, setActiveProject] = useState<ClaudeProject | null>(null);
+  const [fullscreenChatsEnabled, setFullscreenChatsEnabled] = useState<boolean>(() => {
+    try {
+      return readClaudeSettingsPreferences().fullscreenChats;
+    } catch {
+      return false;
+    }
+  });
+  const [customInstructions, setCustomInstructions] = useState<string>(() => {
+    try {
+      return readClaudeSettingsPreferences().customInstructions;
+    } catch {
+      return '';
+    }
+  });
+  const [pinnedChatIds, setPinnedChatIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(CLAUDE_PINNED_CHATS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const plusButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const updateDisplayedMessages = useCallback(
+    (
+      updater: (prev: ChatMessage[]) => ChatMessage[],
+      modeHint?: ChatMode,
+      newAppendedMessages?: ChatMessage[],
+    ) => {
+      if (isAnonymousMode) {
+        setAnonymousMessages((prev) => updater(prev).slice(-60));
+        return;
+      }
+      onUpdateActiveThreadMessages(updater, modeHint, newAppendedMessages);
+    },
+    [isAnonymousMode, onUpdateActiveThreadMessages],
+  );
+
+  const handleTogglePinThread = useCallback((chatId: string) => {
+    setPinnedChatIds((prev) => {
+      const next = togglePinnedThreadId(prev, chatId);
+      try {
+        window.localStorage.setItem(CLAUDE_PINNED_CHATS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleAnonymousMode = useCallback(() => {
+    setShowQuickMenu(false);
+    setShowMoreSheet(false);
+    setShowStarterSuggestions(false);
+    setError(null);
+    setErrorCode(null);
+    setGhostFlightKey((k) => k + 1);
+    setIsAnonymousMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setAnonymousSessionId(createAnonymousSessionId());
+        setAnonymousMessages([]);
+      } else {
+        setAnonymousMessages([]);
+        setShowAnonymousInfoSheet(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleAddComposerAttachments = useCallback((items: ClaudeAttachmentPayload[]) => {
+    if (!items.length) return;
+    setAttachments((prev) => [...prev, ...items].slice(0, 6));
+  }, []);
+
+  const handleRemoveComposerAttachment = useCallback((attachmentId: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== attachmentId));
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncPrefs = () => {
+      try {
+        const prefs = readClaudeSettingsPreferences();
+        setFullscreenChatsEnabled(prefs.fullscreenChats);
+        setCustomInstructions(prefs.customInstructions);
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    window.addEventListener('meta-claude-settings-changed', syncPrefs);
+    return () => window.removeEventListener('meta-claude-settings-changed', syncPrefs);
+  }, []);
 
   // Claude-style live activity trace & "Resumo" bottom sheet state
   const [liveTraceSteps, setLiveTraceSteps] = useState<OrionTraceStep[]>([]);
@@ -448,11 +599,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const userScrollDirectionRef = useRef<'up' | 'down' | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingLockRef = useRef(false);
   const consumedPromptKeyRef = useRef<string | null>(null);
   const findRealScrollRoot = useCallback((): HTMLElement | null => {
+    const inner = chatContentRef.current;
+    if (inner) {
+      const { overflowY } = window.getComputedStyle(inner);
+      const isScrollableStyle =
+        overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
+      if (isScrollableStyle && inner.scrollHeight > inner.clientHeight + 4) {
+        scrollContainerRef.current = inner;
+        return inner;
+      }
+    }
     let candidate: HTMLElement | null = chatRootRef.current;
     while (candidate && candidate !== document.body && candidate !== document.documentElement) {
       const { overflowY } = window.getComputedStyle(candidate);
@@ -577,26 +737,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       : null;
 
   useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const maxHeight = 180;
-    const scrollH = el.scrollHeight;
-    const clamped = Math.min(scrollH, maxHeight);
-    el.style.height = `${clamped}px`;
-    el.style.overflowY = scrollH > maxHeight ? 'auto' : 'hidden';
-
-    if (!input) {
-      if (isComposerExpanded) setIsComposerExpanded(false);
-    } else if (!isComposerExpanded && (input.includes('\n') || scrollH > 46)) {
-      setIsComposerExpanded(true);
-    }
-  }, [input, isComposerExpanded]);
-
-  useEffect(() => {
     isPinnedToBottomRef.current = true;
     scrollToBottom('auto');
-  }, [activeThread.id, scrollToBottom]);
+  }, [activeThread.id, isAnonymousMode, activeSubTab, scrollToBottom]);
 
   useLayoutEffect(() => {
     scrollToBottom('auto');
@@ -716,7 +859,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [isKeyboardOpen, messages.length, getScrollTarget]);
 
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
-    onUpdateActiveThreadMessages((prev) =>
+    updateDisplayedMessages((prev) =>
       prev.map((m) => (m.id === messageId && m.acao ? { ...m, acao: { ...m.acao, ...patch } } : m)),
     );
   };
@@ -1259,18 +1402,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!text || loading || sendingLockRef.current) return;
     sendingLockRef.current = true;
 
-    const targetMode: ChatMode = 'geral';
+    const targetMode: ChatMode = _modeOverride ?? selectedChatMode ?? 'geral';
     const isGoogleConnectedNow =
       runtimeOverrides?.googleConnectedOverride ?? googleCalendarConnected;
     const currentCalendarEvents = runtimeOverrides?.calendarEventsOverride ?? googleEvents;
+    const activeAttachments = attachments;
 
     setInput('');
-    setIsComposerExpanded(false);
+    setAttachments([]);
     setError(null);
     setErrorCode(null);
     setInlineCalendarError(null);
     setShowQuickMenu(false);
     setShowMoreSheet(false);
+    setShowStarterSuggestions(false);
+
+    const attachmentContext =
+      activeAttachments.length > 0
+        ? `\n\n[Anexos: ${activeAttachments
+            .map((a) => (a.textContent ? `${a.name}: ${a.textContent.slice(0, 600)}` : a.name))
+            .join(' | ')}]`
+        : '';
+    const projectContext = activeProject
+      ? `[Projeto ativo: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}]\n`
+      : '';
+    const instructionsContext = customInstructions.trim()
+      ? `[Instruções do usuário: ${customInstructions.trim()}]\n`
+      : '';
+    const outboundContent = `${projectContext}${instructionsContext}${text}${attachmentContext}`;
 
     const userMsg: ChatMessage = {
       id: `chat-u-${Date.now().toString(36)}`,
@@ -1281,8 +1440,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
 
     const nextHistory = [...messages, userMsg];
+    const requestHistory =
+      outboundContent === text
+        ? nextHistory
+        : [...messages, { ...userMsg, content: outboundContent }];
     isPinnedToBottomRef.current = true;
-    onUpdateActiveThreadMessages(() => nextHistory.slice(-60), targetMode, [userMsg]);
+    updateDisplayedMessages(() => nextHistory.slice(-60), targetMode, [userMsg]);
     scrollToBottom('auto');
 
     const initialLiveSteps = buildLiveThinkingSteps(text, targetMode, isGoogleConnectedNow);
@@ -1381,8 +1544,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
 
       const response = await requestOrionChat({
-        conversationId: activeThread.id,
-        messages: nextHistory,
+        conversationId: isAnonymousMode ? anonymousSessionId : activeThread.id,
+        messages: requestHistory,
         preferredMode: targetMode,
         state,
         todayStr,
@@ -1446,7 +1609,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
         : [];
       const combinedMemories = [...llmMemories, ...implicitMemories];
       let savedMemoryTexts: string[] | undefined;
-      if (combinedMemories.length > 0) {
+      if (
+        combinedMemories.length > 0 &&
+        shouldPersistMemoriesForTurn({ isAnonymousMode, memoryEnabled })
+      ) {
         const added = onSaveMemories(combinedMemories);
         if (added.length > 0) {
           savedMemoryTexts = added.map((a) => a.content);
@@ -1917,7 +2083,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           plannedQueueTotal,
         );
       } else {
-        onUpdateActiveThreadMessages(
+        updateDisplayedMessages(
           (prev) => [...prev, assistantMsg].slice(-60),
           resolvedMode,
           [assistantMsg],
@@ -2026,1078 +2192,1074 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   const handleNewChatClick = (mode: ChatMode = 'geral') => {
+    if (isAnonymousMode) {
+      setIsAnonymousMode(false);
+      setAnonymousMessages([]);
+      setShowAnonymousInfoSheet(false);
+    }
+    setActiveSubTab('chat');
+    setSelectedChatMode(mode);
     onCreateNewChat(mode);
     setInput('');
-    setIsComposerExpanded(false);
+    setAttachments([]);
     setError(null);
     setErrorCode(null);
     setShowQuickMenu(false);
     setShowMoreSheet(false);
+    setShowStarterSuggestions(false);
   };
 
-  const userName = state.profile.name?.trim() || 'Gustavo';
+  const userName = extractFirstName(state.profile.name, 'Gustavo');
   const isNativeApp = Capacitor.isNativePlatform();
+  const hideBottomTabs =
+    isKeyboardOpen || (fullscreenChatsEnabled && activeSubTab === 'chat' && messages.length > 0);
+  const userProfession = getProfessionById(state.profile.profession);
 
   return (
     <div
       ref={chatRootRef}
-      className={`flex flex-col ${
-        isKeyboardOpen
-          ? 'min-h-[100dvh] pb-3'
-          : 'min-h-[calc(100dvh-5.4rem)] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
-      }`}
+      className={
+        isNativeApp
+          ? 'relative flex h-dvh w-full flex-col overflow-hidden'
+          : 'relative flex h-dvh w-full flex-col overflow-hidden md:h-[calc(100dvh-2rem)] md:rounded-[36px]'
+      }
       style={{
-        paddingTop:
-          'max(4.75rem, calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px)) + 4.25rem))',
+        backgroundColor: 'var(--claude-shell-outer, #000000)',
+        color: 'var(--text-primary)',
       }}
     >
-      {/* Claude-style Minimalist Top Bar: Menu (=) | Title | Grouped [New Chat | Menu] Pill */}
-      <header className="fixed top-0 left-0 right-0 z-40 flex justify-center pointer-events-none">
-        <div
-          className={`relative w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 pt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 ${
-            isNativeApp ? '' : 'md:max-w-[430px] md:mt-4 md:rounded-t-[36px]'
-          }`}
-          style={{
-            backgroundColor: 'var(--bg-app)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            aria-label="Abrir barra de chats e memória do Orion"
-            className="pointer-events-auto relative w-10 h-10 rounded-full flex items-center justify-center border shrink-0 transition-transform active:scale-95"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 18 18"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3.5 6.5H14.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M3.5 11.5H10.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
-
-          <span
-            className="pointer-events-auto flex-1 min-w-0 px-1 text-[15.5px] font-medium truncate"
-            style={{ color: 'var(--text-primary)' }}
-            title={activeThread.title}
-          >
-            {activeThread.title || 'Nova conversa'}
-          </span>
-
-          <div
-            className="pointer-events-auto relative flex items-center rounded-full border shrink-0 overflow-hidden"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
+      {activeSubTab === 'chat' && (
+        <div className="relative flex flex-1 min-h-0 w-full flex-col">
+          {/* Native Claude Mobile Top Chrome on Outer #000000 Shell (00:00, 00:08-00:10) */}
+          <header className="shrink-0 flex items-center justify-between gap-2.5 px-3.5 pt-[max(0.65rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-2.5">
             <button
               type="button"
-              onClick={() => {
-                setShowHeaderMenu(false);
-                handleNewChatClick('geral');
-              }}
-              aria-label="Novo chat com Orion"
-              title="Novo chat"
-              className="w-10 h-10 flex items-center justify-center transition-colors active:opacity-75"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <SquarePen size={17} strokeWidth={1.8} />
-            </button>
-            <span
-              className="w-px h-5"
-              style={{ backgroundColor: 'var(--border-subtle)' }}
-              aria-hidden="true"
-            />
-            <button
-              type="button"
-              onClick={() => setShowHeaderMenu((v) => !v)}
-              aria-label="Opções da conversa"
-              aria-expanded={showHeaderMenu}
-              className="w-10 h-10 flex items-center justify-center transition-colors active:opacity-75"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <MoreVertical size={17} strokeWidth={1.8} />
-            </button>
-          </div>
-
-          {showHeaderMenu && (
-            <div
-              className="pointer-events-auto absolute right-4 top-full mt-1 w-52 rounded-[18px] border p-1.5 shadow-xl z-40 space-y-0.5"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Abrir barra de chats e memória do Orion"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-transform active:scale-95"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <ClaudeHamburgerIcon size={18} />
+            </button>
+
+            {messages.length > 0 && !isAnonymousMode ? (
+              <span
+                className="flex-1 min-w-0 px-1 text-center text-[14.5px] font-medium truncate"
+                style={{ color: 'var(--text-primary)' }}
+                title={activeThread.title}
+              >
+                {activeThread.title || 'Nova conversa'}
+              </span>
+            ) : (
+              <span className="flex-1" aria-hidden="true" />
+            )}
+
+            {/* Merged Top-Right Pill: [ 🔍 | 👻 ] expanding to [ 🔍 | 👻 | ✕ ] in Anonymous Mode */}
+            <motion.div
+              layout
+              className="flex shrink-0 items-center rounded-full border overflow-hidden"
+              style={{
+                backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
               }}
             >
               <button
                 type="button"
-                onClick={() => {
-                  setShowHeaderMenu(false);
-                  handleNewChatClick('geral');
-                }}
-                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Pesquisar conversas"
+                title="Pesquisar conversas"
+                className="flex h-10 w-10 items-center justify-center transition-opacity active:opacity-70"
                 style={{ color: 'var(--text-primary)' }}
               >
-                <SquarePen size={15} />
-                Nova conversa
+                <Search size={17} strokeWidth={1.85} />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowHeaderMenu(false);
-                  setSidebarOpen(true);
-                }}
-                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <Brain size={15} />
-                Memória ({memories.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowHeaderMenu(false);
-                  onOpenCalendarConnect();
-                }}
-                className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <CalendarPlus size={15} />
-                Google Calendar
-              </button>
-              {onOpenProfile && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowHeaderMenu(false);
-                    onOpenProfile();
-                  }}
-                  className="w-full min-h-[40px] px-3 rounded-[12px] text-left text-[13.5px] font-medium flex items-center gap-2.5 transition-colors hover:opacity-85"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <SlidersHorizontal size={15} />
-                  Configurações
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </header>
 
-      {/* Subtle Routine Progress Bar when conducting a step-by-step plan */}
-      {grillProgress !== null && messages.length > 0 && (
-        <div
-          className="mb-3 rounded-[16px] px-3.5 py-2.5 border flex items-center gap-3"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <span className="text-[11.5px] font-semibold whitespace-nowrap" style={{ color: 'var(--accent)' }}>
-            Mapeamento de rotina
-          </span>
-          <div
-            className="flex-1 h-1.5 rounded-full overflow-hidden"
-            style={{ backgroundColor: 'var(--bg-card-soft)' }}
-          >
-            <div
-              className="h-full rounded-full transition-all duration-500"
-              style={{ width: `${Math.max(12, grillProgress)}%`, backgroundColor: 'var(--accent)' }}
-            />
-          </div>
-          <span className="text-[11.5px] font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-            {grillProgress}%
-          </span>
-        </div>
-      )}
-
-      {/* Main Conversational Body — seamless Claude canvas */}
-      <div
-        ref={chatContentRef}
-        className="mt-1 flex-1 flex flex-col px-4 pt-2"
-        style={{ backgroundColor: 'var(--bg-app)' }}
-      >
-        {messages.length === 0 ? (
-          <div className="flex-1 flex flex-col justify-center pb-6 space-y-6 animate-fade-up">
-            <div className="flex flex-col items-center text-center gap-3 pt-8">
-              <div
-                className="w-12 h-12 flex items-center justify-center"
-                style={{ color: 'var(--accent)' }}
+              <span
+                className="h-4 w-px"
+                style={{ backgroundColor: 'var(--claude-border, rgba(255,255,255,0.08))' }}
                 aria-hidden="true"
-              >
-                <OrionMark size={34} active={loading} />
-              </div>
-              <h1
-                className="font-serif-editorial text-[29px] font-normal leading-[1.2] text-balance"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {getEditorialGreeting(new Date())}, {userName}
-              </h1>
-              <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                O que vamos pensar juntos?
-              </p>
-            </div>
+              />
 
-            {(() => {
-              const userProfession = getProfessionById(state.profile.profession);
-              if (!userProfession) return null;
-              return (
-                <div className="space-y-1.5" data-testid="chat-profession-suggestions">
-                  <p
-                    className="text-[11px] font-semibold uppercase tracking-[0.06em] px-2"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Para {userProfession.label}
-                  </p>
-                  <div className="space-y-1">
-                    {userProfession.suggestions.map((item, idx) => (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{
-                          duration: prefersReducedMotion ? 0.1 : 0.24,
-                          delay: prefersReducedMotion ? 0 : idx * 0.04,
-                          ease: META_EASE,
-                        }}
-                        whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
-                        onClick={() => void sendMessage(item.prompt)}
-                        className="w-full min-h-[46px] px-3 py-2.5 rounded-[16px] border flex items-center gap-3 text-left transition-colors active:opacity-75"
-                        style={{
-                          backgroundColor: 'var(--bg-card)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        <span
-                          className="w-7 h-7 rounded-[9px] flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
-                          aria-hidden="true"
-                        >
-                          <Sparkles size={14} strokeWidth={2} />
-                        </span>
-                        <span className="text-[14px] font-medium leading-snug">{item.label}</span>
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
+              <button
+                type="button"
+                onClick={handleToggleAnonymousMode}
+                aria-label={isAnonymousMode ? 'Sair do modo anônimo' : 'Ativar modo anônimo'}
+                aria-pressed={isAnonymousMode}
+                title={isAnonymousMode ? 'Modo anônimo ativo' : 'Modo anônimo'}
+                className="flex h-10 w-10 items-center justify-center transition-opacity active:opacity-70"
+                style={{
+                  color: isAnonymousMode
+                    ? 'var(--claude-coral, #D97757)'
+                    : 'var(--text-primary)',
+                }}
+              >
+                <ClaudeGhostIcon size={18} active={isAnonymousMode} />
+              </button>
 
-            <div className="space-y-1">
-              {STARTER_PROMPTS.map((item, idx) => {
-                const Icon = item.icon;
-                return (
-                  <motion.button
-                    key={item.title}
-                    type="button"
-                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: prefersReducedMotion ? 0.1 : 0.24,
-                      delay: prefersReducedMotion ? 0 : 0.08 + idx * 0.04,
-                      ease: META_EASE,
-                    }}
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
-                    onClick={() => void sendMessage(item.prompt)}
-                    className="w-full min-h-[48px] px-2 py-2.5 rounded-[16px] flex items-center gap-3 text-left transition-colors active:opacity-75"
-                    style={{ color: 'var(--text-primary)' }}
+              <AnimatePresence initial={false}>
+                {isAnonymousMode && (
+                  <motion.div
+                    key="anon-close-slot"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { width: 'auto', opacity: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: META_EASE }}
+                    className="flex items-center overflow-hidden"
                   >
                     <span
-                      className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: item.colorBg, color: item.colorFg }}
+                      className="h-4 w-px"
+                      style={{ backgroundColor: 'var(--claude-border, rgba(255,255,255,0.08))' }}
                       aria-hidden="true"
-                    >
-                      <Icon size={16} strokeWidth={2} />
-                    </span>
-                    <span className="text-[14.5px] font-medium leading-snug">{item.title}</span>
-                  </motion.button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div ref={messageListRef} className="flex-1 space-y-4 pb-4">
-            {messages.map((msg, msgIdx) => {
-              const isUser = msg.role === 'user';
-              const isLastAssistant = !isUser && msgIdx === messages.length - 1;
-              const hasCompoundDeleteUpdate =
-                Array.isArray(msg.operacoesAppPropostas) &&
-                msg.operacoesAppPropostas.some((op) =>
-                  ['limpar_missoes', 'excluir_missoes', 'deduplicar_missoes'].includes(op.tipo),
-                ) &&
-                msg.operacoesAppPropostas.some((op) =>
-                  ['adicionar_missoes', 'editar_missoes'].includes(op.tipo),
-                );
-              const descriptorState = Array.isArray(msg.missionsUndoSnapshot)
-                ? { ...state, missions: msg.missionsUndoSnapshot }
-                : state;
-              const appDescriptor =
-                Array.isArray(msg.operacoesAppPropostas) && msg.operacoesAppPropostas.length > 0
-                  ? buildAppPermissionDescriptor(
-                      msg.operacoesAppPropostas,
-                      descriptorState,
-                      todayStr,
-                    )
-                  : null;
-
-              return (
-                <motion.div
-                  key={msg.id}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: prefersReducedMotion ? 0.1 : 0.24, ease: META_EASE }}
-                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
-                >
-                  {isUser ? (
-                    <div
-                      className="max-w-[85%] rounded-[20px] px-4 py-3 text-[15px] leading-[1.45] whitespace-pre-wrap break-words"
-                      style={{
-                        backgroundColor: 'var(--bg-user-message)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      {msg.content}
-                    </div>
-                  ) : (
-                    <div className="w-full space-y-2.5">
-                      {/* Claude-style expandable activity trace row (tap > to open Resumo sheet) */}
-                      {Array.isArray(msg.etapasPensamento) && msg.etapasPensamento.length > 0 && (
-                        <div className="pl-0.5">
-                          <OrionTraceBar
-                            label={
-                              msg.operacoesAppStatus === 'pendente'
-                                ? 'Aguardando permissão para alterar o META'
-                                : msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0
-                                  ? msg.resumoExecucaoApp[0]
-                                  : msg.precisaConectarGoogleCalendar
-                                    ? 'Verificando acesso ao Google Calendar'
-                                    : msg.etapasPensamento[0].title
-                            }
-                            isRunning={false}
-                            stepCount={msg.etapasPensamento.length}
-                            onOpenSummary={() =>
-                              setTraceSheetState({
-                                open: true,
-                                steps: msg.etapasPensamento!,
-                                isRunning: false,
-                              })
-                            }
-                          />
-                        </div>
-                      )}
-
-                      {/* Claude-style Inline Google Calendar Connect Card */}
-                      {msg.precisaConectarGoogleCalendar && (
-                        <OrionCalendarConnectCard
-                          connected={googleCalendarConnected}
-                          connecting={connectingCalendarInline}
-                          isDarkMode={isDarkMode}
-                          errorMessage={inlineCalendarError}
-                          onConnect={() => void handleInlineGoogleCalendarConnect()}
-                        />
-                      )}
-
-                      {/* Claude-style Inline Gmail Connect Card */}
-                      {msg.precisaConectarGmail && (
-                        <OrionGmailConnectCard
-                          connected={googleCalendarConnected && !gmailAuthNeeded}
-                          connecting={connectingCalendarInline}
-                          isDarkMode={isDarkMode}
-                          errorMessage={inlineCalendarError}
-                          onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
-                        />
-                      )}
-
-                      {/* Claude-style Inline WhatsApp QR Connect Card */}
-                      {msg.precisaConectarWhatsApp && (
-                        <OrionWhatsAppConnectCard
-                          connected={whatsappConnected}
-                          isDarkMode={isDarkMode}
-                          onConnect={() => setWhatsappModalOpen(true)}
-                        />
-                      )}
-
-                      {/* Claude-style Inline Card for META App actions (applied immediately or awaiting permission) */}
-                      {Array.isArray(msg.operacoesAppPropostas) &&
-                        msg.operacoesAppPropostas.length > 0 &&
-                        (appDescriptor ||
-                          msg.operacoesAppStatus === 'aplicado' ||
-                          msg.operacoesAppStatus === 'desfeito') && (
-                          <OrionInlineActionCard
-                            title={
-                              msg.operacoesAppStatus === 'aplicado' && hasCompoundDeleteUpdate
-                                ? 'App META · Rotina atualizada'
-                                : appDescriptor?.isDestructive
-                                ? 'App META · Excluir itens'
-                                : msg.operacoesAppStatus === 'desfeito'
-                                  ? 'App META · Ação desfeita'
-                                  : msg.operacoesAppStatus === 'aplicado'
-                                    ? 'App META · Rotina atualizada'
-                                    : 'App META · Alterar rotina'
-                            }
-                            subtitle={
-                              msg.operacoesAppStatus === 'desfeito'
-                                ? 'Missões restauradas para o estado anterior.'
-                                : msg.operacoesAppStatus === 'aplicado'
-                                  ? msg.resumoExecucaoApp?.[0] || 'Alterações aplicadas no META.'
-                                  : msg.operacoesAppStatus === 'recusado'
-                                    ? 'Permissão recusada. Toque para revisar.'
-                                    : 'O Orion precisa de permissão para continuar.'
-                            }
-                            status={
-                              msg.operacoesAppStatus === 'desfeito'
-                                ? 'undone'
-                                : msg.operacoesAppStatus === 'aplicado'
-                                  ? 'applied'
-                                  : msg.operacoesAppStatus === 'recusado'
-                                    ? 'declined'
-                                    : 'pending'
-                            }
-                            isDestructive={Boolean(appDescriptor?.isDestructive)}
-                            isDarkMode={isDarkMode}
-                            details={appDescriptor?.details}
-                            onAction={() =>
-                              openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
-                            }
-                            onUndo={
-                              msg.operacoesAppStatus === 'aplicado' &&
-                              Array.isArray(msg.missionsUndoSnapshot)
-                                ? () => {
-                                    const undoOps = buildUndoAppOperations(
-                                      msg.missionsUndoSnapshot!,
-                                      state.missions,
-                                      state.attributes,
-                                    );
-                                    if (undoOps.length > 0) {
-                                      onApplyOrionAppMutations(undoOps);
-                                    }
-                                    const reverseCalAction = buildCalendarReverseDeleteAction({
-                                      message: msg,
-                                      previousMissions: msg.missionsUndoSnapshot!,
-                                      currentMissions: state.missions,
-                                      calendarEvents: googleEvents,
-                                    });
-                                    if (reverseCalAction && googleCalendarConnected) {
-                                      openPermissionPopup(msg.id, reverseCalAction);
-                                    }
-                                    const undoSummary = reverseCalAction
-                                      ? 'Ação desfeita no App META. Confirme no pop-up para remover também do Google Calendar.'
-                                      : msg.acao?.aplicado
-                                        ? 'Ação desfeita no App META. Remova o evento externo no Google Calendar se necessário.'
-                                        : 'Ação desfeita pelo usuário.';
-                                    onUpdateActiveThreadMessages((prev) =>
-                                      prev.map((m) =>
-                                        m.id === msg.id
-                                          ? {
-                                              ...m,
-                                              operacoesAppStatus: 'desfeito',
-                                              resumoExecucaoApp: [undoSummary],
-                                            }
-                                          : m,
-                                      ),
-                                    );
-                                  }
-                                : undefined
-                            }
-                          />
-                        )}
-
-                      {/* Memory Saved Pill */}
-                      {Array.isArray(msg.memoriasSalvas) && msg.memoriasSalvas.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSidebarOpen(true)}
-                          className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1 rounded-full border"
-                          style={{
-                            backgroundColor: 'var(--bg-card)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          <Brain size={12} style={{ color: 'var(--accent)' }} />
-                          Memória permanente atualizada ({msg.memoriasSalvas.length})
-                        </button>
-                      )}
-
-                      <div
-                        className={`w-full text-[15.5px] leading-[1.65] ${
-                          state.profile.chatResponseFont === 'serif' ? 'font-serif-editorial' : ''
-                        }`}
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {renderMessageBody(msg.content)}
-                      </div>
-
-                      <ChatActionCards
-                        messageId={msg.id}
-                        acao={msg.acao}
-                        acaoGmail={msg.acaoGmail}
-                        acaoWhatsApp={msg.acaoWhatsApp}
-                        renderReceipt={msg.renderReceipt}
-                        hasAppOperations={Boolean(
-                          (msg.operacoesAppPropostas && msg.operacoesAppPropostas.length > 0) ||
-                            (msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0),
-                        )}
-                        suppressLegacyMissionCards={
-                          Array.isArray(msg.operacoesAppPropostas) &&
-                          msg.operacoesAppPropostas.length > 0 &&
-                          (msg.operacoesAppStatus === 'aplicado' ||
-                            msg.operacoesAppStatus === 'desfeito')
-                        }
-                        onOpenCalendarPermission={openPermissionPopup}
-                        onOpenGmailPermission={(msgId, gmailAction) => {
-                          setPermissionError(null);
-                          setPendingPermission({ kind: 'gmail', messageId: msgId, gmailAction });
-                        }}
-                        onOpenWhatsAppPermission={(msgId, whatsappAction) => {
-                          setPermissionError(null);
-                          setPendingPermission({
-                            kind: 'whatsapp',
-                            messageId: msgId,
-                            whatsappAction,
-                          });
-                        }}
-                        onApplyMissions={onApplyChatMissions}
-                        onApplyFreeWindows={onApplyFreeWindows}
-                        onExportSuggestedICS={onExportSuggestedICS}
-                        onMarkActionApplied={(msgId) => markActionState(msgId, { aplicado: true })}
-                      />
-
-                      {isLastAssistant && !loading && msg.content.trim() && (
-                        <div className="ml-1 flex flex-wrap items-center gap-1 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!navigator.clipboard?.writeText) {
-                                setError('A área de transferência não está disponível neste dispositivo.');
-                                return;
-                              }
-                              void navigator.clipboard.writeText(msg.content).catch(() => {
-                                setError('Não foi possível copiar a resposta. Verifique a permissão da área de transferência.');
-                              });
-                            }}
-                            aria-label="Copiar resposta do Orion"
-                            className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            <Copy size={16} strokeWidth={1.8} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const previousPrompt = messages
-                                .slice(0, msgIdx)
-                                .reverse()
-                                .find((message) => message.role === 'user')?.content;
-                              if (previousPrompt) void sendMessage(previousPrompt);
-                            }}
-                            aria-label="Gerar resposta novamente"
-                            className="w-9 h-9 rounded-full flex items-center justify-center transition-colors"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            <RefreshCw size={16} strokeWidth={1.8} />
-                          </button>
-                          <p className="basis-full pt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            O Orion pode cometer erros. Confira ações importantes.
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Quick reply suggestions (only on latest assistant message) */}
-                      {isLastAssistant &&
-                        !loading &&
-                        Array.isArray(msg.sugestoesRapidas) &&
-                        msg.sugestoesRapidas.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {msg.sugestoesRapidas.map((suggestion, idx) => (
-                              <motion.button
-                                key={suggestion}
-                                type="button"
-                                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{
-                                  duration: prefersReducedMotion ? 0.1 : 0.22,
-                                  delay: prefersReducedMotion ? 0 : idx * 0.045,
-                                  ease: META_EASE,
-                                }}
-                                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                                onClick={() => void sendMessage(suggestion)}
-                                className="min-h-[36px] px-3.5 py-1.5 rounded-full border text-[12px] font-medium text-left transition-colors"
-                                style={{
-                                  backgroundColor: 'var(--bg-card)',
-                                  borderColor: 'var(--border-strong)',
-                                  color: 'var(--text-primary)',
-                                }}
-                              >
-                                {suggestion}
-                              </motion.button>
-                            ))}
-                          </div>
-                        )}
-                    </div>
-                  )}
-                </motion.div>
-              );
-            })}
-
-            {(loading || (pendingPermission?.kind === 'app' && pendingPermission.stagedMessage)) && (() => {
-              const stagedAppDesc =
-                pendingPermission?.kind === 'app' && pendingPermission.operations.length > 0
-                  ? buildAppPermissionDescriptor(pendingPermission.operations, state, todayStr)
-                  : null;
-              const lastUserText =
-                [...messages].reverse().find((m) => m.role === 'user')?.content || '';
-              const liveMentionsCalendar =
-                loading &&
-                !googleCalendarConnected &&
-                (/google\s*calendar|calend[aá]rio/i.test(lastUserText) ||
-                  detectCalendarIntentInPrompt(lastUserText));
-              const liveMentionsGmail =
-                loading &&
-                !googleCalendarConnected &&
-                /\bgmail\b|e-?mail|caixa de entrada/i.test(lastUserText);
-              const liveMentionsWhatsApp =
-                loading &&
-                !whatsappConnected &&
-                /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(lastUserText);
-
-              const liveIsWebResearch =
-                loading &&
-                (classifyOrionIntent(lastUserText) === 'ADVISORY_SUGGESTION' ||
-                  /\b(pesquis\w*|busqu\w*|procur\w*|estud\w*|roteir\w*|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|roadmap)\b/i.test(
-                    lastUserText,
-                  ));
-
-              return (
-                <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
-                  <OrionTraceBar
-                    label={
-                      pendingPermission?.kind === 'app' && pendingPermission.stagedMessage
-                        ? 'Aguardando sua permissão para continuar...'
-                        : liveIsWebResearch
-                          ? 'Pesquisando fontes na web...'
-                          : liveTraceSteps[liveStepIndex]?.title ||
-                            'Analisando ferramentas e rotina do META...'
-                    }
-                    isRunning={true}
-                    onOpenSummary={() =>
-                      setTraceSheetState({
-                        open: true,
-                        steps:
-                          pendingPermission?.kind === 'app' &&
-                          pendingPermission.stagedMessage?.etapasPensamento
-                            ? pendingPermission.stagedMessage.etapasPensamento
-                            : liveTraceSteps,
-                        isRunning: true,
-                      })
-                    }
-                  />
-
-                  {liveMentionsCalendar && (
-                    <OrionCalendarConnectCard
-                      connected={googleCalendarConnected}
-                      connecting={connectingCalendarInline}
-                      isDarkMode={isDarkMode}
-                      errorMessage={inlineCalendarError}
-                      onConnect={() => void handleInlineGoogleCalendarConnect()}
                     />
-                  )}
-
-                  {liveMentionsGmail && (
-                    <OrionGmailConnectCard
-                      connected={googleCalendarConnected && !gmailAuthNeeded}
-                      connecting={connectingCalendarInline}
-                      isDarkMode={isDarkMode}
-                      errorMessage={inlineCalendarError}
-                      onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
-                    />
-                  )}
-
-                  {liveMentionsWhatsApp && (
-                    <OrionWhatsAppConnectCard
-                      connected={whatsappConnected}
-                      isDarkMode={isDarkMode}
-                      onConnect={() => setWhatsappModalOpen(true)}
-                    />
-                  )}
-
-                  {pendingPermission?.kind === 'app' && pendingPermission.stagedMessage && (
-                    <OrionInlineActionCard
-                      title={
-                        stagedAppDesc?.isDestructive
-                          ? 'App META · Excluir itens'
-                          : 'App META · Alterar rotina'
-                      }
-                      subtitle="O Orion precisa de permissão para continuar."
-                      status="pending"
-                      isDestructive={Boolean(stagedAppDesc?.isDestructive)}
-                      isDarkMode={isDarkMode}
-                      onAction={() =>
-                        openAppPermissionPopup(
-                          pendingPermission.messageId,
-                          pendingPermission.operations,
-                          pendingPermission.stagedMessage,
-                          pendingPermission.resolvedMode,
-                        )
-                      }
-                    />
-                  )}
-                </div>
-              );
-            })()}
-
-            {error && (
-              <div
-                role="alert"
-                className="rounded-[16px] p-3 text-[12.5px] space-y-2"
-                style={{
-                  backgroundColor: 'var(--pastel-rose-bg)',
-                  color: 'var(--pastel-rose-fg)',
-                }}
-              >
-                <p>{error}</p>
-                {errorCode && (
-                  <p className="text-[11px] opacity-75 font-mono">
-                    Código: {errorCode}
-                  </p>
-                )}
-                {onOpenProfile &&
-                  (isNativeApp ||
-                    /servidor meta|render|gemini_api_key|api\/health|html/i.test(error)) && (
                     <button
                       type="button"
-                      onClick={onOpenProfile}
-                      className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold"
-                      style={{
-                        backgroundColor: 'var(--bg-app)',
-                        color: 'var(--text-primary)',
-                      }}
+                      onClick={handleToggleAnonymousMode}
+                      aria-label="Fechar conversa anônima"
+                      className="flex h-10 w-10 items-center justify-center transition-opacity active:opacity-70"
+                      style={{ color: 'var(--text-primary)' }}
                     >
-                      Abrir Perfil & Servidor META
+                      <X size={16} strokeWidth={2} />
                     </button>
-                  )}
+                  </motion.div>
+                )}
+                {!isAnonymousMode && messages.length > 0 && (
+                  <motion.div
+                    key="new-chat-slot"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { width: 'auto', opacity: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { width: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: META_EASE }}
+                    className="flex items-center overflow-hidden"
+                  >
+                    <span
+                      className="h-4 w-px"
+                      style={{ backgroundColor: 'var(--claude-border, rgba(255,255,255,0.08))' }}
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleNewChatClick('geral')}
+                      aria-label="Nova conversa"
+                      title="Nova conversa"
+                      className="flex h-10 w-10 items-center justify-center transition-opacity active:opacity-70"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <SquarePen size={16} strokeWidth={1.85} />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          </header>
+
+          {/* Inset #141413 Rounded-28px Card Stage (00:00 - 00:18) */}
+          <div
+            className="relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px] border"
+            style={{
+              backgroundColor: 'var(--claude-card-inset, #141413)',
+              borderColor: 'var(--claude-border, rgba(255,255,255,0.07))',
+            }}
+          >
+            {/* Flying Ghost Flight Animation Overlay (00:08 & 00:10) */}
+            <ClaudeFlyingGhostOverlay triggerKey={ghostFlightKey} active={isAnonymousMode} />
+
+            {/* Subtle Routine Progress Bar when conducting a step-by-step plan */}
+            {grillProgress !== null && messages.length > 0 && (
+              <div
+                className="mx-3.5 mt-3 shrink-0 rounded-[16px] px-3.5 py-2 border flex items-center gap-3"
+                style={{
+                  backgroundColor: 'var(--claude-composer-bg, #222220)',
+                  borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                }}
+              >
+                <span
+                  className="text-[11.5px] font-semibold whitespace-nowrap"
+                  style={{ color: 'var(--claude-coral, #D97757)' }}
+                >
+                  Mapeamento de rotina
+                </span>
+                <div
+                  className="flex-1 h-1.5 rounded-full overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.max(12, grillProgress)}%`,
+                      backgroundColor: 'var(--claude-coral, #D97757)',
+                    }}
+                  />
+                </div>
+                <span
+                  className="text-[11.5px] font-bold tabular-nums"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {grillProgress}%
+                </span>
               </div>
             )}
 
+            {/* Main Conversational Scroll Canvas */}
             <div
-              ref={scrollEndRef}
-              className={isKeyboardOpen ? 'h-20' : 'h-36'}
-              aria-hidden="true"
-            />
-          </div>
-        )}
-      </div>
+              ref={chatContentRef}
+              className="flex-1 min-h-0 overflow-y-auto px-4 pt-3 pb-2 flex flex-col"
+            >
+              {messages.length === 0 ? (
+                isAnonymousMode ? (
+                  /* Native Claude Anonymous Mode Empty State (00:09) */
+                  <motion.div
+                    key="claude-anonymous-empty"
+                    initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.24, ease: META_EASE }}
+                    className="flex-1 flex flex-col items-center justify-center text-center px-4 pb-8"
+                  >
+                    <div
+                      className="mb-3 flex h-12 w-12 items-center justify-center"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <ClaudeGhostIcon size={34} active={true} />
+                    </div>
+                    <h1
+                      className="text-[19px] font-semibold tracking-[-0.015em]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      Anônimo
+                    </h1>
+                    <p
+                      className="mt-2 max-w-[292px] text-[13.5px] leading-[1.48]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      As conversas anônimas ficam fora do seu histórico e da pesquisa e não são usadas para salvar memórias.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowAnonymousInfoSheet(true)}
+                      className="mt-4 text-[13px] font-medium underline underline-offset-4 transition-opacity active:opacity-70"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Saiba mais
+                    </button>
+                  </motion.div>
+                ) : (
+                  /* Native Claude Mobile Empty State (00:00) */
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-2 pb-6">
+                    <div className="flex flex-col items-center gap-3.5">
+                      <ClaudeStarburstMark size={36} animate={true} thinking={loading} />
+                      <h1
+                        className="font-serif-editorial text-[30px] font-normal leading-[1.18] tracking-[-0.02em] text-balance"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {getEditorialGreeting(new Date())}, {userName}
+                      </h1>
 
-      {/* ChatGPT-inspired Auto-Expanding Multiline Composer */}
-      <div
-        className={`sticky z-20 pt-2 bottom-0 relative ${
-          isKeyboardOpen
-            ? 'pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]'
-            : 'pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]'
-        }`}
-        style={{ backgroundColor: 'var(--bg-app)' }}
-      >
-        {messages.length > 0 && (
-          <div
-            className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 z-30 pointer-events-none transition-all duration-200 ${
-              showScrollToBottom
-                ? 'opacity-100 translate-y-0'
-                : 'opacity-0 translate-y-2'
-            }`}
-            aria-hidden={!showScrollToBottom}
-          >
-            <button
-              type="button"
-              aria-label="Voltar para o fim da conversa"
-              tabIndex={showScrollToBottom ? 0 : -1}
-              onClick={forceScrollToBottomNow}
-              className={`${
-                showScrollToBottom ? 'pointer-events-auto' : 'pointer-events-none'
-              } w-9 h-9 rounded-full border shadow-lg flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2`}
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ArrowDown size={16} />
-            </button>
-          </div>
-        )}
+                      {activeProject ? (
+                        <div
+                          className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                            borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <FolderKanban size={13} style={{ color: 'var(--claude-blue-focus, #3B82F6)' }} />
+                          <span className="max-w-[190px] truncate">{activeProject.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveProject(null)}
+                            aria-label="Remover projeto ativo"
+                            className="ml-0.5 opacity-70 hover:opacity-100"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowStarterSuggestions((v) => !v)}
+                          aria-expanded={showStarterSuggestions}
+                          aria-label="O que vamos pensar juntos?"
+                          className="inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-[12.5px] transition-opacity active:opacity-80"
+                          style={{
+                            backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                            borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span>Orion v2</span>
+                          <span aria-hidden="true" className="opacity-45">·</span>
+                          <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                            Conectores
+                          </span>
+                        </button>
+                      )}
+                    </div>
 
-        {showQuickMenu && (
-          <div
-            className="absolute bottom-full left-0 mb-3 z-30 w-60 rounded-[20px] border p-1.5 shadow-xl"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                void sendMessage('Me ajude a organizar minha rotina passo a passo com base no meu app atual.');
-              }}
-              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <Compass size={16} style={{ color: 'var(--text-secondary)' }} />
-              Organizar rotina
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                void sendMessage('Leia minha agenda atual do Google Calendar e resuma meus compromissos.');
-              }}
-              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <CalendarPlus size={16} style={{ color: 'var(--text-secondary)' }} />
-              Google Calendar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowQuickMenu(false);
-                void sendMessage('Leia meus e-mails recentes do Gmail e resuma o que precisa de atenção.');
-              }}
-              className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <Mail size={16} style={{ color: 'var(--text-secondary)' }} />
-              Ler Gmail
-            </button>
-            <div className="mt-1 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-              <button
-                type="button"
-                onClick={() => {
+                    {/* Optional Expandable Routine & Profession Starters (keeps 00:00 pure by default) */}
+                    <AnimatePresence>
+                      {showStarterSuggestions && (
+                        <motion.div
+                          initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
+                          transition={{ duration: 0.2, ease: META_EASE }}
+                          className="mt-6 w-full max-w-[340px] space-y-2 text-left"
+                        >
+                          {userProfession && (
+                            <div className="space-y-1" data-testid="chat-profession-suggestions">
+                              <p
+                                className="px-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                                style={{ color: 'var(--claude-coral, #D97757)' }}
+                              >
+                                Para {userProfession.label}
+                              </p>
+                              {userProfession.suggestions.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => void sendMessage(item.prompt)}
+                                  className="w-full min-h-[42px] px-3 py-2 rounded-[14px] border flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-opacity active:opacity-75"
+                                  style={{
+                                    backgroundColor: 'var(--claude-composer-bg, #222220)',
+                                    borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  <Sparkles
+                                    size={14}
+                                    className="shrink-0"
+                                    style={{ color: 'var(--claude-coral, #D97757)' }}
+                                  />
+                                  <span className="truncate">{item.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="space-y-1">
+                            {STARTER_PROMPTS.map((item) => {
+                              const Icon = item.icon;
+                              return (
+                                <button
+                                  key={item.title}
+                                  type="button"
+                                  onClick={() => void sendMessage(item.prompt)}
+                                  className="w-full min-h-[42px] px-3 py-2 rounded-[14px] border flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-opacity active:opacity-75"
+                                  style={{
+                                    backgroundColor: 'var(--claude-composer-bg, #222220)',
+                                    borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                                    color: 'var(--text-primary)',
+                                  }}
+                                >
+                                  <Icon size={15} strokeWidth={1.9} />
+                                  <span className="truncate">{item.title}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )
+              ) : (
+                /* Active Conversation Stream (100% Preserving Orion v2 Receipts, Undo, HITL & Trace) */
+                <div ref={messageListRef} className="flex-1 space-y-5 pb-3 pt-1">
+                  {isAnonymousMode && (
+                    <div className="flex justify-center">
+                      <span
+                        className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                          borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <ClaudeGhostIcon size={13} active={true} />
+                        Sessão anônima · fora do histórico
+                      </span>
+                    </div>
+                  )}
+
+                  {messages.map((msg, msgIdx) => {
+                    const isUser = msg.role === 'user';
+                    const isLastAssistant = !isUser && msgIdx === messages.length - 1;
+                    const hasCompoundDeleteUpdate =
+                      Array.isArray(msg.operacoesAppPropostas) &&
+                      msg.operacoesAppPropostas.some((op) =>
+                        ['limpar_missoes', 'excluir_missoes', 'deduplicar_missoes'].includes(op.tipo),
+                      ) &&
+                      msg.operacoesAppPropostas.some((op) =>
+                        ['adicionar_missoes', 'editar_missoes'].includes(op.tipo),
+                      );
+                    const descriptorState = Array.isArray(msg.missionsUndoSnapshot)
+                      ? { ...state, missions: msg.missionsUndoSnapshot }
+                      : state;
+                    const appDescriptor =
+                      Array.isArray(msg.operacoesAppPropostas) &&
+                      msg.operacoesAppPropostas.length > 0
+                        ? buildAppPermissionDescriptor(
+                            msg.operacoesAppPropostas,
+                            descriptorState,
+                            todayStr,
+                          )
+                        : null;
+
+                    return (
+                      <motion.div
+                        key={msg.id}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: prefersReducedMotion ? 0.1 : 0.22, ease: META_EASE }}
+                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
+                      >
+                        {isUser ? (
+                          <div
+                            className="max-w-[85%] rounded-[20px] px-4 py-2.5 text-[15px] leading-[1.45] whitespace-pre-wrap break-words"
+                            style={{
+                              backgroundColor: 'var(--claude-composer-bg, #222220)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            {msg.content}
+                          </div>
+                        ) : (
+                          <div className="w-full space-y-2.5">
+                            {/* Claude-style expandable activity trace row (tap > to open Resumo sheet) */}
+                            {Array.isArray(msg.etapasPensamento) &&
+                              msg.etapasPensamento.length > 0 && (
+                                <div className="pl-0.5">
+                                  <OrionTraceBar
+                                    label={
+                                      msg.operacoesAppStatus === 'pendente'
+                                        ? 'Aguardando permissão para alterar o META'
+                                        : msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0
+                                          ? msg.resumoExecucaoApp[0]
+                                          : msg.precisaConectarGoogleCalendar
+                                            ? 'Verificando acesso ao Google Calendar'
+                                            : msg.etapasPensamento[0].title
+                                    }
+                                    isRunning={false}
+                                    stepCount={msg.etapasPensamento.length}
+                                    onOpenSummary={() =>
+                                      setTraceSheetState({
+                                        open: true,
+                                        steps: msg.etapasPensamento!,
+                                        isRunning: false,
+                                      })
+                                    }
+                                  />
+                                </div>
+                              )}
+
+                            {/* Inline Google Calendar Connect Card */}
+                            {msg.precisaConectarGoogleCalendar && (
+                              <OrionCalendarConnectCard
+                                connected={googleCalendarConnected}
+                                connecting={connectingCalendarInline}
+                                isDarkMode={isDarkMode}
+                                errorMessage={inlineCalendarError}
+                                onConnect={() => void handleInlineGoogleCalendarConnect()}
+                              />
+                            )}
+
+                            {/* Inline Gmail Connect Card */}
+                            {msg.precisaConectarGmail && (
+                              <OrionGmailConnectCard
+                                connected={googleCalendarConnected && !gmailAuthNeeded}
+                                connecting={connectingCalendarInline}
+                                isDarkMode={isDarkMode}
+                                errorMessage={inlineCalendarError}
+                                onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
+                              />
+                            )}
+
+                            {/* Inline WhatsApp QR Connect Card */}
+                            {msg.precisaConectarWhatsApp && (
+                              <OrionWhatsAppConnectCard
+                                connected={whatsappConnected}
+                                isDarkMode={isDarkMode}
+                                onConnect={() => setWhatsappModalOpen(true)}
+                              />
+                            )}
+
+                            {/* Inline Card for META App actions with Undo (Desfazer) */}
+                            {Array.isArray(msg.operacoesAppPropostas) &&
+                              msg.operacoesAppPropostas.length > 0 &&
+                              (appDescriptor ||
+                                msg.operacoesAppStatus === 'aplicado' ||
+                                msg.operacoesAppStatus === 'desfeito') && (
+                                <OrionInlineActionCard
+                                  title={
+                                    msg.operacoesAppStatus === 'aplicado' && hasCompoundDeleteUpdate
+                                      ? 'App META · Rotina atualizada'
+                                      : appDescriptor?.isDestructive
+                                        ? 'App META · Excluir itens'
+                                        : msg.operacoesAppStatus === 'desfeito'
+                                          ? 'App META · Ação desfeita'
+                                          : msg.operacoesAppStatus === 'aplicado'
+                                            ? 'App META · Rotina atualizada'
+                                            : 'App META · Alterar rotina'
+                                  }
+                                  subtitle={
+                                    msg.operacoesAppStatus === 'desfeito'
+                                      ? 'Missões restauradas para o estado anterior.'
+                                      : msg.operacoesAppStatus === 'aplicado'
+                                        ? msg.resumoExecucaoApp?.[0] || 'Alterações aplicadas no META.'
+                                        : msg.operacoesAppStatus === 'recusado'
+                                          ? 'Permissão recusada. Toque para revisar.'
+                                          : 'O Orion precisa de permissão para continuar.'
+                                  }
+                                  status={
+                                    msg.operacoesAppStatus === 'desfeito'
+                                      ? 'undone'
+                                      : msg.operacoesAppStatus === 'aplicado'
+                                        ? 'applied'
+                                        : msg.operacoesAppStatus === 'recusado'
+                                          ? 'declined'
+                                          : 'pending'
+                                  }
+                                  isDestructive={Boolean(appDescriptor?.isDestructive)}
+                                  isDarkMode={isDarkMode}
+                                  details={appDescriptor?.details}
+                                  onAction={() =>
+                                    openAppPermissionPopup(msg.id, msg.operacoesAppPropostas!)
+                                  }
+                                  onUndo={
+                                    msg.operacoesAppStatus === 'aplicado' &&
+                                    Array.isArray(msg.missionsUndoSnapshot)
+                                      ? () => {
+                                          const undoOps = buildUndoAppOperations(
+                                            msg.missionsUndoSnapshot!,
+                                            state.missions,
+                                            state.attributes,
+                                          );
+                                          if (undoOps.length > 0) {
+                                            onApplyOrionAppMutations(undoOps);
+                                          }
+                                          const reverseCalAction = buildCalendarReverseDeleteAction({
+                                            message: msg,
+                                            previousMissions: msg.missionsUndoSnapshot!,
+                                            currentMissions: state.missions,
+                                            calendarEvents: googleEvents,
+                                          });
+                                          if (reverseCalAction && googleCalendarConnected) {
+                                            openPermissionPopup(msg.id, reverseCalAction);
+                                          }
+                                          const undoSummary = reverseCalAction
+                                            ? 'Ação desfeita no App META. Confirme no pop-up para remover também do Google Calendar.'
+                                            : msg.acao?.aplicado
+                                              ? 'Ação desfeita no App META. Remova o evento externo no Google Calendar se necessário.'
+                                              : 'Ação desfeita pelo usuário.';
+                                          updateDisplayedMessages((prev) =>
+                                            prev.map((m) =>
+                                              m.id === msg.id
+                                                ? {
+                                                    ...m,
+                                                    operacoesAppStatus: 'desfeito',
+                                                    resumoExecucaoApp: [undoSummary],
+                                                  }
+                                                : m,
+                                            ),
+                                          );
+                                        }
+                                      : undefined
+                                  }
+                                />
+                              )}
+
+                            {/* Memory Saved Pill */}
+                            {Array.isArray(msg.memoriasSalvas) &&
+                              msg.memoriasSalvas.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSettingsOpen(true)}
+                                  className="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1 rounded-full border"
+                                  style={{
+                                    backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                                    borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <Brain size={12} style={{ color: 'var(--claude-coral, #D97757)' }} />
+                                  Memória permanente atualizada ({msg.memoriasSalvas.length})
+                                </button>
+                              )}
+
+                            <div
+                              className={`w-full text-[15.5px] leading-[1.65] ${
+                                state.profile.chatResponseFont === 'serif'
+                                  ? 'font-serif-editorial'
+                                  : ''
+                              }`}
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {renderMessageBody(msg.content)}
+                            </div>
+
+                            <ChatActionCards
+                              messageId={msg.id}
+                              acao={msg.acao}
+                              acaoGmail={msg.acaoGmail}
+                              acaoWhatsApp={msg.acaoWhatsApp}
+                              renderReceipt={msg.renderReceipt}
+                              hasAppOperations={Boolean(
+                                (msg.operacoesAppPropostas &&
+                                  msg.operacoesAppPropostas.length > 0) ||
+                                  (msg.resumoExecucaoApp && msg.resumoExecucaoApp.length > 0),
+                              )}
+                              suppressLegacyMissionCards={
+                                Array.isArray(msg.operacoesAppPropostas) &&
+                                msg.operacoesAppPropostas.length > 0 &&
+                                (msg.operacoesAppStatus === 'aplicado' ||
+                                  msg.operacoesAppStatus === 'desfeito')
+                              }
+                              onOpenCalendarPermission={openPermissionPopup}
+                              onOpenGmailPermission={(msgId, gmailAction) => {
+                                setPermissionError(null);
+                                setPendingPermission({
+                                  kind: 'gmail',
+                                  messageId: msgId,
+                                  gmailAction,
+                                });
+                              }}
+                              onOpenWhatsAppPermission={(msgId, whatsappAction) => {
+                                setPermissionError(null);
+                                setPendingPermission({
+                                  kind: 'whatsapp',
+                                  messageId: msgId,
+                                  whatsappAction,
+                                });
+                              }}
+                              onApplyMissions={onApplyChatMissions}
+                              onApplyFreeWindows={onApplyFreeWindows}
+                              onExportSuggestedICS={onExportSuggestedICS}
+                              onMarkActionApplied={(msgId) =>
+                                markActionState(msgId, { aplicado: true })
+                              }
+                            />
+
+                            {isLastAssistant && !loading && msg.content.trim() && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <span className="mr-1 inline-flex items-center">
+                                  <ClaudeStarburstMark size={15} animate={false} />
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!navigator.clipboard?.writeText) {
+                                      setError(
+                                        'A área de transferência não está disponível neste dispositivo.',
+                                      );
+                                      return;
+                                    }
+                                    void navigator.clipboard.writeText(msg.content).catch(() => {
+                                      setError(
+                                        'Não foi possível copiar a resposta. Verifique a permissão da área de transferência.',
+                                      );
+                                    });
+                                  }}
+                                  aria-label="Copiar resposta do Orion"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center transition-opacity active:opacity-70"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                >
+                                  <Copy size={15} strokeWidth={1.8} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const previousPrompt = messages
+                                      .slice(0, msgIdx)
+                                      .reverse()
+                                      .find((message) => message.role === 'user')?.content;
+                                    if (previousPrompt) void sendMessage(previousPrompt);
+                                  }}
+                                  aria-label="Gerar resposta novamente"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center transition-opacity active:opacity-70"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                >
+                                  <RefreshCw size={15} strokeWidth={1.8} />
+                                </button>
+                                <p
+                                  className="basis-full pt-0.5 text-[11px]"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  O Orion pode cometer erros. Confira ações importantes.
+                                </p>
+                              </div>
+                            )}
+
+                            {/* Quick reply suggestions (only on latest assistant message) */}
+                            {isLastAssistant &&
+                              !loading &&
+                              Array.isArray(msg.sugestoesRapidas) &&
+                              msg.sugestoesRapidas.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                  {msg.sugestoesRapidas.map((suggestion, idx) => (
+                                    <motion.button
+                                      key={suggestion}
+                                      type="button"
+                                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                                      animate={{ opacity: 1, y: 0 }}
+                                      transition={{
+                                        duration: prefersReducedMotion ? 0.1 : 0.22,
+                                        delay: prefersReducedMotion ? 0 : idx * 0.045,
+                                        ease: META_EASE,
+                                      }}
+                                      whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                                      onClick={() => void sendMessage(suggestion)}
+                                      className="min-h-[34px] px-3.5 py-1.5 rounded-full border text-[12px] font-medium text-left transition-colors"
+                                      style={{
+                                        backgroundColor: 'var(--claude-composer-bg, #222220)',
+                                        borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                                        color: 'var(--text-primary)',
+                                      }}
+                                    >
+                                      {suggestion}
+                                    </motion.button>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
+                        )}
+                      </motion.div>
+                    );
+                  })}
+
+                  {(loading ||
+                    (pendingPermission?.kind === 'app' && pendingPermission.stagedMessage)) &&
+                    (() => {
+                      const stagedAppDesc =
+                        pendingPermission?.kind === 'app' &&
+                        pendingPermission.operations.length > 0
+                          ? buildAppPermissionDescriptor(
+                              pendingPermission.operations,
+                              state,
+                              todayStr,
+                            )
+                          : null;
+                      const lastUserText =
+                        [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+                      const liveMentionsCalendar =
+                        loading &&
+                        !googleCalendarConnected &&
+                        (/google\s*calendar|calend[aá]rio/i.test(lastUserText) ||
+                          detectCalendarIntentInPrompt(lastUserText));
+                      const liveMentionsGmail =
+                        loading &&
+                        !googleCalendarConnected &&
+                        /\bgmail\b|e-?mail|caixa de entrada/i.test(lastUserText);
+                      const liveMentionsWhatsApp =
+                        loading &&
+                        !whatsappConnected &&
+                        /\bwhatsapp\b|\bwpp\b|\bzap\b/i.test(lastUserText);
+
+                      const liveIsWebResearch =
+                        loading &&
+                        (classifyOrionIntent(lastUserText) === 'ADVISORY_SUGGESTION' ||
+                          /\b(pesquis\w*|busqu\w*|procur\w*|estud\w*|roteir\w*|boas\s+pr[aá]ticas|melhores\s+pr[aá]ticas|roadmap)\b/i.test(
+                            lastUserText,
+                          ));
+
+                      return (
+                        <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
+                          <div className="flex items-center gap-2">
+                            <ClaudeStarburstMark size={16} animate={false} thinking={true} />
+                            <div className="flex-1 min-w-0">
+                              <OrionTraceBar
+                                label={
+                                  pendingPermission?.kind === 'app' &&
+                                  pendingPermission.stagedMessage
+                                    ? 'Aguardando sua permissão para continuar...'
+                                    : liveIsWebResearch
+                                      ? 'Pesquisando fontes na web...'
+                                      : liveTraceSteps[liveStepIndex]?.title ||
+                                        'Analisando ferramentas e rotina do META...'
+                                }
+                                isRunning={true}
+                                onOpenSummary={() =>
+                                  setTraceSheetState({
+                                    open: true,
+                                    steps:
+                                      pendingPermission?.kind === 'app' &&
+                                      pendingPermission.stagedMessage?.etapasPensamento
+                                        ? pendingPermission.stagedMessage.etapasPensamento
+                                        : liveTraceSteps,
+                                    isRunning: true,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          {liveMentionsCalendar && (
+                            <OrionCalendarConnectCard
+                              connected={googleCalendarConnected}
+                              connecting={connectingCalendarInline}
+                              isDarkMode={isDarkMode}
+                              errorMessage={inlineCalendarError}
+                              onConnect={() => void handleInlineGoogleCalendarConnect()}
+                            />
+                          )}
+
+                          {liveMentionsGmail && (
+                            <OrionGmailConnectCard
+                              connected={googleCalendarConnected && !gmailAuthNeeded}
+                              connecting={connectingCalendarInline}
+                              isDarkMode={isDarkMode}
+                              errorMessage={inlineCalendarError}
+                              onConnect={() => void handleInlineGoogleCalendarConnect('gmail')}
+                            />
+                          )}
+
+                          {liveMentionsWhatsApp && (
+                            <OrionWhatsAppConnectCard
+                              connected={whatsappConnected}
+                              isDarkMode={isDarkMode}
+                              onConnect={() => setWhatsappModalOpen(true)}
+                            />
+                          )}
+
+                          {pendingPermission?.kind === 'app' &&
+                            pendingPermission.stagedMessage && (
+                              <OrionInlineActionCard
+                                title={
+                                  stagedAppDesc?.isDestructive
+                                    ? 'App META · Excluir itens'
+                                    : 'App META · Alterar rotina'
+                                }
+                                subtitle="O Orion precisa de permissão para continuar."
+                                status="pending"
+                                isDestructive={Boolean(stagedAppDesc?.isDestructive)}
+                                isDarkMode={isDarkMode}
+                                onAction={() =>
+                                  openAppPermissionPopup(
+                                    pendingPermission.messageId,
+                                    pendingPermission.operations,
+                                    pendingPermission.stagedMessage,
+                                    pendingPermission.resolvedMode,
+                                  )
+                                }
+                              />
+                            )}
+                        </div>
+                      );
+                    })()}
+
+                  {error && (
+                    <div
+                      role="alert"
+                      className="rounded-[16px] p-3 text-[12.5px] space-y-2"
+                      style={{
+                        backgroundColor: 'var(--pastel-rose-bg)',
+                        color: 'var(--pastel-rose-fg)',
+                      }}
+                    >
+                      <p>{error}</p>
+                      {errorCode && (
+                        <p className="text-[11px] opacity-75 font-mono">Código: {errorCode}</p>
+                      )}
+                      {onOpenProfile &&
+                        (isNativeApp ||
+                          /servidor meta|render|gemini_api_key|api\/health|html/i.test(error)) && (
+                          <button
+                            type="button"
+                            onClick={onOpenProfile}
+                            className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold"
+                            style={{
+                              backgroundColor: 'var(--bg-app)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            Abrir Perfil &amp; Servidor META
+                          </button>
+                        )}
+                    </div>
+                  )}
+
+                  <div
+                    ref={scrollEndRef}
+                    className={isKeyboardOpen ? 'h-8' : 'h-12'}
+                    aria-hidden="true"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Morphing Claude Composer + Floating Scroll-to-Bottom + Plus Popover */}
+            <div className="relative shrink-0 px-3 pb-3 pt-1">
+              {messages.length > 0 && (
+                <div
+                  className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 z-30 pointer-events-none transition-all duration-200 ${
+                    showScrollToBottom
+                      ? 'opacity-100 translate-y-0'
+                      : 'opacity-0 translate-y-2'
+                  }`}
+                  aria-hidden={!showScrollToBottom}
+                >
+                  <button
+                    type="button"
+                    aria-label="Voltar para o fim da conversa"
+                    tabIndex={showScrollToBottom ? 0 : -1}
+                    onClick={forceScrollToBottomNow}
+                    className={`${
+                      showScrollToBottom ? 'pointer-events-auto' : 'pointer-events-none'
+                    } w-9 h-9 rounded-full border shadow-lg flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2`}
+                    style={{
+                      backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                      borderColor: 'var(--claude-border, rgba(255,255,255,0.12))',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <ArrowDown size={16} />
+                  </button>
+                </div>
+              )}
+
+              <ClaudePlusPopover
+                open={showQuickMenu}
+                onClose={() => setShowQuickMenu(false)}
+                onAddAttachments={handleAddComposerAttachments}
+                onSelectProject={() => {
+                  setShowQuickMenu(false);
+                  const existing = loadClaudeProjects().filter((p) => !p.archived);
+                  if (existing.length > 0 && !activeProject) {
+                    setActiveProject(existing[0]);
+                  } else {
+                    setActiveSubTab('projects');
+                  }
+                }}
+                onOpenConnectors={() => {
+                  setShowQuickMenu(false);
+                  setConnectorsOpen(true);
+                }}
+                onOpenMore={() => {
                   setShowQuickMenu(false);
                   setShowMoreSheet(true);
                 }}
-                className="w-full min-h-[44px] px-3 rounded-[13px] flex items-center gap-2.5 text-left text-[13.5px] font-medium transition-colors hover:opacity-80"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <MoreVertical size={16} style={{ color: 'var(--text-secondary)' }} />
-                Mais
-              </button>
+                anchorRef={plusButtonRef}
+              />
+
+              <ClaudeComposer
+                value={input}
+                onChange={setInput}
+                onSubmit={() => void sendMessage()}
+                onStop={() => {
+                  sendingLockRef.current = false;
+                  setLoading(false);
+                }}
+                isLoading={loading}
+                mode={selectedChatMode}
+                onModeChange={setSelectedChatMode}
+                placeholder={isAnonymousMode ? 'Pergunte ao Claude' : 'Pergunte ao Claude'}
+                attachments={attachments}
+                onRemoveAttachment={handleRemoveComposerAttachment}
+                isPlusMenuOpen={showQuickMenu}
+                onTogglePlusMenu={() => setShowQuickMenu((v) => !v)}
+                plusButtonRef={plusButtonRef}
+                onVoiceModeClick={() => setSettingsOpen(true)}
+                onFocusChange={(focused) => {
+                  if (focused && messages.length > 0) {
+                    window.setTimeout(() => scrollToBottom('smooth'), 120);
+                  }
+                }}
+              />
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendMessage();
+      {activeSubTab === 'projects' && (
+        <ClaudeProjectsView
+          onOpenDrawer={() => setSidebarOpen(true)}
+          threads={threads}
+          activeProjectId={activeProject?.id ?? null}
+          onSelectProject={(project) => setActiveProject(project)}
+          onStartProjectChat={(project) => {
+            setActiveProject(project);
+            setActiveSubTab('chat');
+            handleNewChatClick('geral');
           }}
-          className="border shadow-sm grid grid-cols-[38px_minmax(0,1fr)_38px] items-center rounded-[28px] px-2 py-1.5 gap-2 transition-all duration-150"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
+          onOpenThread={(threadId) => {
+            setIsAnonymousMode(false);
+            onSelectThread(threadId);
+            setActiveSubTab('chat');
           }}
-        >
-          <button
-            type="button"
-            onClick={() => setShowQuickMenu((v) => !v)}
-            aria-label="Atalhos do Orion"
-            aria-expanded={showQuickMenu}
-            className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 col-start-1 self-end"
-            style={{
-              backgroundColor: showQuickMenu ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-              color: showQuickMenu ? 'var(--accent)' : 'var(--text-primary)',
-            }}
-          >
-            <Plus size={19} strokeWidth={1.9} />
-          </button>
+        />
+      )}
 
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onFocus={() => {
-              window.setTimeout(() => scrollToBottom('smooth'), 100);
-              window.setTimeout(() => scrollToBottom('smooth'), 260);
-              window.setTimeout(() => scrollToBottom('smooth'), 420);
-            }}
-            onKeyDown={(e) => {
-              const isFinePointer =
-                typeof window !== 'undefined' &&
-                window.matchMedia?.('(pointer: fine)').matches;
-              const isShortcutSubmit = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
-              if (
-                ((e.key === 'Enter' && !e.shiftKey && isFinePointer) || isShortcutSubmit) &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                void sendMessage();
-                if (isFinePointer) {
-                  window.requestAnimationFrame(() => inputRef.current?.focus());
-                }
-              }
-            }}
-            placeholder="Pergunte ao Orion"
-            aria-label="Mensagem para o Orion"
-            className="w-full min-w-0 bg-transparent text-[15.5px] leading-[1.45] outline-none resize-none col-start-2 py-1.5"
-            style={{
-              color: 'var(--text-primary)',
-              maxHeight: '180px',
-            }}
-          />
+      {activeSubTab === 'code' && (
+        <ClaudeCodeView
+          onOpenDrawer={() => setSidebarOpen(true)}
+          onOpenMcpTab={() => onNavigateTab?.('mcp')}
+          onStartCodeChat={() => {
+            setActiveSubTab('chat');
+            setSelectedChatMode('geral');
+            handleNewChatClick('geral');
+          }}
+          pendingMcpApprovals={pendingMcpApprovals}
+        />
+      )}
 
-          <button
-            type="submit"
-            disabled={!input.trim() || loading}
-            aria-label={loading ? 'Orion está respondendo' : 'Enviar mensagem ao Orion'}
-            className="w-[38px] h-[38px] rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-45 col-start-3 self-end"
-            style={{
-              backgroundColor: input.trim() && !loading ? '#F2F0EA' : 'var(--bg-card-soft)',
-              color: input.trim() && !loading ? '#141413' : 'var(--text-secondary)',
-            }}
-          >
-            {loading ? <Square size={12} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.2} />}
-          </button>
-        </form>
-      </div>
+      {activeSubTab === 'artifacts' && (
+        <ClaudeArtifactsView
+          onOpenDrawer={() => setSidebarOpen(true)}
+          threads={threads}
+          onSendArtifactPrompt={(prompt) => {
+            setActiveSubTab('chat');
+            void sendMessage(prompt);
+          }}
+          onOpenSourceThread={(threadId) => {
+            setIsAnonymousMode(false);
+            onSelectThread(threadId);
+            setActiveSubTab('chat');
+          }}
+          onTriggerVoiceMode={() => setSettingsOpen(true)}
+        />
+      )}
 
-      {/* Claude-style "Mais" bottom sheet for secondary composer actions */}
-      <AnimatePresence>
-        {showMoreSheet && (
-          <motion.div
-            className="fixed inset-0 z-[60] flex items-end justify-center"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0.08 : 0.18 }}
-          >
-            <button
-              type="button"
-              aria-label="Fechar menu Mais"
-              onClick={() => setShowMoreSheet(false)}
-              className="absolute inset-0"
-              style={{ backgroundColor: 'rgba(11, 11, 10, 0.4)' }}
-            />
-            <motion.div
-              initial={prefersReducedMotion ? false : { y: 28, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
-              transition={{ duration: prefersReducedMotion ? 0.08 : 0.24, ease: META_EASE }}
-              className="relative w-full md:max-w-[430px] rounded-t-[28px] border-t px-4 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <div className="flex justify-center pb-2" aria-hidden="true">
-                <span
-                  className="w-10 h-1 rounded-full"
-                  style={{ backgroundColor: 'var(--border-strong)' }}
-                />
-              </div>
-              <div className="flex items-center justify-between px-1 pb-1.5">
-                <p className="text-[15px] font-semibold">Mais</p>
-                <button
-                  type="button"
-                  onClick={() => setShowMoreSheet(false)}
-                  aria-label="Fechar menu Mais"
-                  className="w-9 h-9 rounded-full flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    setWhatsappModalOpen(true);
-                  }}
-                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <MessageCircle size={17} style={{ color: 'var(--text-secondary)' }} />
-                  {whatsappConnected ? 'WhatsApp conectado' : 'Conectar WhatsApp'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    setSidebarOpen(true);
-                  }}
-                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <Brain size={17} style={{ color: 'var(--text-secondary)' }} />
-                  Memória ({memories.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    handleNewChatClick('geral');
-                  }}
-                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <SquarePen size={17} style={{ color: 'var(--text-secondary)' }} />
-                  Nova conversa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    onOpenCalendarConnect();
-                  }}
-                  className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <CalendarPlus size={17} style={{ color: 'var(--text-secondary)' }} />
-                  Gerenciar Google Calendar
-                </button>
-                {onOpenProfile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMoreSheet(false);
-                      onOpenProfile();
-                    }}
-                    className="w-full min-h-[48px] px-3 rounded-[14px] flex items-center gap-3 text-left text-[14px] font-medium transition-colors hover:opacity-80"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    <SlidersHorizontal size={17} style={{ color: 'var(--text-secondary)' }} />
-                    Configurações
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Native Claude Mobile 4-Tab Bottom Bar on Outer #000000 Shell (00:00, 00:19, 00:31, 00:35) */}
+      <ClaudeBottomTabs
+        activeSubTab={activeSubTab}
+        onSelectSubTab={(nextSubTab) => {
+          setShowQuickMenu(false);
+          setActiveSubTab(nextSubTab);
+        }}
+        hidden={hideBottomTabs}
+        badges={pendingMcpApprovals > 0 ? { code: pendingMcpApprovals } : undefined}
+      />
 
-      {/* ChatGPT-style Slide-Out Chat Sidebar + Memory Manager */}
+      {/* Native Claude "Mais" Bottom Sheet (00:05) */}
+      <ClaudeMoreBottomSheet
+        open={showMoreSheet}
+        onClose={() => setShowMoreSheet(false)}
+        webSearchEnabled={webSearchEnabled}
+        onToggleWebSearch={setWebSearchEnabled}
+        memoryEnabled={memoryEnabled}
+        onToggleMemory={setMemoryEnabled}
+        onAddAttachments={handleAddComposerAttachments}
+      />
+
+      {/* Native Claude "Pesquisar conversas" Full-Screen Overlay (00:12-00:15) */}
+      <ClaudeSearchOverlay
+        open={searchOpen}
+        threads={threads}
+        activeChatId={activeThread.id}
+        pinnedChatIds={pinnedChatIds}
+        onClose={() => setSearchOpen(false)}
+        onSelectThread={(chatId) => {
+          setIsAnonymousMode(false);
+          onSelectThread(chatId);
+          setActiveSubTab('chat');
+        }}
+        onNewChat={() => handleNewChatClick('geral')}
+      />
+
+      {/* Native Claude Left Sidebar Drawer (00:44 & 00:49) */}
       <ChatSidebarDrawer
         open={sidebarOpen}
         userName={userName}
@@ -3109,9 +3271,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         googleCalendarConnected={googleCalendarConnected}
         alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
         isDarkMode={isDarkMode}
+        pinnedChatIds={pinnedChatIds}
+        onTogglePinThread={handleTogglePinThread}
         onToggleDarkMode={onToggleDarkMode}
         onClose={() => setSidebarOpen(false)}
-        onSelectThread={onSelectThread}
+        onSelectThread={(chatId) => {
+          setIsAnonymousMode(false);
+          onSelectThread(chatId);
+          setActiveSubTab('chat');
+        }}
         onNewChat={(mode) => handleNewChatClick(mode)}
         onDeleteThread={onDeleteThread}
         onAddMemory={(content, category) => {
@@ -3122,8 +3290,162 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onOpenProfile={onOpenProfile}
         onNavigateTab={onNavigateTab}
         onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
+        onOpenSearchAll={() => {
+          setSidebarOpen(false);
+          setSearchOpen(true);
+        }}
+        onOpenConnectors={() => {
+          setSidebarOpen(false);
+          setConnectorsOpen(true);
+        }}
+        onOpenSettings={() => {
+          setSidebarOpen(false);
+          setSettingsOpen(true);
+        }}
         pendingMcpApprovals={pendingMcpApprovals}
       />
+
+      {/* Native Claude "Conectores" Full-Screen Sheet (00:45-00:47, 01:11) */}
+      <ClaudeConnectorsSheet
+        open={connectorsOpen}
+        isDarkMode={isDarkMode}
+        googleCalendarConnected={googleCalendarConnected}
+        googleEventsCount={googleEvents.length}
+        gmailConnected={googleCalendarConnected && !gmailAuthNeeded}
+        whatsappConnected={whatsappConnected}
+        pendingMcpApprovals={pendingMcpApprovals}
+        onClose={() => setConnectorsOpen(false)}
+        onOpenCalendarConnect={() => {
+          setConnectorsOpen(false);
+          onOpenCalendarConnect();
+        }}
+        onOpenGmailConnect={() => {
+          setConnectorsOpen(false);
+          void handleInlineGoogleCalendarConnect('gmail');
+        }}
+        onOpenWhatsAppConnect={() => {
+          setConnectorsOpen(false);
+          setWhatsappModalOpen(true);
+        }}
+        onOpenMcpTab={() => {
+          setConnectorsOpen(false);
+          onNavigateTab?.('mcp');
+        }}
+      />
+
+      {/* Native Claude "Configurações" Full-Screen Drill-Down Sheet (00:51-01:19) */}
+      <ClaudeSettingsSheet
+        open={settingsOpen}
+        userName={state.profile.name?.trim() || 'Gustavo'}
+        cloudSynced={cloudSynced}
+        cloudUserEmail={cloudUserEmail}
+        theme={state.profile.theme}
+        isDarkMode={isDarkMode}
+        notificationsEnabled={state.profile.notificationsEnabled}
+        googleCalendarConnected={googleCalendarConnected}
+        alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
+        memories={memories}
+        onClose={() => setSettingsOpen(false)}
+        onSelectTheme={onSelectTheme}
+        onToggleDarkMode={onToggleDarkMode}
+        onUpdateProfile={onUpdateProfile}
+        onAddMemory={(content, category) => {
+          onSaveMemories([{ content, category, source: 'usuario' }]);
+        }}
+        onDeleteMemory={onDeleteMemory}
+        onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
+        onOpenCalendarConnect={() => {
+          setSettingsOpen(false);
+          onOpenCalendarConnect();
+        }}
+        onOpenConnectors={() => {
+          setSettingsOpen(false);
+          setConnectorsOpen(true);
+        }}
+        onOpenFullProfile={() => {
+          setSettingsOpen(false);
+          onOpenProfile?.();
+        }}
+        onNavigateTab={(tab) => {
+          setSettingsOpen(false);
+          onNavigateTab?.(tab);
+        }}
+        onReturnToMetaRoutine={() => {
+          setSettingsOpen(false);
+          onNavigateTab?.('home');
+        }}
+        onChangeFullscreenChats={setFullscreenChatsEnabled}
+        onChangeCustomInstructions={setCustomInstructions}
+      />
+
+      {/* Anonymous "Saiba mais" Info Sheet (00:09) */}
+      <AnimatePresence>
+        {showAnonymousInfoSheet && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Sobre o modo anônimo"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.18 }}
+            className="fixed inset-0 z-[70] flex items-end justify-center"
+          >
+            <button
+              type="button"
+              aria-label="Fechar informações do modo anônimo"
+              onClick={() => setShowAnonymousInfoSheet(false)}
+              className="absolute inset-0"
+              style={{ backgroundColor: 'rgba(0, 0, 0, 0.56)' }}
+            />
+            <motion.div
+              initial={prefersReducedMotion ? false : { y: 28, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
+              transition={prefersReducedMotion ? { duration: 0.08 } : CLAUDE_SPRING_SHEET}
+              className="relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] space-y-3"
+              style={{
+                backgroundColor: 'var(--claude-sheet-bg, #171716)',
+                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Info size={17} style={{ color: 'var(--claude-coral, #D97757)' }} />
+                  <h2 className="text-[16px] font-semibold">Sobre o modo anônimo</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAnonymousInfoSheet(false)}
+                  aria-label="Fechar"
+                  className="flex h-8 w-8 items-center justify-center rounded-full"
+                  style={{
+                    backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <p className="text-[13.5px] leading-[1.55]" style={{ color: 'var(--text-secondary)' }}>
+                Mensagens enviadas no modo anônimo vivem apenas nesta sessão temporária: não entram no histórico lateral, não aparecem na pesquisa de conversas e pausam o salvamento automático de memórias do Orion.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowAnonymousInfoSheet(false)}
+                className="w-full h-11 rounded-full text-[14.5px] font-medium"
+                style={{
+                  backgroundColor: 'var(--claude-cta-bg, #F2F0EA)',
+                  color: 'var(--claude-cta-fg, #141413)',
+                }}
+              >
+                Entendi
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Claude Desktop-style Tool Permission Popup (META App, Calendar, Gmail & WhatsApp) */}
       <OrionPermissionModal
