@@ -154,7 +154,9 @@ const SquiggleGlyph: React.FC = () => (
 
 const SKELETON_BAR_WIDTHS = ['42%', '68%', '35%', '76%', '49%', '62%'];
 
-export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
+const NATIVE_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
+const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
   onOpenDrawer,
   threads = [],
   activeProjectId = null,
@@ -365,11 +367,12 @@ export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
                           ? { opacity: 0 }
                           : { opacity: 0, scale: 0.96, y: -4 }
                       }
-                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      transition={{ duration: 0.18, ease: NATIVE_SHEET_EASE }}
                       className="absolute right-0 top-11 z-40 w-[196px] overflow-hidden rounded-[18px] p-1.5 shadow-2xl"
                       style={{
                         backgroundColor: 'var(--claude-popover-bg, #262624)',
                         border: '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                        willChange: 'transform, opacity',
                       }}
                     >
                       <button
@@ -441,16 +444,16 @@ export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
             {SKELETON_BAR_WIDTHS.map((width, idx) => (
               <div
                 key={idx}
-                className="flex items-center gap-3.5 animate-pulse"
+                className="flex items-center gap-3.5"
               >
                 <span
-                  className="h-[22px] w-[22px] shrink-0 rounded-[6px]"
+                  className="claude-shimmer h-[22px] w-[22px] shrink-0 rounded-[6px]"
                   style={{
                     backgroundColor: 'var(--claude-composer-bg, #222220)',
                   }}
                 />
                 <span
-                  className="h-3.5 rounded-full"
+                  className="claude-shimmer h-3.5 rounded-full"
                   style={{
                     width,
                     backgroundColor: 'var(--claude-composer-bg, #222220)',
@@ -864,8 +867,15 @@ export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0.08 : 0.2 }}
-            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/65"
+            transition={{
+              duration: prefersReducedMotion ? 0.08 : 0.2,
+              ease: NATIVE_SHEET_EASE,
+            }}
+            className="fixed inset-0 z-50 flex flex-col justify-end"
+            style={{
+              backgroundColor: 'rgba(0, 0, 0, 0.62)',
+              willChange: 'opacity',
+            }}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setCreateModalOpen(false);
@@ -880,13 +890,14 @@ export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }
+                  : { duration: 0.26, ease: NATIVE_SHEET_EASE }
               }
               className="mx-auto flex h-[94dvh] w-full max-w-[560px] flex-col rounded-t-[28px] overflow-hidden"
               style={{
                 backgroundColor: 'var(--claude-card-inset, #141413)',
                 color: 'var(--text-primary, #F2F0EA)',
                 borderTop: '1px solid var(--claude-border, rgba(255,255,255,0.08))',
+                willChange: 'transform',
               }}
             >
               {/* Modal Top Bar */}
@@ -984,5 +995,8 @@ export const ClaudeProjectsView: React.FC<ClaudeProjectsViewProps> = ({
     </div>
   );
 };
+
+export const ClaudeProjectsView = React.memo(ClaudeProjectsViewInner);
+ClaudeProjectsView.displayName = 'ClaudeProjectsView';
 
 export default ClaudeProjectsView;
