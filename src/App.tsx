@@ -2096,7 +2096,8 @@ export default function App() {
             : 'md:max-w-[430px] md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border md:shadow-[0_18px_50px_rgba(28,25,23,0.08)]'
         }`}
         style={{
-          backgroundColor: 'var(--bg-app)',
+          backgroundColor:
+            activeTab === 'chat' ? 'var(--claude-shell-outer, #000000)' : 'var(--bg-app)',
           borderColor: 'var(--border-subtle)',
         }}
       >
@@ -2173,9 +2174,11 @@ export default function App() {
 
             <main
               className={
-                isOnline && !(pendingMcpApprovals > 0 && activeTab !== 'mcp')
-                  ? 'px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))]'
-                  : 'px-5 pt-3'
+                activeTab === 'chat'
+                  ? 'p-0'
+                  : isOnline && !(pendingMcpApprovals > 0 && activeTab !== 'mcp')
+                    ? 'px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))]'
+                    : 'px-5 pt-3'
               }
             >
               <motion.div
@@ -2255,6 +2258,18 @@ export default function App() {
                   isDarkMode={isDarkMode}
                   isKeyboardOpen={activeTab === 'chat' && isKeyboardOpen}
                   onToggleDarkMode={handleToggleDarkMode}
+                  onSelectTheme={(nextTheme) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...prev.profile, theme: nextTheme },
+                    }))
+                  }
+                  onUpdateProfile={(patch) =>
+                    setState((prev) => ({
+                      ...prev,
+                      profile: { ...prev.profile, ...patch },
+                    }))
+                  }
                   onSelectThread={handleSelectChatThread}
                   onCreateNewChat={handleCreateNewChat}
                   onDeleteThread={handleDeleteChatThread}
