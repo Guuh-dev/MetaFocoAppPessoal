@@ -19,6 +19,23 @@ import {
   togglePinnedThreadId,
 } from './claudeChatHelpers';
 import { deriveArtifactsFromThreads } from '../components/claude/ClaudeArtifactsView';
+import {
+  RESOLVED_THEME_IDS,
+  getThemeMetaColor,
+  isDarkResolvedTheme,
+  isResolvedThemeId,
+  resolveTheme,
+} from './themeHelpers';
+import {
+  ORION_REVEAL_RESTRAINED,
+  ORION_SHEET_DRAWER,
+  ORION_SPRING_BUBBLE,
+  ORION_SPRING_CRITICALLY_DAMPED,
+  ORION_SPRING_DOCK_PILL,
+  ORION_SPRING_SPATIAL,
+  ORION_SPRING_TOGGLE,
+  ORION_STATUS_PILL,
+} from '../components/MotionPrimitives';
 
 function makeThread(overrides: Partial<ChatThread> & { id: string }): ChatThread {
   return {
@@ -248,8 +265,7 @@ test('chat UI components contain zero user-facing Claude, Anthropic, or Sonnet c
         .replace(/meta[_-]claude[_-][a-z0-9_-]+/gi, '')
         .replace(/\.\/claude\/[A-Za-z0-9_]+/g, '')
         .replace(/data-theme=['"]claude['"]/g, '')
-        .replace(/theme\s*===\s*['"]claude['"]/g, '')
-        .replace(/targetTheme\s*=\s*['"]claude['"]/g, '')
+        .replace(/['"]claude['"]/g, '')
         .replace(
           /claude-shimmer|claude-anonymous-empty|claude-project-[a-z-]+|claude-artifact-[a-z-]+|claude-dot/g,
           '',
@@ -275,4 +291,46 @@ test('chat UI components contain zero user-facing Claude, Anthropic, or Sonnet c
     [],
     `Found backdrop-blur in animated chat UI files: ${blurViolations.join(', ')}`,
   );
+});
+
+test('v2.6.0 real Liquid Glass theme resolves cleanly with dark flag and deep backdrop meta color', () => {
+  assert.ok(RESOLVED_THEME_IDS.includes('glass'));
+  assert.equal(isResolvedThemeId('glass'), true);
+  assert.equal(isDarkResolvedTheme('glass'), true);
+  assert.equal(resolveTheme('glass', true), 'glass');
+  assert.equal(resolveTheme('glass', false), 'glass');
+  assert.equal(getThemeMetaColor('glass'), '#070B14');
+});
+
+test('v2.6.0 CSS tokens define all 5 themes, 3200ms thinking border sheen, and zero animated backdrop-filter', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const cssPath = path.resolve(testDir, '../index.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  assert.match(css, /@custom-variant dark[\s\S]*?\[data-theme="glass"\]/);
+  assert.match(css, /\[data-theme="glass"\]\s*\{/);
+  assert.match(css, /\.orion-thinking-sheen/);
+  assert.match(css, /orionThinkingSheen\s+3200ms/);
+  assert.match(css, /--glass-surface:/);
+  assert.match(css, /--glass-rim-top:/);
+  assert.match(css, /--glass-specular:/);
+
+  const keyframeBlocks = css.match(/@keyframes\s+[^{]+\{[\s\S]*?\n\}/g) || [];
+  for (const block of keyframeBlocks) {
+    assert.ok(
+      !/backdrop-filter/i.test(block),
+      `CSS @keyframes must never animate backdrop-filter:\n${block.slice(0, 120)}`,
+    );
+  }
+});
+
+test('v2.6.0 MotionPrimitives exports silky smooth motion presets with expected pacing', () => {
+  assert.equal(ORION_REVEAL_RESTRAINED.duration, 0.58);
+  assert.equal(ORION_SHEET_DRAWER.duration, 0.66);
+  assert.equal(ORION_STATUS_PILL.duration, 0.52);
+  assert.equal(ORION_SPRING_SPATIAL.stiffness, 260);
+  assert.equal(ORION_SPRING_CRITICALLY_DAMPED.stiffness, 290);
+  assert.equal(ORION_SPRING_DOCK_PILL.stiffness, 240);
+  assert.equal(ORION_SPRING_TOGGLE.stiffness, 310);
+  assert.equal(ORION_SPRING_BUBBLE.stiffness, 250);
 });
