@@ -369,7 +369,7 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
             aria-label="Nova conversa"
             style={{
               backgroundColor: 'var(--text-primary, #F2F0EA)',
-              color: 'var(--bg-app, #141413)',
+              color: 'var(--claude-cta-fg, #141413)',
               boxShadow:
                 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px -4px rgba(0, 0, 0, 0.48)',
             }}
