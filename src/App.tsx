@@ -6,7 +6,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
-import { META_EASE, SPRING_SNAPPY } from './components/MotionPrimitives';
+import {
+  META_EASE,
+  ORION_SPRING_CRITICALLY_DAMPED,
+  ORION_STATUS_PILL,
+  SPRING_SNAPPY,
+} from './components/MotionPrimitives';
 import {
   type TabDirection,
   buildTabTransitionMotionProps,
@@ -2079,26 +2084,48 @@ export default function App() {
   };
 
   const isNativeApp = Capacitor.isNativePlatform();
+  const isGlassTheme = resolvedTheme === 'glass';
 
   return (
     <MotionConfig reducedMotion="user">
     <div
-      className={`min-h-dvh w-full flex justify-center transition-colors duration-500 ${
-        isNativeApp
-          ? 'bg-[var(--bg-app)]'
-          : 'bg-[var(--bg-app)] md:bg-[var(--bg-outer)] md:py-4'
+      className={`relative min-h-dvh w-full flex justify-center transition-colors duration-500 ${
+        isGlassTheme
+          ? isNativeApp
+            ? 'bg-transparent'
+            : 'bg-transparent md:py-4'
+          : isNativeApp
+            ? 'bg-[var(--bg-app)]'
+            : 'bg-[var(--bg-app)] md:bg-[var(--bg-outer)] md:py-4'
       }`}
     >
+      {/* Fixed Real Liquid Glass Atmospheric Depth Backdrop (zero animated blur) */}
+      {isGlassTheme && (
+        <div
+          data-testid="glass-atmospheric-backdrop"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          style={{
+            backgroundColor: '#050811',
+            backgroundImage:
+              'radial-gradient(62% 46% at 14% 10%, rgba(56, 189, 248, 0.26) 0%, transparent 66%), radial-gradient(54% 44% at 86% 18%, rgba(99, 102, 241, 0.26) 0%, transparent 64%), radial-gradient(52% 48% at 78% 84%, rgba(20, 184, 166, 0.22) 0%, transparent 64%), radial-gradient(46% 38% at 18% 82%, rgba(217, 119, 87, 0.16) 0%, transparent 66%)',
+          }}
+        />
+      )}
+
       <div
-        className={`w-full min-h-dvh relative overflow-x-clip transition-colors duration-500 ${
+        className={`relative z-10 w-full min-h-dvh overflow-x-clip transition-colors duration-500 ${
           isNativeApp
             ? ''
             : 'md:max-w-[430px] md:min-h-[calc(100dvh-2rem)] md:rounded-[36px] md:border md:shadow-[0_18px_50px_rgba(28,25,23,0.08)]'
         }`}
         style={{
-          backgroundColor:
-            activeTab === 'chat' ? 'var(--claude-shell-outer, #000000)' : 'var(--bg-app)',
-          borderColor: 'var(--border-subtle)',
+          backgroundColor: isGlassTheme
+            ? 'transparent'
+            : activeTab === 'chat'
+              ? 'var(--claude-shell-outer, #000000)'
+              : 'var(--bg-app)',
+          borderColor: isGlassTheme ? 'var(--glass-rim-side)' : 'var(--border-subtle)',
         }}
       >
         {/* Offline banner (only when offline) */}
@@ -2185,7 +2212,10 @@ export default function App() {
                 key={activeTab}
                 initial={tabMotionProps.initial}
                 animate={tabMotionProps.animate}
-                transition={tabMotionProps.transition}
+                transition={
+                  prefersReducedMotion ? tabMotionProps.transition : ORION_SPRING_CRITICALLY_DAMPED
+                }
+                style={{ willChange: 'transform, opacity' }}
               >
               {activeTab === 'home' && (
                 <HomeView
@@ -2447,24 +2477,31 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Subtle Floating Toast */}
+        {/* Dynamic Island Glass Status Pill Toast (520ms GPU transform + opacity) */}
         <AnimatePresence>
           {toast && (
             <motion.div
               key={toast}
               role="status"
               aria-live="polite"
-              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              initial={{ opacity: 0, y: 14, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.96 }}
-              transition={SPRING_SNAPPY}
-              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] max-w-[380px] px-4 py-2.5 rounded-full text-[13px] font-semibold shadow-lg whitespace-nowrap"
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={prefersReducedMotion ? { duration: 0.08 } : ORION_STATUS_PILL}
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] meta-glass-pill max-w-[380px] h-[37px] px-4 rounded-full text-[13px] font-semibold whitespace-nowrap inline-flex items-center gap-2"
               style={{
-                backgroundColor: 'var(--text-primary)',
-                color: 'var(--bg-app)',
+                backgroundColor: 'var(--glass-surface-strong, var(--text-primary))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                color: 'var(--text-primary)',
+                willChange: 'transform, opacity',
               }}
             >
-              {toast}
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
+              />
+              <span className="truncate">{toast}</span>
             </motion.div>
           )}
         </AnimatePresence>
