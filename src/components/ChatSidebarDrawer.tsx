@@ -192,16 +192,23 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
   const visibleRecentThreads = showAllInline ? recentThreads : recentThreads.slice(0, 10);
 
   const drawerBg = isDarkMode
-    ? 'var(--claude-drawer-bg, #0F0F0E)'
-    : 'var(--claude-card-inset, #FAF8F5)';
+    ? 'var(--glass-surface-strong, var(--claude-drawer-bg, #0F0F0E))'
+    : 'var(--glass-surface-strong, var(--claude-card-inset, #FAF8F5))';
   const drawerBorder = isDarkMode
-    ? 'var(--claude-border, rgba(255, 255, 255, 0.08))'
-    : 'var(--claude-border, rgba(28, 25, 23, 0.09))';
-  const primaryText = isDarkMode ? '#F2F0EA' : '#1C1917';
+    ? 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.09)))'
+    : 'var(--glass-rim-side, var(--claude-border, rgba(28, 25, 23, 0.09)))';
+  const glassSpecular = 'var(--glass-specular, rgba(255, 255, 255, 0.14))';
+  const glassAccent = 'var(--glass-accent, #3B82F6)';
+  const glassAccentSoft = 'var(--glass-accent-soft, rgba(59, 130, 246, 0.16))';
+  const primaryText = isDarkMode ? 'var(--text-primary, #F2F0EA)' : 'var(--text-primary, #1C1917)';
   const itemText = isDarkMode ? '#DCD9D0' : '#2E2A27';
-  const mutedText = isDarkMode ? '#8E8A82' : '#6B655E';
-  const activeRowBg = isDarkMode ? '#1E1E1C' : '#ECE8E0';
-  const circleBtnBg = isDarkMode ? '#1E1E1C' : '#ECE8E0';
+  const mutedText = isDarkMode ? 'var(--text-muted, #8E8A82)' : 'var(--text-secondary, #6B655E)';
+  const activeRowBg = isDarkMode
+    ? 'var(--glass-surface, #1E1E1C)'
+    : 'var(--glass-surface, #ECE8E0)';
+  const circleBtnBg = isDarkMode
+    ? 'var(--glass-surface, #1E1E1C)'
+    : 'var(--glass-surface, #ECE8E0)';
   const newChatBtnBg = isDarkMode ? '#F2F0EA' : '#1C1917';
   const newChatBtnFg = isDarkMode ? '#141413' : '#FAF8F5';
 
@@ -234,7 +241,7 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.2, ease: IOS_SHEET_EASE }
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.42, ease: IOS_SHEET_EASE }
           }
           className="fixed inset-0 z-50 flex justify-start"
           style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)', willChange: 'opacity' }}
@@ -247,13 +254,14 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
             animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
             transition={
-              prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+              prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
             }
-            className="w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none"
+            className="w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none meta-glass-surface"
             style={{
               backgroundColor: drawerBg,
               borderColor: drawerBorder,
               color: primaryText,
+              boxShadow: `inset -1px 0 0 ${glassSpecular}`,
               willChange: 'transform',
             }}
           >
@@ -513,8 +521,10 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
                             <span
                               className="min-w-[22px] h-[20px] px-1.5 rounded-full text-[11.5px] font-semibold flex items-center justify-center tabular-nums"
                               style={{
-                                backgroundColor: 'rgba(59, 130, 246, 0.16)',
-                                color: '#3B82F6',
+                                backgroundColor: glassAccentSoft,
+                                color: glassAccent,
+                                border: `1px solid ${drawerBorder}`,
+                                boxShadow: `inset 0 1px 0 ${glassSpecular}`,
                               }}
                             >
                               {badge}
@@ -544,10 +554,12 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
                   }
                 }}
                 aria-label="Abrir configurações"
-                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-[0.97]"
                 style={{
                   backgroundColor: circleBtnBg,
                   color: primaryText,
+                  border: `1px solid ${drawerBorder}`,
+                  boxShadow: `inset 0 1px 0 ${glassSpecular}`,
                 }}
               >
                 <Settings size={19} strokeWidth={1.8} />
@@ -560,10 +572,11 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
                   onClose();
                 }}
                 aria-label="Nova conversa"
-                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm transition-transform active:scale-95"
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm transition-transform active:scale-[0.97]"
                 style={{
                   backgroundColor: newChatBtnBg,
                   color: newChatBtnFg,
+                  boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 12px rgba(0, 0, 0, 0.18)`,
                 }}
               >
                 <SquarePen size={18} strokeWidth={2} />
