@@ -5,6 +5,7 @@ export const RESOLVED_THEME_IDS: readonly ResolvedThemeId[] = [
   'sage',
   'claude',
   'terracotta',
+  'glass',
 ] as const;
 
 export const THEME_META_COLORS: Record<ResolvedThemeId, string> = {
@@ -12,6 +13,7 @@ export const THEME_META_COLORS: Record<ResolvedThemeId, string> = {
   sage: '#FAF8F5',
   claude: '#0B0B0A',
   terracotta: '#FAF4EC',
+  glass: '#070B14',
 };
 
 export function isResolvedThemeId(value: unknown): value is ResolvedThemeId {
@@ -19,7 +21,8 @@ export function isResolvedThemeId(value: unknown): value is ResolvedThemeId {
     value === 'obsidian' ||
     value === 'sage' ||
     value === 'claude' ||
-    value === 'terracotta'
+    value === 'terracotta' ||
+    value === 'glass'
   );
 }
 
@@ -50,7 +53,7 @@ export function resolveTheme(
 }
 
 export function isDarkResolvedTheme(resolved: ResolvedThemeId): boolean {
-  return resolved === 'obsidian' || resolved === 'claude';
+  return resolved === 'obsidian' || resolved === 'claude' || resolved === 'glass';
 }
 
 export function getThemeMetaColor(resolved: ResolvedThemeId): string {
