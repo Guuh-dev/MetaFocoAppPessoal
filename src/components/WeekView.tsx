@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   CalendarCheck,
   CalendarPlus,
@@ -24,7 +24,29 @@ import {
   parseDateISO,
 } from '../utils/metaEngine';
 import { COLOR_STYLES, IconBadge } from './IconBadge';
-import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+
+const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
+
+const SEGMENTED_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
+
+const CRITICALLY_DAMPED_SPRING = {
+  type: 'spring' as const,
+  stiffness: 290,
+  damping: 34,
+  mass: 1,
+};
+
+const GLASS_CARD_STYLE: React.CSSProperties = {
+  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+  boxShadow:
+    'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.16)), 0 4px 16px rgba(0, 0, 0, 0.05)',
+};
 
 interface WeekViewProps {
   state: AppState;
@@ -57,6 +79,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
   onOpenAIReplan,
   onExportWeekICS,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [viewMode, setViewMode] = useState<'week' | 'month'>('month');
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [filterMode, setFilterMode] = useState<string>('all'); // 'all' | 'overdue' | 'priority' | attrId
@@ -152,11 +175,19 @@ export const WeekView: React.FC<WeekViewProps> = ({
             onClick={onOpenCalendarSync}
             aria-label="Vincular com Google Calendar ou calendário do celular"
             title="Google Calendar e calendário do celular"
-            className="min-h-[42px] px-3.5 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold transition-colors"
+            className="meta-glass-pill min-h-[42px] px-3.5 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold transition-all duration-200 active:scale-[0.97]"
             style={{
-              backgroundColor: googleConnected ? 'var(--bg-hero)' : 'var(--bg-card)',
-              border: `1px solid ${googleConnected ? 'var(--accent)' : 'var(--border-subtle)'}`,
-              color: googleConnected ? 'var(--accent)' : 'var(--text-primary)',
+              backgroundColor: googleConnected
+                ? 'var(--glass-accent-soft, var(--bg-hero))'
+                : 'var(--glass-surface, var(--bg-card))',
+              border: `1px solid ${
+                googleConnected
+                  ? 'var(--glass-accent, var(--accent))'
+                  : 'var(--glass-rim-side, var(--border-subtle))'
+              }`,
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.24)), 0 4px 12px rgba(0, 0, 0, 0.07)',
+              color: googleConnected ? 'var(--glass-accent, var(--accent))' : 'var(--text-primary)',
             }}
           >
             {googleConnected ? (
@@ -172,10 +203,12 @@ export const WeekView: React.FC<WeekViewProps> = ({
             onClick={onOpenFreeWindows}
             aria-label="Configurar janelas livres da semana"
             title="Janelas livres"
-            className="w-11 h-11 rounded-full flex items-center justify-center transition-colors"
+            className="meta-glass-pill w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 active:scale-[0.97]"
             style={{
-              backgroundColor: 'var(--bg-card)',
-              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--glass-surface, var(--bg-card))',
+              border: '1px solid var(--glass-rim-side, var(--border-subtle))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.24)), 0 4px 12px rgba(0, 0, 0, 0.07)',
               color: 'var(--text-primary)',
             }}
           >
@@ -184,16 +217,32 @@ export const WeekView: React.FC<WeekViewProps> = ({
         </div>
       </header>
 
-      {/* Segmented Control: Semana | Mês */}
+      {/* Segmented Control Sliding Pill (420ms, GPU translate3d): Semana | Mês */}
       <div
         role="tablist"
         aria-label="Modo de visualização do calendário"
-        className="grid grid-cols-2 rounded-full p-1 border"
+        className="meta-glass-pill relative grid grid-cols-2 rounded-full p-[3px] border"
         style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-strong)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
+          borderColor: 'var(--glass-rim-side, var(--border-strong))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.24)), 0 6px 18px rgba(0, 0, 0, 0.09)',
         }}
       >
+        <motion.span
+          aria-hidden="true"
+          initial={false}
+          animate={{ x: viewMode === 'week' ? '0%' : '100%' }}
+          transformTemplate={({ x }) => `translate3d(${x ?? '0%'}, 0, 0)`}
+          transition={prefersReducedMotion ? { duration: 0.01 } : SEGMENTED_PILL_SPRING}
+          className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-full will-change-transform"
+          style={{
+            width: 'calc((100% - 6px) / 2)',
+            backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.30)), 0 2px 8px rgba(0, 0, 0, 0.10)',
+          }}
+        />
         {([
           { id: 'week', label: 'Semana' },
           { id: 'month', label: 'Mês' },
@@ -206,21 +255,12 @@ export const WeekView: React.FC<WeekViewProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setViewMode(tab.id)}
-              className="relative min-h-[38px] rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200"
+              className="relative z-10 min-h-[36px] rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 active:scale-[0.97]"
               style={{
-                color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
               }}
             >
-              {active && (
-                <motion.span
-                  layoutId="week-segmented-pill"
-                  transition={SPRING_SNAPPY}
-                  className="absolute inset-0 rounded-full"
-                  style={{ backgroundColor: 'var(--bg-hero)' }}
-                  aria-hidden="true"
-                />
-              )}
-              <span className="relative z-10 flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5">
                 {active && <Check size={14} strokeWidth={2.5} />}
                 {tab.label}
               </span>
@@ -229,7 +269,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
         })}
       </div>
 
-      {/* Filter Chips */}
+      {/* Filter Chips — Concentric Glass Pills */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5">
         {[
           { id: 'overdue', label: 'Só atrasadas' },
@@ -243,11 +283,17 @@ export const WeekView: React.FC<WeekViewProps> = ({
               key={chip.id}
               type="button"
               onClick={() => setFilterMode(chip.id)}
-              className="min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all duration-200 active:scale-95"
+              className="meta-glass-pill min-h-[36px] px-3.5 rounded-full text-[12.5px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all duration-200 active:scale-[0.97]"
               style={{
-                backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card)',
-                borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
-                color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                backgroundColor: active
+                  ? 'var(--glass-accent-soft, var(--bg-hero))'
+                  : 'var(--glass-surface, var(--bg-card))',
+                borderColor: active
+                  ? 'var(--glass-accent, var(--accent))'
+                  : 'var(--glass-rim-side, var(--border-strong))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.22)), 0 4px 12px rgba(0, 0, 0, 0.06)',
+                color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
               }}
             >
               {active && <Check size={13} strokeWidth={2.5} />}
@@ -257,31 +303,33 @@ export const WeekView: React.FC<WeekViewProps> = ({
         })}
       </div>
 
-      {/* Calendar Surface */}
-      <section
+      {/* Calendar Surface — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label={viewMode === 'month' ? 'Calendário mensal' : 'Faixa semanal'}
-        className="rounded-[24px] p-4 border overflow-hidden"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.58,
+          ease: RESTRAINED_REVEAL_EASE,
         }}
+        className="meta-glass-surface rounded-[24px] p-4 border overflow-hidden will-change-transform"
+        style={GLASS_CARD_STYLE}
       >
         <AnimatePresence mode="wait" initial={false}>
         {viewMode === 'month' ? (
           <motion.div
             key={`month-${displayMonth.year}-${displayMonth.month}`}
-            initial={{ opacity: 0, y: 6 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.34, ease: META_EASE }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: RESTRAINED_REVEAL_EASE }}
           >
             <div className="flex items-center justify-between mb-3 px-1">
               <button
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 aria-label="Mês anterior"
-                className="w-9 h-9 rounded-full flex items-center justify-center"
+                className="w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-[0.97]"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronLeft size={18} />
@@ -293,7 +341,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 type="button"
                 onClick={() => shiftMonth(1)}
                 aria-label="Próximo mês"
-                className="w-9 h-9 rounded-full flex items-center justify-center"
+                className="w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-[0.97]"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronRight size={18} />
@@ -330,20 +378,29 @@ export const WeekView: React.FC<WeekViewProps> = ({
                     onClick={() => setSelectedDate(iso)}
                     aria-label={`Selecionar dia ${dayNum} de ${MONTH_NAMES_PT[displayMonth.month]}`}
                     aria-pressed={isSelected}
-                    className="flex flex-col items-center justify-center py-1 rounded-xl"
+                    className="flex flex-col items-center justify-center py-1 rounded-xl transition-transform active:scale-[0.97]"
                   >
                     <span
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-[13.5px] font-semibold tabular-nums transition-colors"
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-[13.5px] font-semibold tabular-nums transition-colors border"
                       style={{
                         backgroundColor: isSelected
-                          ? 'var(--accent)'
+                          ? 'var(--glass-accent, var(--accent))'
                           : isToday
-                            ? 'var(--bg-hero)'
+                            ? 'var(--glass-accent-soft, var(--bg-hero))'
                             : 'transparent',
-                        color: isSelected
-                          ? 'var(--accent-fg)'
+                        borderColor: isSelected
+                          ? 'var(--glass-accent, var(--accent))'
                           : isToday
-                            ? 'var(--accent)'
+                            ? 'var(--glass-rim-side, var(--border-subtle))'
+                            : 'transparent',
+                        boxShadow:
+                          isSelected || isToday
+                            ? 'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.10)'
+                            : undefined,
+                        color: isSelected
+                          ? 'var(--glass-accent-fg, var(--accent-fg))'
+                          : isToday
+                            ? 'var(--glass-accent, var(--accent))'
                             : 'var(--text-primary)',
                       }}
                     >
@@ -359,13 +416,13 @@ export const WeekView: React.FC<WeekViewProps> = ({
                       {hasPending && (
                         <span
                           className="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: 'var(--accent)' }}
+                          style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
                         />
                       )}
                       {!hasOverdue && !hasPending && hasDone && (
                         <span
                           className="w-1.5 h-1.5 rounded-full opacity-55"
-                          style={{ backgroundColor: 'var(--accent)' }}
+                          style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
                         />
                       )}
                     </span>
@@ -377,10 +434,10 @@ export const WeekView: React.FC<WeekViewProps> = ({
         ) : (
           <motion.div
             key="week-strip"
-            initial={{ opacity: 0, y: 6 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.34, ease: META_EASE }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: RESTRAINED_REVEAL_EASE }}
             className="grid grid-cols-7 gap-1.5"
           >
             {weekDates.map((iso) => {
@@ -399,20 +456,29 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   type="button"
                   onClick={() => setSelectedDate(iso)}
                   aria-pressed={isSelected}
-                  className="flex flex-col items-center py-2 px-1 rounded-[16px] transition-colors"
+                  className="meta-glass-pill flex flex-col items-center py-2 px-1 rounded-[18px] border transition-all duration-200 active:scale-[0.97]"
                   style={{
                     backgroundColor: isSelected
-                      ? 'var(--accent)'
+                      ? 'var(--glass-accent, var(--accent))'
                       : isToday
-                        ? 'var(--bg-hero)'
-                        : 'var(--bg-card-soft)',
-                    color: isSelected ? 'var(--accent-fg)' : 'var(--text-primary)',
+                        ? 'var(--glass-accent-soft, var(--bg-hero))'
+                        : 'var(--glass-surface, var(--bg-card-soft))',
+                    borderColor: isSelected
+                      ? 'var(--glass-accent, var(--accent))'
+                      : 'var(--glass-rim-side, var(--border-subtle))',
+                    boxShadow:
+                      'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.22)), 0 4px 12px rgba(0, 0, 0, 0.06)',
+                    color: isSelected
+                      ? 'var(--glass-accent-fg, var(--accent-fg))'
+                      : 'var(--text-primary)',
                   }}
                 >
                   <span
                     className="text-[11px] font-medium"
                     style={{
-                      color: isSelected ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                      color: isSelected
+                        ? 'var(--glass-accent-fg, var(--accent-fg))'
+                        : 'var(--text-secondary)',
                       opacity: isSelected ? 0.85 : 1,
                     }}
                   >
@@ -431,7 +497,9 @@ export const WeekView: React.FC<WeekViewProps> = ({
                       className="h-full rounded-full"
                       style={{
                         width: `${dayMissions.length > 0 ? Math.max(25, pct) : 0}%`,
-                        backgroundColor: isSelected ? 'var(--accent-fg)' : 'var(--accent)',
+                        backgroundColor: isSelected
+                          ? 'var(--glass-accent-fg, var(--accent-fg))'
+                          : 'var(--glass-accent, var(--accent))',
                       }}
                     />
                   </div>
@@ -441,13 +509,19 @@ export const WeekView: React.FC<WeekViewProps> = ({
           </motion.div>
         )}
         </AnimatePresence>
-      </section>
+      </motion.section>
 
-      {/* Selected Day Missions */}
-      <section
+      {/* Selected Day Missions — Restrained Section Reveal (580ms) + Critically Damped Fluid Appear (560ms) */}
+      <motion.section
         key={selectedDate}
         aria-label="Missões do dia selecionado"
-        className="space-y-2.5 animate-fade-up"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.58,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="space-y-2.5 will-change-transform"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -468,8 +542,8 @@ export const WeekView: React.FC<WeekViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenNewMission(selectedDate)}
-            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold shrink-0"
-            style={{ color: 'var(--accent)' }}
+            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold shrink-0 transition-transform active:scale-[0.97]"
+            style={{ color: 'var(--glass-accent, var(--accent))' }}
           >
             <Plus size={15} strokeWidth={2.2} />
             Adicionar
@@ -477,11 +551,13 @@ export const WeekView: React.FC<WeekViewProps> = ({
         </div>
 
         {selectedDayMissions.length === 0 ? (
-          <div
-            className="rounded-[18px] px-4 py-4 border text-[13.5px] flex items-center justify-between gap-3"
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={prefersReducedMotion ? { duration: 0.01 } : CRITICALLY_DAMPED_SPRING}
+            className="meta-glass-surface rounded-[18px] px-4 py-4 border text-[13.5px] flex items-center justify-between gap-3"
             style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
+              ...GLASS_CARD_STYLE,
               color: 'var(--text-secondary)',
             }}
           >
@@ -490,35 +566,39 @@ export const WeekView: React.FC<WeekViewProps> = ({
               type="button"
               onClick={onOpenAIReplan}
               aria-label="Pedir ao Orion para planejar este dia"
-              className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold shrink-0 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="meta-glass-pill min-h-[34px] px-3 rounded-full border text-[12px] font-semibold shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{
-                backgroundColor: 'var(--bg-hero)',
-                color: 'var(--accent)',
+                backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                color: 'var(--glass-accent, var(--accent))',
               }}
             >
               Planejar com Orion
             </button>
-          </div>
+          </motion.div>
         ) : (
           <div className="space-y-2">
-            {selectedDayMissions.map((mission) => {
+            {selectedDayMissions.map((mission, idx) => {
               const attr = attrMap.get(mission.attributeId) || state.attributes[0];
               const colorToken = COLOR_STYLES[attr?.color || 'sage'];
 
               return (
-                <div
+                <motion.div
                   key={mission.id}
-                  className="rounded-[18px] p-3.5 border flex items-center gap-3"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-subtle)',
-                    opacity: mission.completed ? 0.72 : 1,
-                  }}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                  animate={{ opacity: mission.completed ? 0.72 : 1, y: 0 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.01 }
+                      : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.18) }
+                  }
+                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center gap-3 will-change-transform"
+                  style={GLASS_CARD_STYLE}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectMission(mission)}
-                    className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                    className="flex-1 min-w-0 flex items-center gap-3 text-left transition-transform active:scale-[0.97]"
                   >
                     <IconBadge icon={attr?.icon || 'target'} color={attr?.color || 'sage'} size="sm" />
                     <div className="flex-1 min-w-0">
@@ -551,20 +631,26 @@ export const WeekView: React.FC<WeekViewProps> = ({
                         ? `Desmarcar "${mission.title}"`
                         : `Concluir "${mission.title}"`
                     }
-                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-[0.97]"
                   >
                     <span
                       className="w-8 h-8 rounded-full flex items-center justify-center border"
                       style={{
-                        backgroundColor: mission.completed ? 'var(--accent)' : 'var(--bg-card-soft)',
-                        borderColor: mission.completed ? 'var(--accent)' : 'var(--border-subtle)',
-                        color: mission.completed ? 'var(--accent-fg)' : 'var(--accent)',
+                        backgroundColor: mission.completed
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor: mission.completed
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-rim-side, var(--border-subtle))',
+                        color: mission.completed
+                          ? 'var(--glass-accent-fg, var(--accent-fg))'
+                          : 'var(--glass-accent, var(--accent))',
                       }}
                     >
                       <Check size={15} strokeWidth={2.4} />
                     </span>
                   </button>
-                </div>
+                </motion.div>
               );
             })}
           </div>
@@ -576,14 +662,18 @@ export const WeekView: React.FC<WeekViewProps> = ({
             <p className="text-[12px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
               Compromissos no Google Calendar
             </p>
-            {selectedDayGoogleEvents.map((evt) => (
-              <div
+            {selectedDayGoogleEvents.map((evt, idx) => (
+              <motion.div
                 key={evt.id}
-                className="rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-2"
-                style={{
-                  backgroundColor: 'var(--bg-card-soft)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0.01 }
+                    : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
+                }
+                className="meta-glass-surface rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-2 will-change-transform"
+                style={GLASS_CARD_STYLE}
               >
                 <div className="min-w-0">
                   <p className="text-[13.5px] font-semibold truncate">{evt.summary}</p>
@@ -594,39 +684,56 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   </p>
                 </div>
                 <span
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0"
-                  style={{ backgroundColor: 'var(--bg-hero)', color: 'var(--accent)' }}
+                  className="meta-glass-pill text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0"
+                  style={{
+                    backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                    color: 'var(--glass-accent, var(--accent))',
+                  }}
                 >
                   {!evt.calendarPrimary && evt.calendarName ? evt.calendarName : 'Google'}
                 </span>
-              </div>
+              </motion.div>
             ))}
           </div>
         )}
-      </section>
+      </motion.section>
 
-      {/* Overdue Block */}
+      {/* Overdue Block — Restrained Section Reveal (580ms) */}
       {overdueList.length > 0 && (
-        <section aria-label="Missões atrasadas" className="space-y-2.5">
+        <motion.section
+          aria-label="Missões atrasadas"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{
+            duration: prefersReducedMotion ? 0.01 : 0.58,
+            ease: RESTRAINED_REVEAL_EASE,
+          }}
+          className="space-y-2.5 will-change-transform"
+        >
           <h3 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Atrasadas ({overdueList.length})
           </h3>
           <div className="space-y-2">
-            {overdueList.map((mission) => {
+            {overdueList.map((mission, idx) => {
               const days = getOverdueDays(mission.date, todayStr);
               return (
-                <div
+                <motion.div
                   key={mission.id}
-                  className="rounded-[18px] p-3.5 border flex items-center justify-between gap-3"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.01 }
+                      : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
+                  }
+                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center justify-between gap-3 will-change-transform"
+                  style={GLASS_CARD_STYLE}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectMission(mission)}
-                    className="flex-1 min-w-0 text-left"
+                    className="flex-1 min-w-0 text-left transition-transform active:scale-[0.97]"
                   >
                     <p
                       className="text-[14px] font-semibold truncate"
@@ -645,19 +752,20 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onMoveMissionToDate(mission.id, todayStr)}
-                    className="min-h-[38px] px-3 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0"
+                    className="meta-glass-pill min-h-[38px] px-3 rounded-full border text-[12px] font-semibold whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]"
                     style={{
-                      backgroundColor: 'var(--bg-hero)',
-                      color: 'var(--accent)',
+                      backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                      borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                      color: 'var(--glass-accent, var(--accent))',
                     }}
                   >
                     Mover para hoje
                   </button>
-                </div>
+                </motion.div>
               );
             })}
           </div>
-        </section>
+        </motion.section>
       )}
 
       {/* Prominent AI Replan & Frictionless ICS Export Actions */}
@@ -665,10 +773,13 @@ export const WeekView: React.FC<WeekViewProps> = ({
         <button
           type="button"
           onClick={onOpenAIReplan}
-          className="w-full min-h-[54px] rounded-[20px] px-5 flex items-center justify-center gap-2.5 text-[15px] font-semibold transition-transform active:scale-[0.99]"
+          className="meta-glass-surface w-full min-h-[54px] rounded-[20px] px-5 border flex items-center justify-center gap-2.5 text-[15px] font-semibold transition-transform active:scale-[0.97]"
           style={{
-            backgroundColor: 'var(--bg-hero)',
-            color: 'var(--accent)',
+            backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.24)), 0 6px 18px rgba(0, 0, 0, 0.08)',
+            color: 'var(--glass-accent, var(--accent))',
           }}
         >
           <Sparkles size={18} strokeWidth={2.1} />
@@ -678,14 +789,13 @@ export const WeekView: React.FC<WeekViewProps> = ({
         <button
           type="button"
           onClick={() => onExportWeekICS(selectedWeekMissions)}
-          className="w-full min-h-[46px] rounded-[18px] px-4 border flex items-center justify-center gap-2 text-[13.5px] font-semibold transition-transform active:scale-[0.99]"
+          className="meta-glass-surface w-full min-h-[46px] rounded-[18px] px-4 border flex items-center justify-center gap-2 text-[13.5px] font-semibold transition-transform active:scale-[0.97]"
           style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
+            ...GLASS_CARD_STYLE,
             color: 'var(--text-primary)',
           }}
         >
-          <Download size={16} strokeWidth={2} style={{ color: 'var(--accent)' }} />
+          <Download size={16} strokeWidth={2} style={{ color: 'var(--glass-accent, var(--accent))' }} />
           Exportar semana (.ics)
         </button>
       </div>
