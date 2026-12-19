@@ -114,7 +114,8 @@ const DEFAULT_MODEL_MODE_OPTIONS: ClaudeModelModeOption[] = [
   },
 ];
 
-const IOS_NATIVE_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const CAPSULE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const CMD_PALETTE_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 function formatAttachmentBytes(bytes?: number): string | null {
   if (typeof bytes !== 'number' || Number.isNaN(bytes) || bytes <= 0) return null;
@@ -403,15 +404,15 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { duration: 0.22, ease: IOS_NATIVE_EASE }
+                  : { duration: 0.28, ease: CMD_PALETTE_EASE }
               }
               style={{
                 transformOrigin: 'bottom left',
                 willChange: 'transform, opacity',
-                backgroundColor: 'var(--claude-popover-bg, #262624)',
-                borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.09))',
+                backgroundColor: 'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.12)))',
                 boxShadow:
-                  '0 18px 42px -8px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36)',
+                  'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.16)), var(--glass-shadow, 0 18px 42px -8px rgba(0, 0, 0, 0.62))',
               }}
               className="absolute bottom-full left-9 mb-2.5 z-50 w-[268px] rounded-[18px] border p-1.5"
             >
@@ -472,18 +473,29 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Zero-layout-thrash Composer Surface: 1-row pill <-> 2-row card */}
+      {/* Glass Search & Composer Capsule (480ms) + Subtle Specular Border Sheen (3200ms) when thinking */}
       <div
         style={{
           backgroundColor: isExpanded
-            ? 'var(--claude-composer-focused, var(--claude-composer-bg, #252523))'
-            : 'var(--claude-composer-bg, #222220)',
-          borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.08))',
+            ? 'var(--glass-surface-strong, var(--claude-composer-focused, var(--claude-composer-bg, #252523)))'
+            : 'var(--glass-surface, var(--claude-composer-bg, #222220))',
+          borderColor: isLoading
+            ? 'var(--glass-accent, var(--claude-coral, #D97757))'
+            : isFocused
+              ? 'var(--glass-rim-top, var(--claude-border, rgba(255, 255, 255, 0.16)))'
+              : 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.09)))',
+          boxShadow: isLoading
+            ? 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.22)), 0 8px 24px -6px var(--glass-accent-soft, rgba(217, 119, 87, 0.26))'
+            : isFocused
+              ? 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.2)), var(--glass-shadow, 0 10px 26px -10px rgba(0, 0, 0, 0.38))'
+              : 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.14)), inset 0 -1px 0 var(--glass-rim-side, rgba(255, 255, 255, 0.06)), var(--glass-shadow, 0 8px 22px -12px rgba(0, 0, 0, 0.34))',
         }}
-        className={`w-full border transition-colors duration-150 ${
+        className={`relative w-full border meta-glass-surface transition-[background-color,border-color] duration-300 ${
+          isLoading ? 'orion-thinking-sheen' : ''
+        } ${
           isExpanded
             ? 'rounded-[22px] px-3.5 pt-3 pb-2.5'
-            : 'rounded-[26px] min-h-[50px] px-2 py-1.5 flex items-center gap-1.5'
+            : 'rounded-full min-h-[50px] px-2 py-1.5 flex items-center gap-1.5'
         }`}
       >
         {!isExpanded ? (
@@ -496,7 +508,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
               onClick={() => onTogglePlusMenu?.()}
               aria-label="Adicionar anexo ou ferramenta"
               aria-expanded={isPlusMenuOpen}
-              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-80 active:scale-95 disabled:opacity-40"
+              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-[opacity,transform] duration-150 hover:opacity-80 active:scale-[0.97] disabled:opacity-40"
               style={{ color: 'var(--text-secondary, #A6A39B)' }}
             >
               <Plus size={20} strokeWidth={1.9} />
@@ -517,7 +529,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
               disabled={disabled}
               onClick={handleToggleDictation}
               aria-label="Ditar mensagem por voz"
-              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-80 active:scale-95 disabled:opacity-40"
+              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-[opacity,transform] duration-150 hover:opacity-80 active:scale-[0.97] disabled:opacity-40"
               style={{ color: 'var(--text-secondary, #A6A39B)' }}
             >
               <Mic size={19} strokeWidth={1.85} />
@@ -559,14 +571,14 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
             )}
           </>
         ) : (
-          /* EXPANDED 2-ROW CARD */
+          /* EXPANDED 2-ROW CARD (Glass Search & Composer Capsule 480ms) */
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0.72, y: 4 }}
+            initial={prefersReducedMotion ? false : { opacity: 0.72, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.2, ease: IOS_NATIVE_EASE }
+                : { duration: 0.48, ease: CAPSULE_EASE }
             }
             style={{ willChange: 'transform, opacity' }}
             className="flex flex-col"
@@ -691,7 +703,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                       'color-mix(in srgb, var(--text-primary, #F2F0EA) 7%, var(--claude-composer-focused, #252523))',
                     color: 'var(--text-primary, #F2F0EA)',
                   }}
-                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-40"
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform duration-150 active:scale-[0.97] disabled:opacity-40"
                 >
                   <span
                     className={`flex items-center justify-center transition-transform duration-150 ${
@@ -798,13 +810,13 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                       initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       exit={prefersReducedMotion ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
-                      transition={{ duration: 0.14, ease: IOS_NATIVE_EASE }}
+                      transition={{ duration: 0.2, ease: CAPSULE_EASE }}
                       style={{
                         willChange: 'transform, opacity',
                         backgroundColor: 'var(--text-primary, #F2F0EA)',
                         color: 'var(--bg-app, #141413)',
                       }}
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-40"
+                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform duration-150 active:scale-[0.97] disabled:opacity-40"
                     >
                       <WaveformBarsGlyph />
                     </motion.button>
