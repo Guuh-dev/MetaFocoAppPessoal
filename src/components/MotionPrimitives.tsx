@@ -112,6 +112,132 @@ export const CLAUDE_SPRING_TAB_PILL = {
 
 export const CLAUDE_GHOST_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
+/**
+ * META v2.6.0 — 21 Silky Smooth Motion Presets (GPU transform/opacity only, zero animated blur).
+ * Paced ~1.4x–1.6x smoother than snappy defaults for calm, high-craft mobile fluidity.
+ */
+export const ORION_REVEAL_RESTRAINED = {
+  duration: 0.58,
+  ease: [0.23, 1, 0.32, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_SPRING_SPATIAL = {
+  type: 'spring' as const,
+  stiffness: 260,
+  damping: 27,
+  mass: 1,
+};
+
+export const ORION_SPRING_CRITICALLY_DAMPED = {
+  type: 'spring' as const,
+  stiffness: 290,
+  damping: 34,
+  mass: 1,
+};
+
+export const ORION_SHEET_DRAWER = {
+  duration: 0.66,
+  ease: [0.32, 0.72, 0, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_CMD_PALETTE = {
+  duration: 0.28,
+  ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_SPRING_DETENT = {
+  type: 'spring' as const,
+  stiffness: 250,
+  damping: 24,
+  mass: 1,
+};
+
+export const ORION_SPRING_SEGMENTED = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
+
+export const ORION_TOKEN_RISE = {
+  duration: 0.28,
+  ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_SPRING_GHOST = {
+  type: 'spring' as const,
+  stiffness: 220,
+  damping: 20,
+  mass: 1,
+};
+
+export const ORION_SPRING_UNDERLINE = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 29,
+  mass: 1,
+};
+
+export const ORION_SPRING_DOCK_PILL = {
+  type: 'spring' as const,
+  stiffness: 240,
+  damping: 24,
+  mass: 1,
+};
+
+export const ORION_SPRING_TOGGLE = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
+
+export const ORION_SPRING_BUBBLE = {
+  type: 'spring' as const,
+  stiffness: 250,
+  damping: 25,
+  mass: 1,
+};
+
+export const ORION_SPRING_CLUSTER = {
+  type: 'spring' as const,
+  stiffness: 240,
+  damping: 22,
+  mass: 1,
+};
+
+export const ORION_SPRING_MORPH_SWITCH = {
+  type: 'spring' as const,
+  stiffness: 260,
+  damping: 21,
+  mass: 1,
+};
+
+export const ORION_CAPSULE_EASE = {
+  duration: 0.52,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_COMPOSER_CAPSULE = {
+  duration: 0.48,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_IRIDESCENT_PILL = {
+  duration: 0.6,
+  ease: [0.23, 1, 0.32, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_STATUS_PILL = {
+  duration: 0.52,
+  ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
+} as const;
+
+export const ORION_CHROMATIC_CARD = {
+  duration: 0.78,
+  ease: [0.23, 1, 0.32, 1] as [number, number, number, number],
+} as const;
+
 interface BottomSheetModalProps {
   open: boolean;
   ariaLabel: string;
