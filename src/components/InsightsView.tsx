@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react';
 import type { AIWeeklyDiagnostic, AppState, SundayReview } from '../types/meta';
 import {
@@ -12,6 +12,16 @@ import { COLOR_STYLES } from './IconBadge';
 import { requestWeeklyDiagnostic } from '../services/aiService';
 import { META_EASE, SmoothCollapse } from './MotionPrimitives';
 
+const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const SEGMENTED_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
+
+type InsightsPeriodFilter = 'all' | '4w';
+
 interface InsightsViewProps {
   state: AppState;
   todayStr: string;
@@ -23,6 +33,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   todayStr,
   onSaveSundayReview,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const weeklySeries = useMemo(
     () => buildWeeklyChartSeries(state, todayStr),
     [state, todayStr],
@@ -32,7 +43,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     [state, todayStr],
   );
 
-  const [selectedWeekIdx, setSelectedWeekIdx] = useState<number>(weeklySeries.length - 1);
+  const [periodFilter, setPeriodFilter] = useState<InsightsPeriodFilter>('all');
+  const visibleSeries = useMemo(
+    () => (periodFilter === '4w' ? weeklySeries.slice(-4) : weeklySeries),
+    [periodFilter, weeklySeries],
+  );
+
+  const [selectedWeekIdx, setSelectedWeekIdx] = useState<number>(visibleSeries.length - 1);
   const [diagnostic, setDiagnostic] = useState<AIWeeklyDiagnostic | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
@@ -53,8 +70,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const [showPastReviews, setShowPastReviews] = useState(false);
 
   useEffect(() => {
-    setSelectedWeekIdx((prev) => Math.min(prev, Math.max(0, weeklySeries.length - 1)));
-  }, [weeklySeries.length]);
+    setSelectedWeekIdx((prev) => Math.min(prev, Math.max(0, visibleSeries.length - 1)));
+  }, [visibleSeries.length]);
 
   useEffect(() => {
     setEditingWeekStart(currentWeekStart);
@@ -74,10 +91,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const monthXp = last4Weeks.reduce((acc, w) => acc + w.xp, 0);
   const monthMissions = last4Weeks.reduce((acc, w) => acc + w.completedMissions, 0);
   const avgWeeklyXp =
-    weeklySeries.length > 0
-      ? Math.round(weeklySeries.reduce((acc, w) => acc + w.xp, 0) / weeklySeries.length)
+    visibleSeries.length > 0
+      ? Math.round(visibleSeries.reduce((acc, w) => acc + w.xp, 0) / visibleSeries.length)
       : 0;
-  const maxWeekXp = Math.max(100, ...weeklySeries.map((w) => w.xp));
+  const maxWeekXp = Math.max(100, ...visibleSeries.map((w) => w.xp));
   const previousWeekXp =
     weeklySeries.length >= 2 ? weeklySeries[weeklySeries.length - 2].xp : 0;
 
@@ -106,7 +123,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       });
   }, [state.attributes, totalAttrXp, donutCircumference]);
 
-  const activeBar = weeklySeries[Math.min(selectedWeekIdx, weeklySeries.length - 1)];
+  const activeBar = visibleSeries[Math.min(selectedWeekIdx, Math.max(0, visibleSeries.length - 1))];
 
   const handleGenerateDiagnostic = async () => {
     setDiagLoading(true);
@@ -167,11 +184,22 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </h1>
       </header>
 
-      {/* Mint Hero Summary Card */}
-      <section
+      {/* Chromatic Rim Glass Hero Summary Card (780ms) */}
+      <motion.section
         aria-label="XP no mês"
-        className="rounded-[24px] p-5 animate-fade-up"
-        style={{ backgroundColor: 'var(--bg-hero)', animationDelay: '60ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.12 : 0.78,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="rounded-[24px] p-5 border relative overflow-hidden meta-chromatic-rim meta-glass-surface"
+        style={{
+          backgroundColor: 'var(--glass-surface-strong, var(--bg-hero))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), var(--glass-shadow, 0 8px 24px rgba(0,0,0,0.08))',
+        }}
       >
         <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
           XP no mês
@@ -182,38 +210,124 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         >
           {monthXp.toLocaleString('pt-BR')} XP
         </p>
-        <p className="text-[13px] mt-1 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-          {monthMissions} missões concluídas · {summary.completionPercent}% constância na semana
-        </p>
-      </section>
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <span
+            className="meta-glass-pill inline-flex items-center min-h-[28px] px-3 rounded-full text-[12px] font-semibold tabular-nums border"
+            style={{
+              backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              color: 'var(--text-primary)',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), 0 4px 12px rgba(0,0,0,0.08)',
+            }}
+          >
+            {monthMissions} missões concluídas
+          </span>
+          <span
+            className="meta-glass-pill inline-flex items-center min-h-[28px] px-3 rounded-full text-[12px] font-semibold tabular-nums border"
+            style={{
+              backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+              borderColor: 'var(--glass-rim-top, var(--accent))',
+              color: 'var(--glass-accent, var(--accent))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), 0 4px 12px rgba(0,0,0,0.08)',
+            }}
+          >
+            {summary.completionPercent}% constância na semana
+          </span>
+        </div>
+      </motion.section>
 
-      {/* Weekly Consistency Bar Chart Card */}
-      <section
+      {/* Weekly Consistency Bar Chart Card — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label="Constância semanal"
-        className="rounded-[24px] p-5 border space-y-4"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.12 : 0.58,
+          delay: prefersReducedMotion ? 0 : 0.06,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="rounded-[24px] p-5 border space-y-4 meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
         }}
       >
-        <div>
-          <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-            Constância semanal
-          </p>
-          <p
-            className="text-[18px] font-bold mt-0.5 tabular-nums"
-            style={{ color: 'var(--text-primary)' }}
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+              Constância semanal
+            </p>
+            <p
+              className="text-[18px] font-bold mt-0.5 tabular-nums"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Média {avgWeeklyXp.toLocaleString('pt-BR')} XP / semana
+            </p>
+          </div>
+
+          {/* Segmented Control Sliding Pill (420ms) */}
+          <div
+            role="group"
+            aria-label="Filtro de período"
+            className="inline-flex items-center h-[38px] p-[3px] rounded-full border shrink-0"
+            style={{
+              backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18)), inset 0 0 0 1px var(--glass-inner-glow, transparent), 0 6px 18px rgba(0,0,0,0.10)',
+            }}
           >
-            Média {avgWeeklyXp.toLocaleString('pt-BR')} XP / semana
-          </p>
+            {(
+              [
+                { id: 'all', label: 'Geral' },
+                { id: '4w', label: '4 sem.' },
+              ] as const
+            ).map((opt) => {
+              const active = periodFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setPeriodFilter(opt.id);
+                    const nextLen = opt.id === '4w' ? Math.min(4, weeklySeries.length) : weeklySeries.length;
+                    setSelectedWeekIdx(Math.max(0, nextLen - 1));
+                  }}
+                  className="relative h-full px-3.5 rounded-full text-[12px] font-semibold transition-colors meta-press-tactile"
+                  style={{
+                    color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
+                  }}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="insights-period-pill"
+                      transition={prefersReducedMotion ? { duration: 0.1 } : SEGMENTED_PILL_SPRING}
+                      className="absolute inset-0 rounded-full"
+                      style={{
+                        backgroundColor: 'var(--glass-surface-strong, var(--bg-card))',
+                        boxShadow:
+                          'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.28)), 0 2px 8px rgba(0,0,0,0.12)',
+                      }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="h-[156px] flex items-end justify-between gap-2 pt-4">
-          {weeklySeries.map((entry, idx) => {
+          {visibleSeries.map((entry, idx) => {
             const heightPct = Math.max(8, Math.round((entry.xp / maxWeekXp) * 100));
             const isSelected = idx === selectedWeekIdx;
-            const isCurrent = idx === weeklySeries.length - 1;
+            const isCurrent = idx === visibleSeries.length - 1;
             const barColor =
               isSelected || isCurrent ? 'var(--accent)' : 'var(--chart-bar-muted)';
 
@@ -223,7 +337,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 type="button"
                 onClick={() => setSelectedWeekIdx(idx)}
                 aria-label={`${entry.weekLabel}: ${entry.xp} XP, ${entry.completedMissions} missões`}
-                className="flex-1 h-full flex flex-col items-center justify-end gap-2 group"
+                className="flex-1 h-full flex flex-col items-center justify-end gap-2 group meta-press-tactile"
               >
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
@@ -256,29 +370,52 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.3, ease: META_EASE }}
-              className="pt-3 border-t flex items-center justify-between text-[12.5px] tabular-nums"
+              className="pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-[12.5px] tabular-nums"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
             >
-              <span>
-                <strong style={{ color: 'var(--text-primary)' }}>{activeBar.weekLabel}</strong> ·{' '}
+              <span
+                className="meta-glass-pill inline-flex items-center min-h-[28px] px-3 rounded-full border"
+                style={{
+                  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
+                }}
+              >
+                <strong style={{ color: 'var(--text-primary)' }}>{activeBar.weekLabel}</strong>
+                <span className="mx-1.5" aria-hidden="true">·</span>
                 {activeBar.xp.toLocaleString('pt-BR')} XP
               </span>
-              <span>
+              <span
+                className="meta-glass-pill inline-flex items-center min-h-[28px] px-3 rounded-full border"
+                style={{
+                  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
+                }}
+              >
                 {activeBar.completedMissions} missões · {activeBar.focusMinutes} min foco
               </span>
             </motion.div>
           </AnimatePresence>
         )}
-      </section>
+      </motion.section>
 
-      {/* XP by Attribute Donut Chart Card */}
-      <section
+      {/* XP by Attribute Donut Chart Card — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label="XP por atributo"
-        className="rounded-[24px] p-5 border space-y-4"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.12 : 0.58,
+          delay: prefersReducedMotion ? 0 : 0.12,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="rounded-[24px] p-5 border space-y-4 meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
         }}
       >
         <h2 className="text-[16px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -349,16 +486,24 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             ))}
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Detailed Weekly Progress Report */}
-      <section
+      {/* Detailed Weekly Progress Report — Chromatic Rim Glass Card (780ms) */}
+      <motion.section
         aria-label="Relatório semanal detalhado"
-        className="rounded-[24px] p-5 border space-y-4"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.12 : 0.78,
+          delay: prefersReducedMotion ? 0 : 0.16,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="rounded-[24px] p-5 border space-y-4 meta-chromatic-rim meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
         }}
       >
         <div className="flex items-center justify-between gap-2">
@@ -367,9 +512,12 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           </h2>
           {weekDeltaPct !== null && (
             <span
-              className="text-[12px] font-semibold tabular-nums"
+              className="meta-glass-pill inline-flex items-center min-h-[28px] px-2.5 rounded-full text-[11.5px] font-semibold tabular-nums border"
               style={{
-                color: weekDeltaPct >= 0 ? 'var(--accent)' : 'var(--pastel-rose-fg)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                color: weekDeltaPct >= 0 ? 'var(--glass-accent, var(--accent))' : 'var(--pastel-rose-fg)',
+                boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
               }}
             >
               {weekDeltaPct >= 0 ? `+${weekDeltaPct}%` : `${weekDeltaPct}%`} vs. sem. anterior
@@ -431,10 +579,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           type="button"
           onClick={handleGenerateDiagnostic}
           disabled={diagLoading}
-          className="w-full min-h-[44px] rounded-full px-4 flex items-center justify-center gap-2 text-[13.5px] font-semibold transition-opacity disabled:opacity-60"
+          className="w-full min-h-[44px] rounded-full px-4 flex items-center justify-center gap-2 text-[13.5px] font-semibold border transition-transform active:scale-[0.97] disabled:opacity-60 meta-iridescent-pill meta-press-tactile"
           style={{
-            backgroundColor: 'var(--bg-hero)',
-            color: 'var(--accent)',
+            backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+            borderColor: 'var(--glass-rim-top, var(--border-subtle))',
+            color: 'var(--glass-accent, var(--accent))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), 0 6px 16px var(--glass-accent-soft, transparent)',
           }}
         >
           {diagLoading ? (
@@ -487,16 +638,24 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
-      </section>
+      </motion.section>
 
-      {/* Sunday Review Card */}
-      <section
+      {/* Sunday Review Card — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label="Revisão de Domingo"
-        className="rounded-[24px] p-5 border space-y-4"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.12 : 0.58,
+          delay: prefersReducedMotion ? 0 : 0.22,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="rounded-[24px] p-5 border space-y-4 meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-          boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
         }}
       >
         <div className="flex items-start justify-between gap-2">
@@ -640,10 +799,12 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
           <button
             type="submit"
-            className="w-full min-h-[46px] rounded-full text-[14px] font-semibold transition-transform active:scale-[0.99]"
+            className="w-full min-h-[46px] rounded-full text-[14px] font-semibold transition-transform active:scale-[0.97] meta-press-tactile"
             style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
+              backgroundColor: 'var(--glass-accent, var(--accent))',
+              color: 'var(--glass-accent-fg, var(--accent-fg))',
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.3), 0 8px 20px var(--glass-accent-soft, transparent)',
             }}
           >
             {editingWeekStart === currentWeekStart
@@ -712,7 +873,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </SmoothCollapse>
           </div>
         )}
-      </section>
+      </motion.section>
     </div>
   );
 };
