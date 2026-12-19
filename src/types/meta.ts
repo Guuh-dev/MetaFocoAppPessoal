@@ -1,4 +1,4 @@
-export type ResolvedThemeId = 'obsidian' | 'sage' | 'claude' | 'terracotta';
+export type ResolvedThemeId = 'obsidian' | 'sage' | 'claude' | 'terracotta' | 'glass';
 
 export type ThemeId = 'system' | ResolvedThemeId;
 
