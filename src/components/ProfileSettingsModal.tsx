@@ -54,10 +54,25 @@ import {
   isOtaUpdateAvailable,
   rollbackOta,
 } from '../services/otaService';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { initNativeNotifications, sendTestNotification } from '../services/nativeNotifications';
-import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+import { META_EASE } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
+
+const GLASS_THEME_ID = 'glass' as ThemeId;
+const IOS_SHEET_DRAWER_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const CLEAR_GLASS_TOGGLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
+const SEGMENTED_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
 
 export interface ProfessionPromptLaunchPayload {
   profession: ProfessionId;
@@ -99,6 +114,7 @@ const THEMES: {
   swatchBg: string;
   swatchAccent: string;
   isSystem?: boolean;
+  isGlass?: boolean;
 }[] = [
   {
     id: 'system',
@@ -110,41 +126,92 @@ const THEMES: {
   },
   {
     id: 'obsidian',
-    name: 'Obsidiana & Esmeralda',
-    subtitle: 'Escuro padrão do META',
+    name: 'Obsidian',
+    subtitle: 'Obsidiana & Esmeralda · Escuro padrão',
     swatchBg: '#111312',
     swatchAccent: '#5EEAD4',
   },
   {
-    id: 'sage',
-    name: 'Sálvia & Creme',
-    subtitle: 'Claro editorial do META',
-    swatchBg: '#FAF8F5',
-    swatchAccent: '#1B6B52',
-  },
-  {
     id: 'claude',
-    name: 'Carvão & Terracota',
+    name: 'Orion Dark',
     subtitle: 'Carvão escuro e terracota',
     swatchBg: '#141413',
     swatchAccent: '#D97757',
   },
   {
+    id: 'sage',
+    name: 'Sage',
+    subtitle: 'Sálvia & Creme · Claro editorial',
+    swatchBg: '#FAF8F5',
+    swatchAccent: '#1B6B52',
+  },
+  {
     id: 'terracotta',
-    name: 'Terracota & Areia',
-    subtitle: 'Claro quente',
+    name: 'Terracotta',
+    subtitle: 'Terracota & Areia · Claro quente',
     swatchBg: '#FAF4EC',
     swatchAccent: '#B84A2C',
   },
+  {
+    id: GLASS_THEME_ID,
+    name: 'Glass',
+    subtitle: 'Liquid Glass · Transparente',
+    swatchBg:
+      'linear-gradient(135deg, rgba(125,211,252,0.34) 0%, rgba(15,23,42,0.88) 55%, rgba(56,189,248,0.28) 100%)',
+    swatchAccent: '#7DD3FC',
+    isGlass: true,
+  },
 ];
+
+const ClearGlassToggle: React.FC<{
+  checked: boolean;
+  ariaLabel: string;
+  onToggle: () => void;
+  reducedMotion?: boolean;
+}> = ({ checked, ariaLabel, onToggle, reducedMotion = false }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-label={ariaLabel}
+    aria-checked={checked}
+    onClick={onToggle}
+    className="w-[54px] h-[32px] rounded-full p-[3px] border flex items-center shrink-0 transition-colors meta-press-tactile"
+    style={{
+      backgroundColor: checked
+        ? 'var(--glass-accent, var(--accent))'
+        : 'var(--glass-surface, var(--border-strong))',
+      borderColor: checked
+        ? 'var(--glass-accent, var(--accent))'
+        : 'var(--glass-rim-side, var(--border-subtle))',
+      justifyContent: checked ? 'flex-end' : 'flex-start',
+      boxShadow:
+        'inset 0 1px 1px var(--glass-specular, rgba(255,255,255,0.24)), inset 0 -1px 0 rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.14)',
+    }}
+  >
+    <motion.span
+      layout
+      transition={reducedMotion ? { duration: 0.1 } : CLEAR_GLASS_TOGGLE_SPRING}
+      className="w-[26px] h-[26px] rounded-full block"
+      style={{
+        background: 'linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(241,245,249,0.88) 100%)',
+        boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.95), 0 2px 6px rgba(0,0,0,0.22)',
+      }}
+    />
+  </button>
+);
 
 const InsetGroup: React.FC<{ children: React.ReactNode; className?: string }> = ({
   children,
   className = '',
 }) => (
   <div
-    className={`rounded-[20px] border overflow-hidden ${className}`}
-    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+    className={`rounded-[20px] border overflow-hidden meta-glass-surface ${className}`}
+    style={{
+      backgroundColor: 'var(--glass-surface, var(--bg-card))',
+      borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+      boxShadow:
+        'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 2px 10px rgba(0,0,0,0.04))',
+    }}
   >
     {children}
   </div>
@@ -178,6 +245,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onImportBackup,
   onResetApp,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [activeTab, setActiveTab] = useState<'general' | 'professions' | 'windows'>(initialSection);
   const [fontStyle, setFontStyle] = useState<'default' | 'editorial' | 'compact'>(() => {
     try {
@@ -253,13 +321,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   const levelInfo = calculateLevelProgress(state.totalXp);
   const effectivePrefersLight =
     typeof systemPrefersLight === 'boolean' ? systemPrefersLight : getSystemPrefersLight();
+  const isGlassTheme = state.profile.theme === GLASS_THEME_ID;
   const resolvedTheme = resolveTheme(state.profile.theme, effectivePrefersLight);
-  const isDark = isDarkResolvedTheme(resolvedTheme);
+  const isDark = isGlassTheme || isDarkResolvedTheme(resolvedTheme);
   const rememberedDarkTheme = getRememberedThemeVariant('dark') ?? 'obsidian';
   const rememberedLightTheme = getRememberedThemeVariant('light') ?? 'sage';
   const isAutoTheme = state.profile.theme === 'system';
   const darkPreviewTheme: ThemeId =
-    !isAutoTheme && isDark ? state.profile.theme : rememberedDarkTheme;
+    !isAutoTheme && !isGlassTheme && isDark ? state.profile.theme : rememberedDarkTheme;
   const lightPreviewTheme: ThemeId =
     !isAutoTheme && !isDark ? state.profile.theme : rememberedLightTheme;
   const responseFont = state.profile.chatResponseFont ?? 'sans';
@@ -531,19 +600,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Perfil e Configurações"
-          initial={{ opacity: 0, y: 18 }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 18 }}
-          transition={{ duration: 0.24, ease: META_EASE }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+          transition={{
+            duration: prefersReducedMotion ? 0.14 : 0.66,
+            ease: IOS_SHEET_DRAWER_EASE,
+          }}
           className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden"
-          style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
+          style={{
+            backgroundColor: isGlassTheme ? 'rgba(5, 8, 17, 0.84)' : 'var(--bg-app)',
+            color: 'var(--text-primary)',
+          }}
         >
           {/* Clean full-viewport header so underlying chat never bleeds through */}
           <div
             className="w-full md:max-w-[430px] shrink-0 flex items-center justify-between gap-2 px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 border-b"
             style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--border-subtle)',
+              backgroundColor: isGlassTheme ? 'transparent' : 'var(--bg-app)',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
             }}
           >
             <div>
@@ -558,8 +633,13 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar configurações"
-              className="w-10 h-10 rounded-full flex items-center justify-center transition-transform active:scale-95"
-              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+              className="w-10 h-10 rounded-full flex items-center justify-center border transition-transform active:scale-[0.97] meta-glass-pill meta-press-tactile"
+              style={{
+                backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                borderColor: 'var(--glass-rim-side, transparent)',
+                color: 'var(--text-secondary)',
+                boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
+              }}
             >
               <X size={18} />
             </button>
@@ -567,12 +647,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
           <div className="w-full md:max-w-[430px] flex-1 overflow-y-auto px-5 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-5">
 
-        {/* Sub-tabs */}
+        {/* Sub-tabs — Segmented Control Sliding Pill (420ms) */}
         <div
-          className="grid grid-cols-3 rounded-full p-1 border"
+          className="grid grid-cols-3 rounded-full p-[3px] border meta-glass-surface"
           style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-strong)',
+            backgroundColor: 'var(--glass-surface, var(--bg-card))',
+            borderColor: 'var(--glass-rim-side, var(--border-strong))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18)), 0 6px 18px rgba(0,0,0,0.08)',
           }}
         >
           {([
@@ -586,17 +668,21 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className="relative min-h-[38px] px-1.5 rounded-full text-[12px] sm:text-[13px] font-semibold whitespace-nowrap transition-colors duration-200"
+                className="relative min-h-[38px] px-1.5 rounded-full text-[12px] sm:text-[13px] font-semibold whitespace-nowrap transition-colors duration-200 meta-press-tactile"
                 style={{
-                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                  color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
                 }}
               >
                 {active && (
                   <motion.span
                     layoutId="profile-subtab-pill"
-                    transition={SPRING_SNAPPY}
+                    transition={prefersReducedMotion ? { duration: 0.1 } : SEGMENTED_PILL_SPRING}
                     className="absolute inset-0 rounded-full"
-                    style={{ backgroundColor: 'var(--bg-hero)' }}
+                    style={{
+                      backgroundColor: 'var(--glass-surface-strong, var(--bg-hero))',
+                      boxShadow:
+                        'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.28)), 0 2px 8px rgba(0,0,0,0.12)',
+                    }}
                     aria-hidden="true"
                   />
                 )}
@@ -665,31 +751,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     <p className="text-[14px] font-semibold">Modo escuro</p>
                     <p className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                       {state.profile.theme === 'system'
-                        ? `Automático do sistema (${isDark ? 'Obsidiana ativo' : 'Sálvia ativo'})`
-                        : state.profile.theme === 'claude'
-                          ? 'Carvão & Terracota ativo'
-                          : state.profile.theme === 'terracotta'
-                            ? 'Terracota & Areia ativo'
-                            : isDark
-                              ? 'Obsidiana & Esmeralda ativo'
-                              : 'Sálvia & Creme ativo'}
+                        ? `Automático do sistema (${isDark ? 'Obsidian ativo' : 'Sage ativo'})`
+                        : isGlassTheme
+                          ? 'Liquid Glass · Transparente ativo'
+                          : state.profile.theme === 'claude'
+                            ? 'Orion Dark ativo'
+                            : state.profile.theme === 'terracotta'
+                              ? 'Terracotta ativo'
+                              : isDark
+                                ? 'Obsidian ativo'
+                                : 'Sage ativo'}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Alternar modo escuro"
-                  aria-checked={isDark}
-                  onClick={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
-                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
-                  style={{
-                    backgroundColor: isDark ? 'var(--accent)' : 'var(--border-strong)',
-                    justifyContent: isDark ? 'flex-end' : 'flex-start',
-                  }}
-                >
-                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-                </button>
+                <ClearGlassToggle
+                  checked={isDark}
+                  ariaLabel="Alternar modo escuro"
+                  onToggle={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
+                  reducedMotion={prefersReducedMotion}
+                />
               </div>
 
               <InsetDivider />
@@ -746,15 +826,19 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     {THEMES.find((t) => t.id === state.profile.theme)?.name ?? 'Automático (Sistema)'}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     aria-pressed={isAutoTheme}
                     onClick={() => onUpdateProfile({ theme: 'system' })}
-                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    className="rounded-[16px] border p-1.5 text-left transition-transform active:scale-[0.97] meta-press-tactile"
                     style={{
-                      borderColor: isAutoTheme ? 'var(--accent)' : 'var(--border-subtle)',
-                      backgroundColor: isAutoTheme ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                      borderColor: isAutoTheme
+                        ? 'var(--glass-accent, var(--accent))'
+                        : 'var(--glass-rim-side, var(--border-subtle))',
+                      backgroundColor: isAutoTheme
+                        ? 'var(--glass-accent-soft, var(--bg-hero))'
+                        : 'var(--glass-surface, var(--bg-card-soft))',
                     }}
                   >
                     <span
@@ -776,13 +860,18 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
                   <button
                     type="button"
-                    aria-pressed={!isAutoTheme && isDark}
+                    aria-pressed={!isAutoTheme && !isGlassTheme && isDark}
                     onClick={() => onUpdateProfile({ theme: darkPreviewTheme })}
-                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    className="rounded-[16px] border p-1.5 text-left transition-transform active:scale-[0.97] meta-press-tactile"
                     style={{
-                      borderColor: !isAutoTheme && isDark ? 'var(--accent)' : 'var(--border-subtle)',
+                      borderColor:
+                        !isAutoTheme && !isGlassTheme && isDark
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-rim-side, var(--border-subtle))',
                       backgroundColor:
-                        !isAutoTheme && isDark ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                        !isAutoTheme && !isGlassTheme && isDark
+                          ? 'var(--glass-accent-soft, var(--bg-hero))'
+                          : 'var(--glass-surface, var(--bg-card-soft))',
                     }}
                   >
                     <span
@@ -812,7 +901,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     </span>
                     <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
                       {THEMES.find((t) => t.id === darkPreviewTheme)?.name.replace(' (Sistema)', '') ??
-                        'Obsidiana'}
+                        'Obsidian'}
                     </span>
                   </button>
 
@@ -820,11 +909,16 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     type="button"
                     aria-pressed={!isAutoTheme && !isDark}
                     onClick={() => onUpdateProfile({ theme: lightPreviewTheme })}
-                    className="rounded-[16px] border p-1.5 text-left transition-colors"
+                    className="rounded-[16px] border p-1.5 text-left transition-transform active:scale-[0.97] meta-press-tactile"
                     style={{
-                      borderColor: !isAutoTheme && !isDark ? 'var(--accent)' : 'var(--border-subtle)',
+                      borderColor:
+                        !isAutoTheme && !isDark
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-rim-side, var(--border-subtle))',
                       backgroundColor:
-                        !isAutoTheme && !isDark ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                        !isAutoTheme && !isDark
+                          ? 'var(--glass-accent-soft, var(--bg-hero))'
+                          : 'var(--glass-surface, var(--bg-card-soft))',
                     }}
                   >
                     <span
@@ -854,7 +948,62 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     </span>
                     <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
                       {THEMES.find((t) => t.id === lightPreviewTheme)?.name.replace(' (Sistema)', '') ??
-                        'Sálvia'}
+                        'Sage'}
+                    </span>
+                  </button>
+
+                  {/* 5th Real Theme: Glass (Liquid Glass · Transparente) Crystal Miniature Preview */}
+                  <button
+                    type="button"
+                    aria-pressed={isGlassTheme}
+                    onClick={() => onUpdateProfile({ theme: GLASS_THEME_ID })}
+                    className="rounded-[16px] border p-1.5 text-left transition-transform active:scale-[0.97] meta-press-tactile"
+                    style={{
+                      borderColor: isGlassTheme
+                        ? 'var(--glass-accent, #7DD3FC)'
+                        : 'var(--glass-rim-side, var(--border-subtle))',
+                      backgroundColor: isGlassTheme
+                        ? 'var(--glass-accent-soft, rgba(125,211,252,0.14))'
+                        : 'var(--glass-surface, var(--bg-card-soft))',
+                    }}
+                  >
+                    <span
+                      className="block h-16 rounded-[10px] border relative overflow-hidden"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 20% 20%, rgba(56,189,248,0.45) 0%, transparent 55%), radial-gradient(circle at 82% 78%, rgba(45,212,191,0.38) 0%, transparent 55%), linear-gradient(155deg, #050811 0%, #0F172A 100%)',
+                        borderColor: 'rgba(255,255,255,0.28)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="absolute inset-x-2 top-2 bottom-2 rounded-[7px] border"
+                        style={{
+                          background: 'rgba(255,255,255,0.10)',
+                          borderColor: 'rgba(255,255,255,0.26)',
+                          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.42)',
+                        }}
+                      >
+                        <span
+                          className="absolute left-1.5 top-1.5 w-2 h-2 rounded-full"
+                          style={{ backgroundColor: '#7DD3FC' }}
+                        />
+                        <span
+                          className="absolute left-1.5 top-5 right-2 h-1.5 rounded-full"
+                          style={{ backgroundColor: 'rgba(248,250,252,0.34)' }}
+                        />
+                        <span
+                          className="absolute left-1.5 top-8 right-5 h-1.5 rounded-full"
+                          style={{ backgroundColor: 'rgba(248,250,252,0.20)' }}
+                        />
+                      </span>
+                    </span>
+                    <span className="mt-1.5 flex items-center gap-1 text-[11.5px] font-semibold">
+                      <Sparkles size={11} style={{ color: '#7DD3FC' }} />
+                      Glass
+                    </span>
+                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                      Liquid Glass · Transparente
                     </span>
                   </button>
                 </div>
@@ -991,22 +1140,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Alternar lembretes diários"
-                  aria-checked={state.profile.notificationsEnabled}
-                  onClick={handleToggleNotifications}
-                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
-                  style={{
-                    backgroundColor: state.profile.notificationsEnabled
-                      ? 'var(--accent)'
-                      : 'var(--border-strong)',
-                    justifyContent: state.profile.notificationsEnabled ? 'flex-end' : 'flex-start',
+                <ClearGlassToggle
+                  checked={state.profile.notificationsEnabled}
+                  ariaLabel="Alternar lembretes diários"
+                  onToggle={() => {
+                    void handleToggleNotifications();
                   }}
-                >
-                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-                </button>
+                  reducedMotion={prefersReducedMotion}
+                />
               </div>
 
               {state.profile.notificationsEnabled && (
@@ -1062,24 +1203,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     Alerta quando o timer de foco concluir
                   </p>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Alternar alerta de fim do Modo Foco"
-                  aria-checked={state.profile.focusEndAlertEnabled !== false}
-                  onClick={handleToggleFocusEndAlert}
-                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
-                  style={{
-                    backgroundColor:
-                      state.profile.focusEndAlertEnabled !== false
-                        ? 'var(--accent)'
-                        : 'var(--border-strong)',
-                    justifyContent:
-                      state.profile.focusEndAlertEnabled !== false ? 'flex-end' : 'flex-start',
-                  }}
-                >
-                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-                </button>
+                <ClearGlassToggle
+                  checked={state.profile.focusEndAlertEnabled !== false}
+                  ariaLabel="Alternar alerta de fim do Modo Foco"
+                  onToggle={handleToggleFocusEndAlert}
+                  reducedMotion={prefersReducedMotion}
+                />
               </div>
 
               <div
@@ -1092,24 +1221,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     Lembrete semanal todo domingo às 18:00
                   </p>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Alternar lembrete da Revisão de Domingo"
-                  aria-checked={Boolean(state.profile.weeklyReviewReminderEnabled)}
-                  onClick={handleToggleSundayReviewReminder}
-                  className="w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0"
-                  style={{
-                    backgroundColor: state.profile.weeklyReviewReminderEnabled
-                      ? 'var(--accent)'
-                      : 'var(--border-strong)',
-                    justifyContent: state.profile.weeklyReviewReminderEnabled
-                      ? 'flex-end'
-                      : 'flex-start',
-                  }}
-                >
-                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
-                </button>
+                <ClearGlassToggle
+                  checked={Boolean(state.profile.weeklyReviewReminderEnabled)}
+                  ariaLabel="Alternar lembrete da Revisão de Domingo"
+                  onToggle={handleToggleSundayReviewReminder}
+                  reducedMotion={prefersReducedMotion}
+                />
               </div>
 
               <div
