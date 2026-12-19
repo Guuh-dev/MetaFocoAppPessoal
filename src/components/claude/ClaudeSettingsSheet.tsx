@@ -33,7 +33,6 @@ import type { MemoryCategory, OrionMemory, TabId, ThemeId, UserProfile } from '.
 import { MEMORY_CATEGORY_LABELS } from '../../utils/orionMemoryHelpers';
 import {
   applyResolvedThemeToDocument,
-  getRememberedThemeVariant,
   getSystemPrefersLight,
   rememberThemeVariantPreference,
   resolveTheme,
@@ -41,6 +40,18 @@ import {
 import { ClaudeConnectorsGlyph } from '../ChatSidebarDrawer';
 
 const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const IOS26_TOGGLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
+const ELASTIC_UNDERLINE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 29,
+  mass: 1,
+};
 
 export const CLAUDE_SETTINGS_STORAGE_KEYS = {
   customInstructions: 'meta_claude_custom_instructions_v1',
@@ -67,7 +78,13 @@ export const CLAUDE_SETTINGS_STORAGE_KEYS = {
 export type ClaudeUiFontStyle = 'default' | 'editorial' | 'mono';
 export type ClaudeResponseFontMode = 'interface' | 'serif' | 'sans';
 export type ClaudeVoicePreset = 'Clara' | 'Suave';
-export type ClaudeColorModeChoice = 'light' | 'dark' | 'system';
+export type ClaudeColorModeChoice =
+  | 'sage'
+  | 'terracotta'
+  | 'obsidian'
+  | 'claude'
+  | 'glass'
+  | 'system';
 
 export interface ClaudeSettingsPreferencesSnapshot {
   customInstructions: string;
@@ -206,30 +223,42 @@ const ClaudeToggle: React.FC<{
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
-}> = ({ checked, onChange, ariaLabel }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={ariaLabel}
-    onClick={() => onChange(!checked)}
-    className="relative w-[46px] h-[27px] rounded-full shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
-    style={{
-      backgroundColor: checked ? '#3B82F6' : 'rgba(130, 128, 122, 0.34)',
-    }}
-  >
-    <span
-      className="block w-[21px] h-[21px] rounded-full bg-white shadow-sm transition-transform"
+}> = ({ checked, onChange, ariaLabel }) => {
+  const prefersReducedMotion = useReducedMotion();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!checked)}
+      className="relative w-[52px] h-[30px] p-[3px] rounded-full shrink-0 flex items-center transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
       style={{
-        transform: checked ? 'translateX(22px)' : 'translateX(3px)',
+        backgroundColor: checked
+          ? 'var(--glass-accent, #3B82F6)'
+          : 'var(--glass-surface, rgba(130, 128, 122, 0.34))',
+        border: '1px solid var(--glass-rim-side, rgba(255, 255, 255, 0.14))',
+        boxShadow:
+          'inset 0 1px 1px var(--glass-specular, rgba(255, 255, 255, 0.22)), inset 0 -1px 0 rgba(0, 0, 0, 0.14)',
       }}
-    />
-  </button>
-);
+    >
+      <motion.span
+        animate={{ x: checked ? 22 : 0 }}
+        transition={prefersReducedMotion ? { duration: 0.04 } : IOS26_TOGGLE_SPRING}
+        className="block w-[22px] h-[22px] rounded-full bg-white/95"
+        style={{
+          boxShadow:
+            'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(0, 0, 0, 0.24)',
+          willChange: 'transform',
+        }}
+      />
+    </button>
+  );
+};
 
 /**
- * Exact 3 miniature UI preview cards from `00:54` ("Claro", "Escuro", "Sistema" diagonal split)
- * with `#3B82F6` active selection border.
+ * Miniature UI preview cards for all 5 real META themes + System auto:
+ * Sage (Claro), Terracotta, Obsidian, Orion Dark, Liquid Glass (transparente), and Sistema.
  */
 const ColorModePreviewCard: React.FC<{
   mode: ClaudeColorModeChoice;
@@ -243,48 +272,177 @@ const ColorModePreviewCard: React.FC<{
     aria-pressed={selected}
     aria-label={`Modo de cor: ${label}`}
     title={label}
-    className="relative w-[52px] h-[38px] rounded-[10px] overflow-hidden shrink-0 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2"
-    style={{
-      border: selected ? '2px solid #3B82F6' : '1.5px solid rgba(145, 142, 136, 0.28)',
-    }}
+    className="group flex flex-col items-center gap-1.5 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
   >
-    {mode === 'light' && (
-      <svg width="100%" height="100%" viewBox="0 0 52 38" fill="none" aria-hidden="true">
-        <rect width="52" height="38" fill="#F4F2EC" />
-        <rect x="7" y="8" width="22" height="4.5" rx="2.25" fill="#D5D2C9" />
-        <rect x="7" y="15.5" width="15" height="4" rx="2" fill="#E1DED6" />
-        <circle cx="40" cy="27" r="2.7" fill="#D97757" />
-      </svg>
-    )}
-    {mode === 'dark' && (
-      <svg width="100%" height="100%" viewBox="0 0 52 38" fill="none" aria-hidden="true">
-        <rect width="52" height="38" fill="#161615" />
-        <rect x="7" y="8" width="22" height="4.5" rx="2.25" fill="#323230" />
-        <rect x="7" y="15.5" width="15" height="4" rx="2" fill="#262624" />
-        <circle cx="40" cy="27" r="2.7" fill="#D97757" />
-      </svg>
-    )}
-    {mode === 'system' && (
-      <svg width="100%" height="100%" viewBox="0 0 52 38" fill="none" aria-hidden="true">
-        {/* Top-left Light triangle */}
-        <polygon points="0,0 52,0 0,38" fill="#F4F2EC" />
-        <rect x="6" y="7.5" width="18" height="4.2" rx="2.1" fill="#D5D2C9" />
-        {/* Bottom-right Dark triangle */}
-        <polygon points="52,0 52,38 0,38" fill="#161615" />
-        <rect x="24" y="19" width="17" height="4" rx="2" fill="#323230" />
-        <circle cx="41" cy="28" r="2.6" fill="#D97757" />
-        <line
-          x1="0"
-          y1="38"
-          x2="52"
-          y2="0"
-          stroke="rgba(130, 128, 122, 0.35)"
-          strokeWidth="1"
-        />
-      </svg>
-    )}
+    <span
+      className="relative w-full aspect-[52/36] rounded-[11px] overflow-hidden block"
+      style={{
+        border: selected
+          ? '2px solid var(--glass-accent, #3B82F6)'
+          : '1.5px solid var(--glass-rim-side, rgba(145, 142, 136, 0.28))',
+        boxShadow: selected
+          ? '0 0 0 2px var(--glass-accent-soft, rgba(59, 130, 246, 0.18))'
+          : 'none',
+      }}
+    >
+      {mode === 'sage' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <rect width="52" height="36" fill="#FAF8F5" />
+          <rect x="7" y="7.5" width="22" height="4.5" rx="2.25" fill="#D5D2C9" />
+          <rect x="7" y="15" width="15" height="3.8" rx="1.9" fill="#E4E0D8" />
+          <circle cx="40" cy="26" r="3" fill="#1B6B52" />
+        </svg>
+      )}
+      {mode === 'terracotta' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <rect width="52" height="36" fill="#FAF4EC" />
+          <rect x="7" y="7.5" width="22" height="4.5" rx="2.25" fill="#DFCBB9" />
+          <rect x="7" y="15" width="15" height="3.8" rx="1.9" fill="#ECDCC9" />
+          <circle cx="40" cy="26" r="3" fill="#B84A2C" />
+        </svg>
+      )}
+      {mode === 'obsidian' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <rect width="52" height="36" fill="#111312" />
+          <rect x="7" y="7.5" width="22" height="4.5" rx="2.25" fill="#232B27" />
+          <rect x="7" y="15" width="15" height="3.8" rx="1.9" fill="#1B221F" />
+          <circle cx="40" cy="26" r="3" fill="#5EEAD4" />
+        </svg>
+      )}
+      {mode === 'claude' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <rect width="52" height="36" fill="#141413" />
+          <rect x="7" y="7.5" width="22" height="4.5" rx="2.25" fill="#323230" />
+          <rect x="7" y="15" width="15" height="3.8" rx="1.9" fill="#262624" />
+          <circle cx="40" cy="26" r="3" fill="#D97757" />
+        </svg>
+      )}
+      {mode === 'glass' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <rect width="52" height="36" fill="#050811" />
+          <circle cx="11" cy="8" r="13" fill="#2563EB" fillOpacity="0.45" />
+          <circle cx="43" cy="29" r="12" fill="#0EA5E9" fillOpacity="0.42" />
+          <circle cx="38" cy="7" r="9" fill="#D97757" fillOpacity="0.32" />
+          <rect
+            x="5.5"
+            y="5.5"
+            width="41"
+            height="25"
+            rx="7"
+            fill="rgba(255,255,255,0.12)"
+            stroke="rgba(255,255,255,0.42)"
+            strokeWidth="0.9"
+          />
+          <line
+            x1="10"
+            y1="6.4"
+            x2="42"
+            y2="6.4"
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="0.9"
+            strokeLinecap="round"
+          />
+          <rect x="10" y="11" width="19" height="3.6" rx="1.8" fill="rgba(255,255,255,0.48)" />
+          <rect x="10" y="17.2" width="12" height="3.2" rx="1.6" fill="rgba(255,255,255,0.26)" />
+          <circle cx="38.5" cy="23.5" r="2.7" fill="#7DD3FC" />
+        </svg>
+      )}
+      {mode === 'system' && (
+        <svg width="100%" height="100%" viewBox="0 0 52 36" fill="none" aria-hidden="true">
+          <polygon points="0,0 52,0 0,36" fill="#FAF8F5" />
+          <rect x="6" y="7" width="18" height="4" rx="2" fill="#D5D2C9" />
+          <polygon points="52,0 52,36 0,36" fill="#141413" />
+          <rect x="24" y="18" width="17" height="3.8" rx="1.9" fill="#323230" />
+          <circle cx="41" cy="26.5" r="2.6" fill="#D97757" />
+          <line
+            x1="0"
+            y1="36"
+            x2="52"
+            y2="0"
+            stroke="rgba(130, 128, 122, 0.38)"
+            strokeWidth="1"
+          />
+        </svg>
+      )}
+    </span>
+    <span
+      className="text-[11.5px] font-medium leading-none truncate max-w-full"
+      style={{
+        color: selected ? 'var(--glass-accent, #3B82F6)' : 'var(--text-secondary, #9E9A92)',
+      }}
+    >
+      {label}
+    </span>
   </button>
 );
+
+/**
+ * Elastic Sliding Underline Glide (480ms, spring 320/29/1) using pure GPU translateX.
+ */
+function ElasticUnderlineTabs<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  primaryText,
+  secondaryText,
+  borderCol,
+}: {
+  options: ReadonlyArray<{ id: T; label: string }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel: string;
+  primaryText: string;
+  secondaryText: string;
+  borderCol: string;
+}) {
+  const prefersReducedMotion = useReducedMotion();
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((o) => o.id === value),
+  );
+  const count = Math.max(1, options.length);
+
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className="relative grid border-b"
+      style={{
+        gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
+        borderColor: borderCol,
+      }}
+    >
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(opt.id)}
+            className="py-2.5 px-2 text-center text-[13px] font-medium transition-colors active:scale-[0.97] truncate"
+            style={{ color: active ? primaryText : secondaryText }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+      <motion.span
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full"
+        style={{
+          width: `${100 / count}%`,
+          backgroundColor: 'var(--glass-accent, #3B82F6)',
+          willChange: 'transform',
+        }}
+        animate={{ x: `${activeIdx * 100}%` }}
+        transition={prefersReducedMotion ? { duration: 0.04 } : ELASTIC_UNDERLINE_SPRING}
+      />
+    </div>
+  );
+}
 
 const UI_FONT_LABELS: Record<ClaudeUiFontStyle, string> = {
   default: 'Padrão',
@@ -396,33 +554,39 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
   };
 
   const activeColorChoice: ClaudeColorModeChoice = useMemo(() => {
-    if (theme === 'system') return 'system';
-    if (theme === 'sage' || theme === 'terracotta') return 'light';
-    if (theme === 'claude' || theme === 'obsidian') return 'dark';
-    return isDarkMode ? 'dark' : 'light';
+    const rawTheme = theme as string | undefined;
+    if (rawTheme === 'system') return 'system';
+    if (rawTheme === 'glass') return 'glass';
+    if (rawTheme === 'sage') return 'sage';
+    if (rawTheme === 'terracotta') return 'terracotta';
+    if (rawTheme === 'obsidian') return 'obsidian';
+    if (rawTheme === 'claude') return 'claude';
+    return isDarkMode ? 'claude' : 'sage';
   }, [theme, isDarkMode]);
 
   const handleSelectColorMode = (choice: ClaudeColorModeChoice) => {
-    let targetTheme: ThemeId;
-    if (choice === 'system') {
-      targetTheme = 'system';
-    } else if (choice === 'light') {
-      targetTheme = getRememberedThemeVariant('light') ?? 'sage';
-    } else {
-      targetTheme = 'claude';
-    }
+    const targetTheme = choice as ThemeId;
 
     if (onSelectTheme) {
       onSelectTheme(targetTheme);
     } else if (onUpdateProfile) {
       onUpdateProfile({ theme: targetTheme });
+    } else if (choice === 'glass') {
+      if (typeof document !== 'undefined') {
+        document.documentElement.setAttribute('data-theme', 'glass');
+      }
+      if (!isDarkMode) {
+        onToggleDarkMode();
+      }
     } else {
       const resolved = resolveTheme(targetTheme, getSystemPrefersLight());
       applyResolvedThemeToDocument(resolved);
       if (targetTheme !== 'system') {
         rememberThemeVariantPreference(resolved);
       }
-      if ((choice === 'dark' && !isDarkMode) || (choice === 'light' && isDarkMode)) {
+      const wantsDark = choice === 'claude' || choice === 'obsidian';
+      const wantsLight = choice === 'sage' || choice === 'terracotta';
+      if ((wantsDark && !isDarkMode) || (wantsLight && isDarkMode)) {
         onToggleDarkMode();
       }
     }
@@ -467,18 +631,24 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
   }, [memories, memorySearch]);
 
   const sheetBg = isDarkMode
-    ? 'var(--claude-sheet-bg, #0F0F0E)'
-    : 'var(--claude-sheet-bg, #F5F3EE)';
+    ? 'var(--glass-surface-strong, var(--claude-sheet-bg, #0F0F0E))'
+    : 'var(--glass-surface-strong, var(--claude-sheet-bg, #F5F3EE))';
   const cardBg = isDarkMode
-    ? 'var(--claude-settings-card, #1C1C1A)'
-    : 'var(--claude-settings-card, #FFFFFF)';
-  const softBg = isDarkMode ? '#262624' : '#ECE8E0';
+    ? 'var(--glass-surface, var(--claude-settings-card, #1C1C1A))'
+    : 'var(--glass-surface, var(--claude-settings-card, #FFFFFF))';
+  const softBg = isDarkMode
+    ? 'var(--glass-surface, #262624)'
+    : 'var(--glass-surface, #ECE8E0)';
   const borderCol = isDarkMode
-    ? 'var(--claude-border, rgba(255, 255, 255, 0.07))'
-    : 'var(--claude-border, rgba(28, 25, 23, 0.08))';
-  const circleBtnBg = isDarkMode ? '#1E1E1C' : '#E9E6DF';
-  const primaryText = isDarkMode ? '#F2F0EA' : '#1C1917';
-  const secondaryText = isDarkMode ? '#9E9A92' : '#6B655E';
+    ? 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.08)))'
+    : 'var(--glass-rim-side, var(--claude-border, rgba(28, 25, 23, 0.08)))';
+  const circleBtnBg = isDarkMode
+    ? 'var(--glass-surface, #1E1E1C)'
+    : 'var(--glass-surface, #E9E6DF)';
+  const primaryText = isDarkMode ? 'var(--text-primary, #F2F0EA)' : 'var(--text-primary, #1C1917)';
+  const secondaryText = isDarkMode
+    ? 'var(--text-secondary, #9E9A92)'
+    : 'var(--text-secondary, #6B655E)';
 
   const screenTitleMap: Record<ClaudeSettingsSubScreen, string> = {
     root: 'Configurações',
@@ -518,9 +688,9 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
           }
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden meta-glass-surface"
           style={{
             backgroundColor: sheetBg,
             color: primaryText,
@@ -578,7 +748,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                 transition={
                   prefersReducedMotion
                     ? { duration: 0.05 }
-                    : { duration: 0.24, ease: IOS_SHEET_EASE }
+                    : { duration: 0.52, ease: IOS_SHEET_EASE }
                 }
                 className="absolute inset-0 overflow-y-auto no-scrollbar px-4 pb-[max(2rem,env(safe-area-inset-bottom))]"
                 style={{ willChange: 'transform, opacity' }}
@@ -800,31 +970,59 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                     </>
                   )}
 
-                  {/* ================= APARÊNCIA (00:54-00:55) ================= */}
+                  {/* ================= APARÊNCIA (5 Real Themes + Liquid Glass + Sistema) ================= */}
                   {navState.screen === 'appearance' && (
                     <div
-                      className="rounded-[18px] border overflow-hidden"
-                      style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                      className="rounded-[18px] border overflow-hidden meta-glass-surface"
+                      style={{
+                        backgroundColor: cardBg,
+                        borderColor: borderCol,
+                        boxShadow:
+                          'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.10))',
+                      }}
                     >
-                      {/* Row 1: Modo de cor with 3 miniature UI preview cards */}
-                      <div className="p-4 flex items-center justify-between gap-3">
-                        <span className="text-[15.5px] font-medium">Modo de cor</span>
+                      {/* Row 1: 5 Real META Themes + Sistema miniature preview cards */}
+                      <div className="p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[15.5px] font-medium">Tema e modo de cor</span>
+                          <span className="text-[12.5px]" style={{ color: secondaryText }}>
+                            5 temas + Sistema
+                          </span>
+                        </div>
                         <div
                           role="group"
-                          aria-label="Escolher modo de cor"
-                          className="flex items-center gap-2.5"
+                          aria-label="Escolher tema e modo de cor"
+                          className="grid grid-cols-3 gap-2.5"
                         >
                           <ColorModePreviewCard
-                            mode="light"
-                            label="Claro"
-                            selected={activeColorChoice === 'light'}
-                            onSelect={() => handleSelectColorMode('light')}
+                            mode="sage"
+                            label="Sage"
+                            selected={activeColorChoice === 'sage'}
+                            onSelect={() => handleSelectColorMode('sage')}
                           />
                           <ColorModePreviewCard
-                            mode="dark"
-                            label="Escuro"
-                            selected={activeColorChoice === 'dark'}
-                            onSelect={() => handleSelectColorMode('dark')}
+                            mode="terracotta"
+                            label="Terracotta"
+                            selected={activeColorChoice === 'terracotta'}
+                            onSelect={() => handleSelectColorMode('terracotta')}
+                          />
+                          <ColorModePreviewCard
+                            mode="obsidian"
+                            label="Obsidian"
+                            selected={activeColorChoice === 'obsidian'}
+                            onSelect={() => handleSelectColorMode('obsidian')}
+                          />
+                          <ColorModePreviewCard
+                            mode="claude"
+                            label="Orion Dark"
+                            selected={activeColorChoice === 'claude'}
+                            onSelect={() => handleSelectColorMode('claude')}
+                          />
+                          <ColorModePreviewCard
+                            mode="glass"
+                            label="Glass"
+                            selected={activeColorChoice === 'glass'}
+                            onSelect={() => handleSelectColorMode('glass')}
                           />
                           <ColorModePreviewCard
                             mode="system"
@@ -837,7 +1035,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
 
                       <div className="h-px w-full" style={{ backgroundColor: borderCol }} />
 
-                      {/* Row 2: Estilo de fonte */}
+                      {/* Row 2: Estilo de fonte with Elastic Sliding Underline Glide */}
                       <div>
                         <button
                           type="button"
@@ -864,35 +1062,27 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                         </button>
 
                         {expandedFontRow === 'ui' && (
-                          <div className="px-4 pb-3.5 flex flex-wrap gap-2">
-                            {(['default', 'editorial', 'mono'] as const).map((opt) => {
-                              const active = prefs.uiFontStyle === opt;
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() => handleSelectUiFont(opt)}
-                                  aria-pressed={active}
-                                  className="px-3.5 py-1.5 rounded-full text-[13px] font-medium border transition-colors"
-                                  style={{
-                                    backgroundColor: active
-                                      ? 'rgba(59, 130, 246, 0.16)'
-                                      : 'transparent',
-                                    borderColor: active ? '#3B82F6' : borderCol,
-                                    color: active ? '#3B82F6' : primaryText,
-                                  }}
-                                >
-                                  {UI_FONT_LABELS[opt]}
-                                </button>
-                              );
-                            })}
+                          <div className="px-4 pb-3.5">
+                            <ElasticUnderlineTabs
+                              ariaLabel="Estilo de fonte da interface"
+                              value={prefs.uiFontStyle}
+                              onChange={handleSelectUiFont}
+                              primaryText={primaryText}
+                              secondaryText={secondaryText}
+                              borderCol={borderCol}
+                              options={[
+                                { id: 'default', label: 'Padrão' },
+                                { id: 'editorial', label: 'Editorial' },
+                                { id: 'mono', label: 'Mono' },
+                              ]}
+                            />
                           </div>
                         )}
                       </div>
 
                       <div className="h-px w-full" style={{ backgroundColor: borderCol }} />
 
-                      {/* Row 3: Fonte das respostas */}
+                      {/* Row 3: Fonte das respostas with Elastic Sliding Underline Glide */}
                       <div>
                         <button
                           type="button"
@@ -921,28 +1111,20 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                         </button>
 
                         {expandedFontRow === 'response' && (
-                          <div className="px-4 pb-3.5 flex flex-wrap gap-2">
-                            {(['interface', 'serif', 'sans'] as const).map((opt) => {
-                              const active = prefs.responseFont === opt;
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() => handleSelectResponseFont(opt)}
-                                  aria-pressed={active}
-                                  className="px-3.5 py-1.5 rounded-full text-[13px] font-medium border transition-colors"
-                                  style={{
-                                    backgroundColor: active
-                                      ? 'rgba(59, 130, 246, 0.16)'
-                                      : 'transparent',
-                                    borderColor: active ? '#3B82F6' : borderCol,
-                                    color: active ? '#3B82F6' : primaryText,
-                                  }}
-                                >
-                                  {RESPONSE_FONT_LABELS[opt]}
-                                </button>
-                              );
-                            })}
+                          <div className="px-4 pb-3.5">
+                            <ElasticUnderlineTabs
+                              ariaLabel="Fonte das respostas do Orion"
+                              value={prefs.responseFont}
+                              onChange={handleSelectResponseFont}
+                              primaryText={primaryText}
+                              secondaryText={secondaryText}
+                              borderCol={borderCol}
+                              options={[
+                                { id: 'interface', label: 'Interface' },
+                                { id: 'serif', label: 'Serifada' },
+                                { id: 'sans', label: 'Sans' },
+                              ]}
+                            />
                           </div>
                         )}
                       </div>
