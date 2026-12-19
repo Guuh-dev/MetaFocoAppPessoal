@@ -1,5 +1,8 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { GitBranch, ShieldCheck, Sparkles, Terminal } from 'lucide-react';
+
+const CHROMATIC_RIM_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 export interface ClaudeCodeViewProps {
   onOpenDrawer: () => void;
@@ -203,6 +206,8 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
   hideShellHeader = false,
   className = '',
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
   return (
     <div
       className={`relative flex flex-1 min-h-0 w-full flex-col select-none ${className}`}
@@ -211,7 +216,7 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
         color: 'var(--text-primary, #F2F0EA)',
       }}
     >
-      {/* Outer #000000 Header */}
+      {/* Outer Header */}
       {!hideShellHeader && (
         <header className="shrink-0 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5">
           <div className="flex items-center justify-between">
@@ -219,10 +224,15 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
               type="button"
               onClick={onOpenDrawer}
               aria-label="Abrir menu lateral"
-              className="flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-95"
+              className="meta-glass-pill meta-press-tactile flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.97]"
               style={{
-                backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                backgroundColor:
+                  'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
                 color: 'var(--text-primary, #F2F0EA)',
+                border:
+                  '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
               }}
             >
               <HamburgerButtonIcon />
@@ -232,16 +242,22 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenMcpTab}
-                className="inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-[12.5px] font-medium transition-transform active:scale-95"
+                className="meta-glass-pill meta-press-tactile inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-[12.5px] font-medium transition-transform active:scale-[0.97]"
                 style={{
-                  backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                  backgroundColor:
+                    'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
                   border: '1px solid rgba(217, 119, 87, 0.35)',
                   color: 'var(--text-primary, #F2F0EA)',
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
                 }}
               >
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: 'var(--claude-coral, #D97757)' }}
+                  style={{
+                    backgroundColor:
+                      'var(--glass-accent, var(--claude-coral, #D97757))',
+                  }}
                 />
                 <span className="tabular-nums">
                   {pendingMcpApprovals}{' '}
@@ -257,12 +273,24 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
         </header>
       )}
 
-      {/* Inset #141413 Rounded-28px Card */}
-      <div
-        className="mx-1.5 flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto rounded-[28px] px-6 py-8 text-center"
+      {/* Chromatic Rim Glass Card (780ms, cubic-bezier(0.23, 1, 0.32, 1)) */}
+      <motion.div
+        initial={
+          prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }
+        }
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.08 : 0.78,
+          ease: CHROMATIC_RIM_EASE,
+        }}
+        className="meta-glass-surface meta-chromatic-rim mx-1.5 flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto rounded-[28px] px-6 py-8 text-center"
         style={{
           backgroundColor: 'var(--claude-card-inset, #141413)',
-          border: '1px solid var(--claude-border, rgba(255,255,255,0.06))',
+          border:
+            '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), var(--glass-shadow, 0 12px 32px rgba(0,0,0,0.28))',
+          willChange: 'transform, opacity',
         }}
       >
         <AnimatedTerracottaPixelMascot />
@@ -282,11 +310,13 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
           <button
             type="button"
             onClick={onOpenMcpTab}
-            className="mt-4 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90"
+            className="meta-glass-pill meta-press-tactile mt-4 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.97]"
             style={{
               backgroundColor: 'rgba(217, 119, 87, 0.14)',
-              color: 'var(--claude-coral, #D97757)',
+              color: 'var(--glass-accent, var(--claude-coral, #D97757))',
               border: '1px solid rgba(217, 119, 87, 0.28)',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
             }}
           >
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -299,25 +329,41 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
           </button>
         )}
 
-        <button
+        {/* Iridescent Specular Pill CTA (600ms, Stripe cubic-bezier(0.23, 1, 0.32, 1)) */}
+        <motion.button
           type="button"
           onClick={onOpenMcpTab}
-          className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.98] transition-transform duration-150"
+          initial={
+            prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }
+          }
+          animate={{ opacity: 1, y: 0 }}
+          transition={{
+            duration: prefersReducedMotion ? 0.08 : 0.6,
+            ease: CHROMATIC_RIM_EASE,
+          }}
+          className="meta-iridescent-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+          style={{
+            border:
+              '1px solid var(--glass-rim-top, rgba(255,255,255,0.28))',
+            boxShadow:
+              'inset 0 1px 0 rgba(255,255,255,0.4), var(--glass-shadow, 0 10px 24px rgba(0,0,0,0.24))',
+            willChange: 'transform, opacity',
+          }}
         >
           Abrir Servidor MCP
-        </button>
+        </motion.button>
 
         {onStartCodeChat && (
           <button
             type="button"
             onClick={onStartCodeChat}
-            className="mt-3.5 inline-flex items-center justify-center rounded-full px-4 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-white/[0.04]"
+            className="meta-press-tactile mt-3.5 inline-flex items-center justify-center rounded-full px-4 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-white/[0.04] active:scale-[0.97]"
             style={{ color: 'var(--text-secondary, #A6A39B)' }}
           >
             Iniciar sessão técnica no Chat
           </button>
         )}
-      </div>
+      </motion.div>
     </div>
   );
 };
