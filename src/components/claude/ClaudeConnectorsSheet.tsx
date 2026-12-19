@@ -10,6 +10,12 @@ import {
   Plus,
 } from 'lucide-react';
 const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const IOS26_TOGGLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
 
 export const CLAUDE_CONNECTOR_SUGGESTIONS_STORAGE_KEY = 'meta_claude_connector_suggestions_v1';
 
@@ -43,26 +49,38 @@ const ClaudeBlueSwitch: React.FC<{
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
-}> = ({ checked, onChange, ariaLabel }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={ariaLabel}
-    onClick={() => onChange(!checked)}
-    className="relative w-[46px] h-[27px] rounded-full shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
-    style={{
-      backgroundColor: checked ? '#3B82F6' : 'rgba(130, 128, 122, 0.34)',
-    }}
-  >
-    <span
-      className="block w-[21px] h-[21px] rounded-full bg-white shadow-sm transition-transform"
+}> = ({ checked, onChange, ariaLabel }) => {
+  const prefersReducedMotion = useReducedMotion();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!checked)}
+      className="relative w-[52px] h-[30px] p-[3px] rounded-full shrink-0 flex items-center transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
       style={{
-        transform: checked ? 'translateX(22px)' : 'translateX(3px)',
+        backgroundColor: checked
+          ? 'var(--glass-accent, #3B82F6)'
+          : 'var(--glass-surface, rgba(130, 128, 122, 0.34))',
+        border: '1px solid var(--glass-rim-side, rgba(255, 255, 255, 0.14))',
+        boxShadow:
+          'inset 0 1px 1px var(--glass-specular, rgba(255, 255, 255, 0.22)), inset 0 -1px 0 rgba(0, 0, 0, 0.14)',
       }}
-    />
-  </button>
-);
+    >
+      <motion.span
+        animate={{ x: checked ? 22 : 0 }}
+        transition={prefersReducedMotion ? { duration: 0.04 } : IOS26_TOGGLE_SPRING}
+        className="block w-[22px] h-[22px] rounded-full bg-white/95"
+        style={{
+          boxShadow:
+            'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(0, 0, 0, 0.24)',
+          willChange: 'transform',
+        }}
+      />
+    </button>
+  );
+};
 
 const GoogleCalendarAppTile: React.FC = () => (
   <span
@@ -236,17 +254,23 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
   };
 
   const sheetBg = isDarkMode
-    ? 'var(--claude-sheet-bg, #0F0F0E)'
-    : 'var(--claude-sheet-bg, #F5F3EE)';
+    ? 'var(--glass-surface-strong, var(--claude-sheet-bg, #0F0F0E))'
+    : 'var(--glass-surface-strong, var(--claude-sheet-bg, #F5F3EE))';
   const cardBg = isDarkMode
-    ? 'var(--claude-settings-card, #1C1C1A)'
-    : 'var(--claude-settings-card, #FFFFFF)';
+    ? 'var(--glass-surface, var(--claude-settings-card, #1C1C1A))'
+    : 'var(--glass-surface, var(--claude-settings-card, #FFFFFF))';
   const borderCol = isDarkMode
-    ? 'var(--claude-border, rgba(255, 255, 255, 0.07))'
-    : 'var(--claude-border, rgba(28, 25, 23, 0.08))';
-  const circleBtnBg = isDarkMode ? '#1E1E1C' : '#E9E6DF';
-  const primaryText = isDarkMode ? '#F2F0EA' : '#1C1917';
-  const secondaryText = isDarkMode ? '#9E9A92' : '#6B655E';
+    ? 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.08)))'
+    : 'var(--glass-rim-side, var(--claude-border, rgba(28, 25, 23, 0.08)))';
+  const glassCardShadow =
+    'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.10)), var(--glass-shadow, 0 4px 16px rgba(0, 0, 0, 0.08))';
+  const circleBtnBg = isDarkMode
+    ? 'var(--glass-surface, #1E1E1C)'
+    : 'var(--glass-surface, #E9E6DF)';
+  const primaryText = isDarkMode ? 'var(--text-primary, #F2F0EA)' : 'var(--text-primary, #1C1917)';
+  const secondaryText = isDarkMode
+    ? 'var(--text-secondary, #9E9A92)'
+    : 'var(--text-secondary, #6B655E)';
   const effectiveGmailActive = gmailConnected ?? googleCalendarConnected;
 
   return (
@@ -260,9 +284,9 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.26, ease: IOS_SHEET_EASE }
+            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
           }
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden meta-glass-surface"
           style={{
             backgroundColor: sheetBg,
             color: primaryText,
@@ -276,8 +300,13 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Voltar"
-                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
-                style={{ backgroundColor: circleBtnBg, color: primaryText }}
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-[0.97]"
+                style={{
+                  backgroundColor: circleBtnBg,
+                  color: primaryText,
+                  border: `1px solid ${borderCol}`,
+                  boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.14))',
+                }}
               >
                 <ArrowLeft size={19} strokeWidth={1.9} />
               </button>
@@ -300,8 +329,13 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
               }}
               aria-label="Adicionar conector MCP"
               title="Adicionar conector via Servidor MCP"
-              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
-              style={{ backgroundColor: circleBtnBg, color: primaryText }}
+              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-[0.97]"
+              style={{
+                backgroundColor: circleBtnBg,
+                color: primaryText,
+                border: `1px solid ${borderCol}`,
+                boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.14))',
+              }}
             >
               <Plus size={20} strokeWidth={1.9} />
             </button>
@@ -341,8 +375,12 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
 
             {/* Card 1: Sugestões de conectores (00:47) */}
             <div
-              className="rounded-[18px] p-4 border space-y-1.5"
-              style={{ backgroundColor: cardBg, borderColor: borderCol }}
+              className="rounded-[18px] p-4 border space-y-1.5 meta-glass-surface"
+              style={{
+                backgroundColor: cardBg,
+                borderColor: borderCol,
+                boxShadow: glassCardShadow,
+              }}
             >
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[15.5px] font-medium">Sugestões de conectores</span>
@@ -365,8 +403,12 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
               </h2>
 
               <div
-                className="rounded-[18px] border overflow-hidden"
-                style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                className="rounded-[18px] border overflow-hidden meta-glass-surface"
+                style={{
+                  backgroundColor: cardBg,
+                  borderColor: borderCol,
+                  boxShadow: glassCardShadow,
+                }}
               >
                 {/* Localização */}
                 <div className="p-4 flex items-center justify-between gap-3">
@@ -442,8 +484,12 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
             {/* Integrations List Card (00:47 & 01:11) */}
             <section aria-label="Integrações e diretório" className="pt-1">
               <div
-                className="rounded-[18px] border overflow-hidden"
-                style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                className="rounded-[18px] border overflow-hidden meta-glass-surface"
+                style={{
+                  backgroundColor: cardBg,
+                  borderColor: borderCol,
+                  boxShadow: glassCardShadow,
+                }}
               >
                 {/* Gmail */}
                 <button
