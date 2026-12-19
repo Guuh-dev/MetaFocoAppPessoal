@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -33,6 +34,27 @@ import {
 } from '../services/mcpService';
 
 type McpSectionFilter = 'all' | 'approvals' | 'connection' | 'permissions' | 'logs';
+
+const ELASTIC_UNDERLINE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 29,
+  mass: 1,
+};
+
+const CLEAR_GLASS_TOGGLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
+
+const GLASS_CARD_STYLE: React.CSSProperties = {
+  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+  boxShadow:
+    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 2px 10px rgba(0,0,0,0.04))',
+};
 
 interface McpViewProps {
   onBack: () => void;
@@ -126,6 +148,7 @@ export const McpView: React.FC<McpViewProps> = ({
   onOpenSettings,
   onNotify,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [bootstrap, setBootstrap] = useState<McpBootstrapResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -356,11 +379,8 @@ export const McpView: React.FC<McpViewProps> = ({
 
       {pendingApprovals.length === 0 ? (
         <div
-          className="rounded-[18px] p-4 border"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="rounded-[18px] p-4 border meta-glass-surface"
+          style={GLASS_CARD_STYLE}
         >
           <p className="text-[13.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
             Nenhuma ação aguardando aprovação. Quando o Muse AI ou outro cliente externo solicitar
@@ -379,10 +399,12 @@ export const McpView: React.FC<McpViewProps> = ({
             return (
               <article
                 key={entry.id}
-                className="rounded-[20px] p-4 border space-y-3"
+                className="rounded-[20px] p-4 border space-y-3 meta-glass-surface"
                 style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--accent)',
+                  backgroundColor: 'var(--glass-surface-strong, var(--bg-card))',
+                  borderColor: 'var(--glass-accent, var(--accent))',
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), 0 8px 22px var(--glass-accent-soft, rgba(0,0,0,0.08))',
                 }}
               >
                 <div className="space-y-1">
@@ -482,11 +504,12 @@ export const McpView: React.FC<McpViewProps> = ({
                     disabled={isBusy}
                     onClick={() => void handleReject(entry)}
                     aria-label={`Recusar solicitação: ${entry.preview.summary}`}
-                    className="min-h-[44px] px-3 rounded-[14px] border text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-50 whitespace-nowrap"
+                    className="min-h-[44px] px-3 rounded-full border text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-transform active:scale-[0.97] disabled:opacity-50 whitespace-nowrap meta-glass-pill meta-press-tactile"
                     style={{
-                      backgroundColor: 'var(--bg-card-soft)',
-                      borderColor: 'var(--border-strong)',
+                      backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                      borderColor: 'var(--glass-rim-side, var(--border-strong))',
                       color: 'var(--text-primary)',
+                      boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
                     }}
                   >
                     <X size={15} aria-hidden="true" />
@@ -497,10 +520,12 @@ export const McpView: React.FC<McpViewProps> = ({
                     disabled={isBusy}
                     onClick={() => void handleApprove(entry)}
                     aria-label={`Aprovar solicitação: ${entry.preview.summary}`}
-                    className="min-h-[44px] px-3 rounded-[14px] text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-50 whitespace-nowrap"
+                    className="min-h-[44px] px-3 rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-transform active:scale-[0.97] disabled:opacity-50 whitespace-nowrap meta-iridescent-pill meta-press-tactile"
                     style={{
-                      backgroundColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
+                      backgroundColor: 'var(--glass-accent, var(--accent))',
+                      color: 'var(--glass-accent-fg, var(--accent-fg))',
+                      boxShadow:
+                        'inset 0 1px 0 rgba(255,255,255,0.34), 0 8px 18px var(--glass-accent-soft, transparent)',
                     }}
                   >
                     <Check size={15} aria-hidden="true" />
@@ -585,11 +610,8 @@ export const McpView: React.FC<McpViewProps> = ({
 
         {/* Endpoint + Muse AI snippet */}
         <div
-          className="rounded-[18px] p-4 border space-y-3"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
+          style={GLASS_CARD_STYLE}
         >
           <div className="space-y-1">
             <p className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
@@ -752,11 +774,8 @@ export const McpView: React.FC<McpViewProps> = ({
         {/* Create token form */}
         <form
           onSubmit={(e) => void handleCreateToken(e)}
-          className="rounded-[18px] p-4 border space-y-3"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
+          style={GLASS_CARD_STYLE}
         >
           <p className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Gerar novo token de cliente
@@ -855,10 +874,12 @@ export const McpView: React.FC<McpViewProps> = ({
           <button
             type="submit"
             disabled={creatingToken}
-            className="w-full min-h-[44px] px-4 rounded-[14px] text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-opacity disabled:opacity-50"
+            className="w-full min-h-[44px] px-4 rounded-full text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.97] disabled:opacity-50 meta-iridescent-pill meta-press-tactile"
             style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
+              backgroundColor: 'var(--glass-accent, var(--accent))',
+              color: 'var(--glass-accent-fg, var(--accent-fg))',
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.34), 0 8px 18px var(--glass-accent-soft, transparent)',
             }}
           >
             <KeyRound size={16} aria-hidden="true" />
@@ -868,11 +889,8 @@ export const McpView: React.FC<McpViewProps> = ({
 
         {/* Active & revoked token list */}
         <div
-          className="rounded-[18px] border divide-y"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="rounded-[18px] border divide-y meta-glass-surface"
+          style={GLASS_CARD_STYLE}
         >
           {(bootstrap?.tokens ?? []).length === 0 ? (
             <p className="p-4 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -954,11 +972,8 @@ export const McpView: React.FC<McpViewProps> = ({
       </div>
 
       <div
-        className="rounded-[18px] border divide-y"
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderColor: 'var(--border-subtle)',
-        }}
+        className="rounded-[18px] border divide-y meta-glass-surface"
+        style={GLASS_CARD_STYLE}
       >
         {(bootstrap?.domains ?? []).map((domain) => {
           const currentMode = bootstrap?.policies[domain.id] ?? domain.defaultPolicy;
@@ -976,12 +991,15 @@ export const McpView: React.FC<McpViewProps> = ({
                     {domain.label}
                   </p>
                   <span
-                    className="text-[11.5px] shrink-0"
+                    className="meta-glass-pill inline-flex items-center min-h-[24px] px-2.5 rounded-full text-[11px] font-semibold shrink-0 border"
                     style={{
+                      backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                      borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                       color:
                         domain.risk === 'high'
                           ? 'var(--pastel-rose-fg)'
                           : 'var(--text-secondary)',
+                      boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
                     }}
                   >
                     {RISK_LABELS[domain.risk]}
@@ -992,13 +1010,16 @@ export const McpView: React.FC<McpViewProps> = ({
                 </p>
               </div>
 
+              {/* iOS 26 Clear Glass Toggle / Segmented Permission Pills (460ms) */}
               <div
                 role="group"
                 aria-label={`Política para ${domain.label}`}
-                className="grid grid-cols-3 gap-1 p-1 rounded-[12px] border"
+                className="grid grid-cols-3 gap-1 p-[3px] rounded-full border"
                 style={{
-                  backgroundColor: 'var(--bg-card-soft)',
-                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18)), inset 0 0 0 1px var(--glass-inner-glow, transparent)',
                 }}
               >
                 {MODE_OPTIONS.map((opt) => {
@@ -1011,18 +1032,31 @@ export const McpView: React.FC<McpViewProps> = ({
                       aria-pressed={active}
                       aria-label={`Definir ${domain.label} como ${opt.label}`}
                       onClick={() => void handleChangePolicy(domain.id, opt.id)}
-                      className="min-h-[38px] px-2 rounded-[9px] text-[12.5px] font-semibold transition-colors whitespace-nowrap"
+                      className="relative min-h-[36px] px-2 rounded-full text-[12.5px] font-semibold transition-colors whitespace-nowrap meta-press-tactile"
                       style={{
-                        backgroundColor: active ? 'var(--bg-card)' : 'transparent',
                         color: active
                           ? opt.id === 'deny'
                             ? 'var(--pastel-rose-fg)'
-                            : 'var(--accent)'
+                            : 'var(--glass-accent, var(--accent))'
                           : 'var(--text-secondary)',
-                        boxShadow: active ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
                       }}
                     >
-                      {opt.label}
+                      {active && (
+                        <motion.span
+                          layoutId={`mcp-policy-pill-${domain.id}`}
+                          transition={
+                            prefersReducedMotion ? { duration: 0.1 } : CLEAR_GLASS_TOGGLE_SPRING
+                          }
+                          className="absolute inset-0 rounded-full"
+                          style={{
+                            backgroundColor: 'var(--glass-surface-strong, var(--bg-card))',
+                            boxShadow:
+                              'inset 0 1px 1px var(--glass-specular, rgba(255,255,255,0.3)), 0 2px 6px rgba(0,0,0,0.14)',
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="relative z-10">{opt.label}</span>
                     </button>
                   );
                 })}
@@ -1062,11 +1096,8 @@ export const McpView: React.FC<McpViewProps> = ({
         </div>
 
         <div
-          className="rounded-[18px] border divide-y"
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
-          }}
+          className="rounded-[18px] border divide-y meta-glass-surface"
+          style={GLASS_CARD_STYLE}
         >
           {logs.length === 0 ? (
             <p className="p-4 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -1170,11 +1201,12 @@ export const McpView: React.FC<McpViewProps> = ({
           disabled={refreshing || loading}
           onClick={() => void loadBootstrap({ syncFirst: true, silent: true })}
           aria-label="Atualizar servidor MCP"
-          className="min-w-[44px] min-h-[44px] px-3 rounded-full border text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
+          className="min-w-[44px] min-h-[44px] px-3.5 rounded-full border text-[12.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50 transition-transform active:scale-[0.97] meta-glass-pill meta-press-tactile"
           style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--glass-surface, var(--bg-card))',
+            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
             color: 'var(--text-primary)',
+            boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
           }}
         >
           <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
@@ -1210,14 +1242,16 @@ export const McpView: React.FC<McpViewProps> = ({
         </div>
       )}
 
-      {/* Interactive section filter bar */}
+      {/* Interactive section filter bar — Elastic Sliding Underline Glide (480ms) */}
       <div
         role="tablist"
         aria-label="Seções do Servidor MCP"
-        className="grid grid-cols-5 gap-1 p-1 rounded-[14px] border"
+        className="grid grid-cols-5 gap-1 px-1.5 pt-1 pb-0 rounded-[16px] border meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card-soft)',
-          borderColor: 'var(--border-subtle)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18)), var(--glass-shadow, 0 2px 8px rgba(0,0,0,0.04))',
         }}
       >
         {(
@@ -1240,14 +1274,24 @@ export const McpView: React.FC<McpViewProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setSectionFilter(tab.id)}
-              className="min-h-[40px] px-1 rounded-[10px] text-[12px] font-semibold transition-colors whitespace-nowrap truncate tabular-nums"
+              className="relative min-h-[42px] px-1 text-[12px] font-semibold transition-colors whitespace-nowrap truncate tabular-nums meta-press-tactile"
               style={{
-                backgroundColor: active ? 'var(--bg-card)' : 'transparent',
                 color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                boxShadow: active ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
               }}
             >
-              {tab.label}
+              <span className="relative z-10">{tab.label}</span>
+              {active && (
+                <motion.span
+                  layoutId="mcp-subtab-underline"
+                  transition={prefersReducedMotion ? { duration: 0.1 } : ELASTIC_UNDERLINE_SPRING}
+                  className="absolute left-2 right-2 bottom-0 h-[2.5px] rounded-full"
+                  style={{
+                    backgroundColor: 'var(--glass-accent, var(--accent))',
+                    boxShadow: '0 0 8px var(--glass-accent-soft, transparent)',
+                  }}
+                  aria-hidden="true"
+                />
+              )}
             </button>
           );
         })}
