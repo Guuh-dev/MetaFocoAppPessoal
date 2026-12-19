@@ -306,7 +306,8 @@ function renderArtifactTypeIcon(type: ClaudeArtifactType, className = 'h-4 w-4')
   }
 }
 
-const NATIVE_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const IOS_SHEET_DRAWER_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
   onOpenDrawer,
@@ -715,21 +716,31 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
                   type="button"
                   onClick={onOpenDrawer}
                   aria-label="Abrir menu lateral"
-                  className="flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-95"
+                  className="meta-glass-pill meta-press-tactile flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.97]"
                   style={{
-                    backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                    backgroundColor:
+                      'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
                     color: 'var(--text-primary, #F2F0EA)',
+                    border:
+                      '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                    boxShadow:
+                      'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
                   }}
                 >
                   <HamburgerButtonIcon />
                 </button>
 
-                {/* Merged [ 🔍 | ⋯ ] Pill (00:35) */}
+                {/* Merged [ 🔍 | ⋯ ] Glass Capsule */}
                 <div className="relative">
                   <div
-                    className="flex h-10 items-center rounded-full px-1"
+                    className="meta-glass-pill flex h-10 items-center rounded-full px-1"
                     style={{
-                      backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                      backgroundColor:
+                        'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
+                      border:
+                        '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.09)))',
+                      boxShadow:
+                        'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
                     }}
                   >
                     <button
@@ -785,12 +796,15 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
                               ? { opacity: 0 }
                               : { opacity: 0, scale: 0.96, y: -4 }
                           }
-                          transition={{ duration: 0.18, ease: NATIVE_SHEET_EASE }}
-                          className="no-scrollbar absolute right-0 top-11 z-40 max-h-[74dvh] w-[252px] overflow-y-auto rounded-[20px] py-1.5 shadow-2xl"
+                          transition={{ duration: 0.24, ease: IOS_SHEET_DRAWER_EASE }}
+                          className="meta-glass-surface no-scrollbar absolute right-0 top-11 z-40 max-h-[74dvh] w-[252px] overflow-y-auto rounded-[20px] py-1.5 shadow-2xl"
                           style={{
-                            backgroundColor: 'var(--claude-popover-bg, #262624)',
+                            backgroundColor:
+                              'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
                             border:
-                              '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                              '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+                            boxShadow:
+                              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 16px 36px rgba(0,0,0,0.42))',
                             willChange: 'transform, opacity',
                           }}
                         >
@@ -1063,12 +1077,15 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
         </header>
       )}
 
-      {/* Inset #141413 Rounded-28px Card */}
+      {/* Inset Rounded-28px Glass Card */}
       <div
-        className="relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px]"
+        className="meta-glass-surface relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px]"
         style={{
           backgroundColor: 'var(--claude-card-inset, #141413)',
-          border: '1px solid var(--claude-border, rgba(255,255,255,0.06))',
+          border:
+            '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.14))',
         }}
       >
         {/* Optional User Folders Filter Row */}
@@ -1158,8 +1175,19 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               )}
             </div>
           ) : layout === 'grid' ? (
-            /* 2-Column Thumbnail Grid (00:36 - 00:38) */
-            <div className="grid grid-cols-2 gap-3">
+            /* 2-Column Thumbnail Grid with Restrained Section Reveal (580ms, Stripe cubic-bezier(0.23, 1, 0.32, 1)) */
+            <motion.div
+              initial={
+                prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: prefersReducedMotion ? 0.08 : 0.58,
+                ease: RESTRAINED_REVEAL_EASE,
+              }}
+              className="grid grid-cols-2 gap-3"
+              style={{ willChange: 'transform, opacity' }}
+            >
               {filteredArtifacts.map((artifact) => {
                 const preview = extractPreviewLines(artifact.content);
                 const displayDate = formatArtifactShortDate(
@@ -1236,10 +1264,21 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
                   </button>
                 );
               })}
-            </div>
+            </motion.div>
           ) : (
-            /* List Layout */
-            <div className="space-y-2">
+            /* List Layout with Restrained Section Reveal (580ms) */
+            <motion.div
+              initial={
+                prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }
+              }
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: prefersReducedMotion ? 0.08 : 0.58,
+                ease: RESTRAINED_REVEAL_EASE,
+              }}
+              className="space-y-2"
+              style={{ willChange: 'transform, opacity' }}
+            >
               {filteredArtifacts.map((artifact) => {
                 const displayDate = formatArtifactShortDate(
                   sortBy === 'lastEdited'
@@ -1285,20 +1324,24 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
                   </button>
                 );
               })}
-            </div>
+            </motion.div>
           )}
         </div>
 
-        {/* Bottom Composer Pill inside Inset Card (00:35 - 00:43) */}
+        {/* Bottom Glass Composer Capsule inside Inset Card */}
         <form
           onSubmit={handleComposerSubmit}
           className="shrink-0 px-3 pb-3 pt-1.5"
         >
           <div
-            className="flex min-h-[50px] items-center gap-2 rounded-[26px] px-2.5"
+            className="meta-glass-pill flex min-h-[50px] items-center gap-2 rounded-[26px] px-2.5"
             style={{
-              backgroundColor: 'var(--claude-composer-bg, #222220)',
-              border: '1px solid var(--claude-border, rgba(255,255,255,0.07))',
+              backgroundColor:
+                'var(--glass-surface, var(--claude-composer-bg, #222220))',
+              border:
+                '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 8px 20px rgba(0,0,0,0.22))',
             }}
           >
             <button
@@ -1376,8 +1419,8 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: prefersReducedMotion ? 0.08 : 0.18,
-              ease: NATIVE_SHEET_EASE,
+              duration: prefersReducedMotion ? 0.08 : 0.22,
+              ease: IOS_SHEET_DRAWER_EASE,
             }}
             className="fixed inset-0 z-50 flex items-center justify-center p-4"
             style={{
@@ -1402,8 +1445,8 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
                   : { opacity: 0, scale: 0.96, y: 6 }
               }
               transition={{
-                duration: prefersReducedMotion ? 0.08 : 0.2,
-                ease: NATIVE_SHEET_EASE,
+                duration: prefersReducedMotion ? 0.08 : 0.28,
+                ease: IOS_SHEET_DRAWER_EASE,
               }}
               className="w-full max-w-[360px] rounded-[22px] p-5 shadow-2xl"
               style={{
@@ -1469,8 +1512,8 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: prefersReducedMotion ? 0.08 : 0.2,
-              ease: NATIVE_SHEET_EASE,
+              duration: prefersReducedMotion ? 0.08 : 0.24,
+              ease: IOS_SHEET_DRAWER_EASE,
             }}
             className="fixed inset-0 z-50 flex flex-col justify-end"
             style={{
@@ -1481,6 +1524,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               if (e.target === e.currentTarget) setOpenArtifactId(null);
             }}
           >
+            {/* iOS Sheet Drawer Curve (660ms, Emil Kowalski / Vaul [0.32, 0.72, 0, 1]) */}
             <motion.div
               initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
               animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
@@ -1488,14 +1532,16 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { duration: 0.26, ease: NATIVE_SHEET_EASE }
+                  : { duration: 0.66, ease: IOS_SHEET_DRAWER_EASE }
               }
-              className="mx-auto flex h-[92dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-[28px]"
+              className="meta-glass-surface mx-auto flex h-[92dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-[28px]"
               style={{
                 backgroundColor: 'var(--claude-card-inset, #141413)',
                 color: 'var(--text-primary, #F2F0EA)',
                 borderTop:
-                  '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                  '1px solid var(--glass-rim-top, var(--claude-border, rgba(255,255,255,0.14)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
                 willChange: 'transform',
               }}
             >
