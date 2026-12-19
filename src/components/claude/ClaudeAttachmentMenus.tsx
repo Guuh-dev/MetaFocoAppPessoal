@@ -46,7 +46,14 @@ export interface ClaudeMoreBottomSheetProps {
   videoActionLabel?: string;
 }
 
-const IOS_NATIVE_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const IOS_SHEET_DRAWER_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const CMD_PALETTE_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const CLEAR_GLASS_TOGGLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 310,
+  damping: 27,
+  mass: 1,
+};
 
 const TEXT_FILE_EXTENSIONS = /\.(txt|md|markdown|csv|json|ts|tsx|js|jsx|html|css|yml|yaml|xml|sql|py|log)$/i;
 const MAX_TEXT_PREVIEW_CHARS = 16000;
@@ -353,19 +360,19 @@ const ClaudePlusPopoverInner: React.FC<ClaudePlusPopoverProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { duration: 0.22, ease: IOS_NATIVE_EASE }
+                  : { duration: 0.28, ease: CMD_PALETTE_EASE }
               }
               style={{
                 ...popoverPositionStyle,
                 willChange: 'transform, opacity',
-                backgroundColor: 'var(--claude-popover-bg, #262624)',
-                borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.09))',
+                backgroundColor: 'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.12)))',
                 boxShadow:
-                  '0 20px 44px -10px rgba(0, 0, 0, 0.68), 0 4px 16px rgba(0, 0, 0, 0.42)',
+                  'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.16)), var(--glass-shadow, 0 20px 44px -10px rgba(0, 0, 0, 0.68))',
               }}
               className={`${
                 placement.mode === 'fixed' ? '' : 'absolute bottom-full left-0 mb-2.5'
-              } z-50 w-[210px] rounded-[18px] border py-1.5 overflow-hidden ${className}`}
+              } z-50 w-[210px] rounded-[18px] border py-1.5 overflow-hidden meta-glass-surface ${className}`}
             >
               {menuRows.map((row) => (
                 <button
@@ -374,7 +381,7 @@ const ClaudePlusPopoverInner: React.FC<ClaudePlusPopoverProps> = ({
                   role="menuitem"
                   onClick={row.onClick}
                   style={{ color: 'var(--text-primary, #F2F0EA)' }}
-                  className="w-full px-4 py-2.5 flex items-center gap-3.5 text-left text-[15px] font-normal transition-colors hover:bg-white/[0.06] active:bg-white/[0.1]"
+                  className="w-full px-4 py-2.5 flex items-center gap-3.5 text-left text-[15px] font-normal transition-[background-color,transform] duration-150 hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.97]"
                 >
                   <span
                     className="shrink-0 flex items-center justify-center"
@@ -432,19 +439,25 @@ const ClaudeIosSwitch: React.FC<ClaudeIosSwitchProps> = ({
     onClick={() => onChange(!checked)}
     style={{
       backgroundColor: checked
-        ? 'var(--claude-blue-focus, #3B82F6)'
-        : 'color-mix(in srgb, var(--text-primary, #F2F0EA) 16%, transparent)',
+        ? 'var(--glass-accent, var(--claude-blue-focus, #3B82F6))'
+        : 'var(--glass-surface, color-mix(in srgb, var(--text-primary, #F2F0EA) 16%, transparent))',
+      borderColor: checked
+        ? 'var(--glass-accent, var(--claude-blue-focus, #3B82F6))'
+        : 'var(--glass-rim-side, rgba(255, 255, 255, 0.12))',
+      boxShadow:
+        'inset 0 1px 1px var(--glass-specular, rgba(255, 255, 255, 0.22)), inset 0 -1px 0 rgba(0, 0, 0, 0.14)',
     }}
-    className="relative inline-flex h-[27px] w-[46px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
+    className="relative inline-flex h-[30px] w-[50px] shrink-0 items-center rounded-full border p-[2px] transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.97]"
   >
-    <span
+    <motion.span
+      animate={{ x: checked ? 20 : 0 }}
+      transition={reducedMotion ? { duration: 0 } : CLEAR_GLASS_TOGGLE_SPRING}
       style={{
-        transform: checked ? 'translate3d(19px, 0, 0)' : 'translate3d(0, 0, 0)',
-        transition: reducedMotion
-          ? 'none'
-          : 'transform 200ms cubic-bezier(0.32, 0.72, 0, 1)',
+        willChange: 'transform',
+        boxShadow:
+          'inset 0 1px 1px rgba(255, 255, 255, 0.8), 0 2px 6px rgba(0, 0, 0, 0.24)',
       }}
-      className="pointer-events-none block h-[23px] w-[23px] rounded-full bg-white shadow-sm"
+      className="pointer-events-none block h-[24px] w-[24px] rounded-full bg-white"
     />
   </button>
 );
@@ -523,15 +536,17 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.1 }
-                  : { duration: 0.26, ease: IOS_NATIVE_EASE }
+                  : { duration: 0.66, ease: IOS_SHEET_DRAWER_EASE }
               }
               style={{
                 willChange: 'transform',
-                backgroundColor: 'var(--claude-sheet-bg, #171716)',
-                borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.08))',
+                backgroundColor: 'var(--glass-surface-strong, var(--claude-sheet-bg, #171716))',
+                borderColor: 'var(--glass-rim-top, var(--claude-border, rgba(255, 255, 255, 0.12)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.16)), 0 -16px 40px -12px rgba(0, 0, 0, 0.55)',
                 color: 'var(--text-primary, #F2F0EA)',
               }}
-              className="w-full max-w-[520px] rounded-t-[24px] border-t px-4 pt-3.5 pb-[max(1.75rem,env(safe-area-inset-bottom))]"
+              className="w-full max-w-[520px] rounded-t-[24px] border-t px-4 pt-3.5 pb-[max(1.75rem,env(safe-area-inset-bottom))] meta-glass-surface"
             >
               {/* Header: [✕] left, "Mais" centered (00:05) */}
               <div className="relative flex items-center justify-center min-h-[38px] mb-3">
@@ -553,8 +568,9 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
                 {/* Card 1: Gravar nota de vídeo / rotina */}
                 <div
                   style={{
-                    backgroundColor: 'var(--claude-settings-card, #222220)',
-                    borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.07))',
+                    backgroundColor: 'var(--glass-surface, var(--claude-settings-card, #222220))',
+                    borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.08)))',
+                    boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.12))',
                   }}
                   className="rounded-[16px] border overflow-hidden"
                 >
@@ -568,7 +584,7 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
                         videoInputRef.current?.click();
                       }
                     }}
-                    className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left text-[15px] font-normal transition-colors hover:bg-white/[0.04] active:bg-white/[0.08]"
+                    className="w-full px-4 py-3.5 flex items-center gap-3.5 text-left text-[15px] font-normal transition-[background-color,transform] duration-150 hover:bg-white/[0.04] active:bg-white/[0.08] active:scale-[0.99]"
                   >
                     <span
                       className="shrink-0"
@@ -583,8 +599,9 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
                 {/* Card 2: Busca na web & Memória toggles */}
                 <div
                   style={{
-                    backgroundColor: 'var(--claude-settings-card, #222220)',
-                    borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.07))',
+                    backgroundColor: 'var(--glass-surface, var(--claude-settings-card, #222220))',
+                    borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.08)))',
+                    boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.12))',
                   }}
                   className="rounded-[16px] border overflow-hidden"
                 >
