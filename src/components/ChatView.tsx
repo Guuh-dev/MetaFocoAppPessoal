@@ -17,7 +17,15 @@ import {
   SquarePen,
   X,
 } from 'lucide-react';
-import { META_EASE, ORION_FAST_TRANSITION, ORION_SHEET_EASE, ORION_SHEET_TRANSITION } from './MotionPrimitives';
+import {
+  META_EASE,
+  ORION_FAST_TRANSITION,
+  ORION_REVEAL_RESTRAINED,
+  ORION_SHEET_DRAWER,
+  ORION_SPRING_BUBBLE,
+  ORION_SPRING_GHOST,
+  ORION_TOKEN_RISE,
+} from './MotionPrimitives';
 import type {
   AppMutationOperation,
   AppState,
@@ -2236,10 +2244,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Abrir barra de chats e memória do Orion"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-transform active:scale-95"
+              className="meta-glass-pill meta-press-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
               style={{
                 backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
-                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
                 color: 'var(--text-primary)',
               }}
             >
@@ -2260,10 +2268,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             {/* Merged Top-Right Pill: [ 🔍 | 👻 ] expanding to [ 🔍 | 👻 | ✕ ] in Anonymous Mode (zero layout thrash) */}
             <div
-              className="flex shrink-0 items-center rounded-full border overflow-hidden"
+              className="meta-glass-pill flex shrink-0 items-center rounded-full overflow-hidden"
               style={{
                 backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
-                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
               }}
             >
               <button
@@ -2357,12 +2365,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </header>
 
-          {/* Inset #141413 Rounded-28px Card Stage (00:00 - 00:18) */}
+          {/* Inset Rounded-28px Card Stage (5-theme concentric glass surface) */}
           <div
-            className="relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px] border"
+            className="meta-glass-surface relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px]"
             style={{
               backgroundColor: 'var(--claude-card-inset, #141413)',
-              borderColor: 'var(--claude-border, rgba(255,255,255,0.07))',
+              borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.07)))',
             }}
           >
             {/* Flying Ghost Flight Animation Overlay (00:08 & 00:10) */}
@@ -2411,12 +2419,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             >
               {messages.length === 0 ? (
                 isAnonymousMode ? (
-                  /* Native Orion Anonymous Mode Empty State (00:09) */
+                  /* Native Orion Anonymous Mode Empty State (740ms ghost flight sync) */
                   <motion.div
                     key="claude-anonymous-empty"
-                    initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ duration: 0.22, ease: ORION_SHEET_EASE }}
+                    initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 8 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    transition={prefersReducedMotion ? { duration: 0.1 } : ORION_SPRING_GHOST}
                     style={{ willChange: 'transform, opacity' }}
                     className="flex-1 flex flex-col items-center justify-center text-center px-4 pb-8"
                   >
@@ -2485,10 +2493,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           onClick={() => setShowStarterSuggestions((v) => !v)}
                           aria-expanded={showStarterSuggestions}
                           aria-label="O que vamos pensar juntos?"
-                          className="inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-[12.5px] transition-opacity active:opacity-80"
+                          className="meta-glass-pill meta-press-tactile inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] transition-opacity active:opacity-80"
                           style={{
                             backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
-                            borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                            borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
                             color: 'var(--text-secondary)',
                           }}
                         >
@@ -2508,7 +2516,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
-                          transition={{ duration: 0.2, ease: META_EASE }}
+                          transition={prefersReducedMotion ? { duration: 0.1 } : ORION_REVEAL_RESTRAINED}
+                          style={{ willChange: 'transform, opacity' }}
                           className="mt-6 w-full max-w-[340px] space-y-2 text-left"
                         >
                           {userProfession && (
@@ -2614,16 +2623,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     return (
                       <motion.div
                         key={msg.id}
-                        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: prefersReducedMotion ? 0.1 : 0.22, ease: META_EASE }}
+                        initial={
+                          prefersReducedMotion
+                            ? false
+                            : isUser
+                              ? { opacity: 0, y: 10, scale: 0.96 }
+                              : { opacity: 0, y: 8 }
+                        }
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.1 }
+                            : isUser
+                              ? ORION_SPRING_BUBBLE
+                              : ORION_TOKEN_RISE
+                        }
+                        style={{ willChange: 'transform, opacity' }}
                         className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
                       >
                         {isUser ? (
                           <div
-                            className="max-w-[85%] rounded-[20px] px-4 py-2.5 text-[15px] leading-[1.45] whitespace-pre-wrap break-words"
+                            className="meta-glass-surface max-w-[85%] rounded-[20px] px-4 py-2.5 text-[15px] leading-[1.45] whitespace-pre-wrap break-words"
                             style={{
                               backgroundColor: 'var(--claude-composer-bg, #222220)',
+                              borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
                               color: 'var(--text-primary)',
                             }}
                           >
@@ -2967,7 +2990,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       return (
                         <div className="pl-0.5 py-1 space-y-2.5 animate-fade-up">
-                          <div className="flex items-center gap-2">
+                          <div
+                            className={`${
+                              loading ? 'orion-thinking-sheen' : ''
+                            } meta-glass-pill flex items-center gap-2 rounded-full px-3 py-1.5`}
+                            style={{
+                              backgroundColor: 'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
+                              borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                            }}
+                          >
                             <ClaudeStarburstMark size={16} animate={false} thinking={true} />
                             <div className="flex-1 min-w-0">
                               <OrionTraceBar
@@ -3399,14 +3430,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
               style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)' }}
             />
             <motion.div
-              initial={prefersReducedMotion ? false : { y: 28, opacity: 0 }}
+              initial={prefersReducedMotion ? false : { y: 32, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
-              exit={prefersReducedMotion ? undefined : { y: 24, opacity: 0 }}
-              transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_TRANSITION}
-              className="relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] space-y-3"
+              exit={prefersReducedMotion ? undefined : { y: 28, opacity: 0 }}
+              transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_DRAWER}
+              className="meta-glass-surface relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] space-y-3"
               style={{
                 backgroundColor: 'var(--claude-sheet-bg, #171716)',
-                borderColor: 'var(--claude-border, rgba(255,255,255,0.08))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
                 color: 'var(--text-primary)',
                 willChange: 'transform, opacity',
               }}
