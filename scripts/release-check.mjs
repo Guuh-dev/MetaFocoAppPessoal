@@ -9,7 +9,7 @@ import path from 'node:path';
 const root = process.cwd();
 const errors = [];
 const expectedAppVersion = '2.0.0';
-const expectedWebVersion = '2.6.0';
+const expectedWebVersion = '2.6.1';
 
 function mustRead(relPath) {
   const full = path.join(root, relPath);
