@@ -155,9 +155,9 @@ describe('otaHelpers & otaService unit tests', () => {
       }) as typeof fetch;
 
       const manifest = await fetchOtaManifest('production');
-      assert.equal(
+      assert.match(
         calledUrl,
-        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/ota-manifest.json',
+        /^https:\/\/github\.com\/Guuh-dev\/MetaFocoAppPessoal\/releases\/download\/ota-production\/ota-manifest\.json\?ts=\d+$/,
       );
       assert.equal(manifest.bundleId, validManifest.bundleId);
     } finally {

@@ -510,12 +510,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       } catch {
         // Ignore storage quota errors
       }
-      setOtaManifest(manifest);
       const hasUpdate = isOtaUpdateAvailable(
         manifest,
         otaActiveBundleId,
         META_WEB_VERSION,
       );
+      setOtaManifest(hasUpdate ? manifest : null);
       setOtaStatus({
         ok: true,
         message: hasUpdate
@@ -540,10 +540,14 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
     try {
       await applyOtaUpdate(otaManifest);
       setOtaActiveBundleId(otaManifest.bundleId);
+      setOtaManifest(null);
       setOtaStatus({
         ok: true,
-        message: `Pacote OTA ${otaManifest.bundleId} aplicado com sucesso.`,
+        message: `Pacote OTA ${otaManifest.bundleId} aplicado com sucesso. Recarregando...`,
       });
+      globalThis.setTimeout(() => {
+        globalThis.location?.reload();
+      }, 450);
     } catch (err) {
       setOtaStatus({
         ok: false,
@@ -609,7 +613,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           }}
           className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden"
           style={{
-            backgroundColor: isGlassTheme ? 'rgba(5, 8, 17, 0.84)' : 'var(--bg-app)',
+            backgroundColor: isGlassTheme ? 'rgba(5, 8, 17, 0.94)' : 'var(--bg-app)',
+            backdropFilter: isGlassTheme ? 'blur(24px) saturate(140%)' : undefined,
+            WebkitBackdropFilter: isGlassTheme ? 'blur(24px) saturate(140%)' : undefined,
             color: 'var(--text-primary)',
           }}
         >

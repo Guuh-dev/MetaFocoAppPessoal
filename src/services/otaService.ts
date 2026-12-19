@@ -301,6 +301,7 @@ async function fetchOtaManifestOnce(
 
   // Fallback direto ao GitHub Releases (via plugin nativo Android sem CORS ou via fetch)
   const directUrl = cfg.otaManifestUrl || buildDirectGitHubManifestUrl(activeChannel);
+  const directUrlWithCacheBust = `${directUrl}${directUrl.includes('?') ? '&' : '?'}ts=${Date.now()}`;
 
   if (isNative) {
     const metaOta = (
@@ -318,7 +319,7 @@ async function fetchOtaManifestOnce(
     if (metaOta?.fetchManifest) {
       try {
         const res = await withTimeout(
-          metaOta.fetchManifest({ url: directUrl }),
+          metaOta.fetchManifest({ url: directUrlWithCacheBust }),
           timeoutMs,
           'Tempo esgotado ao consultar o manifesto OTA no GitHub.',
         );
@@ -340,7 +341,7 @@ async function fetchOtaManifestOnce(
 
   try {
     const directRes = await fetchWithTimeout(
-      (signal) => fetch(directUrl, { cache: 'no-store', signal }),
+      (signal) => fetch(directUrlWithCacheBust, { cache: 'no-store', signal }),
       timeoutMs,
       'Tempo esgotado ao consultar atualizações OTA.',
     );
