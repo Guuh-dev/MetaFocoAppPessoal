@@ -29,7 +29,7 @@ const PT_BR_SHORT_MONTHS = [
   'dez.',
 ] as const;
 
-const OVERLAY_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const CMD_PALETTE_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 function normalizeSearchText(input: string): string {
   return input
@@ -185,12 +185,16 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Pesquisar conversas"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+          initial={
+            prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.985 }
+          }
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={
+            prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.99 }
+          }
           transition={{
-            duration: prefersReducedMotion ? 0.08 : 0.24,
-            ease: OVERLAY_EASE,
+            duration: prefersReducedMotion ? 0.08 : 0.28,
+            ease: CMD_PALETTE_EASE,
           }}
           style={{
             willChange: 'transform, opacity',
@@ -199,24 +203,26 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
           }}
           className="fixed inset-0 z-50 flex flex-col"
         >
-          {/* Top Search Bar: [←] + [ 🔍 Pesquisar conversas ] (00:12-00:15) */}
+          {/* Top Search Bar: [←] + Glass Search Capsule */}
           <div className="px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
               aria-label="Voltar"
               style={{ color: 'var(--text-primary, #F2F0EA)' }}
-              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-80 active:scale-95"
+              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-[opacity,transform] duration-150 hover:opacity-80 active:scale-[0.97]"
             >
               <ArrowLeft size={22} strokeWidth={2} />
             </button>
 
             <div
               style={{
-                backgroundColor: 'var(--claude-composer-bg, #222220)',
-                borderColor: 'var(--claude-border, rgba(255, 255, 255, 0.08))',
+                backgroundColor: 'var(--glass-surface, var(--claude-composer-bg, #222220))',
+                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.1)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.14)), var(--glass-shadow, 0 6px 18px -8px rgba(0, 0, 0, 0.34))',
               }}
-              className="flex-1 h-[44px] rounded-full border px-3.5 flex items-center gap-2.5 min-w-0"
+              className="flex-1 h-[46px] rounded-full border px-3.5 flex items-center gap-2.5 min-w-0 meta-glass-surface"
             >
               <Search
                 size={18}
@@ -364,9 +370,10 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
             style={{
               backgroundColor: 'var(--text-primary, #F2F0EA)',
               color: 'var(--bg-app, #141413)',
-              boxShadow: '0 8px 24px -4px rgba(0, 0, 0, 0.48)',
+              boxShadow:
+                'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px -4px rgba(0, 0, 0, 0.48)',
             }}
-            className="fixed right-5 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] w-[52px] h-[52px] rounded-full flex items-center justify-center transition-transform hover:scale-[1.03] active:scale-95"
+            className="fixed right-5 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] w-[52px] h-[52px] rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
           >
             <Plus size={24} strokeWidth={2.2} />
           </button>
