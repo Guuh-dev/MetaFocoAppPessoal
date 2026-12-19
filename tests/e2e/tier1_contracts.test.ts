@@ -1006,12 +1006,12 @@ test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps al
   assert.match(settingsSrc, /InsetGroup/);
 });
 
-test('T1-67: v2.5.1 keeps native 2.0.0 frozen and release metadata consistent', () => {
+test('T1-67: v2.6.0 keeps native 2.0.0 frozen and release metadata consistent', () => {
   const releaseSrc = readRepoFile('src/constants/release.ts');
   const releaseCheck = readRepoFile('scripts/release-check.mjs');
   assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
-  assert.match(releaseSrc, /META_WEB_VERSION = '2\.5\.1'/);
-  assert.match(releaseCheck, /const expectedWebVersion = '2\.5\.1'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.6\.0'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.6\.0'/);
 });
 
 test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL approval and Undo', () => {
