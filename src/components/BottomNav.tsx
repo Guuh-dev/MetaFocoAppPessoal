@@ -134,7 +134,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       <div
         className="meta-glass-dock w-full max-w-[358px] pointer-events-auto rounded-full border p-[5px] transition-colors duration-200"
         style={{
-          backgroundColor: 'var(--glass-surface-strong, var(--nav-dock-bg))',
+          backgroundColor: 'var(--glass-dock-bg, var(--glass-surface-strong, var(--nav-dock-bg)))',
           borderColor: 'var(--glass-rim-side, var(--nav-dock-border))',
           boxShadow:
             'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.22)), inset 0 -1px 0 var(--glass-rim-side, var(--nav-dock-border)), var(--glass-shadow, var(--nav-dock-shadow))',

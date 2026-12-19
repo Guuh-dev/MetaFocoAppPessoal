@@ -257,7 +257,10 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   onBackdropClick,
   backdropClassName = 'bg-black/55',
   sheetClassName,
-  sheetStyle = { backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' },
+  sheetStyle = {
+    backgroundColor: 'var(--claude-sheet-bg, var(--bg-sheet, var(--bg-app)))',
+    color: 'var(--text-primary)',
+  },
   children,
 }) => {
   const isNativeApp = Capacitor.isNativePlatform();

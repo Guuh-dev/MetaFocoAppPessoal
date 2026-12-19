@@ -372,6 +372,8 @@
   /* Unified Concentric Glass Pill Tokens (Real Liquid Glass) */
   --glass-surface: rgba(255, 255, 255, 0.08);
   --glass-surface-strong: rgba(255, 255, 255, 0.14);
+  --glass-dock-bg: rgba(10, 16, 30, 0.78);
+  --glass-card-bg: rgba(11, 17, 30, 0.72);
   --glass-rim-top: rgba(255, 255, 255, 0.34);
   --glass-rim-side: rgba(255, 255, 255, 0.18);
   --glass-inner-glow: rgba(255, 255, 255, 0.10);
