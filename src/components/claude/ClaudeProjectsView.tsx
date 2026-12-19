@@ -154,7 +154,19 @@ const SquiggleGlyph: React.FC = () => (
 
 const SKELETON_BAR_WIDTHS = ['42%', '68%', '35%', '76%', '49%', '62%'];
 
-const NATIVE_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const VISION_CAPSULE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const SPATIAL_MODAL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 260,
+  damping: 27,
+  mass: 1,
+};
+const SEGMENTED_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
 
 const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
   onOpenDrawer,
@@ -318,10 +330,15 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
               type="button"
               onClick={onOpenDrawer}
               aria-label="Abrir menu lateral"
-              className="flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-95"
+              className="meta-glass-pill meta-press-tactile flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.97]"
               style={{
-                backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                backgroundColor:
+                  'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
                 color: 'var(--text-primary, #F2F0EA)',
+                border:
+                  '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
               }}
             >
               <HamburgerButtonIcon />
@@ -333,14 +350,19 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                 onClick={() => setFilterMenuOpen((prev) => !prev)}
                 aria-label="Filtrar projetos"
                 aria-expanded={filterMenuOpen}
-                className="flex h-9 w-11 items-center justify-center rounded-full transition-colors duration-150 active:scale-95"
+                className="meta-glass-pill meta-press-tactile flex h-9 w-11 items-center justify-center rounded-full transition-colors duration-200 active:scale-[0.97]"
                 style={{
                   backgroundColor: isFilterHighlighted
                     ? 'var(--claude-blue-focus, #3B82F6)'
-                    : 'var(--claude-pill-surface, #1E1E1D)',
+                    : 'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
                   color: isFilterHighlighted
                     ? '#081426'
                     : 'var(--text-primary, #F2F0EA)',
+                  border: isFilterHighlighted
+                    ? '1px solid rgba(255,255,255,0.28)'
+                    : '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22))',
                 }}
               >
                 <FilterLinesIcon />
@@ -367,11 +389,15 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                           ? { opacity: 0 }
                           : { opacity: 0, scale: 0.96, y: -4 }
                       }
-                      transition={{ duration: 0.18, ease: NATIVE_SHEET_EASE }}
-                      className="absolute right-0 top-11 z-40 w-[196px] overflow-hidden rounded-[18px] p-1.5 shadow-2xl"
+                      transition={{ duration: 0.52, ease: VISION_CAPSULE_EASE }}
+                      className="meta-glass-surface absolute right-0 top-11 z-40 w-[196px] overflow-hidden rounded-[18px] p-1.5 shadow-2xl"
                       style={{
-                        backgroundColor: 'var(--claude-popover-bg, #262624)',
-                        border: '1px solid var(--claude-border, rgba(255,255,255,0.09))',
+                        backgroundColor:
+                          'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
+                        border:
+                          '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.11)))',
+                        boxShadow:
+                          'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 16px 36px rgba(0,0,0,0.42))',
                         willChange: 'transform, opacity',
                       }}
                     >
@@ -427,14 +453,91 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
         </header>
       )}
 
-      {/* Inset #141413 Rounded-28px Card */}
+      {/* Inset Rounded-28px Glass Card */}
       <div
-        className="relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px]"
+        className="meta-glass-surface relative mx-1.5 flex flex-1 min-h-0 flex-col overflow-hidden rounded-[28px]"
         style={{
           backgroundColor: 'var(--claude-card-inset, #141413)',
-          border: '1px solid var(--claude-border, rgba(255,255,255,0.06))',
+          border:
+            '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.14))',
         }}
       >
+        {/* Segmented Control Sliding Pill (420ms, Linear/iOS concentric glass) */}
+        {!selectedProject && (
+          <div className="flex shrink-0 items-center justify-center px-4 pt-3.5 pb-1">
+            <div
+              role="tablist"
+              aria-label="Filtrar projetos por status"
+              className="meta-glass-pill relative grid h-[38px] w-full max-w-[236px] grid-cols-2 items-center rounded-full p-[3px]"
+              style={{
+                backgroundColor:
+                  'var(--glass-surface, var(--claude-pill-surface, #1E1E1D))',
+                border:
+                  '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.09)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18)), 0 6px 18px rgba(0,0,0,0.14)',
+              }}
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-[3px] left-[3px] right-[3px]"
+              >
+                <motion.div
+                  initial={false}
+                  animate={{ x: filter === 'archived' ? '100%' : '0%' }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.08 }
+                      : SEGMENTED_PILL_SPRING
+                  }
+                  className="h-full w-1/2 rounded-full"
+                  style={{
+                    backgroundColor:
+                      'var(--glass-surface-strong, var(--claude-composer-bg, #2A2A28))',
+                    border:
+                      '1px solid var(--glass-rim-top, rgba(255,255,255,0.16))',
+                    boxShadow:
+                      'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.24)), 0 2px 8px rgba(0,0,0,0.2)',
+                    willChange: 'transform',
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'mine'}
+                onClick={() => handleSwitchFilter('mine')}
+                className="relative z-10 flex h-full items-center justify-center rounded-full text-[13px] font-medium transition-colors duration-200"
+                style={{
+                  color:
+                    filter === 'mine'
+                      ? 'var(--text-primary, #F2F0EA)'
+                      : 'var(--text-secondary, #9E9B93)',
+                }}
+              >
+                Seus
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'archived'}
+                onClick={() => handleSwitchFilter('archived')}
+                className="relative z-10 flex h-full items-center justify-center rounded-full text-[13px] font-medium transition-colors duration-200"
+                style={{
+                  color:
+                    filter === 'archived'
+                      ? 'var(--text-primary, #F2F0EA)'
+                      : 'var(--text-secondary, #9E9B93)',
+                }}
+              >
+                Arquivados
+              </button>
+            </div>
+          </div>
+        )}
         {isShimmering ? (
           /* Crisp ~220ms Skeleton Shimmer (00:28) */
           <div
@@ -665,7 +768,11 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(true)}
-                className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.98] transition-transform duration-150"
+                className="meta-glass-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+                style={{
+                  boxShadow:
+                    'inset 0 1px 0 rgba(255,255,255,0.34), var(--glass-shadow, 0 8px 20px rgba(0,0,0,0.22))',
+                }}
               >
                 Criar um projeto
               </button>
@@ -849,7 +956,11 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
           <button
             type="button"
             onClick={() => setCreateModalOpen(true)}
-            className="absolute bottom-4 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1C1917] px-5 text-[14.5px] font-medium text-[#FAF8F5] shadow-lg dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+            className="meta-glass-pill meta-press-tactile absolute bottom-4 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1C1917] px-5 text-[14.5px] font-medium text-[#FAF8F5] shadow-lg dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+            style={{
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.34), var(--glass-shadow, 0 10px 24px rgba(0,0,0,0.28))',
+            }}
           >
             <Plus className="h-4 w-4 stroke-[2.2]" />
             <span>Novo projeto</span>
@@ -868,8 +979,8 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: prefersReducedMotion ? 0.08 : 0.2,
-              ease: NATIVE_SHEET_EASE,
+              duration: prefersReducedMotion ? 0.08 : 0.24,
+              ease: VISION_CAPSULE_EASE,
             }}
             className="fixed inset-0 z-50 flex flex-col justify-end"
             style={{
@@ -890,13 +1001,16 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { duration: 0.26, ease: NATIVE_SHEET_EASE }
+                  : SPATIAL_MODAL_SPRING
               }
-              className="mx-auto flex h-[94dvh] w-full max-w-[560px] flex-col rounded-t-[28px] overflow-hidden"
+              className="meta-glass-surface mx-auto flex h-[94dvh] w-full max-w-[560px] flex-col rounded-t-[28px] overflow-hidden"
               style={{
                 backgroundColor: 'var(--claude-card-inset, #141413)',
                 color: 'var(--text-primary, #F2F0EA)',
-                borderTop: '1px solid var(--claude-border, rgba(255,255,255,0.08))',
+                borderTop:
+                  '1px solid var(--glass-rim-top, var(--claude-border, rgba(255,255,255,0.14)))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
                 willChange: 'transform',
               }}
             >
