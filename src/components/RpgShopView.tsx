@@ -21,7 +21,16 @@ import {
   getRewardTierInfo,
 } from '../utils/rankHelpers';
 import { COLOR_STYLES, IconBadge } from './IconBadge';
-import { META_EASE, SPRING_SNAPPY, SmoothCollapse } from './MotionPrimitives';
+import { META_EASE, SmoothCollapse } from './MotionPrimitives';
+
+const CRITICALLY_DAMPED_SPRING = {
+  type: 'spring' as const,
+  stiffness: 290,
+  damping: 34,
+  mass: 1,
+};
+
+const IRIDESCENT_PILL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 interface RpgShopViewProps {
   state: AppState;
@@ -176,10 +185,13 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
         </h1>
 
         <div
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-bold tabular-nums shrink-0"
+          className="meta-glass-pill flex items-center gap-1.5 min-h-[28px] px-3.5 py-1.5 rounded-full text-[13px] font-bold tabular-nums shrink-0 border"
           style={{
-            backgroundColor: 'var(--pastel-amber-bg)',
+            backgroundColor: 'var(--glass-surface, var(--pastel-amber-bg))',
+            borderColor: 'var(--glass-rim-side, rgba(184, 115, 20, 0.28))',
             color: 'var(--pastel-amber-fg)',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.26)), inset 0 0 0 1px var(--glass-inner-glow, transparent), 0 4px 12px rgba(0, 0, 0, 0.10)',
           }}
         >
           <Coins size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -187,15 +199,18 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
         </div>
       </header>
 
-      {/* Decorated Rank Showcase & Progression Track */}
-      <section
+      {/* Decorated Rank Showcase & Progression Track — Critically Damped Fluid Appear (560ms) */}
+      <motion.section
         aria-label="Rank e evolução geral"
-        className="rounded-[24px] p-5 border space-y-4 relative overflow-hidden animate-fade-up"
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={prefersReducedMotion ? { duration: 0.12 } : CRITICALLY_DAMPED_SPRING}
+        className="rounded-[24px] p-5 border space-y-4 relative overflow-hidden meta-glass-surface"
         style={{
-          backgroundColor: 'var(--bg-card)',
+          backgroundColor: 'var(--glass-surface, var(--bg-card))',
           borderColor: rankSummary.current.border,
-          boxShadow: '0 2px 10px rgba(28, 25, 23, 0.04)',
-          animationDelay: '60ms',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 2px 10px rgba(28, 25, 23, 0.04))',
         }}
       >
         {/* Subtle decorative corner glow matching current rank tier */}
@@ -209,26 +224,55 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
           <RankCrestSvg tier={rankSummary.current} size={56} />
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <p
-                className="text-[11.5px] font-semibold tracking-wide"
-                style={{ color: rankSummary.current.primary }}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <motion.span
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: prefersReducedMotion ? 0.1 : 0.6, ease: IRIDESCENT_PILL_EASE }}
+                className="meta-iridescent-pill inline-flex items-center min-h-[24px] px-2.5 rounded-full text-[11px] font-semibold tracking-wide border"
+                style={{
+                  backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                  borderColor: rankSummary.current.border,
+                  color: rankSummary.current.primary,
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.28)), 0 4px 12px rgba(0,0,0,0.08)',
+                }}
               >
                 Rank atual · {rankSummary.current.tagline}
-              </p>
+              </motion.span>
             </div>
             <p
-              className="font-serif-editorial text-[22px] font-semibold leading-tight tabular-nums mt-0.5"
+              className="font-serif-editorial text-[22px] font-semibold leading-tight tabular-nums mt-1"
               style={{ color: 'var(--text-primary)' }}
             >
               {rankSummary.current.name} · Nível {globalLevel.level}
             </p>
-            <p className="text-[12.5px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              {globalLevel.currentXpInLevel.toLocaleString('pt-BR')} /{' '}
-              {globalLevel.xpForNextLevel.toLocaleString('pt-BR')} XP ·{' '}
-              {state.lifetimeCompleted}{' '}
-              {state.lifetimeCompleted === 1 ? 'missão concluída' : 'missões concluídas'}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+              <span
+                className="meta-glass-pill inline-flex items-center min-h-[26px] px-2.5 rounded-full text-[11.5px] font-semibold tabular-nums border"
+                style={{
+                  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  color: 'var(--text-secondary)',
+                  boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
+                }}
+              >
+                {globalLevel.currentXpInLevel.toLocaleString('pt-BR')} /{' '}
+                {globalLevel.xpForNextLevel.toLocaleString('pt-BR')} XP
+              </span>
+              <span
+                className="meta-glass-pill inline-flex items-center min-h-[26px] px-2.5 rounded-full text-[11.5px] font-semibold tabular-nums border"
+                style={{
+                  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  color: 'var(--text-secondary)',
+                  boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
+                }}
+              >
+                {state.lifetimeCompleted}{' '}
+                {state.lifetimeCompleted === 1 ? 'missão concluída' : 'missões concluídas'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -285,7 +329,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                   onClick={() => setInspectedRankId(tier.id)}
                   aria-label={`Rank ${tier.name}, a partir do nível ${tier.minLevel}`}
                   aria-pressed={isInspected}
-                  className="rounded-[16px] py-2.5 px-2 flex flex-col items-center gap-1 border transition-all duration-200 active:scale-95"
+                  className="rounded-[16px] py-2.5 px-2 flex flex-col items-center gap-1 border transition-transform duration-200 active:scale-[0.97] meta-press-tactile"
                   style={{
                     backgroundColor: isInspected
                       ? tier.surface
@@ -349,13 +393,19 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
             </motion.p>
           </AnimatePresence>
         </div>
-      </section>
+      </motion.section>
 
       {/* Attributes Section */}
-      <section
+      <motion.section
         aria-label="Seus Atributos"
-        className="space-y-3 animate-fade-up"
-        style={{ animationDelay: '130ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={
+          prefersReducedMotion
+            ? { duration: 0.12 }
+            : { ...CRITICALLY_DAMPED_SPRING, delay: 0.06 }
+        }
+        className="space-y-3"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -364,8 +414,13 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
           <button
             type="button"
             onClick={onOpenNewAttribute}
-            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold"
-            style={{ color: 'var(--accent)' }}
+            className="meta-glass-pill meta-press-tactile min-h-[34px] px-3 rounded-full border flex items-center gap-1 text-[12.5px] font-semibold transition-transform active:scale-[0.97]"
+            style={{
+              backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              color: 'var(--glass-accent, var(--accent))',
+              boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
+            }}
           >
             <Plus size={15} strokeWidth={2.2} />
             Atributo
@@ -382,11 +437,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                 key={attr.id}
                 type="button"
                 onClick={() => onEditAttribute(attr)}
-                className="w-full rounded-[20px] p-4 border flex items-center gap-3.5 text-left transition-transform active:scale-[0.99]"
+                className="w-full rounded-[20px] p-4 border flex items-center gap-3.5 text-left transition-transform active:scale-[0.97] meta-glass-surface meta-press-tactile"
                 style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                  boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
+                  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  boxShadow:
+                    'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
                 }}
               >
                 <IconBadge icon={attr.icon} color={attr.color} />
@@ -416,24 +472,35 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                 </div>
 
                 <div
-                  className="flex items-center gap-1 shrink-0 text-[15px] font-bold tabular-nums"
-                  style={{ color: 'var(--text-primary)' }}
+                  className="meta-glass-pill flex items-center gap-1 min-h-[28px] px-2.5 rounded-full border shrink-0 text-[13px] font-bold tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                    color: 'var(--text-primary)',
+                    boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
+                  }}
                 >
                   <span>Nv. {prog.level}</span>
-                  <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} />
+                  <ChevronRight size={15} style={{ color: 'var(--text-muted)' }} />
                 </div>
               </button>
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
       {/* Decorated Reward Shop Section */}
-      <section
+      <motion.section
         id="loja-section"
         aria-label="Loja de Recompensas"
-        className="space-y-3 animate-fade-up"
-        style={{ animationDelay: '200ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={
+          prefersReducedMotion
+            ? { duration: 0.12 }
+            : { ...CRITICALLY_DAMPED_SPRING, delay: 0.1 }
+        }
+        className="space-y-3"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -445,8 +512,13 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
           <button
             type="button"
             onClick={onOpenNewReward}
-            className="min-h-[36px] flex items-center gap-1 text-[13px] font-semibold"
-            style={{ color: 'var(--accent)' }}
+            className="meta-glass-pill meta-press-tactile min-h-[34px] px-3 rounded-full border flex items-center gap-1 text-[12.5px] font-semibold transition-transform active:scale-[0.97]"
+            style={{
+              backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              color: 'var(--glass-accent, var(--accent))',
+              boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
+            }}
           >
             <Plus size={15} strokeWidth={2.2} />
             Recompensa
@@ -455,10 +527,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
 
         {/* Shop Status Strip */}
         <div
-          className="rounded-[20px] p-4 flex items-center justify-between gap-3 border"
+          className="rounded-[20px] p-4 flex items-center justify-between gap-3 border meta-glass-surface"
           style={{
-            backgroundColor: 'var(--pastel-amber-bg)',
-            borderColor: 'rgba(184, 115, 20, 0.22)',
+            backgroundColor: 'var(--glass-surface, var(--pastel-amber-bg))',
+            borderColor: 'var(--glass-rim-side, rgba(184, 115, 20, 0.22))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 4px 12px rgba(0,0,0,0.06))',
           }}
         >
           <div className="min-w-0">
@@ -498,10 +572,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
             <button
               type="button"
               onClick={onOpenNewReward}
-              className="min-h-[40px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5"
+              className="meta-iridescent-pill meta-press-tactile min-h-[40px] px-4 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 transition-transform active:scale-[0.97]"
               style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
+                backgroundColor: 'var(--glass-accent, var(--accent))',
+                color: 'var(--glass-accent-fg, var(--accent-fg))',
+                boxShadow:
+                  'inset 0 1px 0 rgba(255,255,255,0.34), 0 8px 20px var(--glass-accent-soft, transparent)',
               }}
             >
               <Plus size={15} strokeWidth={2.3} />
@@ -510,28 +586,39 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {state.rewards.map((reward) => {
+            {state.rewards.map((reward, rewardIdx) => {
               const tier = getRewardTierInfo(reward.cost, state.coins);
               const justRedeemed = redeemedFlashId === reward.id;
 
               return (
                 <motion.div
                   key={reward.id}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
                   animate={
                     justRedeemed && !prefersReducedMotion
-                      ? { scale: [1, 1.018, 1] }
-                      : { scale: 1 }
+                      ? { opacity: 1, y: 0, scale: [1, 1.018, 1] }
+                      : { opacity: 1, y: 0, scale: 1 }
                   }
-                  transition={SPRING_SNAPPY}
-                  className="rounded-[22px] p-4 border space-y-3 relative overflow-hidden"
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.1 }
+                      : {
+                          ...CRITICALLY_DAMPED_SPRING,
+                          delay: Math.min(rewardIdx * 0.04, 0.2),
+                        }
+                  }
+                  className="rounded-[22px] p-4 border space-y-3 relative overflow-hidden meta-glass-surface"
                   style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: justRedeemed || tier.canAfford ? 'var(--accent)' : 'var(--border-subtle)',
+                    backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                    borderColor:
+                      justRedeemed || tier.canAfford
+                        ? 'var(--glass-accent, var(--accent))'
+                        : 'var(--glass-rim-side, var(--border-subtle))',
                     boxShadow: justRedeemed
                       ? '0 0 0 2px var(--ring-track)'
                       : tier.canAfford
-                        ? '0 4px 14px rgba(27, 107, 82, 0.08)'
-                        : '0 1px 4px rgba(28, 25, 23, 0.03)',
+                        ? 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), 0 6px 18px var(--glass-accent-soft, rgba(27, 107, 82, 0.08))'
+                        : 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16)), var(--glass-shadow, 0 1px 4px rgba(28, 25, 23, 0.03))',
                   }}
                 >
                   <div className="flex items-start gap-3">
@@ -539,21 +626,29 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[11.5px] font-semibold tabular-nums" style={{ color: tier.accent }}>
+                        <span
+                          className="meta-glass-pill inline-flex items-center min-h-[24px] px-2.5 rounded-full text-[11px] font-semibold tabular-nums border"
+                          style={{
+                            backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                            color: tier.accent,
+                            boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
+                          }}
+                        >
                           {tier.label} · {reward.cost} moedas
-                        </p>
+                        </span>
                         <button
                           type="button"
                           onClick={() => onDeleteReward(reward.id)}
                           aria-label={`Remover recompensa "${reward.title}"`}
-                          className="w-8 h-8 -mr-1.5 -mt-1 rounded-full flex items-center justify-center transition-colors"
+                          className="w-8 h-8 -mr-1.5 -mt-1 rounded-full flex items-center justify-center transition-transform active:scale-[0.97] meta-press-tactile"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <Trash2 size={14} />
                         </button>
                       </div>
                       <p
-                        className="text-[15px] font-semibold leading-snug"
+                        className="text-[15px] font-semibold leading-snug mt-1"
                         style={{ color: 'var(--text-primary)' }}
                       >
                         {reward.title}
@@ -567,7 +662,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Progress toward reward + Redeem CTA */}
+                  {/* Progress toward reward + Iridescent Specular Redeem CTA */}
                   <div className="flex items-center gap-3 pt-1">
                     <div className="flex-1 space-y-1">
                       <div
@@ -578,7 +673,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                           className="h-full rounded-full"
                           initial={prefersReducedMotion ? false : { width: '0%' }}
                           animate={{ width: `${Math.max(4, tier.progressPercent)}%` }}
-                          transition={{ duration: prefersReducedMotion ? 0.12 : 0.55, ease: META_EASE }}
+                          transition={{ duration: prefersReducedMotion ? 0.12 : 0.6, ease: IRIDESCENT_PILL_EASE }}
                           style={{
                             backgroundColor: tier.canAfford
                               ? 'var(--accent)'
@@ -598,22 +693,34 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                     <motion.button
                       type="button"
                       disabled={!tier.canAfford}
-                      whileTap={tier.canAfford && !prefersReducedMotion ? { scale: 0.92 } : undefined}
-                      transition={SPRING_SNAPPY}
+                      whileTap={tier.canAfford && !prefersReducedMotion ? { scale: 0.97 } : undefined}
+                      transition={CRITICALLY_DAMPED_SPRING}
                       onClick={() => handleTriggerRedeem(reward)}
                       aria-label={
                         tier.canAfford
                           ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
                           : `Faltam ${tier.missingCoins} moedas para "${reward.title}"`
                       }
-                      className="min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 disabled:opacity-55 disabled:cursor-not-allowed"
+                      className={`min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 border disabled:opacity-55 disabled:cursor-not-allowed meta-press-tactile ${
+                        justRedeemed || tier.canAfford ? 'meta-iridescent-pill' : 'meta-glass-pill'
+                      }`}
                       style={{
                         backgroundColor:
-                          justRedeemed || tier.canAfford ? 'var(--accent)' : 'var(--bg-card-soft)',
+                          justRedeemed || tier.canAfford
+                            ? 'var(--glass-accent, var(--accent))'
+                            : 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor:
+                          justRedeemed || tier.canAfford
+                            ? 'var(--glass-accent, var(--accent))'
+                            : 'var(--glass-rim-side, var(--border-subtle))',
                         color:
                           justRedeemed || tier.canAfford
-                            ? 'var(--accent-fg)'
+                            ? 'var(--glass-accent-fg, var(--accent-fg))'
                             : 'var(--text-secondary)',
+                        boxShadow:
+                          justRedeemed || tier.canAfford
+                            ? 'inset 0 1px 0 rgba(255,255,255,0.36), 0 8px 20px var(--glass-accent-soft, transparent)'
+                            : 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.16))',
                       }}
                     >
                       {justRedeemed ? (
@@ -696,7 +803,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
             </div>
           </SmoothCollapse>
         </div>
-      </section>
+      </motion.section>
     </div>
   );
 };
