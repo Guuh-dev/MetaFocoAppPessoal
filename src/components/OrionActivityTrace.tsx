@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,8 +16,10 @@ import {
 import type { OrionTraceStep } from '../types/meta';
 import { BottomSheetModal, SmoothCollapse } from './MotionPrimitives';
 
+const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
+
 /**
- * Claude-inspired 3-dot animated indicator (terracotta in dark mode, accent in light mode).
+ * Orion 3-dot animated indicator (accent colored in light, dark, and Liquid Glass themes).
  */
 export const ClaudeDots: React.FC<{ active?: boolean }> = ({ active = true }) => (
   <span className="inline-flex items-center gap-[3px] shrink-0" aria-hidden="true">
@@ -115,39 +118,69 @@ export const WhatsAppIconBadge: React.FC<{
 );
 
 /**
- * Claude-style single-line clickable activity trigger:
- *   ••• Analisando objetivos e ferramentas do META >
+ * Single-line clickable activity trigger with Subtle Specular Border Sheen (3200ms)
+ * while Orion is actively thinking/processing and Restrained Section Reveal (580ms).
  */
 export const OrionTraceBar: React.FC<{
   label: string;
   isRunning?: boolean;
   stepCount?: number;
   onOpenSummary: () => void;
-}> = ({ label, isRunning = false, stepCount, onOpenSummary }) => (
-  <button
-    type="button"
-    onClick={onOpenSummary}
-    aria-label={`Abrir resumo das etapas do Orion: ${label}`}
-    className="group inline-flex items-center gap-2 max-w-full min-h-[34px] py-1 pr-2 rounded-full text-left transition-opacity active:opacity-70"
-    style={{ color: 'var(--text-secondary)' }}
-  >
-    <ClaudeDots active={isRunning} />
-    <span className="text-[13.5px] font-medium leading-snug truncate">{label}</span>
-    {typeof stepCount === 'number' && stepCount > 1 && !isRunning && (
-      <span
-        className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
-        style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' }}
-      >
-        {stepCount}
-      </span>
-    )}
-    <ChevronRight
-      size={14}
-      strokeWidth={2}
-      className="shrink-0 opacity-70 transition-transform duration-300 group-hover:translate-x-0.5"
-    />
-  </button>
-);
+}> = ({ label, isRunning = false, stepCount, onOpenSummary }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
+  return (
+    <motion.button
+      type="button"
+      onClick={onOpenSummary}
+      aria-label={`Abrir resumo das etapas do Orion: ${label}`}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { duration: 0.58, ease: RESTRAINED_REVEAL_EASE }
+      }
+      className={`group relative inline-flex items-center gap-2 max-w-full min-h-[34px] rounded-full text-left transition-[opacity,transform,background-color,border-color] duration-200 active:scale-[0.97] active:opacity-80 ${
+        isRunning
+          ? 'orion-thinking-sheen meta-glass-surface border px-3 py-1.5'
+          : 'py-1 pr-2'
+      }`}
+      style={{
+        willChange: 'transform, opacity',
+        color: isRunning ? 'var(--text-primary)' : 'var(--text-secondary)',
+        backgroundColor: isRunning
+          ? 'var(--glass-surface, var(--bg-card-soft))'
+          : undefined,
+        borderColor: isRunning
+          ? 'var(--glass-accent, var(--accent))'
+          : undefined,
+        boxShadow: isRunning
+          ? 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.18)), 0 6px 16px -4px var(--glass-accent-soft, rgba(217, 119, 87, 0.22))'
+          : undefined,
+      }}
+    >
+      <ClaudeDots active={isRunning} />
+      <span className="text-[13.5px] font-medium leading-snug truncate">{label}</span>
+      {typeof stepCount === 'number' && stepCount > 1 && !isRunning && (
+        <span
+          className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
+          style={{
+            backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+            color: 'var(--text-muted)',
+          }}
+        >
+          {stepCount}
+        </span>
+      )}
+      <ChevronRight
+        size={14}
+        strokeWidth={2}
+        className="shrink-0 opacity-70 transition-transform duration-300 group-hover:translate-x-0.5"
+      />
+    </motion.button>
+  );
+};
 
 const ServiceConnectCard: React.FC<{
   title: string;
@@ -158,11 +191,26 @@ const ServiceConnectCard: React.FC<{
   errorMessage?: string | null;
   icon: React.ReactNode;
   onConnect: () => void;
-}> = ({ title, subtitle, connected, connecting = false, isDarkMode, errorMessage, icon, onConnect }) => (
-  <div
-    className="rounded-[20px] px-3.5 py-3 border space-y-2 transition-colors duration-300 animate-fade-up"
-    style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
-  >
+}> = ({ title, subtitle, connected, connecting = false, isDarkMode, errorMessage, icon, onConnect }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
+  return (
+    <motion.div
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { duration: 0.58, ease: RESTRAINED_REVEAL_EASE }
+      }
+      className="rounded-[20px] px-3.5 py-3 border space-y-2 meta-glass-surface transition-colors duration-300"
+      style={{
+        willChange: 'transform, opacity',
+        backgroundColor: 'var(--glass-surface, var(--bg-card))',
+        borderColor: 'var(--glass-rim-side, var(--border-strong))',
+        boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.12))',
+      }}
+    >
     <div className="flex items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
         {icon}
@@ -207,16 +255,17 @@ const ServiceConnectCard: React.FC<{
       )}
     </div>
 
-    {errorMessage && (
-      <p
-        className="text-[11.5px] rounded-[12px] px-3 py-1.5"
-        style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
-      >
-        {errorMessage}
-      </p>
-    )}
-  </div>
-);
+      {errorMessage && (
+        <p
+          className="text-[11.5px] rounded-[12px] px-3 py-1.5"
+          style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
+        >
+          {errorMessage}
+        </p>
+      )}
+    </motion.div>
+  );
+};
 
 export const OrionCalendarConnectCard: React.FC<{
   connected: boolean;
@@ -284,7 +333,7 @@ export const OrionWhatsAppConnectCard: React.FC<{
 );
 
 /**
- * Claude-style compact inline mini-popup card placed directly below OrionTraceBar
+ * Compact inline mini-popup card placed directly below OrionTraceBar
  * for META app actions (applied edits/creations or destructive permission requests).
  */
 export const OrionInlineActionCard: React.FC<{
@@ -315,17 +364,34 @@ export const OrionInlineActionCard: React.FC<{
   onAction,
   onUndo,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const badgeStatus =
     status === 'applied' ? 'connected' : status === 'pending' ? 'warning' : 'none';
   const visibleDetails = Array.isArray(details) ? details.slice(0, 5) : [];
   const hiddenDetailsCount = Array.isArray(details) ? Math.max(0, details.length - 5) : 0;
+  const isPending = status === 'pending';
 
   return (
-    <div
-      className="rounded-[20px] px-3.5 py-3 border transition-colors duration-300 animate-fade-up space-y-2.5"
+    <motion.div
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { duration: 0.58, ease: RESTRAINED_REVEAL_EASE }
+      }
+      className={`relative rounded-[20px] px-3.5 py-3 border meta-glass-surface transition-colors duration-300 space-y-2.5 ${
+        isPending ? 'orion-thinking-sheen' : ''
+      }`}
       style={{
-        backgroundColor: 'var(--bg-card)',
-        borderColor: 'var(--border-strong)',
+        willChange: 'transform, opacity',
+        backgroundColor: 'var(--glass-surface, var(--bg-card))',
+        borderColor: isPending
+          ? 'var(--glass-accent, var(--accent))'
+          : 'var(--glass-rim-side, var(--border-strong))',
+        boxShadow: isPending
+          ? 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.18)), 0 8px 20px -6px var(--glass-accent-soft, rgba(217, 119, 87, 0.22))'
+          : 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.12))',
       }}
     >
       <div className="flex items-center justify-between gap-3">
@@ -516,7 +582,7 @@ export const OrionInlineActionCard: React.FC<{
           )}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 };
 
@@ -532,8 +598,8 @@ function extractDomainLabel(rawUrl: string): { hostname: string; shortName: stri
 }
 
 /**
- * Claude-style "Resumo" bottom sheet displaying Orion's full reasoning & tool execution timeline,
- * with drill-down "Pesquisou ..." website sources list matching Claude mobile UI.
+ * Orion "Resumo" bottom sheet displaying full reasoning & tool execution timeline,
+ * with drill-down "Pesquisou ..." website sources list.
  */
 export const OrionTraceSummarySheet: React.FC<{
   open: boolean;
