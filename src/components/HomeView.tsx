@@ -31,6 +31,45 @@ import {
 import { IconBadge } from './IconBadge';
 import { META_EASE, SPRING_SNAPPY, SmoothCollapse } from './MotionPrimitives';
 
+const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const SPECULAR_CAPSULE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+const EXPRESSIVE_SPATIAL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 260,
+  damping: 27,
+  mass: 1,
+};
+
+const SEGMENTED_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 32,
+  mass: 1,
+};
+
+type HomeMissionFilter = 'all' | 'priority' | 'overdue';
+
+const HOME_FILTER_OPTIONS: readonly { id: HomeMissionFilter; label: string }[] = [
+  { id: 'all', label: 'Todas' },
+  { id: 'priority', label: 'Prioritárias' },
+  { id: 'overdue', label: 'Atrasadas' },
+] as const;
+
+const GLASS_SURFACE_STYLE: React.CSSProperties = {
+  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+  boxShadow:
+    'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.16)), 0 4px 16px rgba(0, 0, 0, 0.05)',
+};
+
+const GLASS_PILL_BADGE_STYLE: React.CSSProperties = {
+  backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+  boxShadow:
+    'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.24)), 0 4px 12px rgba(0, 0, 0, 0.08)',
+};
+
 interface HomeViewProps {
   state: AppState;
   todayStr: string;
@@ -72,8 +111,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenOrionChatWithGoal,
   onDismissWelcomeGoal,
 }) => {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [showCompletedToday, setShowCompletedToday] = useState(false);
+  const [missionFilter, setMissionFilter] = useState<HomeMissionFilter>('all');
   const [rewardBursts, setRewardBursts] = useState<
     { id: string; text: string; area: 'mission' | 'habit' }[]
   >([]);
@@ -114,6 +154,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const activeList = [...overdueMissions, ...todayPending];
 
+  const visibleActiveList =
+    missionFilter === 'overdue'
+      ? overdueMissions
+      : missionFilter === 'priority'
+        ? activeList.filter((m) => Boolean(m.priority))
+        : activeList;
+
+  const activeFilterIndex = HOME_FILTER_OPTIONS.findIndex((o) => o.id === missionFilter);
+
   const completedToday = state.missions.filter(
     (m) => m.completed && (toLocalDateISO(m.completedAt) === todayStr || m.date === todayStr),
   );
@@ -151,41 +200,69 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
+          <motion.button
             type="button"
             onClick={onToggleDarkMode}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.52, ease: SPECULAR_CAPSULE_EASE }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
             aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}
             title={isDarkMode ? 'Modo claro' : 'Modo escuro'}
-            className="w-10 h-10 rounded-full flex items-center justify-center border transition-transform active:scale-95"
+            className="meta-glass-pill w-10 h-10 rounded-full flex items-center justify-center border transition-transform active:scale-[0.97]"
             style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-              color: isDarkMode ? 'var(--accent)' : 'var(--text-secondary)',
+              backgroundColor: 'var(--glass-surface, var(--bg-card))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.26)), 0 4px 12px rgba(0, 0, 0, 0.08)',
+              color: isDarkMode ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
             }}
           >
             {isDarkMode ? <Sun size={17} strokeWidth={2} /> : <Moon size={17} strokeWidth={2} />}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={onOpenProfile}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: prefersReducedMotion ? 0.01 : 0.52,
+              delay: prefersReducedMotion ? 0 : 0.04,
+              ease: SPECULAR_CAPSULE_EASE,
+            }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
             aria-label={`Abrir perfil e configurações, Nível ${levelInfo.level}`}
-            className="w-12 h-12 rounded-full shrink-0 flex items-center justify-center text-[13px] font-bold tabular-nums transition-transform active:scale-95"
+            className="meta-glass-pill h-11 px-3.5 rounded-full shrink-0 flex items-center justify-center border text-[13px] font-bold tabular-nums transition-transform active:scale-[0.97]"
             style={{
-              backgroundColor: 'var(--bg-hero)',
-              color: 'var(--accent)',
+              backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 4px 14px rgba(0, 0, 0, 0.09)',
+              color: 'var(--glass-accent, var(--accent))',
             }}
           >
             Nv. {levelInfo.level}
-          </button>
+          </motion.button>
         </div>
       </header>
 
-      {/* Hero Progress Card */}
-      <section
+      {/* Hero Progress Card — Chromatic Rim Glass Card (780ms) */}
+      <motion.section
         aria-label="Resumo semanal"
-        className="rounded-[24px] p-5 flex items-center gap-5 animate-fade-up transition-colors duration-200"
-        style={{ backgroundColor: 'var(--bg-hero)', animationDelay: '60ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.78,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="meta-chromatic-rim meta-glass-surface rounded-[24px] p-5 border flex items-center gap-5 transition-colors duration-200 will-change-transform"
+        style={{
+          backgroundColor: 'var(--glass-surface-strong, var(--bg-hero))',
+          borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.26)), inset 0 -1px 0 var(--glass-rim-side, rgba(0, 0, 0, 0.06)), var(--glass-shadow, 0 10px 28px rgba(0, 0, 0, 0.08))',
+        }}
       >
         <div className="relative w-[112px] h-[112px] shrink-0 flex items-center justify-center">
           <svg
@@ -206,13 +283,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
               cy="54"
               r={radius}
               fill="none"
-              stroke="var(--accent)"
+              stroke="var(--glass-accent, var(--accent))"
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={circumference}
               initial={prefersReducedMotion ? false : { strokeDashoffset: circumference }}
               animate={{ strokeDashoffset: dashOffset }}
-              transition={{ duration: prefersReducedMotion ? 0.14 : 0.78, ease: META_EASE }}
+              transition={{ duration: prefersReducedMotion ? 0.14 : 0.78, ease: RESTRAINED_REVEAL_EASE }}
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -231,16 +308,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 min-w-0 space-y-3">
-          <div className="flex items-center gap-2.5">
+        <div className="flex-1 min-w-0 space-y-2.5">
+          <div
+            className="meta-glass-pill h-[30px] px-3 rounded-full border inline-flex items-center gap-2 max-w-full"
+            style={GLASS_PILL_BADGE_STYLE}
+          >
             <span
-              className="w-[3px] h-5 rounded-full shrink-0"
+              className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: 'var(--pastel-rose-fg)' }}
               aria-hidden="true"
             />
-            <div className="text-[14px] leading-tight">
+            <div className="text-[13px] leading-tight truncate">
               <strong
-                className="font-bold tabular-nums mr-1.5 text-[16px]"
+                className="font-bold tabular-nums mr-1 text-[14px]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {summary.overdueCount}
@@ -251,15 +331,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div
+            className="meta-glass-pill h-[30px] px-3 rounded-full border inline-flex items-center gap-2 max-w-full"
+            style={GLASS_PILL_BADGE_STYLE}
+          >
             <span
-              className="w-[3px] h-5 rounded-full shrink-0"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
               aria-hidden="true"
             />
-            <div className="text-[14px] leading-tight">
+            <div className="text-[13px] leading-tight truncate">
               <strong
-                className="font-bold tabular-nums mr-1.5 text-[16px]"
+                className="font-bold tabular-nums mr-1 text-[14px]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {summary.remainingMissions}
@@ -270,15 +353,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div
+            className="meta-glass-pill h-[30px] px-3 rounded-full border inline-flex items-center gap-2 max-w-full"
+            style={GLASS_PILL_BADGE_STYLE}
+          >
             <span
-              className="w-[3px] h-5 rounded-full shrink-0"
+              className="w-2 h-2 rounded-full shrink-0"
               style={{ backgroundColor: 'var(--pastel-amber-fg)' }}
               aria-hidden="true"
             />
-            <div className="text-[14px] leading-tight">
+            <div className="text-[13px] leading-tight truncate">
               <strong
-                className="font-bold tabular-nums mr-1.5 text-[16px]"
+                className="font-bold tabular-nums mr-1 text-[14px]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {state.coins.toLocaleString('pt-BR')}
@@ -287,38 +373,57 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Quick Action Pills Row */}
-      <div
-        className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5 animate-fade-up"
-        style={{ animationDelay: '120ms' }}
+      {/* Quick Action Pills Row — visionOS Specular Capsules (520ms) & Expressive Spatial Spring CTA (620ms) */}
+      <motion.div
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.52,
+          delay: prefersReducedMotion ? 0 : 0.06,
+          ease: SPECULAR_CAPSULE_EASE,
+        }}
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5 will-change-transform"
       >
-        <button
+        <motion.button
           type="button"
           onClick={() => onOpenNewMission(todayStr)}
-          className="min-h-[42px] pl-2 pr-3 rounded-full shrink-0 flex items-center gap-1.5 text-[12.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap"
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          transition={prefersReducedMotion ? { duration: 0.01 } : EXPRESSIVE_SPATIAL_SPRING}
+          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
-            backgroundColor: 'var(--pastel-lavender-bg)',
+            backgroundColor: 'var(--glass-accent-soft, var(--pastel-lavender-bg))',
+            borderColor: 'var(--glass-accent, var(--glass-rim-side, var(--border-subtle)))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.34)), 0 6px 16px var(--glass-accent-soft, rgba(0, 0, 0, 0.08))',
             color: 'var(--text-primary)',
           }}
         >
           <span
             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-            style={{ backgroundColor: 'var(--pastel-lavender-fg)', color: 'var(--bg-app)' }}
+            style={{
+              backgroundColor: 'var(--glass-accent, var(--pastel-lavender-fg))',
+              color: 'var(--glass-accent-fg, var(--bg-app))',
+            }}
             aria-hidden="true"
           >
             <Plus size={14} strokeWidth={2.6} />
           </span>
           Missão
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
           onClick={() => onOpenAIPlanner('goal')}
-          className="min-h-[42px] pl-2 pr-3 rounded-full shrink-0 flex items-center gap-1.5 text-[12.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap"
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
+          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
-            backgroundColor: 'var(--pastel-sage-bg)',
+            backgroundColor: 'var(--glass-surface, var(--pastel-sage-bg))',
+            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.07)',
             color: 'var(--text-primary)',
           }}
         >
@@ -330,14 +435,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Sparkles size={13} strokeWidth={2.3} />
           </span>
           IA Planejar
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
           onClick={() => onOpenFocus(activeList[0])}
-          className="min-h-[42px] pl-2 pr-3 rounded-full shrink-0 flex items-center gap-1.5 text-[12.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap"
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
+          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
-            backgroundColor: 'var(--pastel-slate-bg)',
+            backgroundColor: 'var(--glass-surface, var(--pastel-slate-bg))',
+            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.07)',
             color: 'var(--text-primary)',
           }}
         >
@@ -349,14 +459,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Shield size={13} strokeWidth={2.3} />
           </span>
           Foco
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
           onClick={onGoToShop}
-          className="min-h-[42px] pl-2 pr-3 rounded-full shrink-0 flex items-center gap-1.5 text-[12.5px] font-semibold transition-transform active:scale-95 whitespace-nowrap"
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
+          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
-            backgroundColor: 'var(--pastel-amber-bg)',
+            backgroundColor: 'var(--glass-surface, var(--pastel-amber-bg))',
+            borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.07)',
             color: 'var(--text-primary)',
           }}
         >
@@ -368,8 +483,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Coins size={13} strokeWidth={2.3} />
           </span>
           Loja
-        </button>
-      </div>
+        </motion.button>
+      </motion.div>
 
       {/* Post-Onboarding 30-Day Goal Welcome Card */}
       <AnimatePresence initial={false}>
@@ -385,17 +500,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="overflow-hidden"
           >
             <div
-              className="rounded-[20px] p-4 border flex items-center gap-3"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
-              }}
+              className="meta-glass-surface rounded-[20px] p-4 border flex items-center gap-3"
+              style={GLASS_SURFACE_STYLE}
             >
               <span
                 className="w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0"
                 style={{
-                  backgroundColor: 'var(--bg-hero)',
-                  color: 'var(--accent)',
+                  backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                  color: 'var(--glass-accent, var(--accent))',
                 }}
                 aria-hidden="true"
               >
@@ -404,7 +516,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex-1 min-w-0">
                 <p
                   className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                  style={{ color: 'var(--accent)' }}
+                  style={{ color: 'var(--glass-accent, var(--accent))' }}
                 >
                   Meta de 30 dias
                 </p>
@@ -425,10 +537,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onOpenAIPlanner('goal');
                   }
                 }}
-                className="min-h-[38px] px-3.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap transition-transform active:scale-95"
+                className="min-h-[38px] px-3.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap transition-transform active:scale-[0.97]"
                 style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
+                  backgroundColor: 'var(--glass-accent, var(--accent))',
+                  color: 'var(--glass-accent-fg, var(--accent-fg))',
                 }}
               >
                 Criar com Orion
@@ -462,11 +574,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="overflow-hidden"
           >
             <div
-              className="rounded-[20px] p-4 border flex items-center gap-3"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-              }}
+              className="meta-glass-surface rounded-[20px] p-4 border flex items-center gap-3"
+              style={GLASS_SURFACE_STYLE}
             >
               <div className="flex-1 min-w-0">
                 <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -481,10 +590,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAIPlanner('deviation')}
-                className="min-h-[38px] px-3.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap transition-transform active:scale-95"
+                className="min-h-[38px] px-3.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap transition-transform active:scale-[0.97]"
                 style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
+                  backgroundColor: 'var(--glass-accent, var(--accent))',
+                  color: 'var(--glass-accent-fg, var(--accent-fg))',
                 }}
               >
                 Ajustar
@@ -503,11 +612,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Today & Overdue Missions Section */}
-      <section
+      {/* Today & Overdue Missions Section — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label="Missões de hoje e atrasadas"
-        className="space-y-3 animate-fade-up"
-        style={{ animationDelay: '180ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.58,
+          delay: prefersReducedMotion ? 0 : 0.1,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="space-y-3 will-change-transform"
       >
         <div className="relative flex items-center justify-between">
           <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -529,9 +644,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     transition={{ duration: 0.42, ease: META_EASE }}
                     className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
                     style={{
-                      backgroundColor: 'var(--bg-hero)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent)',
+                      backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                      borderColor: 'var(--glass-accent, var(--accent))',
+                      color: 'var(--glass-accent, var(--accent))',
                     }}
                   >
                     {burst.text}
@@ -542,8 +657,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onGoToWeek}
-              className="min-h-[36px] flex items-center gap-0.5 text-[14px] font-semibold"
-              style={{ color: 'var(--accent)' }}
+              className="min-h-[36px] flex items-center gap-0.5 text-[14px] font-semibold transition-transform active:scale-[0.97]"
+              style={{ color: 'var(--glass-accent, var(--accent))' }}
             >
               Semana
               <ChevronRight size={16} strokeWidth={2.2} />
@@ -551,34 +666,105 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {activeList.length === 0 ? (
+        {/* Segmented Control Sliding Pill (420ms, GPU translate3d) */}
+        {activeList.length > 0 && (
           <div
-            className="rounded-[20px] p-6 text-center border space-y-3"
+            role="tablist"
+            aria-label="Filtrar missões de hoje"
+            className="meta-glass-pill relative grid grid-cols-3 rounded-full p-[3px] border"
             style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--glass-surface, var(--bg-card))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.22)), 0 6px 18px rgba(0, 0, 0, 0.08)',
             }}
           >
+            <motion.span
+              aria-hidden="true"
+              initial={false}
+              animate={{ x: `${Math.max(0, activeFilterIndex) * 100}%` }}
+              transformTemplate={({ x }) => `translate3d(${x ?? '0%'}, 0, 0)`}
+              transition={prefersReducedMotion ? { duration: 0.01 } : SEGMENTED_PILL_SPRING}
+              className="pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-full will-change-transform"
+              style={{
+                width: 'calc((100% - 6px) / 3)',
+                backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.30)), 0 2px 8px rgba(0, 0, 0, 0.10)',
+              }}
+            />
+            {HOME_FILTER_OPTIONS.map((option) => {
+              const active = missionFilter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMissionFilter(option.id)}
+                  className="relative z-10 min-h-[32px] rounded-full text-[12px] font-semibold flex items-center justify-center transition-colors duration-200 active:scale-[0.97]"
+                  style={{
+                    color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {visibleActiveList.length === 0 ? (
+          <div
+            className="meta-glass-surface rounded-[20px] p-6 text-center border space-y-3"
+            style={GLASS_SURFACE_STYLE}
+          >
             <p className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Tudo em dia por aqui.
+              {activeList.length === 0
+                ? 'Tudo em dia por aqui.'
+                : 'Nenhuma missão neste filtro.'}
             </p>
             <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-              Você limpou suas missões de hoje. Crie uma nova missão curta ou aproveite a Loja.
+              {activeList.length === 0
+                ? 'Você limpou suas missões de hoje. Crie uma nova missão curta ou aproveite a Loja.'
+                : 'Volte para "Todas" ou crie uma nova missão para hoje.'}
             </p>
             <div className="flex justify-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => onOpenNewMission(todayStr)}
-                className="min-h-[40px] px-4 rounded-full text-[13px] font-semibold"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                + Nova missão
-              </button>
+              {activeList.length > 0 && missionFilter !== 'all' ? (
+                <button
+                  type="button"
+                  onClick={() => setMissionFilter('all')}
+                  className="meta-glass-pill min-h-[40px] px-4 rounded-full border text-[13px] font-semibold transition-transform active:scale-[0.97]"
+                  style={{
+                    backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                    color: 'var(--glass-accent, var(--accent))',
+                  }}
+                >
+                  Ver todas
+                </button>
+              ) : (
+                <motion.button
+                  type="button"
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+                  transition={prefersReducedMotion ? { duration: 0.01 } : EXPRESSIVE_SPATIAL_SPRING}
+                  onClick={() => onOpenNewMission(todayStr)}
+                  className="min-h-[40px] px-4 rounded-full text-[13px] font-semibold transition-transform active:scale-[0.97]"
+                  style={{
+                    backgroundColor: 'var(--glass-accent, var(--accent))',
+                    color: 'var(--glass-accent-fg, var(--accent-fg))',
+                    boxShadow:
+                      'inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 20px var(--glass-accent-soft, rgba(0, 0, 0, 0.14))',
+                  }}
+                >
+                  + Nova missão
+                </motion.button>
+              )}
             </div>
           </div>
         ) : (
           <div className="space-y-2.5">
-            {activeList.map((mission) => {
+            {visibleActiveList.map((mission) => {
               const attr = attrMap.get(mission.attributeId) || state.attributes[0];
               const overdueDays = getOverdueDays(mission.date, todayStr);
               const isOverdue = overdueDays > 0;
@@ -586,18 +772,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               return (
                 <div
                   key={mission.id}
-                  className="rounded-[20px] p-3.5 border flex items-center gap-3 transition-shadow"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-subtle)',
-                    boxShadow: '0 1px 4px rgba(28, 25, 23, 0.03)',
-                  }}
+                  className="meta-glass-surface rounded-[20px] p-3.5 border flex items-center gap-3 transition-shadow"
+                  style={GLASS_SURFACE_STYLE}
                 >
                   <button
                     type="button"
                     onClick={() => onSelectMission(mission)}
-                    className="flex-1 min-w-0 flex items-center gap-3 text-left focus-visible:outline-2 rounded-xl"
-                    style={{ outlineColor: 'var(--accent)' }}
+                    className="flex-1 min-w-0 flex items-center gap-3 text-left focus-visible:outline-2 rounded-xl transition-transform active:scale-[0.97]"
+                    style={{ outlineColor: 'var(--glass-accent, var(--accent))' }}
                   >
                     <IconBadge
                       icon={attr?.icon || 'target'}
@@ -638,9 +820,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <div className="flex items-center flex-wrap gap-2 mt-1.5">
                           {isOverdue && (
                             <span
-                              className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap tabular-nums"
+                              className="meta-glass-pill px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap tabular-nums"
                               style={{
                                 backgroundColor: 'var(--pastel-rose-bg)',
+                                borderColor: 'var(--glass-rim-side, transparent)',
+                                boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.22))',
                                 color: 'var(--pastel-rose-fg)',
                               }}
                             >
@@ -649,8 +833,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           )}
                           {mission.priority && (
                             <span
-                              className="text-[11.5px] font-semibold"
-                              style={{ color: 'var(--accent)' }}
+                              className="meta-glass-pill px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap"
+                              style={{
+                                backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                                boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.24))',
+                                color: 'var(--glass-accent, var(--accent))',
+                              }}
                             >
                               Prioritária
                             </span>
@@ -662,21 +851,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                   <motion.button
                     type="button"
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.82 }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
                     transition={SPRING_SNAPPY}
                     onClick={() => {
                       triggerRewardBurst(`+${mission.xp} XP · +${mission.coins} moedas`, 'mission');
                       onToggleMission(mission.id);
                     }}
                     aria-label={`Concluir missão "${mission.title}"`}
-                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0"
+                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0 active:scale-[0.97]"
                   >
                     <span
                       className="w-9 h-9 rounded-full flex items-center justify-center border transition-colors"
                       style={{
-                        backgroundColor: 'var(--bg-card-soft)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--accent)',
+                        backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                        boxShadow: 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.20))',
+                        color: 'var(--glass-accent, var(--accent))',
                       }}
                     >
                       <Check size={17} strokeWidth={2.2} />
@@ -761,13 +951,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </SmoothCollapse>
           </div>
         )}
-      </section>
+      </motion.section>
 
-      {/* Daily Habits Section */}
-      <section
+      {/* Daily Habits Section — Restrained Section Reveal (580ms) */}
+      <motion.section
         aria-label="Hábitos diários"
-        className="space-y-3 animate-fade-up"
-        style={{ animationDelay: '240ms' }}
+        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : 0.58,
+          delay: prefersReducedMotion ? 0 : 0.16,
+          ease: RESTRAINED_REVEAL_EASE,
+        }}
+        className="space-y-3 will-change-transform"
       >
         <div className="relative flex items-center justify-between">
           <h2 className="text-[17px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -789,9 +985,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     transition={{ duration: 0.42, ease: META_EASE }}
                     className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
                     style={{
-                      backgroundColor: 'var(--bg-hero)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent)',
+                      backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                      borderColor: 'var(--glass-accent, var(--accent))',
+                      color: 'var(--glass-accent, var(--accent))',
                     }}
                   >
                     {burst.text}
@@ -802,8 +998,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onOpenNewHabit}
-              className="min-h-[36px] text-[13px] font-semibold flex items-center gap-1"
-              style={{ color: 'var(--accent)' }}
+              className="min-h-[36px] text-[13px] font-semibold flex items-center gap-1 transition-transform active:scale-[0.97]"
+              style={{ color: 'var(--glass-accent, var(--accent))' }}
             >
               <Plus size={15} strokeWidth={2.2} />
               Hábito
@@ -813,11 +1009,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {state.habits.length === 0 ? (
           <div
-            className="rounded-[20px] p-4 border flex items-center justify-between gap-3"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
-            }}
+            className="meta-glass-surface rounded-[20px] p-4 border flex items-center justify-between gap-3"
+            style={GLASS_SURFACE_STYLE}
           >
             <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
               Adicione pequenos hábitos diários para acumular constância (+10 XP por dia).
@@ -825,10 +1018,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onOpenNewHabit}
-              className="min-h-[38px] px-3.5 rounded-full text-[12.5px] font-semibold shrink-0 whitespace-nowrap flex items-center gap-1.5"
+              className="min-h-[38px] px-3.5 rounded-full text-[12.5px] font-semibold shrink-0 whitespace-nowrap flex items-center gap-1.5 transition-transform active:scale-[0.97]"
               style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
+                backgroundColor: 'var(--glass-accent, var(--accent))',
+                color: 'var(--glass-accent-fg, var(--accent-fg))',
               }}
             >
               <Plus size={14} strokeWidth={2.3} />
@@ -843,11 +1036,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               return (
                 <div
                   key={habit.id}
-                  className="rounded-[18px] p-3 border flex items-center gap-3"
-                  style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
+                  className="meta-glass-surface rounded-[18px] p-3 border flex items-center gap-3"
+                  style={GLASS_SURFACE_STYLE}
                 >
                   <IconBadge icon={habit.icon} color={habit.color} size="sm" />
                   <div className="flex-1 min-w-0">
@@ -857,16 +1047,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       {habit.title}
                     </p>
-                    <p
-                      className="text-[12px] tabular-nums"
+                    <div
+                      className="flex items-center flex-wrap gap-1.5 text-[12px] mt-0.5 tabular-nums"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      {streak > 0 ? `${streak}d seguidos` : 'Comece hoje'} · +10 XP · +5 moedas
-                    </p>
+                      {streak > 0 ? (
+                        <span
+                          className="meta-glass-pill px-2 py-0.5 rounded-full border text-[11px] font-semibold"
+                          style={{
+                            ...GLASS_PILL_BADGE_STYLE,
+                            color: 'var(--glass-accent, var(--accent))',
+                          }}
+                        >
+                          {streak}d seguidos
+                        </span>
+                      ) : (
+                        <span>Comece hoje</span>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span>+10 XP · +5 moedas</span>
+                    </div>
                   </div>
                   <motion.button
                     type="button"
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.84 }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
                     transition={SPRING_SNAPPY}
                     onClick={() => {
                       if (!doneToday) {
@@ -883,16 +1087,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         : `Concluir hábito "${habit.title}"`
                     }
                     aria-pressed={doneToday}
-                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0"
+                    className="w-11 h-11 flex items-center justify-center rounded-full shrink-0 active:scale-[0.97]"
                   >
                     <span
                       className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-200 ${
                         doneToday ? 'animate-pop-check' : ''
                       }`}
                       style={{
-                        backgroundColor: doneToday ? 'var(--accent)' : 'var(--bg-card-soft)',
-                        borderColor: doneToday ? 'var(--accent)' : 'var(--border-subtle)',
-                        color: doneToday ? 'var(--accent-fg)' : 'var(--text-muted)',
+                        backgroundColor: doneToday
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor: doneToday
+                          ? 'var(--glass-accent, var(--accent))'
+                          : 'var(--glass-rim-side, var(--border-subtle))',
+                        color: doneToday
+                          ? 'var(--glass-accent-fg, var(--accent-fg))'
+                          : 'var(--text-muted)',
                       }}
                     >
                       <Check size={15} strokeWidth={2.4} />
@@ -903,7 +1113,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             })}
           </div>
         )}
-      </section>
+      </motion.section>
     </div>
   );
 };
