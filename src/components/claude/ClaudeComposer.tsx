@@ -543,7 +543,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                 className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
                 style={{
                   backgroundColor: 'var(--text-primary, #F2F0EA)',
-                  color: 'var(--bg-app, #141413)',
+                  color: 'var(--claude-cta-fg, #141413)',
                 }}
               >
                 <span className="w-3 h-3 rounded-[2.5px] bg-current block" />
@@ -563,7 +563,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                 className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-40"
                 style={{
                   backgroundColor: 'var(--text-primary, #F2F0EA)',
-                  color: 'var(--bg-app, #141413)',
+                  color: 'var(--claude-cta-fg, #141413)',
                 }}
               >
                 <WaveformBarsGlyph />
@@ -769,7 +769,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                       transition={{ duration: 0.14 }}
                       style={{
                         backgroundColor: 'var(--text-primary, #F2F0EA)',
-                        color: 'var(--bg-app, #141413)',
+                        color: 'var(--claude-cta-fg, #141413)',
                       }}
                       className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
                     >
@@ -814,7 +814,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                       style={{
                         willChange: 'transform, opacity',
                         backgroundColor: 'var(--text-primary, #F2F0EA)',
-                        color: 'var(--bg-app, #141413)',
+                        color: 'var(--claude-cta-fg, #141413)',
                       }}
                       className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform duration-150 active:scale-[0.97] disabled:opacity-40"
                     >

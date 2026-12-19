@@ -429,7 +429,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span
             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-            style={{ backgroundColor: 'var(--pastel-sage-fg)', color: 'var(--bg-app)' }}
+            style={{ backgroundColor: 'var(--pastel-sage-fg)', color: 'var(--glass-accent-fg, var(--bg-app))' }}
             aria-hidden="true"
           >
             <Sparkles size={13} strokeWidth={2.3} />
@@ -453,7 +453,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span
             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-            style={{ backgroundColor: 'var(--pastel-slate-fg)', color: 'var(--bg-app)' }}
+            style={{ backgroundColor: 'var(--pastel-slate-fg)', color: 'var(--glass-accent-fg, var(--bg-app))' }}
             aria-hidden="true"
           >
             <Shield size={13} strokeWidth={2.3} />
@@ -477,7 +477,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span
             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-            style={{ backgroundColor: 'var(--pastel-amber-fg)', color: 'var(--bg-app)' }}
+            style={{ backgroundColor: 'var(--pastel-amber-fg)', color: 'var(--glass-accent-fg, var(--bg-app))' }}
             aria-hidden="true"
           >
             <Coins size={13} strokeWidth={2.3} />
