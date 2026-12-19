@@ -1,5 +1,5 @@
 import React from 'react';
-import { useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 
 export type ClaudeSubTabId = 'chat' | 'projects' | 'code' | 'artifacts';
 
@@ -11,6 +11,17 @@ export interface ClaudeBottomTabsProps {
   badges?: Partial<Record<ClaudeSubTabId, number>>;
   className?: string;
 }
+
+/**
+ * Liquid Glass Floating Dock Pill (580ms) spring preset from meta-favorites-v2.json:
+ * Apple HIG stiffness 240, damping 24, mass 1 — pure GPU transform only.
+ */
+const DOCK_PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 240,
+  damping: 24,
+  mass: 1,
+};
 
 const ChatSpeechNodeIcon: React.FC<{ active: boolean }> = ({ active }) => {
   if (active) {
@@ -24,7 +35,7 @@ const ChatSpeechNodeIcon: React.FC<{ active: boolean }> = ({ active }) => {
           cx="8.5"
           cy="15.5"
           r="2.4"
-          fill="var(--claude-composer-bg, #222220)"
+          fill="var(--glass-surface-strong, var(--claude-composer-bg, #222220))"
         />
         <circle cx="8.5" cy="15.5" r="1.25" fill="currentColor" />
       </svg>
@@ -138,7 +149,7 @@ const ArtifactsShapesIcon: React.FC<{ active: boolean }> = ({ active }) => {
           height="9.1"
           rx="2.3"
           fill="currentColor"
-          stroke="var(--claude-composer-bg, #222220)"
+          stroke="var(--glass-surface-strong, var(--claude-composer-bg, #222220))"
           strokeWidth="1.4"
         />
       </svg>
@@ -214,39 +225,51 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
   return (
     <nav
       aria-label="Navegação inferior do Orion"
-      className={`w-full shrink-0 select-none pt-2 pb-[max(0.55rem,env(safe-area-inset-bottom))] ${className}`}
+      className={`w-full shrink-0 select-none px-3 pt-2 pb-[max(0.55rem,env(safe-area-inset-bottom))] ${className}`}
       style={{
         backgroundColor: 'var(--claude-shell-outer, #000000)',
       }}
     >
+      {/* Concentric Liquid Glass Floating Dock Capsule (54px height, 5px/6px padding, 5-theme tokens) */}
       <div
         role="tablist"
         aria-label="Seções do Orion"
-        className="relative mx-auto grid w-full max-w-[360px] grid-cols-4 items-center px-4"
+        className="meta-glass-dock relative mx-auto grid h-[54px] w-full max-w-[348px] grid-cols-4 items-center rounded-full px-1.5 py-[5px]"
+        style={{
+          backgroundColor:
+            'var(--glass-surface, var(--claude-pill-surface, #1A1A19))',
+          border:
+            '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), inset 0 -1px 0 var(--glass-rim-side, rgba(255,255,255,0.06)), var(--glass-shadow, 0 10px 26px rgba(0,0,0,0.34))',
+        }}
       >
-        {/* Pure GPU-composited sliding active pill (zero layout thrashing) */}
+        {/* Pure GPU-composited Liquid Glass Active Pill (580ms spring, zero layout thrashing) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-4 right-4"
+          className="pointer-events-none absolute inset-y-[5px] left-1.5 right-1.5"
         >
-          <div
-            className="flex h-full w-1/4 items-center justify-center"
-            style={{
-              transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
-              transition: prefersReducedMotion
-                ? 'none'
-                : 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)',
-              willChange: 'transform',
-            }}
+          <motion.div
+            initial={false}
+            animate={{ x: `${activeIndex * 100}%` }}
+            transition={
+              prefersReducedMotion ? { duration: 0.08 } : DOCK_PILL_SPRING
+            }
+            className="flex h-full w-1/4 items-center justify-center px-1"
+            style={{ willChange: 'transform' }}
           >
             <span
-              className="h-9 w-14 rounded-full"
+              className="h-full w-full rounded-full"
               style={{
                 backgroundColor:
-                  'var(--claude-tab-active-pill, var(--claude-composer-bg, #222220))',
+                  'var(--glass-surface-strong, var(--claude-tab-active-pill, var(--claude-composer-bg, #262624)))',
+                border:
+                  '1px solid var(--glass-rim-top, rgba(255,255,255,0.18))',
+                boxShadow:
+                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.28)), 0 4px 12px rgba(0,0,0,0.2)',
               }}
             />
-          </div>
+          </motion.div>
         </div>
 
         {SUBTABS.map((tab) => {
@@ -266,10 +289,10 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
                 }
                 onSelectSubTab(tab.id);
               }}
-              className="relative z-10 mx-auto flex h-10 w-16 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.95] transition-transform duration-150"
+              className="meta-press-tactile relative z-10 flex h-full w-full items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.97] transition-transform duration-150"
             >
               <span
-                className="relative flex items-center justify-center transition-colors duration-150"
+                className="relative flex items-center justify-center transition-colors duration-200"
                 style={{
                   color: isActive
                     ? 'var(--text-primary, #F2F0EA)'
@@ -283,7 +306,8 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
                     aria-label={`${badgeCount} pendentes`}
                     className="absolute -top-1 -right-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none text-white"
                     style={{
-                      backgroundColor: 'var(--claude-coral, #D97757)',
+                      backgroundColor:
+                        'var(--glass-accent, var(--claude-coral, #D97757))',
                     }}
                   >
                     {badgeCount > 9 ? '9+' : badgeCount}
