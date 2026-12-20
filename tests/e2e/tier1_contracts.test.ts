@@ -1005,12 +1005,12 @@ test('T1-66: ProfileSettingsModal renders three theme mini-previews and keeps al
   assert.match(settingsSrc, /InsetGroup/);
 });
 
-test('T1-67: v2.6.7 keeps native 2.0.0 frozen and release metadata consistent', () => {
+test('T1-67: v2.6.8 keeps native 2.0.0 frozen and release metadata consistent', () => {
   const releaseSrc = readRepoFile('src/constants/release.ts');
   const releaseCheck = readRepoFile('scripts/release-check.mjs');
   assert.match(releaseSrc, /META_APP_VERSION = '2\.0\.0'/);
-  assert.match(releaseSrc, /META_WEB_VERSION = '2\.6\.7'/);
-  assert.match(releaseCheck, /const expectedWebVersion = '2\.6\.7'/);
+  assert.match(releaseSrc, /META_WEB_VERSION = '2\.6\.8'/);
+  assert.match(releaseCheck, /const expectedWebVersion = '2\.6\.8'/);
 });
 
 test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL approval and Undo', () => {
@@ -1042,9 +1042,9 @@ test('T1-69: BottomNav keeps its observer stable, synchronizes tab motion, and r
   assert.match(cssSrc, /--nav-dock-pill:/);
   assert.match(bottomNavSrc, /data-testid="bottom-nav-sliding-pill"/);
   assert.match(bottomNavSrc, /resolvePillEdgeTransitions/);
-  assert.match(bottomNavSrc, /duration:\s*0\.21/);
-  assert.match(bottomNavSrc, /ease:\s*\[0\.2,\s*0\.65,\s*0\.3,\s*1\]/);
-  assert.match(cssSrc, /animation:\s*meta-tab-entrance\s+210ms\s+cubic-bezier\(0\.2,\s*0\.65,\s*0\.3,\s*1\)/);
+  assert.match(bottomNavSrc, /duration:\s*0\.16/);
+  assert.match(bottomNavSrc, /ease:\s*\[0\.22,\s*1,\s*0\.36,\s*1\]/);
+  assert.match(cssSrc, /animation:\s*meta-tab-entrance\s+160ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/);
   assert.match(bottomNavSrc, /observer\.disconnect\(\);\s*\},\s*\[hidden\]\)/);
   assert.match(bottomNavSrc, /useReducedMotion/);
   assert.match(appSrc, /buildTabTransitionMotionProps/);
