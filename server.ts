@@ -644,6 +644,7 @@ import {
   type AutomationRule,
   type AutomationRunRecord,
 } from './server/proactivity/scheduler';
+import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
 
 export {
   DEFAULT_CORS_ORIGINS,
@@ -1691,7 +1692,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
 
-  app.get('/api/health', (_req, res) => {
+  const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
       ok: true,
       aiConfigured: Boolean(getGeminiClient(env)),
@@ -1701,7 +1702,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpStorage: mcpStorageMode,
       version: META_APP_VERSION,
     });
-  });
+  };
+  app.get('/api/health', healthHandler);
+  app.get('/healthz', healthHandler);
 
   if (options.restoreWhatsApp !== false) {
     tryRestoreWhatsAppOnBoot();
@@ -1769,15 +1772,33 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ messages: getWhatsAppMessages() });
   });
 
+  const whatsappOutboundTimestamps: number[] = [];
+
   app.post('/api/whatsapp/send', async (req, res) => {
-    const { to, text } = req.body ?? {};
+    const { to, text, optInConfirmed } = req.body ?? {};
     if (typeof to !== 'string' || typeof text !== 'string') {
       res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
       return;
     }
+    const oneHourAgo = Date.now() - 60 * 60 * 1000;
+    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
+      whatsappOutboundTimestamps.shift();
+    }
+    const guard = evaluateOutboundWhatsAppGuard({
+      recipient: to,
+      text,
+      recentCountLastHour: whatsappOutboundTimestamps.length,
+      optInConfirmed: optInConfirmed !== false,
+    });
+    if (!guard.allowed) {
+      const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
+      res.status(status).json({ error: guard.message, code: guard.code });
+      return;
+    }
     try {
-      await sendWhatsAppText(to, text);
-      res.json({ ok: true });
+      await sendWhatsAppText(guard.normalizedRecipient, text);
+      whatsappOutboundTimestamps.push(Date.now());
+      res.json({ ok: true, warning: guard.warning });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Erro ao enviar mensagem no WhatsApp.',
