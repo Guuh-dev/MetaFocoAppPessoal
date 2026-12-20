@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
 import { Award, CalendarDays, LayoutGrid, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
 import {
@@ -11,22 +11,8 @@ import {
   resolveTabDirection,
 } from '../utils/tabNavigationHelpers';
 
-const LIQUID_DOCK_PILL_SPRING = {
-  type: 'spring' as const,
-  stiffness: 240,
-  damping: 24,
-  mass: 1,
-};
-
-const LIQUID_DOCK_TAP_SPRING = {
-  type: 'spring' as const,
-  stiffness: 320,
-  damping: 26,
-  mass: 0.9,
-};
-
 // Match the retained tab's CSS entrance so the selection and its content
-// settle together instead of the pill continuing to move after the new view.
+// settle together on the exact same GPU compositor timeline.
 const TAB_PILL_TRANSITION = {
   duration: 0.16,
   ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
@@ -63,6 +49,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const prevTabRef = useRef<TabId>(activeTab);
   const flightDirectionRef = useRef<TabDirection>(0);
   const lastTrackWidthRef = useRef<number>(0);
+  const pointerHandledTabRef = useRef<TabId | null>(null);
 
   if (prevTabRef.current !== activeTab) {
     flightDirectionRef.current = resolveTabDirection(prevTabRef.current, activeTab);
@@ -172,26 +159,37 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <motion.button
+              <button
                 key={tab.id}
                 type="button"
-                onClick={() => onSelectTab(tab.id)}
                 onPointerDown={(event) => {
                   if (event.isPrimary && event.button === 0) {
                     event.currentTarget.dataset.pressed = 'true';
+                    pointerHandledTabRef.current = tab.id;
+                    if (!isActive) {
+                      onSelectTab(tab.id);
+                    }
                   }
                 }}
+                onClick={() => {
+                  if (pointerHandledTabRef.current === tab.id) {
+                    pointerHandledTabRef.current = null;
+                    return;
+                  }
+                  onSelectTab(tab.id);
+                }}
                 onPointerUp={(event) => event.currentTarget.removeAttribute('data-pressed')}
-                onPointerCancel={(event) => event.currentTarget.removeAttribute('data-pressed')}
+                onPointerCancel={(event) => {
+                  pointerHandledTabRef.current = null;
+                  event.currentTarget.removeAttribute('data-pressed');
+                }}
                 onPointerLeave={(event) => event.currentTarget.removeAttribute('data-pressed')}
                 onLostPointerCapture={(event) => event.currentTarget.removeAttribute('data-pressed')}
                 onBlur={(event) => event.currentTarget.removeAttribute('data-pressed')}
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
-                transition={prefersReducedMotion ? { duration: 0.01 } : LIQUID_DOCK_TAP_SPRING}
                 aria-label={tab.label}
                 title={tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className="meta-nav-tab relative z-10 flex items-center justify-center h-full rounded-full transition-colors duration-200 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="meta-nav-tab relative z-10 flex items-center justify-center h-full rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   color: isActive
                     ? 'var(--glass-accent-fg, var(--nav-dock-pill-fg))'
@@ -199,18 +197,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                   outlineColor: 'var(--glass-accent, var(--accent))',
                 }}
               >
-                <motion.span
-                  className="flex items-center justify-center will-change-transform"
-                  animate={
-                    prefersReducedMotion
-                      ? { scale: 1, y: 0 }
-                      : { scale: isActive ? 1.1 : 0.96, y: isActive ? -0.5 : 0 }
-                  }
-                  transition={prefersReducedMotion ? { duration: 0.01 } : LIQUID_DOCK_PILL_SPRING}
+                <span
+                  className="meta-nav-icon flex items-center justify-center"
+                  data-active={isActive ? 'true' : 'false'}
                 >
                   <Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
-                </motion.span>
-              </motion.button>
+                </span>
+              </button>
             );
           })}
         </div>

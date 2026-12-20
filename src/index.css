@@ -802,7 +802,8 @@ html[data-theme="glass"] body {
     0 8px 22px -6px var(--glass-accent-soft);
 }
 
-/* Static resting glass blur ONLY inside Liquid Glass theme (never animated) */
+/* Static resting glass blur reserved for floating chrome (.meta-glass-dock) so
+   scrolling & tab switches stay 120Hz silky while list cards keep full specular glass rims */
 [data-theme="glass"] .meta-glass-dock {
   backdrop-filter: blur(20px) saturate(165%);
   -webkit-backdrop-filter: blur(20px) saturate(165%);
@@ -812,8 +813,8 @@ html[data-theme="glass"] body {
 [data-theme="glass"] .meta-glass-pill,
 [data-theme="glass"] .meta-chromatic-rim,
 [data-theme="glass"] .meta-iridescent-pill {
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -835,6 +836,29 @@ html[data-theme="glass"] body {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+}
+
+.meta-nav-tab {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.meta-nav-tab:active,
+.meta-nav-tab[data-pressed="true"] {
+  transform: scale3d(0.95, 0.95, 1);
+}
+
+.meta-nav-icon {
+  will-change: transform;
+  transform: scale3d(0.96, 0.96, 1);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.meta-nav-icon[data-active="true"] {
+  transform: translate3d(0, -0.5px, 0) scale3d(1.1, 1.1, 1);
 }
 
 .meta-press-tactile {
