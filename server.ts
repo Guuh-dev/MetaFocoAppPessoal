@@ -638,6 +638,12 @@ import {
   sanitizeHostHeader as sanitizeHostHeaderWithPort,
   timingSafeKeyEquals,
 } from './server/middleware/security';
+import { OrionBudgetTracker } from './server/orion/budgetTracker';
+import {
+  computeDueAutomations,
+  type AutomationRule,
+  type AutomationRunRecord,
+} from './server/proactivity/scheduler';
 
 export {
   DEFAULT_CORS_ORIGINS,
@@ -1700,6 +1706,39 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   if (options.restoreWhatsApp !== false) {
     tryRestoreWhatsAppOnBoot();
   }
+
+  const orionBudgetTracker = new OrionBudgetTracker({
+    dailyTokenBudget: env.ORION_DAILY_TOKEN_BUDGET ? Number(env.ORION_DAILY_TOKEN_BUDGET) : null,
+    nowFn: options.nowFn,
+  });
+
+  app.get('/api/orion/budget', (_req, res) => {
+    res.json({ ok: true, budget: orionBudgetTracker.getSnapshot() });
+  });
+
+  app.post('/api/automations/tick', (req, res) => {
+    const body = req.body ?? {};
+    if (!Array.isArray(body.rules)) {
+      res.status(400).json({ ok: false, error: 'Campo rules (array) é obrigatório.' });
+      return;
+    }
+    const rules = body.rules as AutomationRule[];
+    const existingRuns = Array.isArray(body.existingRuns)
+      ? (body.existingRuns as AutomationRunRecord[])
+      : [];
+    const nowMs =
+      typeof body.nowIso === 'string' && !Number.isNaN(Date.parse(body.nowIso))
+        ? Date.parse(body.nowIso)
+        : (options.nowFn ? options.nowFn() : Date.now());
+    const due = computeDueAutomations(rules, existingRuns, new Date(nowMs));
+    res.json({
+      ok: true,
+      evaluatedAt: new Date(nowMs).toISOString(),
+      dueCount: due.filter((d) => !d.skippedReason).length,
+      skippedCount: due.filter((d) => Boolean(d.skippedReason)).length,
+      candidates: due,
+    });
+  });
 
   app.get('/api/tools/web-search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
