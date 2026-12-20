@@ -183,7 +183,8 @@ service cloud.firestore {
         allow list: if isVerifiedOwner(userId)
           && isValidId(chatId)
           && existing().userId == request.auth.uid
-          && existing().chatId == chatId;
+          && existing().chatId == chatId
+          && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.userId == request.auth.uid;
 
         allow create: if isVerifiedOwner(userId)
           && isValidId(userId)

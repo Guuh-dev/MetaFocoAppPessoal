@@ -108,13 +108,21 @@ export async function startEphemeralServer(options?: {
     env.NODE_ENV = 'development';
   }
 
-  const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const child = spawn(npxCmd, ['tsx', 'server.ts'], {
-    cwd: REPO_ROOT,
-    env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const tsxCli = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const child = fs.existsSync(tsxCli)
+    ? spawn(process.execPath, [tsxCli, 'server.ts'], {
+        cwd: REPO_ROOT,
+        env,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    : spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tsx', 'server.ts'], {
+        cwd: REPO_ROOT,
+        env,
+        detached: process.platform !== 'win32',
+        shell: process.platform === 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
 
   const chunks: string[] = [];
   const appendChunk = (data: Buffer) => {
