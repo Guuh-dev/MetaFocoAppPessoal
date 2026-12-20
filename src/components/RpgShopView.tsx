@@ -295,10 +295,10 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
             style={{ backgroundColor: 'var(--bg-card-soft)' }}
           >
             <motion.div
-              className="h-full rounded-full"
-              initial={prefersReducedMotion ? false : { width: '0%' }}
-              animate={{ width: `${Math.max(3, globalLevel.progressPercent)}%` }}
-              transition={{ duration: prefersReducedMotion ? 0.12 : 0.65, ease: META_EASE }}
+              className="h-full origin-left rounded-full"
+              initial={false}
+              animate={{ scaleX: Math.max(3, globalLevel.progressPercent) / 100 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.32, ease: META_EASE }}
               style={{
                 background: `linear-gradient(90deg, ${rankSummary.current.primary}, ${rankSummary.current.secondary})`,
               }}
@@ -474,10 +474,10 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                     style={{ backgroundColor: 'var(--bg-card-soft)' }}
                   >
                     <motion.div
-                      className="h-full rounded-full"
-                      initial={prefersReducedMotion ? false : { width: '0%' }}
-                      animate={{ width: `${Math.max(4, prog.progressPercent)}%` }}
-                      transition={{ duration: prefersReducedMotion ? 0.12 : 0.6, ease: META_EASE }}
+                      className="h-full origin-left rounded-full"
+                      initial={false}
+                      animate={{ scaleX: Math.max(4, prog.progressPercent) / 100 }}
+                      transition={{ duration: prefersReducedMotion ? 0 : 0.32, ease: META_EASE }}
                       style={{ backgroundColor: colorStyle.fg }}
                     />
                   </div>
@@ -682,10 +682,10 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                         style={{ backgroundColor: 'var(--bg-card-soft)' }}
                       >
                         <motion.div
-                          className="h-full rounded-full"
-                          initial={prefersReducedMotion ? false : { width: '0%' }}
-                          animate={{ width: `${Math.max(4, tier.progressPercent)}%` }}
-                          transition={{ duration: prefersReducedMotion ? 0.12 : 0.6, ease: IRIDESCENT_PILL_EASE }}
+                          className="h-full origin-left rounded-full"
+                          initial={false}
+                          animate={{ scaleX: Math.max(4, tier.progressPercent) / 100 }}
+                          transition={{ duration: prefersReducedMotion ? 0 : 0.32, ease: IRIDESCENT_PILL_EASE }}
                           style={{
                             backgroundColor: tier.canAfford
                               ? 'var(--accent)'
