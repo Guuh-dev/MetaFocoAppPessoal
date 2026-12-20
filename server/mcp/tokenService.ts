@@ -212,7 +212,22 @@ export class McpTokenService {
     if (!matchedRecord) {
       const staticHash = (this.env.MCP_STATIC_TOKEN_HASH || '').trim();
       if (staticHash && timingSafeHashEquals(staticHash, providedHash)) {
-        const staticScopes = [...ALL_MCP_SCOPES];
+        const rawStaticScopes = (this.env.MCP_STATIC_TOKEN_SCOPES || '').trim();
+        let staticScopes: McpScope[];
+        if (rawStaticScopes) {
+          try {
+            staticScopes = sanitizeScopes(
+              rawStaticScopes
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            );
+          } catch {
+            staticScopes = [];
+          }
+        } else {
+          staticScopes = [...ALL_MCP_SCOPES];
+        }
         if (requiredScope && !staticScopes.includes(requiredScope)) {
           return {
             ok: false,
