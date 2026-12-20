@@ -312,9 +312,9 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
             onClick={onOpenMcpTab}
             className="meta-glass-pill meta-press-tactile mt-4 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.97]"
             style={{
-              backgroundColor: 'rgba(217, 119, 87, 0.14)',
+              backgroundColor: 'var(--glass-accent-soft, rgba(217, 119, 87, 0.14))',
               color: 'var(--glass-accent, var(--claude-coral, #D97757))',
-              border: '1px solid rgba(217, 119, 87, 0.28)',
+              border: '1px solid var(--glass-rim-side, rgba(217, 119, 87, 0.28))',
               boxShadow:
                 'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2))',
             }}
@@ -341,8 +341,9 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
             duration: prefersReducedMotion ? 0.08 : 0.6,
             ease: CHROMATIC_RIM_EASE,
           }}
-          className="meta-iridescent-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+          className="meta-iridescent-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full px-6 text-[15px] font-medium active:scale-[0.97] transition-transform duration-150"
           style={{
+            color: 'var(--text-primary, #F2F0EA)',
             border:
               '1px solid var(--glass-rim-top, rgba(255,255,255,0.28))',
             boxShadow:
@@ -357,7 +358,7 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
           <button
             type="button"
             onClick={onStartCodeChat}
-            className="meta-press-tactile mt-3.5 inline-flex items-center justify-center rounded-full px-4 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-white/[0.04] active:scale-[0.97]"
+            className="meta-press-tactile mt-3.5 inline-flex items-center justify-center rounded-full px-4 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.06] active:scale-[0.97]"
             style={{ color: 'var(--text-secondary, #A6A39B)' }}
           >
             Iniciar sessão técnica no Chat

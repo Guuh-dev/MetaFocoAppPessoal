@@ -191,9 +191,7 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
 
   const visibleRecentThreads = showAllInline ? recentThreads : recentThreads.slice(0, 10);
 
-  const drawerBg = isDarkMode
-    ? 'var(--glass-surface-strong, var(--claude-drawer-bg, #0F0F0E))'
-    : 'var(--glass-surface-strong, var(--claude-card-inset, #FAF8F5))';
+  const drawerBg = 'var(--claude-sheet-bg, var(--bg-app))';
   const drawerBorder = isDarkMode
     ? 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.09)))'
     : 'var(--glass-rim-side, var(--claude-border, rgba(28, 25, 23, 0.09)))';
@@ -370,8 +368,8 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
                     className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
                     style={{
                       backgroundColor:
-                        filterMode === 'nonEmpty' ? 'rgba(59, 130, 246, 0.16)' : 'transparent',
-                      color: filterMode === 'nonEmpty' ? '#3B82F6' : mutedText,
+                        filterMode === 'nonEmpty' ? glassAccentSoft : 'transparent',
+                      color: filterMode === 'nonEmpty' ? glassAccent : mutedText,
                     }}
                   >
                     <ClaudeFilterBarsIcon size={16} />
@@ -540,8 +538,8 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
 
             {/* Bottom Sticky Bar: Circular 40px Settings (left) & Circular 40px New Chat (right) (00:44 & 00:49) */}
             <div
-              className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between"
-              style={{ backgroundColor: drawerBg }}
+              className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between"
+              style={{ borderColor: drawerBorder }}
             >
               <button
                 type="button"

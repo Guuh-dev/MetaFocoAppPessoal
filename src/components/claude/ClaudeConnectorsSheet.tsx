@@ -253,9 +253,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
     );
   };
 
-  const sheetBg = isDarkMode
-    ? 'var(--glass-surface-strong, var(--claude-sheet-bg, #0F0F0E))'
-    : 'var(--glass-surface-strong, var(--claude-sheet-bg, #F5F3EE))';
+  const sheetBg = 'var(--claude-sheet-bg, var(--bg-app))';
   const cardBg = isDarkMode
     ? 'var(--glass-surface, var(--claude-settings-card, #1C1C1A))'
     : 'var(--glass-surface, var(--claude-settings-card, #FFFFFF))';
@@ -351,8 +349,8 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                 transition={{ duration: 0.2, ease: IOS_SHEET_EASE }}
                 className="rounded-[14px] px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3 border"
                 style={{
-                  backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                  borderColor: 'rgba(59, 130, 246, 0.28)',
+                  backgroundColor: 'var(--glass-accent-soft, rgba(59, 130, 246, 0.12))',
+                  borderColor: 'var(--glass-accent, rgba(59, 130, 246, 0.28))',
                   color: primaryText,
                 }}
               >
@@ -365,7 +363,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                       onOpenMcpTab();
                     }}
                     className="font-semibold shrink-0"
-                    style={{ color: '#3B82F6' }}
+                    style={{ color: 'var(--glass-accent, #3B82F6)' }}
                   >
                     Abrir MCP
                   </button>
@@ -431,7 +429,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                     type="button"
                     onClick={handleRequestLocation}
                     className="shrink-0 flex items-center gap-1 text-[13.5px] font-normal transition-opacity active:opacity-75"
-                    style={{ color: locationGranted ? '#3B82F6' : secondaryText }}
+                    style={{ color: locationGranted ? 'var(--glass-accent, #3B82F6)' : secondaryText }}
                   >
                     {locationGranted ? (
                       <>
@@ -472,7 +470,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                       onOpenCalendarConnect();
                     }}
                     className="shrink-0 flex items-center gap-1 text-[13.5px] font-normal transition-opacity active:opacity-75"
-                    style={{ color: googleCalendarConnected ? '#3B82F6' : secondaryText }}
+                    style={{ color: googleCalendarConnected ? 'var(--glass-accent, #3B82F6)' : secondaryText }}
                   >
                     <span>Configurações</span>
                     <ArrowUpRight size={15} />
@@ -510,7 +508,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                   {effectiveGmailActive ? (
                     <span
                       className="text-[14px] font-semibold tabular-nums shrink-0"
-                      style={{ color: '#3B82F6' }}
+                      style={{ color: 'var(--glass-accent, #3B82F6)' }}
                     >
                       Ativo
                     </span>
@@ -540,7 +538,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                   {googleCalendarConnected ? (
                     <span
                       className="text-[14px] font-semibold tabular-nums shrink-0"
-                      style={{ color: '#3B82F6' }}
+                      style={{ color: 'var(--glass-accent, #3B82F6)' }}
                     >
                       {typeof googleEventsCount === 'number' && googleEventsCount > 0
                         ? googleEventsCount
@@ -578,7 +576,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                   {whatsappConnected ? (
                     <span
                       className="text-[14px] font-semibold tabular-nums shrink-0"
-                      style={{ color: '#3B82F6' }}
+                      style={{ color: 'var(--glass-accent, #3B82F6)' }}
                     >
                       Conectado
                     </span>
@@ -620,7 +618,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                   </span>
                   <span
                     className="text-[14px] font-semibold tabular-nums shrink-0"
-                    style={{ color: '#3B82F6' }}
+                    style={{ color: 'var(--glass-accent, #3B82F6)' }}
                   >
                     {pendingMcpApprovals > 0
                       ? `${pendingMcpApprovals} ${pendingMcpApprovals === 1 ? 'pendente' : 'pendentes'}`

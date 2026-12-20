@@ -138,7 +138,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
     <>
       {shouldRenderReceipt && renderReceipt && (
         <div
-          className="ml-9 rounded-[18px] px-3.5 py-2.5 border space-y-1.5"
+          className="meta-glass-surface rounded-[18px] px-3.5 py-2.5 border space-y-1.5"
           style={{
             backgroundColor: 'var(--bg-card-soft)',
             borderColor: 'var(--border-subtle)',
@@ -171,14 +171,14 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
 
       {acao?.tipo === 'gerenciar_google_calendar' && calDescriptor && (
         <div
-          className="ml-9 rounded-[20px] p-3.5 border space-y-3"
+          className="meta-glass-surface rounded-[20px] p-3.5 border space-y-3"
           style={{
             backgroundColor: 'var(--bg-card)',
             borderColor: calDescriptor.isDestructive ? 'var(--pastel-rose-fg)' : 'var(--border-strong)',
           }}
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] font-semibold flex items-center gap-1.5">
+            <p className="text-[13px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
               <Calendar size={14} style={{ color: 'var(--accent)' }} />
               {sanitizeCardText(acao.tituloCard) || 'Alteração no Google Calendar'}
             </p>
@@ -195,7 +195,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
                 style={{ backgroundColor: d.isDelete ? 'var(--pastel-rose-bg)' : 'var(--bg-card-soft)' }}
               >
                 <div className="min-w-0">
-                  <p className="font-semibold truncate">{d.title}</p>
+                  <p className="font-semibold truncate" style={{ color: d.isDelete ? 'var(--pastel-rose-fg)' : 'var(--text-primary)' }}>{d.title}</p>
                   <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
                     {d.subtitle}
                   </p>
@@ -230,10 +230,10 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
 
       {acaoGmail && acaoGmail.tipo !== 'nenhuma' && (
         <div
-          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
+          className="meta-glass-surface rounded-[20px] p-3.5 border space-y-2.5"
           style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
         >
-          <p className="text-[13px] font-semibold flex items-center gap-1.5">
+          <p className="text-[13px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
             <Mail size={14} style={{ color: 'var(--accent)' }} />
             {acaoGmail.tipo === 'enviar_email'
               ? 'Enviar e-mail no Gmail'
@@ -242,7 +242,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
                 : 'Marcar como lido no Gmail'}
           </p>
           <div className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
-            <p className="font-semibold truncate">
+            <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
               {acaoGmail.tipo === 'enviar_email'
                 ? `${acaoGmail.assunto || 'E-mail'} → ${acaoGmail.para || ''}`
                 : acaoGmail.motivo || 'Atualizar mensagem no Gmail'}
@@ -265,15 +265,15 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
 
       {acaoWhatsApp && acaoWhatsApp.tipo === 'enviar_mensagem' && (
         <div
-          className="ml-9 rounded-[20px] p-3.5 border space-y-2.5"
+          className="meta-glass-surface rounded-[20px] p-3.5 border space-y-2.5"
           style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
         >
-          <p className="text-[13px] font-semibold flex items-center gap-1.5">
+          <p className="text-[13px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
             <MessageCircle size={14} style={{ color: '#25D366' }} />
             Enviar mensagem no WhatsApp
           </p>
           <div className="rounded-[12px] px-3 py-2 text-[12.5px] space-y-0.5" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
-            <p className="font-semibold truncate">
+            <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
               {acaoWhatsApp.nomeContato || acaoWhatsApp.para || 'Contato'}
             </p>
             {acaoWhatsApp.mensagem && (
@@ -297,7 +297,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
         Array.isArray(acao.missoesParaAdicionar) &&
         acao.missoesParaAdicionar.length > 0 && (
           <div
-            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
+            className="meta-glass-surface rounded-[20px] p-3.5 border space-y-3"
             style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -316,7 +316,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
                   className="rounded-[14px] px-3 py-2 text-[12.5px]"
                   style={{ backgroundColor: 'var(--bg-card-soft)' }}
                 >
-                  <p className="font-semibold leading-snug">{item.titulo}</p>
+                  <p className="font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>{item.titulo}</p>
                   <p className="text-[11.5px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     {item.atributo} · {item.data} às {item.horario} · {item.duracaoMin} min
                   </p>
@@ -371,7 +371,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
         Array.isArray(acao.missoesParaExcluir) &&
         acao.missoesParaExcluir.length > 0 && (
           <div
-            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
+            className="meta-glass-surface rounded-[20px] p-3.5 border space-y-3"
             style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--pastel-rose-fg)' }}
           >
             <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -399,7 +399,11 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
                 type="button"
                 onClick={() => onOpenCalendarPermission(messageId, acao)}
                 className="w-full min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold flex items-center justify-center gap-1.5"
-                style={{ backgroundColor: 'var(--pastel-rose-fg)', color: '#FFFFFF' }}
+                style={{
+                  backgroundColor: 'var(--pastel-rose-bg)',
+                  color: 'var(--pastel-rose-fg)',
+                  border: '1px solid var(--pastel-rose-fg)',
+                }}
               >
                 <Trash2 size={14} />
                 Permitir exclusão ({acao.missoesParaExcluir.length})
@@ -413,10 +417,10 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
         Array.isArray(acao.janelasSugeridas) &&
         acao.janelasSugeridas.length > 0 && (
           <div
-            className="ml-9 rounded-[20px] p-3.5 border space-y-3"
+            className="meta-glass-surface rounded-[20px] p-3.5 border space-y-3"
             style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-strong)' }}
           >
-            <p className="text-[13px] font-semibold">{acao.tituloCard || 'Janelas livres recomendadas'}</p>
+            <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>{acao.tituloCard || 'Janelas livres recomendadas'}</p>
             <div className="grid grid-cols-2 gap-1.5 text-[12px] tabular-nums">
               {acao.janelasSugeridas.map((w) => (
                 <div
@@ -424,7 +428,7 @@ export const ChatActionCards: React.FC<ChatActionCardsProps> = ({
                   className="rounded-[12px] px-2.5 py-1.5 flex items-center justify-between"
                   style={{ backgroundColor: 'var(--bg-card-soft)' }}
                 >
-                  <span className="font-semibold">{DAY_NAMES_SHORT[w.dayOfWeek] || 'Dia'}</span>
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{DAY_NAMES_SHORT[w.dayOfWeek] || 'Dia'}</span>
                   <span style={{ color: 'var(--text-secondary)' }}>
                     {w.enabled ? `${w.start}–${w.end}` : 'Folga'}
                   </span>

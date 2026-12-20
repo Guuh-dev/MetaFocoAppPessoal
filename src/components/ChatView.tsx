@@ -503,6 +503,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
     });
   }, []);
 
+  const exitAnonymousMode = useCallback(() => {
+    setIsAnonymousMode(false);
+    setAnonymousMessages([]);
+    setShowAnonymousInfoSheet(false);
+  }, []);
+
   const handleToggleAnonymousMode = useCallback(() => {
     setShowQuickMenu(false);
     setShowMoreSheet(false);
@@ -609,7 +615,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendingLockRef = useRef(false);
+  const chatAbortControllerRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
   const consumedPromptKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+      chatAbortControllerRef.current?.abort();
+      chatAbortControllerRef.current = null;
+    };
+  }, []);
   const findRealScrollRoot = useCallback((): HTMLElement | null => {
     const inner = chatContentRef.current;
     if (inner) {
@@ -949,6 +965,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             (queuedGmailAction && queuedGmailAction.tipo !== 'nenhuma') ||
             (queuedWhatsAppAction && queuedWhatsAppAction.tipo === 'enviar_mensagem'),
         );
+        const preMutationMissions = state.missions;
         const res = onApplyOrionAppMutations(operations, {
           suppressToast: hasFollowUpPermission,
         });
@@ -978,7 +995,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const committedMsg: ChatMessage = {
             ...stagedMessage,
             operacoesAppStatus: 'aplicado',
-            missionsUndoSnapshot: state.missions,
+            missionsUndoSnapshot: preMutationMissions,
             resumoExecucaoApp: appliedSummary,
             lastCreatedItems: (stagedMessage.lastSuggestedItems || []).flatMap((suggestion) => {
               const created = res.nextState.missions.find(
@@ -1000,7 +1017,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }),
             etapasPensamento: [...prevSteps, ...appliedSteps],
           };
-          onUpdateActiveThreadMessages(
+          updateDisplayedMessages(
             (prev) => [...prev, committedMsg].slice(-60),
             resolvedMode || 'geral',
             [committedMsg],
@@ -1076,7 +1093,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             return;
           }
         } else {
-          onUpdateActiveThreadMessages((prev) =>
+          updateDisplayedMessages((prev) =>
             prev.map((m) => {
               if (m.id !== messageId) return m;
               const prevSteps = (m.etapasPensamento || []).filter(
@@ -1085,6 +1102,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               return {
                 ...m,
                 operacoesAppStatus: 'aplicado',
+                missionsUndoSnapshot: preMutationMissions,
                 resumoExecucaoApp: appliedSummary,
                 etapasPensamento: [...prevSteps, ...appliedSteps],
               };
@@ -1145,7 +1163,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             throw firstErr;
           }
         }
-        onUpdateActiveThreadMessages((prev) =>
+        updateDisplayedMessages((prev) =>
           prev.map((m) =>
             m.id === messageId && m.acaoGmail
               ? { ...m, acaoGmail: { ...m.acaoGmail, aplicado: true, recusado: false } }
@@ -1181,7 +1199,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           throw new Error('Contato ou mensagem do WhatsApp ausente.');
         }
         await sendWhatsAppMessage(whatsappAction.para, whatsappAction.mensagem);
-        onUpdateActiveThreadMessages((prev) =>
+        updateDisplayedMessages((prev) =>
           prev.map((m) =>
             m.id === messageId && m.acaoWhatsApp
               ? { ...m, acaoWhatsApp: { ...m.acaoWhatsApp, aplicado: true, recusado: false } }
@@ -1259,7 +1277,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             operacoesAppStatus: 'recusado',
             etapasPensamento: updatedSteps,
           };
-          onUpdateActiveThreadMessages(
+          updateDisplayedMessages(
             (prev) => [...prev, declinedMsg].slice(-60),
             resolvedMode || 'geral',
             [declinedMsg],
@@ -1309,7 +1327,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             return;
           }
         } else {
-          onUpdateActiveThreadMessages((prev) =>
+          updateDisplayedMessages((prev) =>
             prev.map((m) => {
               if (m.id !== messageId) return m;
               const updatedSteps = (m.etapasPensamento || []).map((s) =>
@@ -1331,7 +1349,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           );
         }
       } else if (pendingPermission.kind === 'gmail') {
-        onUpdateActiveThreadMessages((prev) =>
+        updateDisplayedMessages((prev) =>
           prev.map((m) =>
             m.id === pendingPermission.messageId && m.acaoGmail
               ? { ...m, acaoGmail: { ...m.acaoGmail, recusado: true } }
@@ -1339,7 +1357,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ),
         );
       } else if (pendingPermission.kind === 'whatsapp') {
-        onUpdateActiveThreadMessages((prev) =>
+        updateDisplayedMessages((prev) =>
           prev.map((m) =>
             m.id === pendingPermission.messageId && m.acaoWhatsApp
               ? { ...m, acaoWhatsApp: { ...m.acaoWhatsApp, recusado: true } }
@@ -1406,15 +1424,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
       whatsappConnectedOverride?: boolean;
     },
   ) => {
-    const text = (textOverride ?? input).trim();
-    if (!text || loading || sendingLockRef.current) return;
+    const rawText = (textOverride ?? input).trim();
+    const activeAttachments = attachments;
+    const hasActiveAttachments = activeAttachments.length > 0;
+    if ((!rawText && !hasActiveAttachments) || loading || sendingLockRef.current) return;
     sendingLockRef.current = true;
 
+    const turnRequestId = ++requestIdRef.current;
+    chatAbortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    chatAbortControllerRef.current = abortController;
+    const isTurnStale = () =>
+      abortController.signal.aborted || requestIdRef.current !== turnRequestId;
+
+    const text =
+      rawText ||
+      `[Anexo(s): ${activeAttachments.map((a) => a.name).join(', ')}]`;
     const targetMode: ChatMode = _modeOverride ?? selectedChatMode ?? 'geral';
     const isGoogleConnectedNow =
       runtimeOverrides?.googleConnectedOverride ?? googleCalendarConnected;
     const currentCalendarEvents = runtimeOverrides?.calendarEventsOverride ?? googleEvents;
-    const activeAttachments = attachments;
 
     setInput('');
     setAttachments([]);
@@ -1431,9 +1460,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
             .map((a) => (a.textContent ? `${a.name}: ${a.textContent.slice(0, 600)}` : a.name))
             .join(' | ')}]`
         : '';
-    const projectContext = activeProject
-      ? `[Projeto ativo: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}]\n`
-      : '';
+    const projectContext =
+      !isAnonymousMode && activeProject
+        ? `[Projeto ativo: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}]\n`
+        : '';
     const instructionsContext = customInstructions.trim()
       ? `[Instruções do usuário: ${customInstructions.trim()}]\n`
       : '';
@@ -1551,18 +1581,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }
       }
 
+      if (isTurnStale()) return;
+
+      const requestState = isAnonymousMode ? { ...state, orionMemories: [] } : state;
       const response = await requestOrionChat({
         conversationId: isAnonymousMode ? anonymousSessionId : activeThread.id,
         messages: requestHistory,
         preferredMode: targetMode,
-        state,
+        state: requestState,
         todayStr,
         calendarEvents: activeCalendarEvents,
         calendarDiagnostics: activeCalendarDiagnostics,
         googleConnected: isGoogleConnectedNow,
         gmailConnected: isGmailConnectedNow,
         gmailMessages: activeGmailMessages,
+        signal: abortController.signal,
       });
+
+      if (isTurnStale()) return;
 
       const resolvedMode: ChatMode = 'geral';
 
@@ -2182,6 +2218,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }
       }
     } catch (err) {
+      if (
+        isTurnStale() ||
+        ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError')
+      ) {
+        setTraceSheetState((prev) =>
+          prev.isRunning ? { ...prev, open: false, isRunning: false } : prev,
+        );
+        return;
+      }
       const typedErr = err as (Error & { errorCode?: string; httpStatus?: number }) | undefined;
       setError(
         err instanceof Error
@@ -2194,16 +2239,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
       );
       setTraceSheetState((prev) => (prev.isRunning ? { ...prev, open: false, isRunning: false } : prev));
     } finally {
-      sendingLockRef.current = false;
-      setLoading(false);
+      if (chatAbortControllerRef.current === abortController) {
+        chatAbortControllerRef.current = null;
+      }
+      if (requestIdRef.current === turnRequestId) {
+        sendingLockRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   const handleNewChatClick = (mode: ChatMode = 'geral') => {
     if (isAnonymousMode) {
-      setIsAnonymousMode(false);
-      setAnonymousMessages([]);
-      setShowAnonymousInfoSheet(false);
+      exitAnonymousMode();
     }
     setActiveSubTab('chat');
     setSelectedChatMode(mode);
@@ -3100,9 +3148,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <button
                             type="button"
                             onClick={onOpenProfile}
-                            className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold"
+                            className="min-h-[34px] px-3 rounded-full border text-[12px] font-semibold"
                             style={{
-                              backgroundColor: 'var(--bg-app)',
+                              backgroundColor: 'var(--glass-surface-strong, var(--bg-card))',
+                              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                               color: 'var(--text-primary)',
                             }}
                           >
@@ -3139,10 +3188,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     onClick={forceScrollToBottomNow}
                     className={`${
                       showScrollToBottom ? 'pointer-events-auto' : 'pointer-events-none'
-                    } w-9 h-9 rounded-full border shadow-lg flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2`}
+                    } meta-glass-pill w-9 h-9 rounded-full border shadow-lg flex items-center justify-center transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2`}
                     style={{
                       backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
-                      borderColor: 'var(--claude-border, rgba(255,255,255,0.12))',
+                      borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.12)))',
                       color: 'var(--text-primary)',
                     }}
                   >
@@ -3180,8 +3229,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onChange={setInput}
                 onSubmit={() => void sendMessage()}
                 onStop={() => {
+                  requestIdRef.current += 1;
+                  chatAbortControllerRef.current?.abort();
+                  chatAbortControllerRef.current = null;
                   sendingLockRef.current = false;
                   setLoading(false);
+                  setTraceSheetState((prev) =>
+                    prev.isRunning ? { ...prev, open: false, isRunning: false } : prev,
+                  );
                 }}
                 isLoading={loading}
                 mode={selectedChatMode}
@@ -3216,7 +3271,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             handleNewChatClick('geral');
           }}
           onOpenThread={(threadId) => {
-            setIsAnonymousMode(false);
+            exitAnonymousMode();
             onSelectThread(threadId);
             setActiveSubTab('chat');
           }}
@@ -3245,7 +3300,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             void sendMessage(prompt);
           }}
           onOpenSourceThread={(threadId) => {
-            setIsAnonymousMode(false);
+            exitAnonymousMode();
             onSelectThread(threadId);
             setActiveSubTab('chat');
           }}
@@ -3283,7 +3338,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         pinnedChatIds={pinnedChatIds}
         onClose={() => setSearchOpen(false)}
         onSelectThread={(chatId) => {
-          setIsAnonymousMode(false);
+          exitAnonymousMode();
           onSelectThread(chatId);
           setActiveSubTab('chat');
         }}
@@ -3307,7 +3362,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onToggleDarkMode={onToggleDarkMode}
         onClose={() => setSidebarOpen(false)}
         onSelectThread={(chatId) => {
-          setIsAnonymousMode(false);
+          exitAnonymousMode();
           onSelectThread(chatId);
           setActiveSubTab('chat');
         }}

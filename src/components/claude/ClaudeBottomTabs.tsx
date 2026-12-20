@@ -262,7 +262,7 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
               className="h-full w-full rounded-full"
               style={{
                 backgroundColor:
-                  'var(--glass-surface-strong, var(--claude-tab-active-pill, var(--claude-composer-bg, #262624)))',
+                  'var(--claude-tab-active-pill, var(--glass-accent-soft))',
                 border:
                   '1px solid var(--glass-rim-top, rgba(255,255,255,0.18))',
                 boxShadow:
@@ -289,14 +289,14 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
                 }
                 onSelectSubTab(tab.id);
               }}
-              className="meta-press-tactile relative z-10 flex h-full w-full items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6] active:scale-[0.97] transition-transform duration-150"
+              className="meta-press-tactile relative z-10 flex h-full w-full items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-accent,#3B82F6)] active:scale-[0.97] transition-transform duration-150"
             >
               <span
                 className="relative flex items-center justify-center transition-colors duration-200"
                 style={{
                   color: isActive
                     ? 'var(--text-primary, #F2F0EA)'
-                    : 'var(--text-muted, #8E8A82)',
+                    : 'var(--text-secondary, #9E9A92)',
                 }}
               >
                 {tab.renderIcon(isActive)}
@@ -304,10 +304,11 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
                 {badgeCount > 0 && (
                   <span
                     aria-label={`${badgeCount} pendentes`}
-                    className="absolute -top-1 -right-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none text-white"
+                    className="absolute -top-1 -right-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none"
                     style={{
                       backgroundColor:
                         'var(--glass-accent, var(--claude-coral, #D97757))',
+                      color: 'var(--glass-accent-fg, #FFFFFF)',
                     }}
                   >
                     {badgeCount > 9 ? '9+' : badgeCount}

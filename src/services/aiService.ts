@@ -37,7 +37,12 @@ function resolveUserProfessionLabel(state: AppState): string | undefined {
 
 export type PlannerMode = 'goal' | 'replan' | 'business' | 'deviation';
 
-async function postAIJson<T>(url: string, body: unknown, fallbackError: string): Promise<T> {
+async function postAIJson<T>(
+  url: string,
+  body: unknown,
+  fallbackError: string,
+  externalSignal?: AbortSignal,
+): Promise<T> {
   const resolvedUrl = resolveApiUrl(url);
   if (isCapacitorNativeRuntime() && resolvedUrl.startsWith('/')) {
     throw new Error(
@@ -45,8 +50,20 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
     );
   }
 
+  if (externalSignal?.aborted) {
+    throw new DOMException('Requisição cancelada pelo usuário.', 'AbortError');
+  }
+
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 90_000);
+  let timedOut = false;
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 90_000);
   try {
     const res = await apiFetch(url, {
       method: 'POST',
@@ -104,6 +121,9 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
     return data as T;
   } catch (err) {
     if ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError') {
+      if (externalSignal?.aborted && !timedOut) {
+        throw err;
+      }
       throw new Error(
         'A IA demorou mais que o esperado (se você usa Render Free, o servidor pode estar acordando). Toque em tentar novamente.',
       );
@@ -111,6 +131,7 @@ async function postAIJson<T>(url: string, body: unknown, fallbackError: string):
     throw err;
   } finally {
     globalThis.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -216,6 +237,7 @@ export async function requestOrionChat(params: {
   googleConnected?: boolean;
   gmailConnected?: boolean;
   gmailMessages?: GmailMessageSummary[];
+  signal?: AbortSignal;
 }): Promise<AIChatResponse> {
   const now = new Date();
   const todayDate = params.todayStr || formatDateISO(now);
@@ -394,6 +416,7 @@ export async function requestOrionChat(params: {
     '/api/ai/chat',
     payload,
     'O Orion não conseguiu responder agora. Tente novamente em alguns segundos.',
+    params.signal,
   );
 
   if (typeof result?.resposta !== 'string' || !result.resposta.trim()) {

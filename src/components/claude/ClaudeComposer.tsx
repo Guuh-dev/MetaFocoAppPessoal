@@ -409,12 +409,12 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
               style={{
                 transformOrigin: 'bottom left',
                 willChange: 'transform, opacity',
-                backgroundColor: 'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
+                backgroundColor: 'var(--claude-popover-bg, #262624)',
                 borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255, 255, 255, 0.12)))',
                 boxShadow:
                   'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.16)), var(--glass-shadow, 0 18px 42px -8px rgba(0, 0, 0, 0.62))',
               }}
-              className="absolute bottom-full left-9 mb-2.5 z-50 w-[268px] rounded-[18px] border p-1.5"
+              className="meta-glass-surface absolute bottom-full left-9 mb-2.5 z-50 w-[268px] rounded-[18px] border p-1.5"
             >
               {modelOptions.map((opt) => {
                 const selected = opt.mode === mode;
@@ -433,7 +433,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                         textareaRef.current?.focus();
                       });
                     }}
-                    className="w-full px-3 py-2.5 rounded-[13px] flex items-start gap-2.5 text-left transition-colors hover:bg-white/[0.06] active:bg-white/[0.09]"
+                    className="w-full px-3 py-2.5 rounded-[13px] flex items-start gap-2.5 text-left transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.09]"
                     style={{ color: 'var(--text-primary, #F2F0EA)' }}
                   >
                     <span
@@ -788,7 +788,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                       transition={{ duration: 0.14 }}
                       style={{
                         backgroundColor: 'var(--claude-coral, #D97757)',
-                        color: '#FFFFFF',
+                        color: 'var(--glass-accent-fg, var(--accent-fg, #FFFFFF))',
                       }}
                       className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-45"
                     >

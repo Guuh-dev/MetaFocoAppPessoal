@@ -630,9 +630,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
     return memories.filter((m) => m.content.toLowerCase().includes(q));
   }, [memories, memorySearch]);
 
-  const sheetBg = isDarkMode
-    ? 'var(--glass-surface-strong, var(--claude-sheet-bg, #0F0F0E))'
-    : 'var(--glass-surface-strong, var(--claude-sheet-bg, #F5F3EE))';
+  const sheetBg = 'var(--claude-sheet-bg, var(--bg-app))';
   const cardBg = isDarkMode
     ? 'var(--glass-surface, var(--claude-settings-card, #1C1C1A))'
     : 'var(--glass-surface, var(--claude-settings-card, #FFFFFF))';
@@ -726,8 +724,10 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                 aria-expanded={versionInfoOpen}
                 className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
                 style={{
-                  backgroundColor: versionInfoOpen ? 'rgba(59, 130, 246, 0.18)' : circleBtnBg,
-                  color: versionInfoOpen ? '#3B82F6' : primaryText,
+                  backgroundColor: versionInfoOpen
+                    ? 'var(--glass-accent-soft, rgba(59, 130, 246, 0.18))'
+                    : circleBtnBg,
+                  color: versionInfoOpen ? 'var(--glass-accent, #3B82F6)' : primaryText,
                 }}
               >
                 <Info size={19} strokeWidth={1.85} />
@@ -1303,7 +1303,10 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                             type="submit"
                             disabled={newMemoryText.trim().length < 3}
                             className="min-h-[36px] px-4 rounded-full text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-opacity"
-                            style={{ backgroundColor: '#3B82F6', color: '#FFFFFF' }}
+                            style={{
+                              backgroundColor: 'var(--glass-accent, #3B82F6)',
+                              color: 'var(--glass-accent-fg, #FFFFFF)',
+                            }}
                           >
                             <Plus size={15} />
                             <span>Salvar</span>
@@ -1418,7 +1421,10 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                                 if (trimmed) onUpdateProfile({ name: trimmed });
                               }}
                               className="min-h-[40px] px-3.5 rounded-[11px] text-[13.5px] font-semibold"
-                              style={{ backgroundColor: '#3B82F6', color: '#FFFFFF' }}
+                              style={{
+                                backgroundColor: 'var(--glass-accent, #3B82F6)',
+                                color: 'var(--glass-accent-fg, #FFFFFF)',
+                              }}
                             >
                               Salvar
                             </button>
@@ -1455,7 +1461,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                         style={{ backgroundColor: cardBg, borderColor: borderCol }}
                       >
                         <div className="flex items-center gap-2.5">
-                          <Cloud size={18} style={{ color: '#3B82F6' }} />
+                          <Cloud size={18} style={{ color: 'var(--glass-accent, #3B82F6)' }} />
                           <p className="text-[15.5px] font-semibold">
                             {cloudSynced
                               ? 'Sincronização em nuvem ativa'
@@ -1526,7 +1532,11 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                                 {feat.desc}
                               </p>
                             </div>
-                            <Check size={17} className="shrink-0 mt-1" style={{ color: '#3B82F6' }} />
+                            <Check
+                              size={17}
+                              className="shrink-0 mt-1"
+                              style={{ color: 'var(--glass-accent, #3B82F6)' }}
+                            />
                           </div>
                         </React.Fragment>
                       ))}
@@ -1570,7 +1580,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                             onUpdateProfile?.({ notificationsEnabled: !notificationsEnabled });
                           }}
                           className="w-full px-4 py-3.5 text-left text-[15px] font-medium transition-opacity active:opacity-80"
-                          style={{ color: '#3B82F6' }}
+                          style={{ color: 'var(--glass-accent, #3B82F6)' }}
                         >
                           {notificationsEnabled
                             ? 'Desativar notificações gerais'
@@ -1755,7 +1765,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                           ) : (
                             <span
                               className="text-[13px] font-medium shrink-0 pt-1"
-                              style={{ color: '#3B82F6' }}
+                              style={{ color: 'var(--glass-accent, #3B82F6)' }}
                             >
                               Protegido
                             </span>
@@ -2016,7 +2026,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                                   className="w-[132px] h-[132px] rounded-[24px] border flex items-center justify-center text-[16px] font-semibold transition-transform active:scale-95"
                                   style={{
                                     backgroundColor: cardBg,
-                                    borderColor: selected ? '#3B82F6' : borderCol,
+                                    borderColor: selected ? 'var(--glass-accent, #3B82F6)' : borderCol,
                                     color: primaryText,
                                     transform: selected
                                       ? 'scale(1) translateZ(0)'
