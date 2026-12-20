@@ -20,4 +20,4 @@ The [Gemini terms for unpaid services](https://ai.google.dev/gemini-api/terms#da
 
 ## Privacy — Firestore error details
 
-`src/services/firebaseClient.ts:31` serializes the current UID, email, provider email and related identity details in a console error and in a thrown Error. Assess consumers and redact personal fields while preserving diagnostics; no assessment of downstream log collection has been made.
+At the baseline, `src/services/firebaseClient.ts` serialized the UID, email, provider details, Firestore path and raw error in logs and thrown errors. The `fix/v3-firestore-privacy` change replaces these with the operation and an allowlisted error code; unknown codes are generic. Tests use synthetic data. No assessment of downstream historical logs has been made; the change is not yet deployed.
