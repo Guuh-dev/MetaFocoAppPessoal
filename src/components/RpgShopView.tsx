@@ -155,6 +155,9 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
   useEffect(() => {
     return () => {
       if (redeemTimerRef.current) window.clearTimeout(redeemTimerRef.current);
+      redeemTimerRef.current = null;
+      redeemLockRef.current = null;
+      setRedeemedFlashId(null);
     };
   }, []);
 
@@ -165,6 +168,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
     setRedeemedFlashId(reward.id);
     if (redeemTimerRef.current) window.clearTimeout(redeemTimerRef.current);
     redeemTimerRef.current = window.setTimeout(() => {
+      redeemTimerRef.current = null;
       if (redeemLockRef.current === reward.id) {
         redeemLockRef.current = null;
       }
