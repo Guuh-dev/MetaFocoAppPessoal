@@ -8,24 +8,10 @@ export interface ClaudeStarburstMarkProps {
 }
 
 /**
- * 12-spoke warm coral starburst brand mark (#D97757).
- * Uses pure CSS GPU-composited keyframes (transform & opacity only) with zero JS animation loops.
+ * Minimalist geometric Orion / META mark: thin orbital ring + clean 4-point
+ * compass spark + luminous center core. Zero third-party brand resemblance.
+ * Uses pure CSS GPU-composited keyframes with currentColor across all 5 themes.
  */
-const STARBURST_SPOKES: ReadonlyArray<{ angleDeg: number; innerR: number; outerR: number }> = [
-  { angleDeg: 0, innerR: 2.3, outerR: 13.9 },
-  { angleDeg: 29, innerR: 2.5, outerR: 12.8 },
-  { angleDeg: 61, innerR: 2.3, outerR: 13.6 },
-  { angleDeg: 90, innerR: 2.4, outerR: 13.1 },
-  { angleDeg: 119, innerR: 2.5, outerR: 13.8 },
-  { angleDeg: 151, innerR: 2.3, outerR: 12.7 },
-  { angleDeg: 180, innerR: 2.4, outerR: 13.9 },
-  { angleDeg: 209, innerR: 2.5, outerR: 12.9 },
-  { angleDeg: 241, innerR: 2.3, outerR: 13.7 },
-  { angleDeg: 270, innerR: 2.4, outerR: 13.0 },
-  { angleDeg: 299, innerR: 2.5, outerR: 13.8 },
-  { angleDeg: 331, innerR: 2.3, outerR: 12.8 },
-];
-
 export const ClaudeStarburstMark: React.FC<ClaudeStarburstMarkProps> = memo(
   ({ size = 36, animate = true, thinking = false, className = '' }) => {
     const svgMotionClass = thinking
@@ -40,7 +26,7 @@ export const ClaudeStarburstMark: React.FC<ClaudeStarburstMarkProps> = memo(
         className={`inline-flex shrink-0 items-center justify-center select-none ${
           animate ? 'orion-starburst-enter' : ''
         } ${className}`}
-        style={{ width: size, height: size, color: 'var(--claude-coral, #D97757)' }}
+        style={{ width: size, height: size, color: 'var(--glass-accent, var(--accent, #7DD3FC))' }}
       >
         <svg
           width={size}
@@ -50,26 +36,20 @@ export const ClaudeStarburstMark: React.FC<ClaudeStarburstMarkProps> = memo(
           xmlns="http://www.w3.org/2000/svg"
           className={svgMotionClass}
         >
-          <circle cx="16" cy="16" r="2.7" fill="currentColor" />
-          {STARBURST_SPOKES.map((spoke) => {
-            const rad = ((spoke.angleDeg - 90) * Math.PI) / 180;
-            const x1 = 16 + Math.cos(rad) * spoke.innerR;
-            const y1 = 16 + Math.sin(rad) * spoke.innerR;
-            const x2 = 16 + Math.cos(rad) * spoke.outerR;
-            const y2 = 16 + Math.sin(rad) * spoke.outerR;
-            return (
-              <line
-                key={spoke.angleDeg}
-                x1={x1.toFixed(2)}
-                y1={y1.toFixed(2)}
-                x2={x2.toFixed(2)}
-                y2={y2.toFixed(2)}
-                stroke="currentColor"
-                strokeWidth="2.35"
-                strokeLinecap="round"
-              />
-            );
-          })}
+          <circle
+            cx="16"
+            cy="16"
+            r="11.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeOpacity="0.42"
+          />
+          <path
+            d="M16 5.5L18.4 13.6L26.5 16L18.4 18.4L16 26.5L13.6 18.4L5.5 16L13.6 13.6L16 5.5Z"
+            fill="currentColor"
+            fillOpacity="0.92"
+          />
+          <circle cx="16" cy="16" r="2.2" fill="var(--glass-accent-fg, #07131F)" />
         </svg>
       </span>
     );
