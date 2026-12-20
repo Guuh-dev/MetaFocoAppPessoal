@@ -296,7 +296,15 @@ function normalizeStateWithThreads(raw: AppState): AppState {
   };
 }
 
-function RetainedTab({ visible, children }: { visible: boolean; children: ReactNode }) {
+function RetainedTab({
+  visible,
+  direction,
+  children,
+}: {
+  visible: boolean;
+  direction: TabDirection;
+  children: ReactNode;
+}) {
   const [visited, setVisited] = useState(visible);
   const [hasBeenHidden, setHasBeenHidden] = useState(!visible);
   if (!visible && !hasBeenHidden) setHasBeenHidden(true);
@@ -306,7 +314,10 @@ function RetainedTab({ visible, children }: { visible: boolean; children: ReactN
   // Activity preserves the view state and DOM but cleans up effects while hidden.
   return (
     <Activity mode={visible ? 'visible' : 'hidden'}>
-      <div className={visible && hasBeenHidden ? 'meta-tab-entrance' : undefined}>
+      <div
+        className={visible && hasBeenHidden ? 'meta-tab-entrance' : undefined}
+        data-tab-direction={visible ? direction : undefined}
+      >
         {children}
       </div>
     </Activity>
@@ -2263,7 +2274,7 @@ export default function App() {
                     : 'px-5 pt-3'
               }
             >
-              <RetainedTab key={`home-${workspaceRevision}`} visible={activeTab === 'home'}>
+              <RetainedTab key={`home-${workspaceRevision}`} visible={activeTab === 'home'} direction={tabDirection}>
                 <HomeView
                   state={state}
                   todayStr={todayStr}
@@ -2317,7 +2328,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'}>
+              <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'} direction={tabDirection}>
                 <RpgShopView
                   state={state}
                   onOpenNewAttribute={() => {
@@ -2334,7 +2345,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'}>
+              <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'} direction={tabDirection}>
                 <WeekView
                   state={state}
                   todayStr={todayStr}
@@ -2371,7 +2382,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'}>
+              <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'} direction={tabDirection}>
                 <InsightsView
                   state={state}
                   todayStr={todayStr}
