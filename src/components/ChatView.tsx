@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -101,7 +101,9 @@ import {
 import { ChatSidebarDrawer, CLAUDE_PINNED_CHATS_STORAGE_KEY } from './ChatSidebarDrawer';
 import { ChatActionCards } from './ChatActionCards';
 import { OrionPermissionModal } from './OrionPermissionModal';
-import { WhatsAppConnectModal } from './WhatsAppConnectModal';
+const WhatsAppConnectModal = lazy(() =>
+  import('./WhatsAppConnectModal').then((m) => ({ default: m.WhatsAppConnectModal })),
+);
 import {
   OrionCalendarConnectCard,
   OrionGmailConnectCard,
@@ -3578,16 +3580,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
       />
 
       {/* WhatsApp QR Code Connection Modal (Free Baileys Bridge) */}
-      <WhatsAppConnectModal
-        open={whatsappModalOpen}
-        onClose={() => setWhatsappModalOpen(false)}
-        onConnected={() => {
-          setWhatsappConnected(true);
-        }}
-        onDisconnected={() => {
-          setWhatsappConnected(false);
-        }}
-      />
+      <Suspense fallback={null}>
+        <WhatsAppConnectModal
+          open={whatsappModalOpen}
+          onClose={() => setWhatsappModalOpen(false)}
+          onConnected={() => {
+            setWhatsappConnected(true);
+          }}
+          onDisconnected={() => {
+            setWhatsappConnected(false);
+          }}
+        />
+      </Suspense>
 
       {/* Claude-style "Resumo" Activity Timeline Sheet (Light & Dark UI) */}
       <OrionTraceSummarySheet
