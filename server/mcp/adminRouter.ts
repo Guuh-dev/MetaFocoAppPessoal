@@ -7,7 +7,7 @@ import { MCP_DOMAIN_METADATA, type McpPolicyEngine } from './policyEngine';
 import type { McpStore } from './store';
 import { MCP_TOOL_CATALOG } from './toolCatalog';
 import type { McpTokenService } from './tokenService';
-import type { McpScope, McpWorkspaceSnapshot } from './types';
+import type { McpWorkspaceSnapshot } from './types';
 
 export interface McpAdminRouterDeps {
   store: McpStore;
@@ -89,9 +89,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
   router.post('/tokens', async (req, res) => {
     try {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
-      const scopes = Array.isArray(req.body?.scopes)
-        ? (req.body.scopes as McpScope[])
-        : undefined;
+      const scopes: unknown = req.body?.scopes;
       const expiresInDays =
         typeof req.body?.expiresInDays === 'number' ? req.body.expiresInDays : null;
 

@@ -14,6 +14,7 @@ import {
   type PgQueryResult,
 } from '../../server/mcp/pgBackend.ts';
 import { McpStore, resolveDefaultMcpDataDir } from '../../server/mcp/store.ts';
+import { ALL_MCP_SCOPES } from '../../server/mcp/types.ts';
 import { McpTokenService, hashMcpToken } from '../../server/mcp/tokenService.ts';
 import { McpPolicyEngine } from '../../server/mcp/policyEngine.ts';
 import { McpApprovalQueue } from '../../server/mcp/approvalQueue.ts';
@@ -230,7 +231,7 @@ test('default MCP fallback resolves inside os.tmpdir() instead of process.cwd() 
     assert.equal(store.getFilePath(), path.join(isolatedDir, 'mcp-store.json'));
 
     const tokenService = new McpTokenService(store, {});
-    const created = tokenService.createToken({ label: 'Fallback Check' });
+    const created = tokenService.createToken({ label: 'Fallback Check', scopes: ['routine:read'] });
     assert.ok(fs.existsSync(path.join(isolatedDir, 'mcp-store.json')));
 
     // Reload from disk in a fresh store instance
@@ -298,7 +299,7 @@ test('McpPostgresBackend auto-migrates all 5 tables idempotently and uses parame
 
   const injectionLabel = `Muse AI'; DROP TABLE mcp_tokens; --`;
   const tokenService = new McpTokenService(store, {});
-  const created = tokenService.createToken({ label: injectionLabel });
+  const created = tokenService.createToken({ label: injectionLabel, scopes: ['routine:read'] });
   await store.flush();
 
   // Verify untrusted payload was never interpolated directly into SQL text
@@ -452,7 +453,7 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
         'Content-Type': 'application/json',
         'x-meta-api-key': apiKey,
       },
-      body: JSON.stringify({ label: 'Muse AI Render Test' }),
+      body: JSON.stringify({ label: 'Muse AI Render Test', scopes: [...ALL_MCP_SCOPES] }),
     });
     assert.equal(tokRes.status, 201);
     const tokData = (await tokRes.json()) as { token: string };

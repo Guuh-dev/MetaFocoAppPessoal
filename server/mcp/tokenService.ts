@@ -38,15 +38,16 @@ export function extractBearerTokenFromHeader(
 
 export function sanitizeScopes(rawScopes: unknown): McpScope[] {
   if (!Array.isArray(rawScopes) || rawScopes.length === 0) {
-    return [...ALL_MCP_SCOPES];
+    throw new Error('At least one valid MCP scope is required.');
   }
   const unique = new Set<McpScope>();
   for (const item of rawScopes) {
-    if (typeof item === 'string' && VALID_SCOPE_SET.has(item)) {
-      unique.add(item as McpScope);
+    if (typeof item !== 'string' || !VALID_SCOPE_SET.has(item)) {
+      throw new Error('Invalid MCP scope.');
     }
+    unique.add(item as McpScope);
   }
-  return unique.size > 0 ? Array.from(unique) : [...ALL_MCP_SCOPES];
+  return Array.from(unique);
 }
 
 export function toPublicToken(record: McpTokenRecord, nowMs = Date.now()): McpPublicToken {
@@ -70,7 +71,7 @@ export function toPublicToken(record: McpTokenRecord, nowMs = Date.now()): McpPu
 
 export interface CreateMcpTokenInput {
   label: string;
-  scopes?: McpScope[];
+  scopes: unknown;
   expiresInDays?: number | null;
 }
 

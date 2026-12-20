@@ -2,9 +2,9 @@ name: META CI — Lint, Contracts & Build
 
 on:
   push:
-    branches: [main, "feat/**", "release/**", "fix/**"]
+    branches: [main, "develop/v3", "feat/**", "release/**", "fix/**", "docs/**", "refactor/**", "perf/**", "test/**", "design/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "develop/v3"]
   workflow_dispatch:
 
 permissions:
@@ -50,6 +50,7 @@ jobs:
       - name: Run unit & security test suites
         run: |
           npx tsx --test src/utils/*.test.ts
+          npm run test:mcp
           npx tsx --test tests/security/*.test.ts
           npx tsx --test tests/e2e/tier1_contracts.test.ts
 
