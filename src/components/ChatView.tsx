@@ -3200,6 +3200,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     type="button"
                     aria-label="Voltar para o fim da conversa"
                     tabIndex={showScrollToBottom ? 0 : -1}
+                    onPointerDown={(event) => {
+                      // Keep the composer and scroll button in place until the click lands.
+                      event.preventDefault();
+                    }}
                     onClick={forceScrollToBottomNow}
                     className={`${
                       showScrollToBottom ? 'pointer-events-auto' : 'pointer-events-none'
