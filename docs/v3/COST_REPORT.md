@@ -1,0 +1,20 @@
+# META 3.0 — Custos e quotas
+
+Atualizado 20/12/2026 UTC. Não houve contratação, ativação de billing nem deploy neste ciclo. Quotas são limites anunciados, não disponibilidade garantida. Uso da conta, região, impostos, armazenamento e consumo reais do META são desconhecidos; **não existe estimativa mensal confiável de produção ainda**.
+
+| Item | Referência e custo anunciado | Restrição |
+| --- | --- | --- |
+| Firebase Spark | US$ 0 dentro das quotas publicadas de Firestore Standard: 1 GiB, 50 mil leituras/dia, 20 mil gravações/dia, 20 mil exclusões/dia e 10 GiB/mês de saída. [Firebase](https://firebase.google.com/pricing). | Exportação gerenciada exige billing; armazenamento e backup externo não foram orçados. |
+| Render Free | US$ 0 no plano Free, com 750 horas de instância/mês/workspace, suspensão e armazenamento efêmero; Postgres Free expira em 30 dias. [Render](https://render.com/docs/free). | Não oferece garantia de produção durável ou sempre disponível. |
+| Neon Free | US$ 0 dentro de 100 CU-h/projeto/mês, 1 GB/projeto e 5 GB de saída/projeto/mês. [Neon](https://neon.com/docs/introduction/plans). | Calcular custo e comportamento de limites por projeto, retenção e backup fora do serviço antes de adoção. |
+| Cloudflare D1/Workers Free | D1 publica 5 milhões de linhas lidas/dia, 100 mil escritas/dia e 5 GB totais; Workers tem cotas separadas. [D1](https://developers.cloudflare.com/d1/platform/pricing/), [Workers](https://developers.cloudflare.com/workers/platform/limits/). | Queries falham quando limites Free são atingidos. |
+| QStash Free | US$ 0; 1.000 mensagens/dia, 50 GB/mês e 10 schedules anunciados. [QStash](https://upstash.com/pricing/qstash). | Sem SLA contratado assumido; payload, privacidade e retenção exigem revisão. |
+| IA | Varia por modelo, tokens, modalidade, cache e ferramentas. Para preços e limites atuais: [Gemini](https://ai.google.dev/gemini-api/docs/pricing), [OpenAI](https://developers.openai.com/api/docs/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing). | Sem medição de tokens nem modelo confirmado em produção, não extrapolar custo real. O tier gratuito Gemini tem implicações de uso dos dados. |
+
+**Cenário ilustrativo, não previsão:** 1 milhão de tokens de entrada + 200 mil de saída por mês, apenas texto, sem cache, buscas, impostos, armazenamento ou outros recursos. Na data da pesquisa, a tabela Standard paga do Gemini 3.6 Flash informa US$ 0,75/M entrada e US$ 3,75/M saída, inclusive tokens de thinking, até 31/12/2026: **US$ 1,50**; a partir de 01/01/2027 informa US$ 1,50/M e US$ 7,50/M: **US$ 3,00**. [Tabela oficial](https://ai.google.dev/gemini-api/docs/pricing). Para o mesmo cenário, a tabela de texto padrão de [OpenAI GPT-6 Luna](https://developers.openai.com/api/docs/pricing) informa US$ 0,10/M entrada e US$ 0,50/M saída para contexto curto (**US$ 0,20**; verificar o limite de contexto aplicável a cada requisição); a de [Claude Haiku 5.5](https://platform.claude.com/docs/en/about-claude/pricing) informa os mesmos valores para prompts de até 100 mil tokens por requisição (**US$ 0,20**). Esses exemplos não comparam qualidade ou latência, excluem impostos e recursos extras e podem não refletir preços futuros nem os modelos da conta.
+
+## Uso de ferramentas de pesquisa
+
+Duas frentes fizeram consultas Firecrawl antes da orientação para não usar serviços cobrados. O painel agregado de 20/12/2026 mostrou 16 créditos de leitura e 32 de busca; ele não atribui uso a esta tarefa nem mostra custo monetário por chamada. O saldo consultado era 1.400 créditos, com 1.000 créditos de plano indicados. Não há prova de cobrança em dinheiro; não presumir ausência de custo. Nenhuma nova chamada de pesquisa Firecrawl foi feita após a orientação. As demais leituras usaram acesso direto a documentação pública ou indexador de documentação.
+
+Antes de qualquer serviço cobrado: medir consumo real, estimar cenários baixo/médio/pico e backups, verificar limite efetivo e políticas da conta, e obter autorização explícita.

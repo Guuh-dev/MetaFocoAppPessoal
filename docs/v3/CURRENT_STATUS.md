@@ -14,13 +14,13 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 
 - Finish the full feature and trust-boundary inventory, inspect all workflows and relevant commit history, and test actual behavior with isolated data.
 - Test app flows with isolated data and test Android/OTA on an emulator or device. The official unit, security and contract suites passed with local socket access; visual and device checks remain outstanding.
-- Research dated official documentation, limits and realistic costs. No technology selection or cost estimate has yet been verified.
+- Initial dated official-source research, comparison and conditional cost scenario are recorded in `TECH_RESEARCH.md`, `COST_REPORT.md` and proposed ADRs 0001–0003. Research is not exhaustive and no provider, migration, recurring cost or production configuration has been approved. Verify the Gemini account/region/tier and applicable privacy terms before sending personal content under an unpaid modality; production settings are unknown.
 - Audit already-issued MCP tokens and the full-scope static fallback separately; do not silently revoke credentials. Production rollout requires final authorization.
 - Verify and prioritize local data recovery and MCP persistence risks using isolated regression tests before changes.
 
 ## Files changed in this cycle
 
-`docs/v3/MASTER_PLAN.md`, `docs/v3/CURRENT_STATUS.md`, `docs/v3/SECURITY_AUDIT.md`, `docs/v3/KNOWN_ISSUES.md`, `docs/v3/PERFORMANCE_BASELINE.md`.
+`docs/v3/MASTER_PLAN.md`, `docs/v3/CURRENT_STATUS.md`, `docs/v3/SECURITY_AUDIT.md`, `docs/v3/KNOWN_ISSUES.md`, `docs/v3/PERFORMANCE_BASELINE.md`, `docs/v3/TECH_RESEARCH.md`, `docs/v3/COST_REPORT.md` and `docs/v3/adr/0001`–`0003`.
 
 ## Blockers and risks
 
@@ -28,4 +28,5 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 - After explicit owner authorization for public disclosure, issue #130 was created. PR #131 is merged into `develop/v3` but has not been deployed; production remains exposed to the original behavior unless independently mitigated.
 - Git over HTTPS initially failed inside the sandbox; pushing the isolated fix branch succeeded with approved network access. GitHub connector access is available.
 - No Android device/emulator, authenticated test services, current provider quotas or production settings have been verified. No production data was accessed or changed.
+- Research tool billing caveat: Firecrawl was used before the no-charge instruction reached two research agents; daily aggregate shows 16 scrape and 32 search credits, not attributable to individual calls. Monetary cost is unknown. See `COST_REPORT.md`.
 - Documentation, discovery and research are incomplete. Do not treat the initial review as a complete security audit.
