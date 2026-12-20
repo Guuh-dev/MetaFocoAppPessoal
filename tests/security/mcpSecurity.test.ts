@@ -1,3 +1,4 @@
+import { ALL_MCP_SCOPES } from '../../server/mcp/types.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -131,6 +132,49 @@ test('MCP security: /mcp rejects unauthenticated requests and rejects META_API_K
   }
 });
 
+test('MCP token creation rejects invalid scopes without changing existing tokens', async () => {
+  const srv = await startSecuredServer();
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${srv.apiKey}` };
+  try {
+    const valid = await fetch(`${srv.baseUrl}/api/mcp/tokens`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ label: 'Existing', scopes: ['routine:read', 'routine:read'] }),
+    });
+    assert.equal(valid.status, 201);
+    const created = await valid.json() as { token: string; record: { id: string; scopes: string[] } };
+    assert.deepEqual(created.record.scopes, ['routine:read']);
+
+    const invalidBodies = [
+      { label: 'Missing' },
+      { label: 'Null', scopes: null },
+      { label: 'String', scopes: 'routine:read' },
+      { label: 'Object', scopes: {} },
+      { label: 'Empty', scopes: [] },
+      { label: 'Unknown', scopes: ['invalid:scope'] },
+      { label: 'Mixed', scopes: ['routine:read', 'invalid:scope'] },
+      { label: 'Non-string', scopes: ['routine:read', 1] },
+    ];
+    for (const body of invalidBodies) {
+      const response = await fetch(`${srv.baseUrl}/api/mcp/tokens`, {
+        method: 'POST', headers, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400, `Rejected scopes for ${body.label}`);
+    }
+
+    const bootstrap = await fetch(`${srv.baseUrl}/api/mcp/bootstrap`, { headers });
+    const snapshot = await bootstrap.json() as { tokens: Array<{ id: string; scopes: string[] }> };
+    assert.deepEqual(snapshot.tokens.map((token) => token.id), [created.record.id]);
+    const ping = await fetch(`${srv.baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    assert.equal(ping.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('MCP security: deny policy blocks mutations and expired HITL approvals cannot be executed', async () => {
   let now = Date.parse('2026-12-11T16:00:00.000Z');
   const srv = await startSecuredServer({
@@ -145,7 +189,7 @@ test('MCP security: deny policy blocks mutations and expired HITL approvals cann
         'Content-Type': 'application/json',
         Authorization: `Bearer ${srv.apiKey}`,
       },
-      body: JSON.stringify({ label: 'Muse AI Full' }),
+      body: JSON.stringify({ label: 'Muse AI Full', scopes: [...ALL_MCP_SCOPES] }),
     });
     const { token: mcpToken } = (await createRes.json()) as { token: string };
 

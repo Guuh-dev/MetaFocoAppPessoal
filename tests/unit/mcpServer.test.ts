@@ -1,3 +1,4 @@
+import { ALL_MCP_SCOPES } from '../../server/mcp/types.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -113,7 +114,7 @@ test('MCP Streamable HTTP end-to-end: initialize, tools/list, resources/read, HI
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ label: 'Muse AI' }),
+      body: JSON.stringify({ label: 'Muse AI', scopes: [...ALL_MCP_SCOPES] }),
     });
     assert.equal(tokenRes.status, 201);
     const tokenBody = (await tokenRes.json()) as { token: string; record: { id: string } };

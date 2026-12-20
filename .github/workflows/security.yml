@@ -2,9 +2,9 @@ name: META Security — Secrets, Rules & Dependencies
 
 on:
   push:
-    branches: [main, "feat/**", "release/**"]
+    branches: [main, "develop/v3", "feat/**", "release/**", "fix/**", "docs/**", "refactor/**", "perf/**", "test/**", "design/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "develop/v3"]
   schedule:
     - cron: "0 7 * * 1"
   workflow_dispatch:
