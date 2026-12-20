@@ -299,23 +299,27 @@ function normalizeStateWithThreads(raw: AppState): AppState {
 function RetainedTab({
   visible,
   direction,
+  prewarm = false,
   children,
 }: {
   visible: boolean;
   direction: TabDirection;
+  prewarm?: boolean;
   children: ReactNode;
 }) {
-  const [visited, setVisited] = useState(visible);
-  const [hasBeenHidden, setHasBeenHidden] = useState(!visible);
-  if (!visible && !hasBeenHidden) setHasBeenHidden(true);
-  if (visible && !visited) setVisited(true);
-  if (!visible && !visited) return null;
+  // Use refs instead of calling setState during render (avoids an extra synchronous
+  // re-render on the critical frame of every tab switch).
+  const visitedRef = useRef(visible || prewarm);
+  const hasBeenHiddenRef = useRef(!visible);
+  if (visible || prewarm) visitedRef.current = true;
+  if (!visible) hasBeenHiddenRef.current = true;
+  if (!visitedRef.current) return null;
 
-  // Activity preserves the view state and DOM but cleans up effects while hidden.
+  // Activity preserves the view state and DOM while cleaning up effects when hidden.
   return (
     <Activity mode={visible ? 'visible' : 'hidden'}>
       <div
-        className={visible && hasBeenHidden ? 'meta-tab-entrance' : undefined}
+        className={visible && hasBeenHiddenRef.current ? 'meta-tab-entrance' : undefined}
         data-tab-direction={visible ? direction : undefined}
       >
         {children}
@@ -331,6 +335,23 @@ export default function App() {
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [tabDirection, setTabDirection] = useState<TabDirection>(0);
+  const [tabsPrewarmed, setTabsPrewarmed] = useState(false);
+
+  // Pre-warm lightweight dock tabs during idle time after first paint so the
+  // very first tap on RPG / Semana / Insights never pays a synchronous mount spike.
+  useEffect(() => {
+    if (tabsPrewarmed || typeof window === 'undefined') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setTabsPrewarmed(true), { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setTabsPrewarmed(true), 450);
+    return () => window.clearTimeout(timer);
+  }, [tabsPrewarmed]);
   const [now, setNow] = useState<Date>(() => new Date());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -2337,7 +2358,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'} direction={tabDirection}>
+              <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'} direction={tabDirection} prewarm={tabsPrewarmed}>
                 <RpgShopView
                   state={state}
                   onOpenNewAttribute={() => {
@@ -2354,7 +2375,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'} direction={tabDirection}>
+              <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'} direction={tabDirection} prewarm={tabsPrewarmed}>
                 <WeekView
                   state={state}
                   todayStr={todayStr}
@@ -2391,7 +2412,7 @@ export default function App() {
                 />
               </RetainedTab>
 
-              <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'} direction={tabDirection}>
+              <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'} direction={tabDirection} prewarm={tabsPrewarmed}>
                 <InsightsView
                   state={state}
                   todayStr={todayStr}

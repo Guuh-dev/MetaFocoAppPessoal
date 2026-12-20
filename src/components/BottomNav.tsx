@@ -28,8 +28,8 @@ const LIQUID_DOCK_TAP_SPRING = {
 // Match the retained tab's CSS entrance so the selection and its content
 // settle together instead of the pill continuing to move after the new view.
 const TAB_PILL_TRANSITION = {
-  duration: 0.21,
-  ease: [0.2, 0.65, 0.3, 1] as [number, number, number, number],
+  duration: 0.16,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
 };
 
 interface BottomNavProps {
