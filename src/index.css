@@ -891,6 +891,17 @@ html[data-theme="glass"] body {
   animation: orionThinkingSheen 3200ms linear infinite;
 }
 
+@keyframes meta-tab-entrance {
+  from { opacity: 0.9; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .meta-tab-entrance {
+    animation: meta-tab-entrance 140ms ease-out;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
