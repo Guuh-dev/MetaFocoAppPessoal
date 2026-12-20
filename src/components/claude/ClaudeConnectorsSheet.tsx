@@ -253,7 +253,10 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
     );
   };
 
-  const sheetBg = 'var(--claude-sheet-bg, var(--bg-app))';
+  // Full-screen sheets must cover the chat beneath even when the theme's
+  // surface token is translucent. Fading the entire sheet exposed both sets
+  // of text during navigation, so composite it over the opaque outer canvas.
+  const sheetBg = 'linear-gradient(var(--claude-sheet-bg, var(--bg-app)), var(--claude-sheet-bg, var(--bg-app))), var(--bg-outer, #171716)';
   const cardBg = isDarkMode
     ? 'var(--glass-surface, var(--claude-settings-card, #1C1C1A))'
     : 'var(--glass-surface, var(--claude-settings-card, #FFFFFF))';
@@ -278,15 +281,15 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Conectores"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
-          animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
+          initial={prefersReducedMotion ? false : { x: 32 }}
+          animate={{ x: 0 }}
+          exit={prefersReducedMotion ? undefined : { x: 32 }}
           transition={
             prefersReducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION
           }
           className="fixed inset-0 z-50 flex flex-col overflow-hidden"
           style={{
-            backgroundColor: sheetBg,
+            background: sheetBg,
             color: primaryText,
           }}
         >
