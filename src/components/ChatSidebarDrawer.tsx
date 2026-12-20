@@ -1,3 +1,4 @@
+import { ORION_FAST_TRANSITION, ORION_SHEET_TRANSITION } from './MotionPrimitives';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { ChatMode, ChatThread, MemoryCategory, OrionMemory, TabId } from '../types/meta';
 
-const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+
 
 export const CLAUDE_PINNED_CHATS_STORAGE_KEY = 'meta_claude_pinned_chats_v1';
 
@@ -235,32 +236,30 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Menu lateral de conversas, conectores e navegação"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.42, ease: IOS_SHEET_EASE }
-          }
           className="fixed inset-0 z-50 flex justify-start"
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.62)', willChange: 'opacity' }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-black/60"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={prefersReducedMotion ? { duration: 0 } : ORION_FAST_TRANSITION}
+          />
           <motion.aside
-            initial={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
-            animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
-            transition={
-              prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
-            }
-            className="w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none meta-glass-surface"
+            initial={prefersReducedMotion ? false : { x: '-100%' }}
+            animate={{ x: 0 }}
+            exit={prefersReducedMotion ? undefined : { x: '-100%' }}
+            transition={prefersReducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION}
+            className="relative w-[82vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl overflow-hidden select-none"
             style={{
               backgroundColor: drawerBg,
               borderColor: drawerBorder,
               color: primaryText,
               boxShadow: `inset -1px 0 0 ${glassSpecular}`,
-              willChange: 'transform',
             }}
           >
             {/* Top-left Editorial Serif Brand Header (00:44 & 00:49) */}
