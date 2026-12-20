@@ -23,7 +23,7 @@ export function useKeyboardOpen(): boolean {
       ? Math.max(window.innerHeight || 0, window.visualViewport?.height || 0)
       : 0,
   );
-  const blurTimerRef = useRef<number | null>(null);
+
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -49,51 +49,43 @@ export function useKeyboardOpen(): boolean {
       setKeyboardOpen(isOpen);
     };
 
-    const handleFocusIn = () => {
-      if (blurTimerRef.current !== null) {
-        window.clearTimeout(blurTimerRef.current);
-        blurTimerRef.current = null;
-      }
-      window.setTimeout(measure, 90);
-      window.setTimeout(measure, 240);
+    let pendingFrame: number | null = null;
+    let settleTimer: number | null = null;
+    const scheduleMeasure = () => {
+      if (pendingFrame !== null) return;
+      pendingFrame = window.requestAnimationFrame(() => {
+        pendingFrame = null;
+        measure();
+      });
     };
-
-    const handleFocusOut = () => {
-      if (blurTimerRef.current !== null) {
-        window.clearTimeout(blurTimerRef.current);
-      }
-      blurTimerRef.current = window.setTimeout(() => {
-        blurTimerRef.current = null;
-        if (!isEditableElement(document.activeElement)) {
-          measure();
-        }
-      }, 90);
+    const measureDuringChange = () => {
+      scheduleMeasure();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(scheduleMeasure, 240);
     };
-
     const handleOrientation = () => {
       baselineHeightRef.current = Math.max(
         window.innerHeight || 0,
         window.visualViewport?.height || 0,
       );
-      window.setTimeout(measure, 180);
+      measureDuringChange();
     };
 
     const vv = window.visualViewport;
-    vv?.addEventListener('resize', measure);
-    window.addEventListener('resize', measure);
+    vv?.addEventListener('resize', scheduleMeasure);
+    window.addEventListener('resize', scheduleMeasure);
     window.addEventListener('orientationchange', handleOrientation);
-    document.addEventListener('focusin', handleFocusIn);
-    document.addEventListener('focusout', handleFocusOut);
+    document.addEventListener('focusin', measureDuringChange);
+    document.addEventListener('focusout', measureDuringChange);
 
     return () => {
-      if (blurTimerRef.current !== null) {
-        window.clearTimeout(blurTimerRef.current);
-      }
-      vv?.removeEventListener('resize', measure);
-      window.removeEventListener('resize', measure);
+      if (pendingFrame !== null) window.cancelAnimationFrame(pendingFrame);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      vv?.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('resize', scheduleMeasure);
       window.removeEventListener('orientationchange', handleOrientation);
-      document.removeEventListener('focusin', handleFocusIn);
-      document.removeEventListener('focusout', handleFocusOut);
+      document.removeEventListener('focusin', measureDuringChange);
+      document.removeEventListener('focusout', measureDuringChange);
     };
   }, []);
 
