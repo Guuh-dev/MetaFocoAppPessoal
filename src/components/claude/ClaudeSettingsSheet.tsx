@@ -1,3 +1,4 @@
+import { ORION_FAST_TRANSITION, ORION_SHEET_TRANSITION } from '../MotionPrimitives';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -39,7 +40,6 @@ import {
 } from '../../utils/themeHelpers';
 import { ClaudeConnectorsGlyph } from '../ChatSidebarDrawer';
 
-const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 const IOS26_TOGGLE_SPRING = {
   type: 'spring' as const,
   stiffness: 310,
@@ -686,13 +686,12 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
+            prefersReducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION
           }
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden meta-glass-surface"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden"
           style={{
             backgroundColor: sheetBg,
             color: primaryText,
-            willChange: 'transform, opacity',
           }}
         >
           {/* Top Navigation Bar (00:51-01:19) */}
@@ -748,10 +747,9 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                 transition={
                   prefersReducedMotion
                     ? { duration: 0.05 }
-                    : { duration: 0.52, ease: IOS_SHEET_EASE }
+                    : ORION_FAST_TRANSITION
                 }
                 className="absolute inset-0 overflow-y-auto no-scrollbar px-4 pb-[max(2rem,env(safe-area-inset-bottom))]"
-                style={{ willChange: 'transform, opacity' }}
               >
                 <div className="max-w-[640px] w-full mx-auto space-y-3.5">
                   {/* ================= ROOT SCREEN (00:51-00:52) ================= */}
