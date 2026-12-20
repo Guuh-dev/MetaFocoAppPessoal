@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bell,
@@ -138,24 +138,38 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const levelInfo = calculateLevelProgress(state.totalXp);
-  const summary = calculateWeeklySummary(state, todayStr);
+  const { attributes, missions, habits, focusSessions } = state;
+  const summary = useMemo(
+    () => calculateWeeklySummary({ attributes, missions, habits, focusSessions }, todayStr),
+    [attributes, missions, habits, focusSessions, todayStr],
+  );
   const hour = now.getHours();
+  const attrMap = useMemo(() => new Map(attributes.map((a) => [a.id, a])), [attributes]);
 
-  const attrMap = new Map(state.attributes.map((a) => [a.id, a]));
+  const { overdueMissions, todayPending, completedToday, activeList } = useMemo(() => {
+    const overdueMissions: Mission[] = [];
+    const todayPending: Mission[] = [];
+    const completedToday: Mission[] = [];
+    for (const mission of missions) {
+      if (mission.completed) {
+        if (mission.date === todayStr || toLocalDateISO(mission.completedAt) === todayStr) {
+          completedToday.push(mission);
+        }
+      } else if (isMissionOverdue(mission, todayStr)) {
+        overdueMissions.push(mission);
+      } else if (mission.date === todayStr) {
+        todayPending.push(mission);
+      }
+    }
 
-  // Active list: overdue missions sorted oldest first, then today's pending missions sorted by priority & time
-  const overdueMissions = state.missions
-    .filter((m) => isMissionOverdue(m, todayStr))
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  const todayPending = state.missions
-    .filter((m) => !m.completed && m.date === todayStr)
-    .sort((a, b) => {
+    overdueMissions.sort((a, b) => a.date.localeCompare(b.date));
+    todayPending.sort((a, b) => {
       if (Boolean(a.priority) !== Boolean(b.priority)) return a.priority ? -1 : 1;
       return (a.time || '23:59').localeCompare(b.time || '23:59');
     });
 
-  const activeList = [...overdueMissions, ...todayPending];
+    return { overdueMissions, todayPending, completedToday, activeList: [...overdueMissions, ...todayPending] };
+  }, [missions, todayStr]);
 
   useEffect(() => {
     if (activeList.length === 0 && missionFilter !== 'all') {
@@ -172,13 +186,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const activeFilterIndex = HOME_FILTER_OPTIONS.findIndex((o) => o.id === missionFilter);
 
-  const completedToday = state.missions.filter(
-    (m) => m.completed && (toLocalDateISO(m.completedAt) === todayStr || m.date === todayStr),
-  );
-
   // Detect real-time deviation (overdue or scheduled today mission passed its start time)
-  const delayedToday = todayPending.filter((m) => isMissionDelayedToday(m, todayStr, now));
-  const hasDeviation = overdueMissions.length > 0 || delayedToday.length > 0;
+  const delayedTodayCount = todayPending.reduce(
+    (count, mission) => count + Number(isMissionDelayedToday(mission, todayStr, now)),
+    0,
+  );
+  const hasDeviation = overdueMissions.length > 0 || delayedTodayCount > 0;
   const showDeviationBanner = hasDeviation && state.aiDeviationDismissedDate !== todayStr;
 
   // SVG Ring math
@@ -590,7 +603,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {overdueMissions.length > 0
                     ? `${overdueMissions.length} ${overdueMissions.length === 1 ? 'missão atrasada' : 'missões atrasadas'} na fila`
-                    : `${delayedToday.length} ${delayedToday.length === 1 ? 'bloco passou' : 'blocos passaram'} do horário hoje`}
+                    : `${delayedTodayCount} ${delayedTodayCount === 1 ? 'bloco passou' : 'blocos passaram'} do horário hoje`}
                 </p>
                 <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                   A IA pode ajustar seu dia em tempo real sem culpa.

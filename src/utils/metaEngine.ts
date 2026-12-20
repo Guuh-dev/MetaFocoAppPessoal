@@ -217,7 +217,10 @@ export interface WeeklySummary {
   topAttributeName: string;
 }
 
-export function calculateWeeklySummary(state: AppState, todayStr: string): WeeklySummary {
+export function calculateWeeklySummary(
+  state: Pick<AppState, 'missions' | 'habits' | 'focusSessions' | 'attributes'>,
+  todayStr: string,
+): WeeklySummary {
   const weekDates = getWeekDatesISO(todayStr);
   const weekSet = new Set(weekDates);
 
@@ -371,9 +374,9 @@ export function toggleHabitForDateInState(
 export function buildWeeklyChartSeries(
   state: AppState,
   todayStr: string,
+  summary = calculateWeeklySummary(state, todayStr),
 ): WeeklyHistoryEntry[] {
   const currentWeekStart = getWeekStartISO(todayStr);
-  const summary = calculateWeeklySummary(state, todayStr);
   const past = state.weeklyHistory.filter((w) => w.weekStart !== currentWeekStart).slice(-7);
   const current: WeeklyHistoryEntry = {
     weekLabel: `S${past.length + 1}`,
