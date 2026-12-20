@@ -632,7 +632,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const chatContentRef = useRef<HTMLDivElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
-  const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const pendingScrollFrame = useRef<number | null>(null);
   const isPinnedToBottomRef = useRef(true);
   const isScrollingToBottomRef = useRef(false);
   const userScrollIntentRef = useRef(false);
@@ -659,7 +659,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const isScrollableStyle =
         overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
       if (isScrollableStyle && inner.scrollHeight > inner.clientHeight + 4) {
-        scrollContainerRef.current = inner;
         return inner;
       }
     }
@@ -669,37 +668,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const isScrollableStyle =
         overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
       if (isScrollableStyle && candidate.scrollHeight > candidate.clientHeight + 4) {
-        scrollContainerRef.current = candidate;
         return candidate;
       }
       candidate = candidate.parentElement;
     }
-    scrollContainerRef.current = null;
     return null;
   }, []);
-  const getScrollTarget = useCallback((): HTMLElement => {
-    const root = findRealScrollRoot();
-    scrollContainerRef.current =
-      root || (document.scrollingElement || document.documentElement) as HTMLElement;
-    return scrollContainerRef.current;
-  }, [findRealScrollRoot]);
+  const getScrollTarget = useCallback((): HTMLElement =>
+    findRealScrollRoot() ?? (document.scrollingElement || document.documentElement) as HTMLElement,
+  [findRealScrollRoot]);
 
   const scrollToBottom = useCallback(
-    (behavior: ScrollBehavior = 'smooth') => {
-      if (!isPinnedToBottomRef.current) return;
-      const scrollAtLayoutEnd = () => {
-        if (!isPinnedToBottomRef.current) return;
+    (behavior: ScrollBehavior = 'auto') => {
+      if (pendingScrollFrame.current !== null || !isPinnedToBottomRef.current) return;
+      pendingScrollFrame.current = window.requestAnimationFrame(() => {
+        pendingScrollFrame.current = null;
+        if (!chatContentRef.current || !isPinnedToBottomRef.current || userScrollIntentRef.current) return;
         scrollElementToBottom(getScrollTarget(), behavior);
-      };
-
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(scrollAtLayoutEnd);
-        });
       });
     },
     [getScrollTarget],
   );
+
+  useEffect(() => () => {
+    if (pendingScrollFrame.current !== null) {
+      window.cancelAnimationFrame(pendingScrollFrame.current);
+      pendingScrollFrame.current = null;
+    }
+  }, []);
 
   const forceScrollToBottomNow = useCallback(() => {
     isPinnedToBottomRef.current = true;
@@ -787,24 +783,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
       : null;
 
   useEffect(() => {
+    if (activeSubTab !== 'chat') return;
     isPinnedToBottomRef.current = true;
+    userScrollIntentRef.current = false;
+    userScrollDirectionRef.current = null;
     scrollToBottom('auto');
   }, [activeThread.id, isAnonymousMode, activeSubTab, scrollToBottom]);
 
   useLayoutEffect(() => {
     scrollToBottom('auto');
-    const frameId = window.requestAnimationFrame(() => scrollToBottom('auto'));
-    return () => window.cancelAnimationFrame(frameId);
   }, [messages.length, loading, activeThread.id, scrollToBottom]);
 
   useEffect(() => {
+    if (activeSubTab !== 'chat') return;
     let observedScrollRoot: HTMLElement | null = null;
+    let pendingPinFrame: number | null = null;
     const updatePinnedState = () => {
       const scrollRoot = getScrollTarget();
       if (scrollRoot !== observedScrollRoot) {
-        observedScrollRoot?.removeEventListener('scroll', updatePinnedState);
         observedScrollRoot = scrollRoot;
-        observedScrollRoot.addEventListener('scroll', updatePinnedState, { passive: true });
         lastScrollTopRef.current = scrollRoot.scrollTop;
       }
       const previousScrollTop = lastScrollTopRef.current;
@@ -856,57 +853,48 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
     };
 
-    window.addEventListener('scroll', updatePinnedState, { passive: true });
-    document.addEventListener('scroll', updatePinnedState, { passive: true, capture: true });
+    const schedulePinnedCheck = () => {
+      if (pendingPinFrame !== null) return;
+      pendingPinFrame = window.requestAnimationFrame(() => {
+        pendingPinFrame = null;
+        updatePinnedState();
+      });
+    };
+    window.addEventListener('scroll', schedulePinnedCheck, { passive: true });
+    document.addEventListener('scroll', schedulePinnedCheck, { passive: true, capture: true });
     document.addEventListener('wheel', markUserScrollIntent, { passive: true });
     document.addEventListener('touchmove', markUserScrollIntent, { passive: true });
     document.addEventListener('keydown', markKeyboardScrollIntent);
-    updatePinnedState();
+    schedulePinnedCheck();
 
     const observer =
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            if (isPinnedToBottomRef.current && !userScrollIntentRef.current) {
-              scrollToBottom('auto');
-            }
-            updatePinnedState();
+            scrollToBottom();
+            schedulePinnedCheck();
           });
     [chatRootRef.current, chatContentRef.current, messageListRef.current].forEach((element) => {
       if (element) observer?.observe(element);
     });
     return () => {
       observer?.disconnect();
-      observedScrollRoot?.removeEventListener('scroll', updatePinnedState);
-      window.removeEventListener('scroll', updatePinnedState);
-      document.removeEventListener('scroll', updatePinnedState, true);
+      if (pendingPinFrame !== null) window.cancelAnimationFrame(pendingPinFrame);
+      window.removeEventListener('scroll', schedulePinnedCheck);
+      document.removeEventListener('scroll', schedulePinnedCheck, true);
       document.removeEventListener('wheel', markUserScrollIntent);
       document.removeEventListener('touchmove', markUserScrollIntent);
       document.removeEventListener('keydown', markKeyboardScrollIntent);
     };
-  }, [activeThread.id, getScrollTarget, scrollToBottom]);
+  }, [activeThread.id, activeSubTab, isAnonymousMode, getScrollTarget, scrollToBottom]);
 
   useEffect(() => {
-    if (!isKeyboardOpen || messages.length === 0) return;
-    const scrollToBottomAfterKeyboard = () => {
-      if (userScrollIntentRef.current && !isPinnedToBottomRef.current) return;
-      isPinnedToBottomRef.current = true;
-      scrollElementToBottom(getScrollTarget(), 'auto');
-      scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
-    };
-    scrollToBottomAfterKeyboard();
-    const t1 = window.setTimeout(scrollToBottomAfterKeyboard, 80);
-    const t2 = window.setTimeout(scrollToBottomAfterKeyboard, 220);
-    const t3 = window.setTimeout(scrollToBottomAfterKeyboard, 380);
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    vv?.addEventListener('resize', scrollToBottomAfterKeyboard);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.clearTimeout(t3);
-      vv?.removeEventListener('resize', scrollToBottomAfterKeyboard);
-    };
-  }, [isKeyboardOpen, messages.length, getScrollTarget]);
+    if (!isKeyboardOpen || activeSubTab !== 'chat' || messages.length === 0) return;
+    const onViewportResize = () => scrollToBottom();
+    onViewportResize();
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    return () => window.visualViewport?.removeEventListener('resize', onViewportResize);
+  }, [isKeyboardOpen, activeSubTab, messages.length, scrollToBottom]);
 
   const markActionState = (messageId: string, patch: { aplicado?: boolean; recusado?: boolean }) => {
     updateDisplayedMessages((prev) =>
@@ -3275,9 +3263,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 plusButtonRef={plusButtonRef}
                 onVoiceModeClick={() => setSettingsOpen(true)}
                 onFocusChange={(focused) => {
-                  if (focused && messages.length > 0) {
-                    window.setTimeout(() => scrollToBottom('smooth'), 120);
-                  }
+                  if (focused && messages.length > 0) scrollToBottom();
                 }}
               />
             </div>
