@@ -78,6 +78,7 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
   const [checkedIndices, setCheckedIndices] = useState<Set<number>>(new Set());
   const [syncToGoogle, setSyncToGoogle] = useState(false);
   const resultsRef = useRef<HTMLDivElement | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     if (plan) {
@@ -88,8 +89,11 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
   }, [plan]);
 
   useEffect(() => {
+    requestIdRef.current += 1;
+    setLoading(false);
     if (open) {
       setMode(initialMode === 'deviation' ? 'replan' : initialMode);
+      setTiredToday(false);
       setError(null);
       setPlan(null);
       setCheckedIndices(new Set());
@@ -109,6 +113,7 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
       return;
     }
 
+    const currentRequestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     setPlan(null);
@@ -117,11 +122,12 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
       const result = await requestAIPlan({
         mode: initialMode === 'deviation' && mode === 'replan' ? 'deviation' : mode,
         objective: objective.trim(),
-        tiredToday,
+        tiredToday: mode === 'replan' ? tiredToday : false,
         state,
         todayStr,
         calendarEvents: googleEvents,
       });
+      if (currentRequestId !== requestIdRef.current) return;
       const safeMissoes = Array.isArray(result?.missoes) ? result.missoes : [];
       if (safeMissoes.length === 0) {
         throw new Error('A IA não retornou missões desta vez. Tente detalhar um pouco mais seu objetivo.');
@@ -137,13 +143,16 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
       setSyncToGoogle(wantsCalendar);
       setCheckedIndices(new Set(safeMissoes.map((_, i) => i)));
     } catch (err) {
+      if (currentRequestId !== requestIdRef.current) return;
       setError(
         err instanceof Error
           ? err.message
           : 'Não foi possível conectar com a IA agora. Sua agenda continua intacta.',
       );
     } finally {
-      setLoading(false);
+      if (currentRequestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -211,6 +220,8 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
                 onClick={() => {
                   setMode(card.id);
                   setError(null);
+                  setPlan(null);
+                  setCheckedIndices(new Set());
                 }}
                 className="w-full rounded-[18px] p-3.5 border flex items-start gap-3 text-left transition-colors"
                 style={{
@@ -318,7 +329,7 @@ export const AIPlannerModal: React.FC<AIPlannerModalProps> = ({
                 className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 ml-2"
                 style={{
                   backgroundColor: tiredToday ? 'var(--pastel-amber-fg)' : 'var(--bg-card-soft)',
-                  color: '#fff',
+                  color: 'var(--accent-fg)',
                 }}
               >
                 {tiredToday && <Check size={12} strokeWidth={3} />}

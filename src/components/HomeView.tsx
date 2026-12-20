@@ -154,6 +154,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const activeList = [...overdueMissions, ...todayPending];
 
+  useEffect(() => {
+    if (activeList.length === 0 && missionFilter !== 'all') {
+      setMissionFilter('all');
+    }
+  }, [activeList.length, missionFilter]);
+
   const visibleActiveList =
     missionFilter === 'overdue'
       ? overdueMissions
@@ -493,10 +499,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             data-testid="welcome-goal-banner"
             role="region"
             aria-label="Meta principal de 30 dias"
-            initial={{ opacity: 0, height: 0, y: -6 }}
-            animate={{ opacity: 1, height: 'auto', y: 0 }}
-            exit={{ opacity: 0, height: 0, y: -6 }}
-            transition={{ duration: 0.36, ease: META_EASE }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -6 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto', y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.36, ease: META_EASE }}
             className="overflow-hidden"
           >
             <div
@@ -551,7 +557,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={onDismissWelcomeGoal}
                   aria-label="Dispensar meta"
                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-90"
-                  style={{ color: 'var(--text-muted)' }}
+                  style={{ color: 'var(--text-secondary)' }}
                 >
                   <X size={16} />
                 </button>
@@ -567,10 +573,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <motion.div
             role="region"
             aria-label="Aviso de desvio na rotina"
-            initial={{ opacity: 0, height: 0, y: -6 }}
-            animate={{ opacity: 1, height: 'auto', y: 0 }}
-            exit={{ opacity: 0, height: 0, y: -6 }}
-            transition={{ duration: 0.38, ease: META_EASE }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -6 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, height: 'auto', y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.38, ease: META_EASE }}
             className="overflow-hidden"
           >
             <div
@@ -603,7 +609,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={onDismissDeviationAlert}
                 aria-label="Dispensar aviso por hoje"
                 className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-90"
-                style={{ color: 'var(--text-muted)' }}
+                style={{ color: 'var(--text-secondary)' }}
               >
                 <X size={16} />
               </button>
@@ -638,15 +644,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <motion.span
                     key={burst.id}
                     aria-hidden="true"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.9 }}
-                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: -4, scale: 1 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.96 }}
-                    transition={{ duration: 0.42, ease: META_EASE }}
-                    className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.92 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -12, scale: 0.96 }}
+                    transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: META_EASE }}
+                    className="meta-glass-pill pointer-events-none absolute right-0 -top-8 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
                     style={{
-                      backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                      backgroundColor: 'var(--glass-dock-bg, var(--bg-hero))',
                       borderColor: 'var(--glass-accent, var(--accent))',
                       color: 'var(--glass-accent, var(--accent))',
+                      boxShadow:
+                        'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 6px 18px rgba(0, 0, 0, 0.14)',
                     }}
                   >
                     {burst.text}
@@ -899,10 +907,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   return (
                     <div
                       key={mission.id}
-                      className="rounded-[18px] p-3 border flex items-center gap-3 opacity-75 transition-opacity"
+                      className="meta-glass-surface rounded-[18px] p-3 border flex items-center gap-3 opacity-80 transition-opacity"
                       style={{
-                        backgroundColor: 'var(--bg-card-soft)',
-                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                        boxShadow:
+                          'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.16)), 0 4px 14px rgba(0, 0, 0, 0.05)',
                       }}
                     >
                       <IconBadge
@@ -923,7 +933,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </p>
                         <p
                           className="text-[11.5px] tabular-nums"
-                          style={{ color: 'var(--text-muted)' }}
+                          style={{ color: 'var(--text-secondary)' }}
                         >
                           +{mission.xp} XP · +{mission.coins} moedas
                         </p>
@@ -979,15 +989,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <motion.span
                     key={burst.id}
                     aria-hidden="true"
-                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.9 }}
-                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: -4, scale: 1 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -22, scale: 0.96 }}
-                    transition={{ duration: 0.42, ease: META_EASE }}
-                    className="pointer-events-none absolute right-20 -top-2 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.92 }}
+                    animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -12, scale: 0.96 }}
+                    transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: META_EASE }}
+                    className="meta-glass-pill pointer-events-none absolute right-0 -top-8 z-20 px-2.5 py-1 rounded-full border text-[11.5px] font-bold tabular-nums whitespace-nowrap shadow-sm"
                     style={{
-                      backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                      backgroundColor: 'var(--glass-dock-bg, var(--bg-hero))',
                       borderColor: 'var(--glass-accent, var(--accent))',
                       color: 'var(--glass-accent, var(--accent))',
+                      boxShadow:
+                        'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 6px 18px rgba(0, 0, 0, 0.14)',
                     }}
                   >
                     {burst.text}
@@ -1102,7 +1114,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           : 'var(--glass-rim-side, var(--border-subtle))',
                         color: doneToday
                           ? 'var(--glass-accent-fg, var(--accent-fg))'
-                          : 'var(--text-muted)',
+                          : 'var(--text-secondary)',
                       }}
                     >
                       <Check size={15} strokeWidth={2.4} />

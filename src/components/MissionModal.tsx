@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Calendar,
@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Attribute, Difficulty, Mission } from '../types/meta';
-import { DIFFICULTY_REWARDS, addDaysISO } from '../utils/metaEngine';
+import { DIFFICULTY_REWARDS, addDaysISO, formatDateISO, parseDateISO } from '../utils/metaEngine';
 import { buildGoogleCalendarTemplateUrl } from '../utils/calendarHelpers';
 import { MISSION_NOTIFICATION_SYMBOLS } from '../services/nativeNotifications';
 import { BottomSheetModal, SmoothCollapse } from './MotionPrimitives';
@@ -71,9 +71,22 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   const [error, setError] = useState('');
 
   const tomorrowStr = addDaysISO(todayStr, 1);
+  const prevOpenRef = useRef(false);
+  const prevMissionIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      prevOpenRef.current = false;
+      prevMissionIdRef.current = undefined;
+      return;
+    }
+    const currentMissionId = initialMission?.id;
+    const justOpened = !prevOpenRef.current;
+    const missionChanged = prevMissionIdRef.current !== currentMissionId;
+    prevOpenRef.current = true;
+    prevMissionIdRef.current = currentMissionId;
+    if (!justOpened && !missionChanged) return;
+
     setError('');
     if (initialMission) {
       setTitle(initialMission.title);
@@ -133,6 +146,15 @@ export const MissionModal: React.FC<MissionModalProps> = ({
     const trimmed = title.trim();
     if (!trimmed) {
       setError('Escreva o que você vai fazer.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      setError('Escolha uma data válida.');
+      return;
+    }
+    const parsedDate = parseDateISO(date);
+    if (Number.isNaN(parsedDate.getTime()) || formatDateISO(parsedDate) !== date) {
+      setError('Escolha uma data válida.');
       return;
     }
     onSave(
@@ -276,8 +298,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
               placeholder="Ex.: 30 min de inglês + 10 frases"
               className="w-full min-h-[48px] rounded-[16px] px-4 text-[15px] border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: error ? 'var(--pastel-rose-fg)' : 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: error ? 'var(--pastel-rose-fg)' : 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -343,8 +365,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                 onChange={(e) => setTime(e.target.value)}
                 className="ml-auto min-w-[118px] min-h-[40px] rounded-full px-2.5 text-[12.5px] font-semibold tabular-nums border outline-none text-center"
                 style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -355,11 +377,14 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                 type="date"
                 aria-label="Data personalizada"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  if (error) setError('');
+                }}
                 className="w-full min-h-[42px] rounded-[14px] px-3.5 text-[13.5px] tabular-nums border outline-none"
                 style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -426,8 +451,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
           <div
             className="rounded-[16px] p-3.5 border space-y-2.5"
             style={{
-              backgroundColor: 'var(--bg-card)',
-              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--glass-surface, var(--bg-card))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
             }}
           >
             <div className="flex items-center justify-between gap-3">
@@ -574,8 +599,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                       onChange={(e) => setDurationMin(Number(e.target.value))}
                       className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] tabular-nums border outline-none"
                       style={{
-                        backgroundColor: 'var(--bg-card)',
-                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                        borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                         color: 'var(--text-primary)',
                       }}
                     />
@@ -587,8 +612,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                     aria-pressed={priority}
                     className="min-h-[40px] rounded-[12px] px-2 border text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors"
                     style={{
-                      backgroundColor: priority ? 'var(--bg-hero)' : 'var(--bg-card)',
-                      borderColor: priority ? 'var(--accent)' : 'var(--border-subtle)',
+                      backgroundColor: priority ? 'var(--bg-hero)' : 'var(--glass-surface, var(--bg-card))',
+                      borderColor: priority ? 'var(--accent)' : 'var(--glass-rim-side, var(--border-subtle))',
                       color: priority ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
                   >
@@ -605,8 +630,8 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                   aria-label="Notas da missão"
                   className="w-full rounded-[14px] p-3 text-[13px] border outline-none resize-none"
                   style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                     color: 'var(--text-primary)',
                   }}
                 />

@@ -84,6 +84,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
   const [markMissionCompleted, setMarkMissionCompleted] = useState(true);
   const intervalRef = useRef<number | null>(null);
   const endAtMsRef = useRef<number | null>(null);
+  const prevOpenRef = useRef(false);
 
   const selectedMission = availableMissions.find((m) => m.id === selectedMissionId);
   const missionLabel = selectedMission?.title || 'Foco livre';
@@ -94,9 +95,13 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      prevOpenRef.current = false;
       if (intervalRef.current) window.clearInterval(intervalRef.current);
       return;
     }
+    if (prevOpenRef.current) return;
+    prevOpenRef.current = true;
+
     setPhase('setup');
     setPaused(false);
     setEndAtMs(null);
@@ -119,7 +124,8 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
       setDurationMin(25);
       setSecondsLeft(25 * 60);
     }
-  }, [open, initialMission, availableMissions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMission]);
 
   const syncWallClockRemaining = useCallback(() => {
     const targetEndMs = endAtMsRef.current;
@@ -348,9 +354,24 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
                   color: 'var(--text-primary)',
                 }}
               >
-                <option value="">Foco livre</option>
+                <option
+                  value=""
+                  style={{
+                    backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Foco livre
+                </option>
                 {availableMissions.map((m) => (
-                  <option key={m.id} value={m.id}>
+                  <option
+                    key={m.id}
+                    value={m.id}
+                    style={{
+                      backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
                     {m.title} ({m.durationMin}m)
                   </option>
                 ))}
@@ -591,7 +612,7 @@ export const FocusModeModal: React.FC<FocusModeModalProps> = ({
                     onClick={handleAbortClose}
                     className="flex-1 min-h-[38px] rounded-full text-[12.5px] font-semibold"
                     style={{
-                      backgroundColor: 'var(--pastel-rose-fg)',
+                      backgroundColor: '#DC2626',
                       color: '#FFFFFF',
                     }}
                   >

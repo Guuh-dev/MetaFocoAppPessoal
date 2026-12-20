@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -145,6 +145,15 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
   const [showTokenFallback, setShowTokenFallback] = useState(false);
   const [externalTokenInput, setExternalTokenInput] = useState('');
   const [connectingToken, setConnectingToken] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setExternalTokenInput('');
+      setShowTokenFallback(false);
+      setShow403Help(false);
+      setShowColorLegend(false);
+    }
+  }, [open]);
 
   const handleSignInClick = async () => {
     setSigningIn(true);
@@ -648,7 +657,7 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                               type="button"
                               onClick={() => void onRemoveExtraAccount(email)}
                               aria-label={`Remover conta ${email}`}
-                              className="opacity-70 hover:opacity-100"
+                              className="min-w-[28px] min-h-[28px] -mr-1 rounded-full flex items-center justify-center opacity-75 hover:opacity-100"
                             >
                               <X size={12} />
                             </button>
@@ -696,12 +705,18 @@ export const CalendarSyncModal: React.FC<CalendarSyncModalProps> = ({
                             </div>
                             {colorInfo && (
                               <span
-                                className="text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0"
+                                className="inline-flex items-center gap-1.5 text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 border"
                                 style={{
                                   backgroundColor: `${colorInfo.hex}22`,
-                                  color: colorInfo.hex,
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-primary)',
                                 }}
                               >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: colorInfo.hex }}
+                                  aria-hidden="true"
+                                />
                                 {colorInfo.name}
                               </span>
                             )}

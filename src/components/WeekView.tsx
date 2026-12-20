@@ -158,6 +158,29 @@ export const WeekView: React.FC<WeekViewProps> = ({
     });
   };
 
+  const syncDisplayMonthToISO = (iso: string) => {
+    const d = parseDateISO(iso);
+    const nextYear = d.getFullYear();
+    const nextMonth = d.getMonth();
+    setDisplayMonth((prev) =>
+      prev.year === nextYear && prev.month === nextMonth
+        ? prev
+        : { year: nextYear, month: nextMonth },
+    );
+  };
+
+  const handleSelectDate = (iso: string) => {
+    setSelectedDate(iso);
+    syncDisplayMonthToISO(iso);
+  };
+
+  const handleChangeViewMode = (nextMode: 'week' | 'month') => {
+    setViewMode(nextMode);
+    if (nextMode === 'month') {
+      syncDisplayMonthToISO(selectedDate);
+    }
+  };
+
   return (
     <div className="space-y-5 pb-28">
       {/* Header */}
@@ -254,7 +277,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setViewMode(tab.id)}
+              onClick={() => handleChangeViewMode(tab.id)}
               className="relative z-10 min-h-[36px] rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 active:scale-[0.97]"
               style={{
                 color: active ? 'var(--glass-accent, var(--accent))' : 'var(--text-secondary)',
@@ -312,17 +335,17 @@ export const WeekView: React.FC<WeekViewProps> = ({
           duration: prefersReducedMotion ? 0.01 : 0.58,
           ease: RESTRAINED_REVEAL_EASE,
         }}
-        className="meta-glass-surface rounded-[24px] p-4 border overflow-hidden will-change-transform"
+        className="meta-glass-surface relative rounded-[24px] p-4 border overflow-hidden will-change-transform"
         style={GLASS_CARD_STYLE}
       >
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence mode="popLayout" initial={false}>
         {viewMode === 'month' ? (
           <motion.div
             key={`month-${displayMonth.year}-${displayMonth.month}`}
             initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-            transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: RESTRAINED_REVEAL_EASE }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.18, ease: RESTRAINED_REVEAL_EASE }}
           >
             <div className="flex items-center justify-between mb-3 px-1">
               <button
@@ -353,7 +376,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 <span
                   key={idx}
                   className="text-[11px] font-semibold py-1"
-                  style={{ color: 'var(--text-muted)' }}
+                  style={{ color: 'var(--text-secondary)' }}
                 >
                   {letter}
                 </span>
@@ -375,7 +398,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   <button
                     key={iso}
                     type="button"
-                    onClick={() => setSelectedDate(iso)}
+                    onClick={() => handleSelectDate(iso)}
                     aria-label={`Selecionar dia ${dayNum} de ${MONTH_NAMES_PT[displayMonth.month]}`}
                     aria-pressed={isSelected}
                     className="flex flex-col items-center justify-center py-1 rounded-xl transition-transform active:scale-[0.97]"
@@ -437,7 +460,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
             initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-            transition={{ duration: prefersReducedMotion ? 0.01 : 0.42, ease: RESTRAINED_REVEAL_EASE }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.18, ease: RESTRAINED_REVEAL_EASE }}
             className="grid grid-cols-7 gap-1.5"
           >
             {weekDates.map((iso) => {
@@ -454,7 +477,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 <button
                   key={iso}
                   type="button"
-                  onClick={() => setSelectedDate(iso)}
+                  onClick={() => handleSelectDate(iso)}
                   aria-pressed={isSelected}
                   className="meta-glass-pill flex flex-col items-center py-2 px-1 rounded-[18px] border transition-all duration-200 active:scale-[0.97]"
                   style={{
@@ -489,7 +512,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                     className="w-6 h-1 rounded-full overflow-hidden mt-2"
                     style={{
                       backgroundColor: isSelected
-                        ? 'rgba(255,255,255,0.28)'
+                        ? 'color-mix(in srgb, var(--glass-accent-fg) 24%, transparent)'
                         : 'var(--border-strong)',
                     }}
                   >
@@ -513,7 +536,6 @@ export const WeekView: React.FC<WeekViewProps> = ({
 
       {/* Selected Day Missions — Restrained Section Reveal (580ms) + Critically Damped Fluid Appear (560ms) */}
       <motion.section
-        key={selectedDate}
         aria-label="Missões do dia selecionado"
         initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -555,26 +577,46 @@ export const WeekView: React.FC<WeekViewProps> = ({
             initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={prefersReducedMotion ? { duration: 0.01 } : CRITICALLY_DAMPED_SPRING}
-            className="meta-glass-surface rounded-[18px] px-4 py-4 border text-[13.5px] flex items-center justify-between gap-3"
+            className="meta-glass-surface rounded-[18px] px-4 py-4 border text-[13.5px] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             style={{
               ...GLASS_CARD_STYLE,
               color: 'var(--text-secondary)',
             }}
           >
-            <span>Nada agendado para este dia.</span>
-            <button
-              type="button"
-              onClick={onOpenAIReplan}
-              aria-label="Pedir ao Orion para planejar este dia"
-              className="meta-glass-pill min-h-[34px] px-3 rounded-full border text-[12px] font-semibold shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
-              style={{
-                backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
-                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
-                color: 'var(--glass-accent, var(--accent))',
-              }}
-            >
-              Planejar com Orion
-            </button>
+            <span>
+              {selectedDayGoogleEvents.length > 0
+                ? 'Nenhuma missão do META neste dia (há eventos do Google Calendar abaixo).'
+                : 'Nada agendado para este dia.'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenNewMission && (
+                <button
+                  type="button"
+                  onClick={() => onOpenNewMission(selectedDate)}
+                  className="meta-glass-pill min-h-[34px] px-3 rounded-full border text-[12px] font-semibold shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
+                  style={{
+                    backgroundColor: 'var(--glass-accent, var(--accent))',
+                    borderColor: 'var(--glass-accent, var(--accent))',
+                    color: 'var(--glass-accent-fg, var(--accent-fg))',
+                  }}
+                >
+                  + Criar missão
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenAIReplan}
+                aria-label="Pedir ao Orion para planejar este dia"
+                className="meta-glass-pill min-h-[34px] px-3 rounded-full border text-[12px] font-semibold shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
+                style={{
+                  backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
+                  color: 'var(--glass-accent, var(--accent))',
+                }}
+              >
+                Planejar com Orion
+              </button>
+            </div>
           </motion.div>
         ) : (
           <div className="space-y-2">
