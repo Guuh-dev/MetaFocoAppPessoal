@@ -10,6 +10,8 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 - Implemented and independently reviewed fail-closed MCP scope validation on `fix/v3-mcp-scopes`, commit `73cb7db`; [PR #131](https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/131) targets `develop/v3`. The regression failed against the baseline and passes after the fix. Existing tokens are unchanged. The PR passed GitHub CI and security workflows and was merged into `develop/v3`; it has not been deployed to production.
 - Confirmed access to GitHub through the connector. Terminal Git access failed because the configured proxy was unreachable. No personal credentials were present in the environment status.
 
+- Privacy fix on `fix/v3-firestore-privacy`: Firestore errors are reduced to an operation and allowlisted code; tests cover raw messages, document paths and unknown codes. Validation passed locally; integration and production rollout remain pending.
+
 ## In progress / next
 
 - Finish the full feature and trust-boundary inventory, inspect all workflows and relevant commit history, and test actual behavior with isolated data.
