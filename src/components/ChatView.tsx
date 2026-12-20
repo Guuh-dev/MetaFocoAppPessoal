@@ -319,7 +319,7 @@ function DraftComposer({ draft, ...props }: DraftComposerProps) {
   return <ClaudeComposer {...props} value={text} onChange={draft.setText} />;
 }
 
-function renderMessageBody(content: string): React.ReactNode {
+const MessageBody = React.memo(function MessageBody({ content }: { content: string }) {
   const blocks = parseMarkdownMessageBlocks(content);
   return (
     <div className="space-y-1.5">
@@ -377,7 +377,7 @@ function renderMessageBody(content: string): React.ReactNode {
       })}
     </div>
   );
-}
+});
 
 const OrionMark: React.FC<{ size?: number; active?: boolean }> = ({
   size = 16,
@@ -2670,6 +2670,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   )}
 
+                  <AnimatePresence key={isAnonymousMode ? 'anonymous' : activeThread.id} initial={false}>
                   {messages.map((msg, msgIdx) => {
                     const isUser = msg.role === 'user';
                     const isLastAssistant = !isUser && msgIdx === messages.length - 1;
@@ -2712,7 +2713,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               ? ORION_SPRING_BUBBLE
                               : ORION_TOKEN_RISE
                         }
-                        style={{ willChange: 'transform, opacity' }}
                         className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
                       >
                         {isUser ? (
@@ -2895,7 +2895,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               }`}
                               style={{ color: 'var(--text-primary)' }}
                             >
-                              {renderMessageBody(msg.content)}
+                              <MessageBody content={msg.content} />
                             </div>
 
                             <ChatActionCards
@@ -3026,6 +3026,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </motion.div>
                     );
                   })}
+                  </AnimatePresence>
 
                   {(loading ||
                     (pendingPermission?.kind === 'app' && pendingPermission.stagedMessage)) &&
