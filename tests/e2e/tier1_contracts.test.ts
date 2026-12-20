@@ -933,10 +933,9 @@ test('T1-61: ChatView keeps scroll pinned during Android keyboard resize unless 
     'updatePinnedState must only unpin when userScrollIntentRef.current is true (not on viewport shrink)',
   );
   assert.ok(
-    /scrollToBottomAfterKeyboard[\s\S]*?scrollElementToBottom\(getScrollTarget\(\),\s*'auto'\)[\s\S]*?scrollEndRef\.current\?\.scrollIntoView/.test(
-      chatSrc,
-    ),
-    'Keyboard open effect must force bottom alignment via scrollElementToBottom and scrollIntoView',
+    /const onViewportResize = \(\) => scrollToBottom\(\);[\s\S]*?visualViewport\?\.addEventListener\('resize', onViewportResize\)/.test(chatSrc) &&
+      /pendingScrollFrame\.current = window\.requestAnimationFrame\([\s\S]*?!isPinnedToBottomRef\.current \|\| userScrollIntentRef\.current\) return;[\s\S]*?scrollElementToBottom\(getScrollTarget\(\), behavior\)/.test(chatSrc),
+    'Keyboard resize must use the frame-batched bottom alignment and yield to manual scroll',
   );
 });
 
