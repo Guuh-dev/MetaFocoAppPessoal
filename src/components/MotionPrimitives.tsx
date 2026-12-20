@@ -261,11 +261,11 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   children,
 }) => {
   const isNativeApp = Capacitor.isNativePlatform();
+  const reducedMotion = useReducedMotion();
+  const panelTransition = reducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION;
   const resolvedSheetStyle: React.CSSProperties = {
     backgroundColor: 'var(--claude-sheet-bg, var(--bg-sheet, var(--bg-app)))',
     color: 'var(--text-primary)',
-    backdropFilter: 'blur(24px) saturate(150%)',
-    WebkitBackdropFilter: 'blur(24px) saturate(150%)',
     borderTop: '1px solid var(--glass-rim-side, var(--border-subtle))',
     ...sheetStyle,
   };
@@ -282,13 +282,9 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={ariaLabel}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.34, ease: META_EASE }}
           className={`fixed inset-0 z-50 flex justify-center ${
             isNativeApp ? 'items-end p-0' : 'items-end md:items-center p-0 md:p-4'
-          } ${backdropClassName}`}
+          }`}
           onClick={(e) => {
             if (e.target === e.currentTarget && onBackdropClick) {
               onBackdropClick();
@@ -296,11 +292,19 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           }}
         >
           <motion.div
-            initial={{ opacity: 0, y: 42, scale: 0.975 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 32, scale: 0.98 }}
-            transition={SPRING_SHEET}
-            className={resolvedSheetClassName}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 ${backdropClassName}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={panelTransition}
+          />
+          <motion.div
+            initial={reducedMotion ? false : { y: 28 }}
+            animate={{ y: 0 }}
+            exit={reducedMotion ? undefined : { y: 24 }}
+            transition={panelTransition}
+            className={`relative ${resolvedSheetClassName}`}
             style={resolvedSheetStyle}
           >
             {children}
