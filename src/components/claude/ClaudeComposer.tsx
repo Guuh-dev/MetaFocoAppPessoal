@@ -221,6 +221,7 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
   const hasText = value.trim().length > 0;
   const hasAttachments = attachments.length > 0;
   const canSend = (hasText || hasAttachments) && !disabled && !isLoading;
+  const primaryAction = isLoading ? 'stop' : hasText || hasAttachments ? 'send' : 'voice';
 
   const isExpanded = Boolean(
     forceExpanded ||
@@ -571,16 +572,15 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
             )}
           </>
         ) : (
-          /* EXPANDED 2-ROW CARD (Glass Search & Composer Capsule 480ms) */
+          /* Expanded composer */
           <motion.div
             initial={prefersReducedMotion ? false : { opacity: 0.72, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.48, ease: CAPSULE_EASE }
+                : { duration: 0.2, ease: CAPSULE_EASE }
             }
-            style={{ willChange: 'transform, opacity' }}
             className="flex flex-col"
           >
             {/* Optional Removable Attachment Chips Row */}
@@ -755,73 +755,41 @@ const ClaudeComposerInner: React.FC<ClaudeComposerProps> = ({
                   <Mic size={19} strokeWidth={1.85} className="relative z-10" />
                 </button>
 
-                {/* Primary 34px Circular Action Button (Stop ■ | Send ↑ | Voice Waveform |||) */}
-                <AnimatePresence mode="wait" initial={false}>
-                  {isLoading ? (
-                    <motion.button
-                      key="stop"
-                      type="button"
-                      onClick={() => onStop?.()}
-                      aria-label="Parar resposta"
-                      initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={prefersReducedMotion ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
-                      transition={{ duration: 0.14 }}
-                      style={{
-                        backgroundColor: 'var(--text-primary, #F2F0EA)',
-                        color: 'var(--claude-cta-fg, #141413)',
-                      }}
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95"
-                    >
-                      <span className="w-3 h-3 rounded-[2.5px] bg-current block" />
-                    </motion.button>
-                  ) : hasText || hasAttachments ? (
-                    <motion.button
-                      key="send"
-                      type="button"
-                      disabled={!canSend}
-                      onClick={handleSubmitAction}
-                      aria-label="Enviar mensagem"
-                      initial={prefersReducedMotion ? false : { scale: 0.82, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={prefersReducedMotion ? { opacity: 0 } : { scale: 0.82, opacity: 0 }}
-                      transition={{ duration: 0.14 }}
-                      style={{
-                        backgroundColor: 'var(--claude-coral, #D97757)',
-                        color: 'var(--glass-accent-fg, var(--accent-fg, #FFFFFF))',
-                      }}
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-45"
-                    >
-                      <ArrowUp size={18} strokeWidth={2.5} />
-                    </motion.button>
-                  ) : (
-                    <motion.button
-                      key="voice"
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        if (onVoiceModeClick) {
-                          onVoiceModeClick();
-                        } else {
-                          handleToggleDictation();
-                        }
-                      }}
-                      aria-label="Modo de voz"
-                      initial={prefersReducedMotion ? false : { scale: 0.85, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={prefersReducedMotion ? { opacity: 0 } : { scale: 0.85, opacity: 0 }}
-                      transition={{ duration: 0.2, ease: CAPSULE_EASE }}
-                      style={{
-                        willChange: 'transform, opacity',
-                        backgroundColor: 'var(--text-primary, #F2F0EA)',
-                        color: 'var(--claude-cta-fg, #141413)',
-                      }}
-                      className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform duration-150 active:scale-[0.97] disabled:opacity-40"
-                    >
-                      <WaveformBarsGlyph />
-                    </motion.button>
-                  )}
-                </AnimatePresence>
+                <button
+                  type="button"
+                  disabled={primaryAction === 'send' ? !canSend : primaryAction === 'voice' && disabled}
+                  onClick={() => {
+                    if (primaryAction === 'stop') onStop?.();
+                    else if (primaryAction === 'send') handleSubmitAction();
+                    else if (onVoiceModeClick) onVoiceModeClick();
+                    else handleToggleDictation();
+                  }}
+                  aria-label={
+                    primaryAction === 'stop'
+                      ? 'Parar resposta'
+                      : primaryAction === 'send' ? 'Enviar mensagem' : 'Modo de voz'
+                  }
+                  className="w-[34px] h-[34px] rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-45"
+                  style={{
+                    backgroundColor: primaryAction === 'send' ? 'var(--claude-coral, #D97757)' : 'var(--text-primary, #F2F0EA)',
+                    color: primaryAction === 'send'
+                      ? 'var(--glass-accent-fg, var(--accent-fg, #FFFFFF))'
+                      : 'var(--claude-cta-fg, #141413)',
+                  }}
+                >
+                  <motion.span
+                    key={primaryAction}
+                    aria-hidden="true"
+                    initial={prefersReducedMotion ? false : { scale: 0.86 }}
+                    animate={{ scale: 1 }}
+                    transition={{ duration: prefersReducedMotion ? 0 : 0.16, ease: CAPSULE_EASE }}
+                    className="flex items-center justify-center"
+                  >
+                    {primaryAction === 'stop'
+                      ? <span className="w-3 h-3 rounded-[2.5px] bg-current block" />
+                      : primaryAction === 'send' ? <ArrowUp size={18} strokeWidth={2.5} /> : <WaveformBarsGlyph />}
+                  </motion.span>
+                </button>
               </div>
             </div>
           </motion.div>
