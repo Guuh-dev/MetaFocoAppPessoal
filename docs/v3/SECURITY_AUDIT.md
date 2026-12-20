@@ -20,4 +20,8 @@ The [Gemini terms for unpaid services](https://ai.google.dev/gemini-api/terms#da
 
 ## Privacy — Firestore error details
 
-At the baseline, `src/services/firebaseClient.ts` serialized the UID, email, provider details, Firestore path and raw error in logs and thrown errors. The `fix/v3-firestore-privacy` change replaces these with the operation and an allowlisted error code; unknown codes are generic. Tests use synthetic data. No assessment of downstream historical logs has been made; the change is not yet deployed.
+At the baseline, `src/services/firebaseClient.ts` serialized the UID, email, provider details, Firestore path and raw error in logs and thrown errors. [PR #134](https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/134) replaced these with the operation and an allowlisted error code; unknown codes are generic. Tests use synthetic data. It is integrated into `develop/v3`, not deployed to production. No assessment of downstream historical logs has been made.
+
+## OAuth follow-up
+
+A static review identified account selection and session recovery concerns requiring isolated regression tests. [Issue #135](https://github.com/Guuh-dev/MetaFocoAppPessoal/issues/135) tracks the first unit. No production account, credentials or MFA flow was accessed. Detailed working notes remain local pending remediation and disclosure review.
