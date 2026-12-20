@@ -62,11 +62,10 @@ import {
 } from '../services/otaService';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { initNativeNotifications, sendTestNotification } from '../services/nativeNotifications';
-import { META_EASE } from './MotionPrimitives';
+import { ORION_FAST_TRANSITION, ORION_SHEET_TRANSITION } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
 
 const GLASS_THEME_ID = 'glass' as ThemeId;
-const IOS_SHEET_DRAWER_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 const CLEAR_GLASS_TOGGLE_SPRING = {
   type: 'spring' as const,
   stiffness: 310,
@@ -613,10 +612,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
-          transition={{
-            duration: prefersReducedMotion ? 0.14 : 0.66,
-            ease: IOS_SHEET_DRAWER_EASE,
-          }}
+          transition={prefersReducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION}
           className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden"
           style={{
             backgroundColor: isGlassTheme ? '#050811' : 'var(--bg-app)',
@@ -711,8 +707,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             key="profile-general"
             initial={{ opacity: 0, x: -8 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 8 }}
-            transition={{ duration: 0.32, ease: META_EASE }}
+            exit={{ opacity: 0, x: 8, transition: { duration: prefersReducedMotion ? 0 : 0.08 } }}
+            transition={prefersReducedMotion ? { duration: 0 } : ORION_FAST_TRANSITION}
             className="space-y-5"
           >
             <p className="text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
@@ -1901,7 +1897,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.28, ease: META_EASE }}
+            transition={prefersReducedMotion ? { duration: 0 } : ORION_FAST_TRANSITION}
             className="min-h-[370px] pt-2 pb-6"
           >
             <ProfessionSelector
@@ -1948,8 +1944,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             key="profile-windows"
             initial={{ opacity: 0, x: 8 }}
             animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -8 }}
-            transition={{ duration: 0.32, ease: META_EASE }}
+            exit={{ opacity: 0, x: -8, transition: { duration: prefersReducedMotion ? 0 : 0.08 } }}
+            transition={prefersReducedMotion ? { duration: 0 } : ORION_FAST_TRANSITION}
             className="space-y-3"
           >
             <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
