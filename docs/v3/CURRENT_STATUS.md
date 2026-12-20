@@ -7,7 +7,7 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 - Read project agent rules and inspected scripts, recent history, MCP token creation and selected persistence/OTA code.
 - Recorded initial static findings in `SECURITY_AUDIT.md` and `KNOWN_ISSUES.md`, plus measured build and check results in `PERFORMANCE_BASELINE.md`.
 - The full `npm run verify` gate passed with local socket access.
-- Implemented and independently reviewed fail-closed MCP scope validation on `fix/v3-mcp-scopes`, commit `73cb7db`; [PR #131](https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/131) targets `develop/v3`. The regression failed against the baseline and passes after the fix. Existing tokens are unchanged. CI and integration remain pending.
+- Implemented and independently reviewed fail-closed MCP scope validation on `fix/v3-mcp-scopes`, commit `73cb7db`; [PR #131](https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/131) targets `develop/v3`. The regression failed against the baseline and passes after the fix. Existing tokens are unchanged. The PR passed GitHub CI and security workflows and was merged into `develop/v3`; it has not been deployed to production.
 - Confirmed access to GitHub through the connector. Terminal Git access failed because the configured proxy was unreachable. No personal credentials were present in the environment status.
 
 ## In progress / next
@@ -15,7 +15,7 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 - Finish the full feature and trust-boundary inventory, inspect all workflows and relevant commit history, and test actual behavior with isolated data.
 - Test app flows with isolated data and test Android/OTA on an emulator or device. The official unit, security and contract suites passed with local socket access; visual and device checks remain outstanding.
 - Research dated official documentation, limits and realistic costs. No technology selection or cost estimate has yet been verified.
-- Follow [issue #130](https://github.com/Guuh-dev/MetaFocoAppPessoal/issues/130) and PR #131 through CI and review. Audit already-issued tokens and the full-scope static fallback separately; do not silently revoke credentials.
+- Audit already-issued MCP tokens and the full-scope static fallback separately; do not silently revoke credentials. Production rollout requires final authorization.
 - Verify and prioritize local data recovery and MCP persistence risks using isolated regression tests before changes.
 
 ## Files changed in this cycle
@@ -25,7 +25,7 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 ## Blockers and risks
 
 - The sandbox blocks `tsx` IPC and localhost sockets (`EPERM`). Official unit, security and contract suites passed when run with local socket access outside that restriction; see baseline.
-- After explicit owner authorization for public disclosure, issue #130 was created. PR #131 has not been deployed; production remains exposed to the original behavior unless independently mitigated.
+- After explicit owner authorization for public disclosure, issue #130 was created. PR #131 is merged into `develop/v3` but has not been deployed; production remains exposed to the original behavior unless independently mitigated.
 - Git over HTTPS initially failed inside the sandbox; pushing the isolated fix branch succeeded with approved network access. GitHub connector access is available.
 - No Android device/emulator, authenticated test services, current provider quotas or production settings have been verified. No production data was accessed or changed.
 - Documentation, discovery and research are incomplete. Do not treat the initial review as a complete security audit.
