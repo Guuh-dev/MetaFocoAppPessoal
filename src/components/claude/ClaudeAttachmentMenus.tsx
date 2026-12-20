@@ -536,7 +536,7 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.1 }
-                  : { duration: 0.66, ease: IOS_SHEET_DRAWER_EASE }
+                  : { duration: 0.25, ease: IOS_SHEET_DRAWER_EASE }
               }
               style={{
                 willChange: 'transform',
