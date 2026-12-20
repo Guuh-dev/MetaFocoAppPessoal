@@ -326,16 +326,16 @@ export const WeekView: React.FC<WeekViewProps> = ({
         })}
       </div>
 
-      {/* Calendar Surface — Restrained Section Reveal (580ms) */}
+      {/* Calendar Surface — Section */}
       <motion.section
         aria-label={viewMode === 'month' ? 'Calendário mensal' : 'Faixa semanal'}
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.01 : 0.58,
           ease: RESTRAINED_REVEAL_EASE,
         }}
-        className="meta-glass-surface relative rounded-[24px] p-4 border overflow-hidden will-change-transform"
+        className="meta-glass-surface relative rounded-[24px] p-4 border overflow-hidden"
         style={GLASS_CARD_STYLE}
       >
         <AnimatePresence mode="popLayout" initial={false}>
@@ -534,16 +534,16 @@ export const WeekView: React.FC<WeekViewProps> = ({
         </AnimatePresence>
       </motion.section>
 
-      {/* Selected Day Missions — Restrained Section Reveal (580ms) + Critically Damped Fluid Appear (560ms) */}
+      {/* Selected Day Missions — Selected day missions */}
       <motion.section
         aria-label="Missões do dia selecionado"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.01 : 0.58,
           ease: RESTRAINED_REVEAL_EASE,
         }}
-        className="space-y-2.5 will-change-transform"
+        className="space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -574,7 +574,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
 
         {selectedDayMissions.length === 0 ? (
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={prefersReducedMotion ? { duration: 0.01 } : CRITICALLY_DAMPED_SPRING}
             className="meta-glass-surface rounded-[18px] px-4 py-4 border text-[13.5px] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -627,14 +627,14 @@ export const WeekView: React.FC<WeekViewProps> = ({
               return (
                 <motion.div
                   key={mission.id}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                  initial={false}
                   animate={{ opacity: mission.completed ? 0.72 : 1, y: 0 }}
                   transition={
                     prefersReducedMotion
                       ? { duration: 0.01 }
                       : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.18) }
                   }
-                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center gap-3 will-change-transform"
+                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center gap-3"
                   style={GLASS_CARD_STYLE}
                 >
                   <button
@@ -707,14 +707,14 @@ export const WeekView: React.FC<WeekViewProps> = ({
             {selectedDayGoogleEvents.map((evt, idx) => (
               <motion.div
                 key={evt.id}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                initial={false}
                 animate={{ opacity: 1, y: 0 }}
                 transition={
                   prefersReducedMotion
                     ? { duration: 0.01 }
                     : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
                 }
-                className="meta-glass-surface rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-2 will-change-transform"
+                className="meta-glass-surface rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-2"
                 style={GLASS_CARD_STYLE}
               >
                 <div className="min-w-0">
@@ -741,17 +741,17 @@ export const WeekView: React.FC<WeekViewProps> = ({
         )}
       </motion.section>
 
-      {/* Overdue Block — Restrained Section Reveal (580ms) */}
+      {/* Overdue Block — Section */}
       {overdueList.length > 0 && (
         <motion.section
           aria-label="Missões atrasadas"
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
           transition={{
             duration: prefersReducedMotion ? 0.01 : 0.58,
             ease: RESTRAINED_REVEAL_EASE,
           }}
-          className="space-y-2.5 will-change-transform"
+          className="space-y-2.5"
         >
           <h3 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Atrasadas ({overdueList.length})
@@ -762,14 +762,14 @@ export const WeekView: React.FC<WeekViewProps> = ({
               return (
                 <motion.div
                   key={mission.id}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                  initial={false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={
                     prefersReducedMotion
                       ? { duration: 0.01 }
                       : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
                   }
-                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center justify-between gap-3 will-change-transform"
+                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center justify-between gap-3"
                   style={GLASS_CARD_STYLE}
                 >
                   <button
