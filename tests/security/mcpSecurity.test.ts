@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createMetaApp } from '../../server';
+import { hashMcpToken, McpTokenService } from '../../server/mcp/tokenService';
+import { McpStore } from '../../server/mcp/store';
 
 async function startSecuredServer(options?: {
   apiKey?: string;
@@ -260,5 +262,33 @@ test('MCP security: deny policy blocks mutations and expired HITL approvals cann
     assert.equal(expiredBody.code, 'EXPIRED');
   } finally {
     await srv.close();
+  }
+});
+
+test('MCP security: MCP_STATIC_TOKEN_SCOPES limits static fallback token permissions (fail-closed)', () => {
+  const rawToken = 'meta_mcp_static_scoped_test_token_1234567890';
+  const store = new McpStore({ inMemory: true });
+  const service = new McpTokenService(store, {
+    MCP_STATIC_TOKEN_HASH: hashMcpToken(rawToken),
+    MCP_STATIC_TOKEN_SCOPES: 'routine:read,calendar:read',
+  });
+
+  const allowed = service.verifyToken(rawToken, 'routine:read');
+  assert.equal(allowed.ok, true);
+
+  const denied = service.verifyToken(rawToken, 'calendar:write');
+  assert.equal(denied.ok, false);
+  if (!denied.ok) {
+    assert.equal(denied.code, 'INSUFFICIENT_SCOPE');
+  }
+
+  const invalidOnly = new McpTokenService(store, {
+    MCP_STATIC_TOKEN_HASH: hashMcpToken(rawToken),
+    MCP_STATIC_TOKEN_SCOPES: 'invalid:only',
+  });
+  const blocked = invalidOnly.verifyToken(rawToken, 'routine:read');
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.code, 'INSUFFICIENT_SCOPE');
   }
 });

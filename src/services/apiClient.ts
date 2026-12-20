@@ -81,6 +81,22 @@ export function normalizeBackendUrl(raw: string | null | undefined): string {
 }
 
 /**
+ * Returns true when the URL uses plaintext HTTP against a non-loopback host.
+ */
+export function isInsecureRemoteBackendUrl(raw: string | null | undefined): boolean {
+  const normalized = normalizeBackendUrl(raw);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Convenience helper for user-entered URLs in Settings: automatically prepends
  * `https://` only when the input looks like a bare hostname (e.g. `app.onrender.com`),
  * then runs strict `normalizeBackendUrl` validation.
@@ -396,6 +412,19 @@ export async function testServerConnection(
       googleOAuthConfigured: false,
       endpoint,
       error: 'Configure a URL HTTPS do servidor META antes de testar no app nativo.',
+    };
+  }
+
+  if (isCapacitorNativeRuntime() && isInsecureRemoteBackendUrl(endpoint)) {
+    return {
+      ok: false,
+      reachable: false,
+      authenticated: false,
+      authRequired: false,
+      aiConfigured: false,
+      googleOAuthConfigured: false,
+      endpoint,
+      error: 'Por segurança, o app nativo exige HTTPS para servidores remotos.',
     };
   }
 

@@ -628,145 +628,36 @@ function formatGeminiError(err: unknown): { status: number; message: string; err
 // F04: CORS & Timing-Safe API Key Authentication Helpers
 // ============================================================================
 
-export const DEFAULT_CORS_ORIGINS: readonly string[] = [
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:5173',
-];
+import {
+  DEFAULT_CORS_ORIGINS,
+  createCorsMiddleware,
+  extractApiKeyFromRequest,
+  getConfiguredApiKey,
+  isOriginAllowed,
+  parseAllowedOrigins,
+  sanitizeHostHeader as sanitizeHostHeaderWithPort,
+  timingSafeKeyEquals,
+} from './server/middleware/security';
+import { OrionBudgetTracker } from './server/orion/budgetTracker';
+import {
+  computeDueAutomations,
+  type AutomationRule,
+  type AutomationRunRecord,
+} from './server/proactivity/scheduler';
+import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
 
-const SAFE_HOST_HEADER_REGEX = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+export {
+  DEFAULT_CORS_ORIGINS,
+  createCorsMiddleware,
+  extractApiKeyFromRequest,
+  getConfiguredApiKey,
+  isOriginAllowed,
+  parseAllowedOrigins,
+  timingSafeKeyEquals,
+};
 
 function sanitizeHostHeader(rawHost: string | undefined, fallbackPort: number = PORT): string {
-  const firstSegment = String(rawHost || '').split(',')[0].trim();
-  if (firstSegment && SAFE_HOST_HEADER_REGEX.test(firstSegment)) {
-    return firstSegment;
-  }
-  return `localhost:${fallbackPort}`;
-}
-
-export function getConfiguredApiKey(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.META_API_KEY || env.API_SECRET_KEY || '').trim();
-}
-
-export function timingSafeKeyEquals(expected: string, provided: string): boolean {
-  if (!expected || !provided) return false;
-  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
-  const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
-  return crypto.timingSafeEqual(expectedDigest, providedDigest);
-}
-
-export function extractApiKeyFromRequest(req: Pick<express.Request, 'headers'>): string {
-  const authHeader = req.headers.authorization;
-  const authStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (typeof authStr === 'string') {
-    const bearerMatch = authStr.match(/^Bearer\s+(.+)$/i);
-    if (bearerMatch?.[1]) {
-      return bearerMatch[1].trim();
-    }
-  }
-
-  const metaKeyHeader = req.headers['x-meta-api-key'];
-  const metaKeyStr = Array.isArray(metaKeyHeader) ? metaKeyHeader[0] : metaKeyHeader;
-  if (typeof metaKeyStr === 'string' && metaKeyStr.trim()) {
-    return metaKeyStr.trim();
-  }
-
-  const legacyKeyHeader = req.headers['x-api-key'];
-  const legacyKeyStr = Array.isArray(legacyKeyHeader) ? legacyKeyHeader[0] : legacyKeyHeader;
-  if (typeof legacyKeyStr === 'string' && legacyKeyStr.trim()) {
-    return legacyKeyStr.trim();
-  }
-
-  return '';
-}
-
-function parseSingleOrigin(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === 'MY_APP_URL') return null;
-  if (trimmed === 'capacitor://localhost') return 'capacitor://localhost';
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === 'http:' ||
-      parsed.protocol === 'https:' ||
-      parsed.protocol === 'capacitor:'
-    ) {
-      if (parsed.origin && parsed.origin !== 'null') {
-        return parsed.origin;
-      }
-      if (parsed.protocol === 'capacitor:' && parsed.host) {
-        return `capacitor://${parsed.host}`;
-      }
-    }
-  } catch {
-    // Ignore invalid URL entries
-  }
-  return null;
-}
-
-export function parseAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const origins = new Set<string>(DEFAULT_CORS_ORIGINS);
-  if (env.APP_URL) {
-    const appOrigin = parseSingleOrigin(env.APP_URL);
-    if (appOrigin) origins.add(appOrigin);
-  }
-  if (env.CORS_ALLOWED_ORIGINS) {
-    for (const part of env.CORS_ALLOWED_ORIGINS.split(',')) {
-      const origin = parseSingleOrigin(part);
-      if (origin) origins.add(origin);
-    }
-  }
-  return origins;
-}
-
-export function isOriginAllowed(
-  origin: string | undefined,
-  hostHeader: string | undefined,
-  allowedOrigins: Set<string>,
-): boolean {
-  if (!origin) return false;
-  if (allowedOrigins.has(origin)) return true;
-  if (hostHeader && SAFE_HOST_HEADER_REGEX.test(hostHeader.trim())) {
-    const cleanHost = hostHeader.trim();
-    if (origin === `http://${cleanHost}` || origin === `https://${cleanHost}`) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): express.RequestHandler {
-  const env = options?.env ?? process.env;
-  const allowedOrigins = parseAllowedOrigins(env);
-
-  return (req, res, next) => {
-    const originHeader = req.headers.origin;
-    const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-    const hostHeader = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
-
-    if (origin) {
-      res.vary('Origin');
-      if (isOriginAllowed(origin, hostHeader, allowedOrigins)) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-        res.setHeader(
-          'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-META-API-Key, X-API-Key',
-        );
-        res.setHeader('Access-Control-Max-Age', '600');
-      }
-    }
-
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-
-    next();
-  };
+  return sanitizeHostHeaderWithPort(rawHost, fallbackPort);
 }
 
 export function createApiAuthMiddleware(options?: {
@@ -1801,7 +1692,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
 
-  app.get('/api/health', (_req, res) => {
+  const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
       ok: true,
       aiConfigured: Boolean(getGeminiClient(env)),
@@ -1811,11 +1702,46 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpStorage: mcpStorageMode,
       version: META_APP_VERSION,
     });
-  });
+  };
+  app.get('/api/health', healthHandler);
+  app.get('/healthz', healthHandler);
 
   if (options.restoreWhatsApp !== false) {
     tryRestoreWhatsAppOnBoot();
   }
+
+  const orionBudgetTracker = new OrionBudgetTracker({
+    dailyTokenBudget: env.ORION_DAILY_TOKEN_BUDGET ? Number(env.ORION_DAILY_TOKEN_BUDGET) : null,
+    nowFn: options.nowFn,
+  });
+
+  app.get('/api/orion/budget', (_req, res) => {
+    res.json({ ok: true, budget: orionBudgetTracker.getSnapshot() });
+  });
+
+  app.post('/api/automations/tick', (req, res) => {
+    const body = req.body ?? {};
+    if (!Array.isArray(body.rules)) {
+      res.status(400).json({ ok: false, error: 'Campo rules (array) é obrigatório.' });
+      return;
+    }
+    const rules = body.rules as AutomationRule[];
+    const existingRuns = Array.isArray(body.existingRuns)
+      ? (body.existingRuns as AutomationRunRecord[])
+      : [];
+    const nowMs =
+      typeof body.nowIso === 'string' && !Number.isNaN(Date.parse(body.nowIso))
+        ? Date.parse(body.nowIso)
+        : (options.nowFn ? options.nowFn() : Date.now());
+    const due = computeDueAutomations(rules, existingRuns, new Date(nowMs));
+    res.json({
+      ok: true,
+      evaluatedAt: new Date(nowMs).toISOString(),
+      dueCount: due.filter((d) => !d.skippedReason).length,
+      skippedCount: due.filter((d) => Boolean(d.skippedReason)).length,
+      candidates: due,
+    });
+  });
 
   app.get('/api/tools/web-search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
@@ -1846,15 +1772,33 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ messages: getWhatsAppMessages() });
   });
 
+  const whatsappOutboundTimestamps: number[] = [];
+
   app.post('/api/whatsapp/send', async (req, res) => {
-    const { to, text } = req.body ?? {};
+    const { to, text, optInConfirmed } = req.body ?? {};
     if (typeof to !== 'string' || typeof text !== 'string') {
       res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
       return;
     }
+    const oneHourAgo = Date.now() - 60 * 60 * 1000;
+    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
+      whatsappOutboundTimestamps.shift();
+    }
+    const guard = evaluateOutboundWhatsAppGuard({
+      recipient: to,
+      text,
+      recentCountLastHour: whatsappOutboundTimestamps.length,
+      optInConfirmed: optInConfirmed !== false,
+    });
+    if (!guard.allowed) {
+      const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
+      res.status(status).json({ error: guard.message, code: guard.code });
+      return;
+    }
     try {
-      await sendWhatsAppText(to, text);
-      res.json({ ok: true });
+      await sendWhatsAppText(guard.normalizedRecipient, text);
+      whatsappOutboundTimestamps.push(Date.now());
+      res.json({ ok: true, warning: guard.warning });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Erro ao enviar mensagem no WhatsApp.',

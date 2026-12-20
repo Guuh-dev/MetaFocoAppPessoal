@@ -546,8 +546,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           >
             {/* STEP 1 — BOAS-VINDAS */}
             {step === 1 && (
-              <>
-                <div className="flex-1 min-h-0 overflow-y-auto px-5 py-2 flex flex-col justify-between items-center">
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col justify-between">
+                <div className="px-5 py-2 flex flex-col items-center">
                   {/* Top brand lockup */}
                   <motion.div
                     className="flex items-center justify-center gap-2.5 pt-2"
@@ -748,7 +748,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     Seus dados ficam salvos e seu progresso nunca zera.
                   </p>
                 </motion.div>
-              </>
+              </div>
             )}
 
             {/* STEP 2 — QUAL É O SEU NOME? */}
