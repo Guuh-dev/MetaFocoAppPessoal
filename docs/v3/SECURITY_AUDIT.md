@@ -13,3 +13,11 @@ Remediation: require a nonempty explicit list of recognized scopes, reject malfo
 ## Follow-up
 
 Audit API key storage, backend identity verification, OAuth permissions, request origins, logging, Firebase rules, secrets, dependency chain, OTA trust, prompt injection and token revocation. Treat credentials previously shared in conversation as compromised; plan rotation without publishing values or interrupting production without authorization. No claim of complete coverage is made here.
+
+## Privacy — Gemini tier and personal context
+
+The [Gemini terms for unpaid services](https://ai.google.dev/gemini-api/terms#data-use-unpaid) state not to submit sensitive, confidential or personal information and describe potential human review. Applicability depends on service, account, billing and region. Production settings have not been checked; do not infer a current violation. Verify applicable terms and use a suitable authorized modality before transmitting personal context. Track separately from the MCP scope fix.
+
+## Privacy — Firestore error details
+
+`src/services/firebaseClient.ts:31` serializes the current UID, email, provider email and related identity details in a console error and in a thrown Error. Assess consumers and redact personal fields while preserving diagnostics; no assessment of downstream log collection has been made.
