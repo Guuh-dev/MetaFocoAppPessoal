@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Archive,
@@ -392,10 +393,11 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                       transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: VISION_CAPSULE_EASE }}
                       className="meta-glass-surface absolute right-0 top-11 z-40 w-[196px] overflow-hidden rounded-[18px] p-1.5 shadow-2xl"
                       style={{
-                        backgroundColor:
-                          'var(--glass-surface-strong, var(--claude-popover-bg, #262624))',
+                        backgroundColor: 'var(--claude-popover-bg, #262624)',
+                        backdropFilter: 'blur(20px) saturate(150%)',
+                        WebkitBackdropFilter: 'blur(20px) saturate(150%)',
                         border:
-                          '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.11)))',
+                          '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.14)))',
                         boxShadow:
                           'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), var(--glass-shadow, 0 16px 36px rgba(0,0,0,0.42))',
                         willChange: 'transform, opacity',
@@ -649,7 +651,11 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                     onSelectProject?.(selectedProject);
                     onStartProjectChat?.(selectedProject);
                   }}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1C1917] px-4 text-[14px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.98] transition-transform"
+                  className="inline-flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-semibold active:scale-[0.98] transition-transform"
+                  style={{
+                    backgroundColor: 'var(--glass-accent, var(--claude-cta-bg, #F2F0EA))',
+                    color: 'var(--glass-accent-fg, var(--claude-cta-fg, #141413))',
+                  }}
                 >
                   <MessageSquarePlus className="h-4 w-4" />
                   <span>Nova conversa no projeto</span>
@@ -768,8 +774,10 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(true)}
-                className="meta-glass-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full bg-[#1C1917] px-6 text-[15px] font-medium text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+                className="meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full px-6 text-[15px] font-semibold active:scale-[0.97] transition-transform duration-150"
                 style={{
+                  backgroundColor: 'var(--glass-accent, var(--claude-cta-bg, #F2F0EA))',
+                  color: 'var(--glass-accent-fg, var(--claude-cta-fg, #141413))',
                   boxShadow:
                     'inset 0 1px 0 rgba(255,255,255,0.34), var(--glass-shadow, 0 8px 20px rgba(0,0,0,0.22))',
                 }}
@@ -956,8 +964,10 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
           <button
             type="button"
             onClick={() => setCreateModalOpen(true)}
-            className="meta-glass-pill meta-press-tactile absolute bottom-4 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1C1917] px-5 text-[14.5px] font-medium text-[#FAF8F5] shadow-lg dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.97] transition-transform duration-150"
+            className="meta-press-tactile absolute bottom-4 right-4 z-10 inline-flex h-11 items-center gap-1.5 rounded-full px-5 text-[14.5px] font-semibold shadow-lg active:scale-[0.97] transition-transform duration-150"
             style={{
+              backgroundColor: 'var(--glass-accent, var(--claude-cta-bg, #F2F0EA))',
+              color: 'var(--glass-accent-fg, var(--claude-cta-fg, #141413))',
               boxShadow:
                 'inset 0 1px 0 rgba(255,255,255,0.34), var(--glass-shadow, 0 10px 24px rgba(0,0,0,0.28))',
             }}
@@ -968,144 +978,162 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
         )}
       </div>
 
-      {/* Full-screen "Criar um projeto" Modal (00:22 - 00:23) */}
-      <AnimatePresence>
-        {createModalOpen && (
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Criar um projeto"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{
-              duration: prefersReducedMotion ? 0.08 : 0.24,
-              ease: VISION_CAPSULE_EASE,
-            }}
-            className="fixed inset-0 z-50 flex flex-col justify-end"
-            style={{
-              backgroundColor: 'rgba(0, 0, 0, 0.62)',
-              willChange: 'opacity',
-            }}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) {
-                setCreateModalOpen(false);
-              }
-            }}
-          >
-            <motion.form
-              onSubmit={handleCreateProject}
-              initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
-              animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0.08 }
-                  : SPATIAL_MODAL_SPRING
-              }
-              className="meta-glass-surface mx-auto flex h-[94dvh] w-full max-w-[560px] flex-col rounded-t-[28px] overflow-hidden"
-              style={{
-                backgroundColor: 'var(--claude-card-inset, #141413)',
-                color: 'var(--text-primary, #F2F0EA)',
-                borderTop:
-                  '1px solid var(--glass-rim-top, var(--claude-border, rgba(255,255,255,0.14)))',
-                boxShadow:
-                  'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.18))',
-                willChange: 'transform',
-              }}
-            >
-              {/* Modal Top Bar */}
-              <div className="relative flex items-center justify-center px-4 pt-4 pb-3">
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(false)}
-                  aria-label="Fechar modal"
-                  className="absolute left-4 flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"
-                  style={{ color: 'var(--text-secondary, #A6A39B)' }}
-                >
-                  <X className="h-5 w-5" />
-                </button>
-                <h2 className="text-[16.5px] font-semibold tracking-[-0.01em]">
-                  Criar um projeto
-                </h2>
-              </div>
-
-              {/* Form Fields */}
-              <div className="flex-1 space-y-5 overflow-y-auto px-5 pt-4">
-                <div>
-                  <label
-                    htmlFor="claude-project-name"
-                    className="mb-2 block text-[14px]"
-                    style={{ color: 'var(--text-secondary, #A6A39B)' }}
-                  >
-                    No que você está trabalhando?
-                  </label>
-                  <input
-                    ref={nameInputRef}
-                    id="claude-project-name"
-                    type="text"
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    placeholder="Dê um nome ao projeto"
-                    maxLength={100}
-                    className="h-12 w-full rounded-[12px] bg-transparent px-4 text-[15.5px] outline-none transition-shadow placeholder:text-[#6E6B64] focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/35"
-                    style={{
-                      border:
-                        '1.5px solid var(--claude-border, rgba(255,255,255,0.14))',
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="claude-project-desc"
-                    className="mb-2 block text-[14px]"
-                    style={{ color: 'var(--text-secondary, #A6A39B)' }}
-                  >
-                    O que você quer realizar?
-                  </label>
-                  <textarea
-                    id="claude-project-desc"
-                    value={draftDescription}
-                    onChange={(e) => setDraftDescription(e.target.value)}
-                    placeholder="Descreva seu projeto, objetivos ou tema"
-                    rows={4}
-                    maxLength={800}
-                    className="min-h-[116px] w-full resize-none rounded-[12px] bg-transparent p-4 text-[15.5px] leading-relaxed outline-none transition-shadow placeholder:text-[#6E6B64] focus:border-[#3B82F6] focus:ring-2 focus:ring-[#3B82F6]/35"
-                    style={{
-                      border:
-                        '1.5px solid var(--claude-border, rgba(255,255,255,0.14))',
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Bottom Sticky Submit Pill */}
-              <div className="px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-                <button
-                  type="submit"
-                  disabled={!draftName.trim()}
-                  className={`flex h-12 w-full items-center justify-center rounded-full text-[15.5px] font-medium transition-opacity duration-150 ${
-                    draftName.trim()
-                      ? 'bg-[#1C1917] text-[#FAF8F5] dark:bg-[#F2F0EA] dark:text-[#141413] active:scale-[0.99]'
-                      : 'cursor-not-allowed opacity-55'
-                  }`}
-                  style={
-                    !draftName.trim()
-                      ? {
-                          backgroundColor: 'var(--claude-composer-bg, #242422)',
-                          color: 'var(--text-muted, #76736C)',
-                        }
-                      : undefined
+      {/* Full-screen "Criar um projeto" Modal rendered in portal above bottom dock */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {createModalOpen && (
+              <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Criar um projeto"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{
+                  duration: prefersReducedMotion ? 0.08 : 0.22,
+                  ease: VISION_CAPSULE_EASE,
+                }}
+                className="fixed inset-0 z-[80] flex flex-col justify-end"
+                style={{
+                  backgroundColor: 'rgba(5, 8, 17, 0.78)',
+                  backdropFilter: 'blur(8px)',
+                  WebkitBackdropFilter: 'blur(8px)',
+                  willChange: 'opacity',
+                }}
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setCreateModalOpen(false);
                   }
+                }}
+              >
+                <motion.form
+                  onSubmit={handleCreateProject}
+                  initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
+                  animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { y: '100%' }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.08 }
+                      : SPATIAL_MODAL_SPRING
+                  }
+                  className="mx-auto flex h-[92dvh] w-full max-w-[430px] flex-col rounded-t-[28px] overflow-hidden"
+                  style={{
+                    backgroundColor: 'var(--claude-sheet-bg, #141413)',
+                    backdropFilter: 'blur(28px) saturate(150%)',
+                    WebkitBackdropFilter: 'blur(28px) saturate(150%)',
+                    color: 'var(--text-primary, #F2F0EA)',
+                    borderTop:
+                      '1px solid var(--glass-rim-top, var(--claude-border, rgba(255,255,255,0.22)))',
+                    borderLeft:
+                      '1px solid var(--glass-rim-side, rgba(255,255,255,0.12))',
+                    borderRight:
+                      '1px solid var(--glass-rim-side, rgba(255,255,255,0.12))',
+                    boxShadow:
+                      'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.2)), 0 -16px 48px rgba(0,0,0,0.52)',
+                    willChange: 'transform',
+                  }}
                 >
-                  Criar projeto
-                </button>
-              </div>
-            </motion.form>
-          </motion.div>
+                  {/* Modal Top Bar */}
+                  <div className="relative flex items-center justify-center px-4 pt-4 pb-3 border-b" style={{ borderColor: 'var(--glass-rim-side, var(--border-subtle, rgba(255,255,255,0.10)))' }}>
+                    <button
+                      type="button"
+                      onClick={() => setCreateModalOpen(false)}
+                      aria-label="Fechar modal"
+                      className="absolute left-4 flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+                      style={{ color: 'var(--text-secondary, #A6A39B)' }}
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                    <h2 className="text-[16.5px] font-semibold tracking-[-0.01em]">
+                      Criar um projeto
+                    </h2>
+                  </div>
+
+                  {/* Form Fields */}
+                  <div className="flex-1 space-y-5 overflow-y-auto px-5 pt-5">
+                    <div>
+                      <label
+                        htmlFor="claude-project-name"
+                        className="mb-2 block text-[14px] font-medium"
+                        style={{ color: 'var(--text-secondary, #A6A39B)' }}
+                      >
+                        No que você está trabalhando?
+                      </label>
+                      <input
+                        ref={nameInputRef}
+                        id="claude-project-name"
+                        type="text"
+                        value={draftName}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        placeholder="Dê um nome ao projeto"
+                        maxLength={100}
+                        className="h-12 w-full rounded-[14px] px-4 text-[15.5px] outline-none transition-shadow focus:ring-2"
+                        style={{
+                          backgroundColor: 'var(--glass-surface-strong, rgba(255,255,255,0.06))',
+                          border:
+                            '1.5px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.18)))',
+                          color: 'var(--text-primary, #F2F0EA)',
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="claude-project-desc"
+                        className="mb-2 block text-[14px] font-medium"
+                        style={{ color: 'var(--text-secondary, #A6A39B)' }}
+                      >
+                        O que você quer realizar?
+                      </label>
+                      <textarea
+                        id="claude-project-desc"
+                        value={draftDescription}
+                        onChange={(e) => setDraftDescription(e.target.value)}
+                        placeholder="Descreva seu projeto, objetivos ou tema"
+                        rows={4}
+                        maxLength={800}
+                        className="min-h-[120px] w-full resize-none rounded-[14px] p-4 text-[15.5px] leading-relaxed outline-none transition-shadow focus:ring-2"
+                        style={{
+                          backgroundColor: 'var(--glass-surface-strong, rgba(255,255,255,0.06))',
+                          border:
+                            '1.5px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.18)))',
+                          color: 'var(--text-primary, #F2F0EA)',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Bottom Sticky Submit Pill */}
+                  <div className="px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t" style={{ borderColor: 'var(--glass-rim-side, var(--border-subtle, rgba(255,255,255,0.08)))' }}>
+                    <button
+                      type="submit"
+                      disabled={!draftName.trim()}
+                      className={`flex h-12 w-full items-center justify-center rounded-full text-[15.5px] font-semibold transition-opacity duration-150 ${
+                        draftName.trim() ? 'active:scale-[0.99]' : 'cursor-not-allowed'
+                      }`}
+                      style={
+                        draftName.trim()
+                          ? {
+                              backgroundColor: 'var(--glass-accent, var(--claude-cta-bg, #F2F0EA))',
+                              color: 'var(--glass-accent-fg, var(--claude-cta-fg, #141413))',
+                            }
+                          : {
+                              backgroundColor: 'var(--glass-surface-strong, rgba(255,255,255,0.10))',
+                              border: '1px solid var(--glass-rim-side, rgba(255,255,255,0.16))',
+                              color: 'var(--text-secondary, #A6A39B)',
+                            }
+                      }
+                    >
+                      Criar projeto
+                    </button>
+                  </div>
+                </motion.form>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 };

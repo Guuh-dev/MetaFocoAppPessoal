@@ -2581,7 +2581,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
               transition={prefersReducedMotion ? { duration: 0.08 } : ORION_STATUS_PILL}
-              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] meta-glass-pill max-w-[calc(100%-2rem)] sm:max-w-[380px] min-h-[37px] px-4 py-1.5 rounded-full text-[13px] font-semibold inline-flex items-center gap-2"
+              className={`fixed ${activeTab === 'chat' ? 'bottom-36' : 'bottom-24'} left-1/2 -translate-x-1/2 z-[60] meta-glass-pill max-w-[calc(100%-2rem)] sm:max-w-[380px] min-h-[37px] px-4 py-1.5 rounded-full text-[13px] font-semibold inline-flex items-center gap-2`}
               style={{
                 backgroundColor: 'var(--glass-dock-bg, var(--text-primary))',
                 borderColor: 'var(--glass-rim-side, var(--border-subtle))',
