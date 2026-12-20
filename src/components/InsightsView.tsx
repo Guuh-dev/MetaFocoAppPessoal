@@ -34,13 +34,14 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onSaveSundayReview,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const weeklySeries = useMemo(
-    () => buildWeeklyChartSeries(state, todayStr),
-    [state, todayStr],
-  );
+  const { missions, habits, focusSessions, attributes } = state;
   const summary = useMemo(
-    () => calculateWeeklySummary(state, todayStr),
-    [state, todayStr],
+    () => calculateWeeklySummary({ missions, habits, focusSessions, attributes }, todayStr),
+    [missions, habits, focusSessions, attributes, todayStr],
+  );
+  const weeklySeries = useMemo(
+    () => buildWeeklyChartSeries(state, todayStr, summary),
+    [state, todayStr, summary],
   );
 
   const [periodFilter, setPeriodFilter] = useState<InsightsPeriodFilter>('all');
