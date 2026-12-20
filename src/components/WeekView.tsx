@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   CalendarCheck,
@@ -151,7 +151,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
     });
   };
 
-  const syncDisplayMonthToISO = (iso: string) => {
+  const syncDisplayMonthToISO = useCallback((iso: string) => {
     const d = parseDateISO(iso);
     const nextYear = d.getFullYear();
     const nextMonth = d.getMonth();
@@ -160,12 +160,86 @@ export const WeekView: React.FC<WeekViewProps> = ({
         ? prev
         : { year: nextYear, month: nextMonth },
     );
-  };
+  }, []);
 
-  const handleSelectDate = (iso: string) => {
+  const handleSelectDate = useCallback((iso: string) => {
     setSelectedDate(iso);
     syncDisplayMonthToISO(iso);
-  };
+  }, [syncDisplayMonthToISO]);
+
+  // Keep the calendar cells stable when an unrelated tab selection rerenders this view.
+  const monthGrid = useMemo(() => viewMode === 'month' ? (
+    <div className="grid grid-cols-7 gap-y-1.5 text-center">
+      {monthCells.map((iso, idx) => {
+        if (!iso) return <div key={`empty-${idx}`} />;
+        const dayNum = Number(iso.slice(8, 10));
+        const isSelected = iso === selectedDate;
+        const isToday = iso === todayStr;
+        const dayMissions = missionsByDate.get(iso) || [];
+        const hasOverdue = dayMissions.some((m) => isMissionOverdue(m, todayStr));
+        const hasPending = dayMissions.some((m) => !m.completed && !isMissionOverdue(m, todayStr));
+        const hasDone = dayMissions.some((m) => m.completed);
+
+        return (
+          <button
+            key={iso}
+            type="button"
+            onClick={() => handleSelectDate(iso)}
+            aria-label={`Selecionar dia ${dayNum} de ${MONTH_NAMES_PT[displayMonth.month]}`}
+            aria-pressed={isSelected}
+            className="flex flex-col items-center justify-center py-1 rounded-xl transition-transform active:scale-[0.97]"
+          >
+            <span
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[13.5px] font-semibold tabular-nums transition-colors border"
+              style={{
+                backgroundColor: isSelected
+                  ? 'var(--glass-accent, var(--accent))'
+                  : isToday
+                    ? 'var(--glass-accent-soft, var(--bg-hero))'
+                    : 'transparent',
+                borderColor: isSelected
+                  ? 'var(--glass-accent, var(--accent))'
+                  : isToday
+                    ? 'var(--glass-rim-side, var(--border-subtle))'
+                    : 'transparent',
+                boxShadow:
+                  isSelected || isToday
+                    ? 'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.10)'
+                    : undefined,
+                color: isSelected
+                  ? 'var(--glass-accent-fg, var(--accent-fg))'
+                  : isToday
+                    ? 'var(--glass-accent, var(--accent))'
+                    : 'var(--text-primary)',
+              }}
+            >
+              {dayNum}
+            </span>
+            <span className="h-1.5 flex items-center gap-0.5 mt-0.5" aria-hidden="true">
+              {hasOverdue && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--pastel-rose-fg)' }}
+                />
+              )}
+              {hasPending && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
+                />
+              )}
+              {!hasOverdue && !hasPending && hasDone && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full opacity-55"
+                  style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
+                />
+              )}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null, [viewMode, monthCells, selectedDate, todayStr, missionsByDate, displayMonth.month, handleSelectDate]);
 
   const handleChangeViewMode = (nextMode: 'week' | 'month') => {
     setViewMode(nextMode);
@@ -370,76 +444,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-y-1.5 text-center">
-              {monthCells.map((iso, idx) => {
-                if (!iso) return <div key={`empty-${idx}`} />;
-                const dayNum = Number(iso.slice(8, 10));
-                const isSelected = iso === selectedDate;
-                const isToday = iso === todayStr;
-                const dayMissions = missionsByDate.get(iso) || [];
-                const hasOverdue = dayMissions.some((m) => isMissionOverdue(m, todayStr));
-                const hasPending = dayMissions.some((m) => !m.completed && !isMissionOverdue(m, todayStr));
-                const hasDone = dayMissions.some((m) => m.completed);
-
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    onClick={() => handleSelectDate(iso)}
-                    aria-label={`Selecionar dia ${dayNum} de ${MONTH_NAMES_PT[displayMonth.month]}`}
-                    aria-pressed={isSelected}
-                    className="flex flex-col items-center justify-center py-1 rounded-xl transition-transform active:scale-[0.97]"
-                  >
-                    <span
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-[13.5px] font-semibold tabular-nums transition-colors border"
-                      style={{
-                        backgroundColor: isSelected
-                          ? 'var(--glass-accent, var(--accent))'
-                          : isToday
-                            ? 'var(--glass-accent-soft, var(--bg-hero))'
-                            : 'transparent',
-                        borderColor: isSelected
-                          ? 'var(--glass-accent, var(--accent))'
-                          : isToday
-                            ? 'var(--glass-rim-side, var(--border-subtle))'
-                            : 'transparent',
-                        boxShadow:
-                          isSelected || isToday
-                            ? 'inset 0 1px 0 var(--glass-rim-top, rgba(255, 255, 255, 0.28)), 0 4px 12px rgba(0, 0, 0, 0.10)'
-                            : undefined,
-                        color: isSelected
-                          ? 'var(--glass-accent-fg, var(--accent-fg))'
-                          : isToday
-                            ? 'var(--glass-accent, var(--accent))'
-                            : 'var(--text-primary)',
-                      }}
-                    >
-                      {dayNum}
-                    </span>
-                    <span className="h-1.5 flex items-center gap-0.5 mt-0.5" aria-hidden="true">
-                      {hasOverdue && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: 'var(--pastel-rose-fg)' }}
-                        />
-                      )}
-                      {hasPending && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
-                        />
-                      )}
-                      {!hasOverdue && !hasPending && hasDone && (
-                        <span
-                          className="w-1.5 h-1.5 rounded-full opacity-55"
-                          style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
-                        />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            {monthGrid}
           </motion.div>
         ) : (
           <motion.div
