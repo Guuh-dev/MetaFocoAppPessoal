@@ -25,6 +25,13 @@ const LIQUID_DOCK_TAP_SPRING = {
   mass: 0.9,
 };
 
+// Match the retained tab's CSS entrance so the selection and its content
+// settle together instead of the pill continuing to move after the new view.
+const TAB_PILL_TRANSITION = {
+  duration: 0.21,
+  ease: [0.2, 0.65, 0.3, 1] as [number, number, number, number],
+};
+
 interface BottomNavProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
@@ -126,7 +133,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     ? edgeTransitions.left
     : flightDirectionRef.current === 0
       ? { duration: 0 }
-      : LIQUID_DOCK_PILL_SPRING;
+      : TAB_PILL_TRANSITION;
 
   return (
     <nav
@@ -175,12 +182,22 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
+                onPointerDown={(event) => {
+                  if (event.isPrimary && event.button === 0) {
+                    event.currentTarget.dataset.pressed = 'true';
+                  }
+                }}
+                onPointerUp={(event) => event.currentTarget.removeAttribute('data-pressed')}
+                onPointerCancel={(event) => event.currentTarget.removeAttribute('data-pressed')}
+                onPointerLeave={(event) => event.currentTarget.removeAttribute('data-pressed')}
+                onLostPointerCapture={(event) => event.currentTarget.removeAttribute('data-pressed')}
+                onBlur={(event) => event.currentTarget.removeAttribute('data-pressed')}
                 whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
                 transition={prefersReducedMotion ? { duration: 0.01 } : LIQUID_DOCK_TAP_SPRING}
                 aria-label={tab.label}
                 title={tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className="relative z-10 flex items-center justify-center h-full rounded-full transition-colors duration-200 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="meta-nav-tab relative z-10 flex items-center justify-center h-full rounded-full transition-colors duration-200 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   color: isActive
                     ? 'var(--glass-accent-fg, var(--nav-dock-pill-fg))'

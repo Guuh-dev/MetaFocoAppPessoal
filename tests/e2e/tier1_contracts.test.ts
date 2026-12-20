@@ -1029,7 +1029,7 @@ test('T1-68: Remote MCP Server and dedicated MCP app tab remain wired with HITL 
   assert.match(mcpViewSrc, /Desfazer/);
 });
 
-test('T1-69: Floating Sliding Pill BottomNav uses asymmetric edge springs, ResizeObserver [hidden]-only guard, and directional tab transitions', () => {
+test('T1-69: BottomNav keeps its observer stable, synchronizes tab motion, and respects reduced motion', () => {
   const bottomNavSrc = readRepoFile('src/components/BottomNav.tsx');
   const motionSrc = readRepoFile('src/components/MotionPrimitives.tsx');
   const cssSrc = readRepoFile('src/index.css');
@@ -1042,6 +1042,9 @@ test('T1-69: Floating Sliding Pill BottomNav uses asymmetric edge springs, Resiz
   assert.match(cssSrc, /--nav-dock-pill:/);
   assert.match(bottomNavSrc, /data-testid="bottom-nav-sliding-pill"/);
   assert.match(bottomNavSrc, /resolvePillEdgeTransitions/);
+  assert.match(bottomNavSrc, /duration:\s*0\.21/);
+  assert.match(bottomNavSrc, /ease:\s*\[0\.2,\s*0\.65,\s*0\.3,\s*1\]/);
+  assert.match(cssSrc, /animation:\s*meta-tab-entrance\s+210ms\s+cubic-bezier\(0\.2,\s*0\.65,\s*0\.3,\s*1\)/);
   assert.match(bottomNavSrc, /observer\.disconnect\(\);\s*\},\s*\[hidden\]\)/);
   assert.match(bottomNavSrc, /useReducedMotion/);
   assert.match(appSrc, /buildTabTransitionMotionProps/);
