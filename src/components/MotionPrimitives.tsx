@@ -45,11 +45,11 @@ export const SLIDING_PILL_TRAILING_SPRING = {
 };
 
 export const TAB_TRANSITION_TIMING = {
-  durationSec: 0.24,
-  durationMs: 240,
-  fadeDurationSec: 0.22,
+  durationSec: 0.2,
+  durationMs: 200,
+  fadeDurationSec: 0.2,
   reducedDurationSec: 0.08,
-  slideOffsetPx: 18,
+  slideOffsetPx: 6,
   ease: META_EASE,
 } as const;
 

@@ -190,10 +190,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </h1>
       </header>
 
-      {/* Chromatic Rim Glass Hero Summary Card (780ms) */}
+      {/* Chromatic Rim Glass Hero Summary Card */}
       <motion.section
         aria-label="XP no mês"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.12 : 0.78,
@@ -244,10 +244,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
       </motion.section>
 
-      {/* Weekly Consistency Bar Chart Card — Restrained Section Reveal (580ms) */}
+      {/* Weekly Consistency Bar Chart Card — Section */}
       <motion.section
         aria-label="Constância semanal"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.12 : 0.58,
@@ -406,10 +406,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         )}
       </motion.section>
 
-      {/* XP by Attribute Donut Chart Card — Restrained Section Reveal (580ms) */}
+      {/* XP by Attribute Donut Chart Card — Section */}
       <motion.section
         aria-label="XP por atributo"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.12 : 0.58,
@@ -494,10 +494,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
       </motion.section>
 
-      {/* Detailed Weekly Progress Report — Chromatic Rim Glass Card (780ms) */}
+      {/* Detailed Weekly Progress Report — Chromatic Rim Glass Card */}
       <motion.section
         aria-label="Relatório semanal detalhado"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.12 : 0.78,
@@ -646,10 +646,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </AnimatePresence>
       </motion.section>
 
-      {/* Sunday Review Card — Restrained Section Reveal (580ms) */}
+      {/* Sunday Review Card — Section */}
       <motion.section
         aria-label="Revisão de Domingo"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.12 : 0.58,

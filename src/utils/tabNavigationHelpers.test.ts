@@ -76,15 +76,16 @@ test('buildTabTransitionMotionProps emits 200-300ms directional fade and respect
     prefersReducedMotion: false,
   });
   assert.equal(forward.initial.opacity, 0);
-  assert.ok((forward.initial.x || 0) > 0);
+  assert.equal(forward.initial.x, 6);
   assert.equal(forward.animate.x, 0);
+  assert.equal(forward.transition.duration, 0.2);
 
   const backward = buildTabTransitionMotionProps({
     direction: -1,
     isChat: false,
     prefersReducedMotion: false,
   });
-  assert.ok((backward.initial.x || 0) < 0);
+  assert.equal(backward.initial.x, -6);
 
   const chatProps = buildTabTransitionMotionProps({
     direction: 1,

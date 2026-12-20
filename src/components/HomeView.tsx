@@ -253,10 +253,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </header>
 
-      {/* Hero Progress Card — Chromatic Rim Glass Card (780ms) */}
+      {/* Hero Progress Card — Chromatic Rim Glass Card */}
       <motion.section
         aria-label="Resumo semanal"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.01 : 0.78,
@@ -618,10 +618,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Today & Overdue Missions Section — Restrained Section Reveal (580ms) */}
+      {/* Today & Overdue Missions Section — Section */}
       <motion.section
         aria-label="Missões de hoje e atrasadas"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.01 : 0.58,
@@ -963,10 +963,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </motion.section>
 
-      {/* Daily Habits Section — Restrained Section Reveal (580ms) */}
+      {/* Daily Habits Section — Section */}
       <motion.section
         aria-label="Hábitos diários"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{
           duration: prefersReducedMotion ? 0.01 : 0.58,

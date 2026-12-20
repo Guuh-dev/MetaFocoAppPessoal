@@ -2076,7 +2076,7 @@ export default function App() {
     setTabDirection(resolveTabDirection(activeTab, nextTab));
     setActiveTab(nextTab);
     if (!skipScroll && typeof window !== 'undefined' && window.scrollY > 0) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   };
 

@@ -210,7 +210,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
       {/* Decorated Rank Showcase & Progression Track — Critically Damped Fluid Appear (560ms) */}
       <motion.section
         aria-label="Rank e evolução geral"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={prefersReducedMotion ? { duration: 0.12 } : CRITICALLY_DAMPED_SPRING}
         className="rounded-[24px] p-5 border space-y-4 relative overflow-hidden meta-glass-surface"
@@ -406,7 +406,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
       {/* Attributes Section */}
       <motion.section
         aria-label="Seus Atributos"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={
           prefersReducedMotion
@@ -501,7 +501,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
       <motion.section
         id="loja-section"
         aria-label="Loja de Recompensas"
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={
           prefersReducedMotion
@@ -601,7 +601,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
               return (
                 <motion.div
                   key={reward.id}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                  initial={false}
                   animate={
                     justRedeemed && !prefersReducedMotion
                       ? { opacity: 1, y: 0, scale: [1, 1.018, 1] }
