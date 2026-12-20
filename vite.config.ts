@@ -112,8 +112,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -121,10 +121,40 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string): string | undefined {
+            if (!id.includes('node_modules')) {
+              return undefined;
+            }
+            if (id.includes('/node_modules/firebase/') || id.includes('\\node_modules\\firebase\\') || id.includes('@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('/node_modules/motion/') || id.includes('\\node_modules\\motion\\') || id.includes('framer-motion')) {
+              return 'vendor-motion';
+            }
+            if (id.includes('/node_modules/lucide-react/') || id.includes('\\node_modules\\lucide-react\\')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('/node_modules/@capacitor/') || id.includes('\\node_modules\\@capacitor\\')) {
+              return 'vendor-capacitor';
+            }
+            if (id.includes('/node_modules/react-dom/') || id.includes('\\node_modules\\react-dom\\') || id.includes('/node_modules/react/') || id.includes('\\node_modules\\react\\')) {
+              return 'vendor-react';
+            }
+            if (id.includes('/node_modules/luxon/') || id.includes('\\node_modules\\luxon\\')) {
+              return 'vendor-date';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     optimizeDeps: {

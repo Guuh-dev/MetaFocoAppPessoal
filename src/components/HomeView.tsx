@@ -202,7 +202,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const GreetingIcon = hour >= 5 && hour < 12 ? Sunrise : hour >= 12 && hour < 18 ? Sun : Moon;
 
   return (
-    <div className="space-y-6 pb-28">
+    <div className="space-y-6 pb-36">
       {/* Header */}
       <header className="flex items-start justify-between gap-4 pt-2">
         <div className="min-w-0">
@@ -406,14 +406,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           delay: prefersReducedMotion ? 0 : 0.06,
           ease: SPECULAR_CAPSULE_EASE,
         }}
-        className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-0.5 will-change-transform"
+        className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 py-0.5 will-change-transform"
       >
         <motion.button
           type="button"
           onClick={() => onOpenNewMission(todayStr)}
           whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
           transition={prefersReducedMotion ? { duration: 0.01 } : EXPRESSIVE_SPATIAL_SPRING}
-          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
+          className="meta-glass-pill min-h-[40px] pl-1.5 pr-2.5 sm:min-h-[42px] sm:pl-2 sm:pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[11.5px] sm:text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
             backgroundColor: 'var(--glass-accent-soft, var(--pastel-lavender-bg))',
             borderColor: 'var(--glass-accent, var(--glass-rim-side, var(--border-subtle)))',
@@ -440,7 +440,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onClick={() => onOpenAIPlanner('goal')}
           whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
           transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
-          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
+          className="meta-glass-pill min-h-[40px] pl-1.5 pr-2.5 sm:min-h-[42px] sm:pl-2 sm:pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[11.5px] sm:text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
             backgroundColor: 'var(--glass-surface, var(--pastel-sage-bg))',
             borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -464,7 +464,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onClick={() => onOpenFocus(activeList[0])}
           whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
           transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
-          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
+          className="meta-glass-pill min-h-[40px] pl-1.5 pr-2.5 sm:min-h-[42px] sm:pl-2 sm:pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[11.5px] sm:text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
             backgroundColor: 'var(--glass-surface, var(--pastel-slate-bg))',
             borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -488,7 +488,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onClick={onGoToShop}
           whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
           transition={prefersReducedMotion ? { duration: 0.01 } : { duration: 0.52, ease: SPECULAR_CAPSULE_EASE }}
-          className="meta-glass-pill min-h-[42px] pl-2 pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
+          className="meta-glass-pill min-h-[40px] pl-1.5 pr-2.5 sm:min-h-[42px] sm:pl-2 sm:pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[11.5px] sm:text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
           style={{
             backgroundColor: 'var(--glass-surface, var(--pastel-amber-bg))',
             borderColor: 'var(--glass-rim-side, var(--border-subtle))',

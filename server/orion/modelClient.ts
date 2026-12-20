@@ -10,6 +10,10 @@ import {
   recordModelFailure,
   recordModelSuccess,
 } from './circuitBreaker';
+import {
+  OrionBudgetTracker,
+  resolveModelTierForThinking,
+} from './budgetTracker';
 import { getFunctionDeclarationsForTools } from './tools/schemas';
 import type {
   LLMDriver,
@@ -42,15 +46,18 @@ export class GeminiNativeLLMDriver implements LLMDriver {
   private readonly apiKey: string;
   private readonly fallbackModels: string[];
   private readonly thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  private readonly budgetTracker?: OrionBudgetTracker;
 
   constructor(params: {
     apiKey: string;
     fallbackModels?: string[];
     thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
+    budgetTracker?: OrionBudgetTracker;
   }) {
     this.apiKey = params.apiKey;
     this.fallbackModels = params.fallbackModels || [];
     this.thinkingLevel = params.thinkingLevel || 'LOW';
+    this.budgetTracker = params.budgetTracker;
   }
 
   public async generateStep(
@@ -176,6 +183,25 @@ export class GeminiNativeLLMDriver implements LLMDriver {
         });
 
         recordModelSuccess(modelName);
+
+        const usage = (
+          response as {
+            usageMetadata?: {
+              promptTokenCount?: number;
+              candidatesTokenCount?: number;
+              cachedContentTokenCount?: number;
+            };
+          }
+        ).usageMetadata;
+        if (this.budgetTracker && usage) {
+          this.budgetTracker.recordUsage({
+            model: modelName,
+            tier: resolveModelTierForThinking(this.thinkingLevel, input.lane),
+            promptTokens: usage.promptTokenCount ?? 0,
+            outputTokens: usage.candidatesTokenCount ?? 0,
+            cachedTokens: usage.cachedContentTokenCount ?? 0,
+          });
+        }
 
         const candidateContent = response.candidates?.[0]?.content;
         const toolCalls: LLMToolCallRequest[] = [];
