@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
@@ -296,10 +296,20 @@ function normalizeStateWithThreads(raw: AppState): AppState {
   };
 }
 
+function RetainedTab({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(visible);
+  if (visible && !visited) setVisited(true);
+  if (!visible && !visited) return null;
+
+  // Activity preserves the view state and DOM but cleans up effects while hidden.
+  return <Activity mode={visible ? 'visible' : 'hidden'}>{children}</Activity>;
+}
+
 export default function App() {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [tabDirection, setTabDirection] = useState<TabDirection>(0);
   const [now, setNow] = useState<Date>(() => new Date());
   const [toast, setToast] = useState<string | null>(null);
@@ -1870,6 +1880,7 @@ export default function App() {
           onboardingCompleted: true,
         }),
       );
+      setWorkspaceRevision((revision) => revision + 1);
       setReplayOnboardingOpen(false);
       setOnboardingPreviewTheme(null);
       setActiveTab('home');
@@ -1883,6 +1894,7 @@ export default function App() {
 
   const handleResetApp = (keepStructure: boolean) => {
     notifiedIdsRef.current.clear();
+    setWorkspaceRevision((revision) => revision + 1);
     if (keepStructure) {
       setState((prev) => ({
         ...createCleanSlateState(prev),
@@ -2243,13 +2255,7 @@ export default function App() {
                     : 'px-5 pt-3'
               }
             >
-              <motion.div
-                key={activeTab}
-                initial={tabMotionProps.initial}
-                animate={tabMotionProps.animate}
-                transition={tabMotionProps.transition}
-              >
-              {activeTab === 'home' && (
+              <RetainedTab key={`home-${workspaceRevision}`} visible={activeTab === 'home'}>
                 <HomeView
                   state={state}
                   todayStr={todayStr}
@@ -2301,81 +2307,9 @@ export default function App() {
                     setState((prev) => ({ ...prev, welcomeGoalDismissed: true }))
                   }
                 />
-              )}
+              </RetainedTab>
 
-              {activeTab === 'chat' && (
-                <ChatView
-                  state={state}
-                  todayStr={todayStr}
-                  threads={chatThreads}
-                  activeThread={activeChatThread}
-                  memories={state.orionMemories || []}
-                  cloudSynced={Boolean(cloudUser)}
-                  cloudUserEmail={cloudUser?.email}
-                  googleCalendarConnected={Boolean(googleUser)}
-                  googleEvents={googleEvents}
-                  googleCalendarDiagnostics={googleCalendarDiagnostics}
-                  alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
-                  alwaysAllowAppEdits={alwaysAllowAppEdits}
-                  isDarkMode={isDarkMode}
-                  isKeyboardOpen={activeTab === 'chat' && isKeyboardOpen}
-                  onToggleDarkMode={handleToggleDarkMode}
-                  onSelectTheme={(nextTheme) =>
-                    setState((prev) => ({
-                      ...prev,
-                      profile: { ...prev.profile, theme: nextTheme },
-                    }))
-                  }
-                  onUpdateProfile={(patch) =>
-                    setState((prev) => ({
-                      ...prev,
-                      profile: { ...prev.profile, ...patch },
-                    }))
-                  }
-                  onSelectThread={handleSelectChatThread}
-                  onCreateNewChat={handleCreateNewChat}
-                  onDeleteThread={handleDeleteChatThread}
-                  onUpdateActiveThreadMessages={handleUpdateActiveThreadMessages}
-                  onSaveMemories={handleSaveOrionMemories}
-                  onDeleteMemory={handleDeleteOrionMemory}
-                  onApplyChatMissions={handleApplyAIMissions}
-                  onApplyFreeWindows={handleApplyChatFreeWindows}
-                  onApplyOrionAppMutations={handleApplyOrionAppMutations}
-                  onExportSuggestedICS={handleExportSuggestedICS}
-                  onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
-                  onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
-                  onRefreshGoogleEvents={() => handleRefreshGoogleEvents()}
-                  onEnableAlwaysAllowCalendar={() => {
-                    setAlwaysAllowCalendarWrites(true);
-                    showToast('Sempre permitir ativado para criar/editar no Calendar');
-                  }}
-                  onEnableAlwaysAllowAppEdits={() => {
-                    setAlwaysAllowAppEdits(true);
-                    showToast('Sempre permitir ativado para edições no META nesta sessão');
-                  }}
-                  onRevokeAlwaysAllowCalendar={() => {
-                    setAlwaysAllowCalendarWrites(false);
-                    setAlwaysAllowAppEdits(false);
-                    showToast('Permissões automáticas revogadas');
-                  }}
-                  onOpenCalendarConnect={() => {
-                    setCalendarAuthError(null);
-                    setPendingSyncMissions(null);
-                    setCalendarModalOpen(true);
-                  }}
-                  onOpenProfile={() => {
-                    setProfileSection('general');
-                    setProfileModalOpen(true);
-                  }}
-                  onNavigateTab={handleSelectTab}
-                  onConsumePendingOrionPrompt={() =>
-                    setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
-                  }
-                  pendingMcpApprovals={pendingMcpApprovals}
-                />
-              )}
-
-              {activeTab === 'rpg' && (
+              <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'}>
                 <RpgShopView
                   state={state}
                   onOpenNewAttribute={() => {
@@ -2390,9 +2324,9 @@ export default function App() {
                   onRedeemReward={handleRedeemReward}
                   onDeleteReward={handleDeleteReward}
                 />
-              )}
+              </RetainedTab>
 
-              {activeTab === 'week' && (
+              <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'}>
                 <WeekView
                   state={state}
                   todayStr={todayStr}
@@ -2427,30 +2361,108 @@ export default function App() {
                     handleExportMissionsICS(weekMissions, 'semana-meta')
                   }
                 />
-              )}
+              </RetainedTab>
 
-              {activeTab === 'insights' && (
+              <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'}>
                 <InsightsView
                   state={state}
                   todayStr={todayStr}
                   onSaveSundayReview={handleSaveSundayReview}
                 />
-              )}
+              </RetainedTab>
 
-              {activeTab === 'mcp' && (
-                <McpView
-                  onBack={() => handleSelectTab('home')}
-                  onSyncNow={syncWorkspaceWithMcp}
-                  onApplyPendingOps={applyMcpPendingOps}
-                  onPendingCountChange={setPendingMcpApprovals}
-                  onOpenSettings={() => {
-                    setProfileSection('general');
-                    setProfileModalOpen(true);
-                  }}
-                  onNotify={showToast}
-                />
+              {(activeTab === 'chat' || activeTab === 'mcp') && (
+                <motion.div
+                  key={activeTab}
+                  initial={tabMotionProps.initial}
+                  animate={tabMotionProps.animate}
+                  transition={tabMotionProps.transition}
+                >
+                  {activeTab === 'chat' ? (
+                    <ChatView
+                      state={state}
+                      todayStr={todayStr}
+                      threads={chatThreads}
+                      activeThread={activeChatThread}
+                      memories={state.orionMemories || []}
+                      cloudSynced={Boolean(cloudUser)}
+                      cloudUserEmail={cloudUser?.email}
+                      googleCalendarConnected={Boolean(googleUser)}
+                      googleEvents={googleEvents}
+                      googleCalendarDiagnostics={googleCalendarDiagnostics}
+                      alwaysAllowCalendarWrites={alwaysAllowCalendarWrites}
+                      alwaysAllowAppEdits={alwaysAllowAppEdits}
+                      isDarkMode={isDarkMode}
+                      isKeyboardOpen={activeTab === 'chat' && isKeyboardOpen}
+                      onToggleDarkMode={handleToggleDarkMode}
+                      onSelectTheme={(nextTheme) =>
+                        setState((prev) => ({
+                          ...prev,
+                          profile: { ...prev.profile, theme: nextTheme },
+                        }))
+                      }
+                      onUpdateProfile={(patch) =>
+                        setState((prev) => ({
+                          ...prev,
+                          profile: { ...prev.profile, ...patch },
+                        }))
+                      }
+                      onSelectThread={handleSelectChatThread}
+                      onCreateNewChat={handleCreateNewChat}
+                      onDeleteThread={handleDeleteChatThread}
+                      onUpdateActiveThreadMessages={handleUpdateActiveThreadMessages}
+                      onSaveMemories={handleSaveOrionMemories}
+                      onDeleteMemory={handleDeleteOrionMemory}
+                      onApplyChatMissions={handleApplyAIMissions}
+                      onApplyFreeWindows={handleApplyChatFreeWindows}
+                      onApplyOrionAppMutations={handleApplyOrionAppMutations}
+                      onExportSuggestedICS={handleExportSuggestedICS}
+                      onExecuteGoogleCalendarAction={handleExecuteGoogleCalendarAction}
+                      onConnectGoogleCalendarFromChat={handleConnectGoogleCalendarFromChat}
+                      onRefreshGoogleEvents={() => handleRefreshGoogleEvents()}
+                      onEnableAlwaysAllowCalendar={() => {
+                        setAlwaysAllowCalendarWrites(true);
+                        showToast('Sempre permitir ativado para criar/editar no Calendar');
+                      }}
+                      onEnableAlwaysAllowAppEdits={() => {
+                        setAlwaysAllowAppEdits(true);
+                        showToast('Sempre permitir ativado para edições no META nesta sessão');
+                      }}
+                      onRevokeAlwaysAllowCalendar={() => {
+                        setAlwaysAllowCalendarWrites(false);
+                        setAlwaysAllowAppEdits(false);
+                        showToast('Permissões automáticas revogadas');
+                      }}
+                      onOpenCalendarConnect={() => {
+                        setCalendarAuthError(null);
+                        setPendingSyncMissions(null);
+                        setCalendarModalOpen(true);
+                      }}
+                      onOpenProfile={() => {
+                        setProfileSection('general');
+                        setProfileModalOpen(true);
+                      }}
+                      onNavigateTab={handleSelectTab}
+                      onConsumePendingOrionPrompt={() =>
+                        setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
+                      }
+                      pendingMcpApprovals={pendingMcpApprovals}
+                    />
+                  ) : (
+                    <McpView
+                      onBack={() => handleSelectTab('home')}
+                      onSyncNow={syncWorkspaceWithMcp}
+                      onApplyPendingOps={applyMcpPendingOps}
+                      onPendingCountChange={setPendingMcpApprovals}
+                      onOpenSettings={() => {
+                        setProfileSection('general');
+                        setProfileModalOpen(true);
+                      }}
+                      onNotify={showToast}
+                    />
+                  )}
+                </motion.div>
               )}
-              </motion.div>
             </main>
 
             <BottomNav

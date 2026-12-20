@@ -122,6 +122,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   useEffect(() => {
     return () => {
       burstTimersRef.current.forEach((t) => window.clearTimeout(t));
+      burstTimersRef.current = [];
+      setRewardBursts((bursts) => (bursts.length ? [] : bursts));
     };
   }, []);
 
@@ -129,6 +131,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const id = `${area}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setRewardBursts((prev) => [...prev.slice(-2), { id, text, area }]);
     const timer = window.setTimeout(() => {
+      burstTimersRef.current = burstTimersRef.current.filter((pending) => pending !== timer);
       setRewardBursts((prev) => prev.filter((item) => item.id !== id));
     }, 1100);
     burstTimersRef.current.push(timer);
