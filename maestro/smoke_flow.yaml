@@ -1,0 +1,17 @@
+appId: app.metafoco.android
+---
+# META 3.0 Android APK smoke flow (Maestro)
+# Run: maestro test maestro/smoke_flow.yaml
+- launchApp
+- assertVisible: "META"
+- takeScreenshot: "01_launch"
+- runFlow:
+    when:
+      visible: "Já tenho conta ou backup"
+    commands:
+      - tapOn: "Já tenho conta ou backup"
+      - assertVisible: "Pular configuração inicial"
+      - tapOn: "Pular configuração inicial"
+- assertVisible: "Missão"
+- takeScreenshot: "02_home"
+- back
