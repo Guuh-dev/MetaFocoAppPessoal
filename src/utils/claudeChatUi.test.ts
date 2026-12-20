@@ -299,7 +299,7 @@ test('v2.6.0 real Liquid Glass theme resolves cleanly with dark flag and deep ba
   assert.equal(isDarkResolvedTheme('glass'), true);
   assert.equal(resolveTheme('glass', true), 'glass');
   assert.equal(resolveTheme('glass', false), 'glass');
-  assert.equal(getThemeMetaColor('glass'), '#070B14');
+  assert.equal(getThemeMetaColor('glass'), '#050811');
 });
 
 test('v2.6.0 CSS tokens define all 5 themes, 3200ms thinking border sheen, and zero animated backdrop-filter', () => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
 export const META_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -257,13 +257,18 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   onBackdropClick,
   backdropClassName = 'bg-black/55',
   sheetClassName,
-  sheetStyle = {
-    backgroundColor: 'var(--claude-sheet-bg, var(--bg-sheet, var(--bg-app)))',
-    color: 'var(--text-primary)',
-  },
+  sheetStyle,
   children,
 }) => {
   const isNativeApp = Capacitor.isNativePlatform();
+  const resolvedSheetStyle: React.CSSProperties = {
+    backgroundColor: 'var(--claude-sheet-bg, var(--bg-sheet, var(--bg-app)))',
+    color: 'var(--text-primary)',
+    backdropFilter: 'blur(24px) saturate(150%)',
+    WebkitBackdropFilter: 'blur(24px) saturate(150%)',
+    borderTop: '1px solid var(--glass-rim-side, var(--border-subtle))',
+    ...sheetStyle,
+  };
   const resolvedSheetClassName =
     sheetClassName ??
     (isNativeApp
@@ -296,7 +301,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             exit={{ opacity: 0, y: 32, scale: 0.98 }}
             transition={SPRING_SHEET}
             className={resolvedSheetClassName}
-            style={sheetStyle}
+            style={resolvedSheetStyle}
           >
             {children}
           </motion.div>
@@ -320,6 +325,8 @@ export const SmoothCollapse: React.FC<SmoothCollapseProps> = ({
   className = '',
   children,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
   return (
     <AnimatePresence initial={false}>
       {open && (
@@ -327,7 +334,7 @@ export const SmoothCollapse: React.FC<SmoothCollapseProps> = ({
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.38, ease: META_EASE }}
+          transition={{ duration: prefersReducedMotion ? 0.01 : 0.38, ease: META_EASE }}
           className={`overflow-hidden ${className}`}
         >
           {children}

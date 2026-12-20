@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { Award, CalendarDays, LayoutGrid, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
 import {
+  BOTTOM_NAV_TAB_ORDER,
   type TabDirection,
   computeSlidingPillBounds,
   getBottomNavTabIndex,
@@ -109,6 +110,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     return null;
   }
 
+  const hasDockTab = BOTTOM_NAV_TAB_ORDER.includes(activeTab);
   const activeIndex = getBottomNavTabIndex(activeTab);
   const pillBounds = computeSlidingPillBounds({
     trackWidth,
@@ -145,7 +147,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           data-testid="bottom-nav-track"
           className="relative grid grid-cols-5 items-center h-[46px]"
         >
-          {trackWidth > 0 && (
+          {trackWidth > 0 && hasDockTab && (
             <motion.span
               data-testid="bottom-nav-sliding-pill"
               aria-hidden="true"

@@ -13,7 +13,7 @@ export const THEME_META_COLORS: Record<ResolvedThemeId, string> = {
   sage: '#FAF8F5',
   claude: '#0B0B0A',
   terracotta: '#FAF4EC',
-  glass: '#070B14',
+  glass: '#050811',
 };
 
 export function isResolvedThemeId(value: unknown): value is ResolvedThemeId {
