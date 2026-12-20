@@ -892,14 +892,18 @@ html[data-theme="glass"] body {
 }
 
 @keyframes meta-tab-entrance {
-  from { opacity: 0.9; }
-  to { opacity: 1; }
+  from { transform: translate3d(var(--meta-tab-offset, 0px), var(--meta-tab-rise, 0px), 0); }
+  to { transform: none; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .meta-tab-entrance {
-    animation: meta-tab-entrance 140ms ease-out;
+    animation: meta-tab-entrance 210ms cubic-bezier(0.2, 0.65, 0.3, 1);
   }
+
+  .meta-tab-entrance[data-tab-direction="1"] { --meta-tab-offset: 8px; }
+  .meta-tab-entrance[data-tab-direction="-1"] { --meta-tab-offset: -8px; }
+  .meta-tab-entrance[data-tab-direction="0"] { --meta-tab-rise: 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
