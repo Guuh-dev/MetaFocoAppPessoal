@@ -34,13 +34,6 @@ const SEGMENTED_PILL_SPRING = {
   mass: 1,
 };
 
-const CRITICALLY_DAMPED_SPRING = {
-  type: 'spring' as const,
-  stiffness: 290,
-  damping: 34,
-  mass: 1,
-};
-
 const GLASS_CARD_STYLE: React.CSSProperties = {
   backgroundColor: 'var(--glass-surface, var(--bg-card))',
   borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -327,14 +320,8 @@ export const WeekView: React.FC<WeekViewProps> = ({
       </div>
 
       {/* Calendar Surface — Section */}
-      <motion.section
+      <section
         aria-label={viewMode === 'month' ? 'Calendário mensal' : 'Faixa semanal'}
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{
-          duration: prefersReducedMotion ? 0.01 : 0.58,
-          ease: RESTRAINED_REVEAL_EASE,
-        }}
         className="meta-glass-surface relative rounded-[24px] p-4 border overflow-hidden"
         style={GLASS_CARD_STYLE}
       >
@@ -532,17 +519,11 @@ export const WeekView: React.FC<WeekViewProps> = ({
           </motion.div>
         )}
         </AnimatePresence>
-      </motion.section>
+      </section>
 
       {/* Selected Day Missions — Selected day missions */}
-      <motion.section
+      <section
         aria-label="Missões do dia selecionado"
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{
-          duration: prefersReducedMotion ? 0.01 : 0.58,
-          ease: RESTRAINED_REVEAL_EASE,
-        }}
         className="space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2">
@@ -573,10 +554,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
         </div>
 
         {selectedDayMissions.length === 0 ? (
-          <motion.div
-            initial={false}
-            animate={{ opacity: 1, y: 0 }}
-            transition={prefersReducedMotion ? { duration: 0.01 } : CRITICALLY_DAMPED_SPRING}
+          <div
             className="meta-glass-surface rounded-[18px] px-4 py-4 border text-[13.5px] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             style={{
               ...GLASS_CARD_STYLE,
@@ -617,25 +595,18 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 Planejar com Orion
               </button>
             </div>
-          </motion.div>
+          </div>
         ) : (
           <div className="space-y-2">
-            {selectedDayMissions.map((mission, idx) => {
+            {selectedDayMissions.map((mission) => {
               const attr = attrMap.get(mission.attributeId) || state.attributes[0];
               const colorToken = COLOR_STYLES[attr?.color || 'sage'];
 
               return (
-                <motion.div
+                <div
                   key={mission.id}
-                  initial={false}
-                  animate={{ opacity: mission.completed ? 0.72 : 1, y: 0 }}
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0.01 }
-                      : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.18) }
-                  }
-                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center gap-3"
-                  style={GLASS_CARD_STYLE}
+                  className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center gap-3 transition-opacity duration-150"
+                  style={{ ...GLASS_CARD_STYLE, opacity: mission.completed ? 0.72 : 1 }}
                 >
                   <button
                     type="button"
@@ -692,7 +663,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
                       <Check size={15} strokeWidth={2.4} />
                     </span>
                   </button>
-                </motion.div>
+                </div>
               );
             })}
           </div>
@@ -704,16 +675,9 @@ export const WeekView: React.FC<WeekViewProps> = ({
             <p className="text-[12px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
               Compromissos no Google Calendar
             </p>
-            {selectedDayGoogleEvents.map((evt, idx) => (
-              <motion.div
+            {selectedDayGoogleEvents.map((evt) => (
+              <div
                 key={evt.id}
-                initial={false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0.01 }
-                    : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
-                }
                 className="meta-glass-surface rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-2"
                 style={GLASS_CARD_STYLE}
               >
@@ -735,40 +699,27 @@ export const WeekView: React.FC<WeekViewProps> = ({
                 >
                   {!evt.calendarPrimary && evt.calendarName ? evt.calendarName : 'Google'}
                 </span>
-              </motion.div>
+              </div>
             ))}
           </div>
         )}
-      </motion.section>
+      </section>
 
       {/* Overdue Block — Section */}
       {overdueList.length > 0 && (
-        <motion.section
+        <section
           aria-label="Missões atrasadas"
-          initial={false}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: prefersReducedMotion ? 0.01 : 0.58,
-            ease: RESTRAINED_REVEAL_EASE,
-          }}
           className="space-y-2.5"
         >
           <h3 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
             Atrasadas ({overdueList.length})
           </h3>
           <div className="space-y-2">
-            {overdueList.map((mission, idx) => {
+            {overdueList.map((mission) => {
               const days = getOverdueDays(mission.date, todayStr);
               return (
-                <motion.div
+                <div
                   key={mission.id}
-                  initial={false}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0.01 }
-                      : { ...CRITICALLY_DAMPED_SPRING, delay: Math.min(idx * 0.035, 0.14) }
-                  }
                   className="meta-glass-surface rounded-[18px] p-3.5 border flex items-center justify-between gap-3"
                   style={GLASS_CARD_STYLE}
                 >
@@ -803,11 +754,11 @@ export const WeekView: React.FC<WeekViewProps> = ({
                   >
                     Mover para hoje
                   </button>
-                </motion.div>
+                </div>
               );
             })}
           </div>
-        </motion.section>
+        </section>
       )}
 
       {/* Prominent AI Replan & Frictionless ICS Export Actions */}
