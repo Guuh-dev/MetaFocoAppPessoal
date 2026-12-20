@@ -121,6 +121,7 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
   const pinnedSet = useMemo(() => new Set(pinnedChatIds), [pinnedChatIds]);
 
   const filteredEntries = useMemo<FilteredThreadEntry[]>(() => {
+    if (!open) return [];
     const normalizedQuery = normalizeSearchText(query);
     const now = new Date();
 
@@ -176,7 +177,7 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
     }
 
     return results;
-  }, [pinnedSet, query, threads]);
+  }, [open, pinnedSet, query, threads]);
 
   return (
     <AnimatePresence>
