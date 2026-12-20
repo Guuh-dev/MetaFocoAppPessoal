@@ -126,12 +126,13 @@ import { MissionModal } from './components/MissionModal';
 import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
 import { syncNativeNotifications } from './services/nativeNotifications';
-import {
-  ProfileSettingsModal,
-  type ProfessionPromptLaunchPayload,
-} from './components/ProfileSettingsModal';
+import type { ProfessionPromptLaunchPayload } from './components/ProfileSettingsModal';
 import type { OnboardingCompletionPayload } from './components/OnboardingFlow';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
+
+const ProfileSettingsModal = lazy(() =>
+  import('./components/ProfileSettingsModal').then((m) => ({ default: m.ProfileSettingsModal })),
+);
 
 const RpgShopView = lazy(() =>
   import('./components/RpgShopView').then((m) => ({ default: m.RpgShopView })),
