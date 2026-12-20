@@ -128,12 +128,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     direction: flightDirectionRef.current,
     prefersReducedMotion,
   });
-
-  const pillSlideTransition = prefersReducedMotion
-    ? edgeTransitions.left
-    : flightDirectionRef.current === 0
-      ? { duration: 0 }
-      : TAB_PILL_TRANSITION;
+  void edgeTransitions;
 
   return (
     <nav
@@ -155,18 +150,17 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           className="relative grid grid-cols-5 items-center h-[46px]"
         >
           {trackWidth > 0 && hasDockTab && (
-            <motion.span
+            <span
               data-testid="bottom-nav-sliding-pill"
               aria-hidden="true"
-              initial={false}
-              animate={{
-                x: pillBounds.left,
-              }}
-              transformTemplate={({ x }) => `translate3d(${x ?? 0}, 0, 0)`}
-              transition={pillSlideTransition}
               className="absolute inset-y-0 left-0 rounded-full pointer-events-none will-change-transform"
               style={{
                 width: pillBounds.width,
+                transform: `translate3d(${pillBounds.left}px, 0, 0)`,
+                transition:
+                  prefersReducedMotion || flightDirectionRef.current === 0
+                    ? 'none'
+                    : `transform ${TAB_PILL_TRANSITION.duration * 1000}ms cubic-bezier(${TAB_PILL_TRANSITION.ease.join(', ')})`,
                 backgroundColor: 'var(--glass-accent, var(--nav-dock-pill))',
                 boxShadow:
                   'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.34)), inset 0 -1px 0 rgba(0, 0, 0, 0.16), 0 4px 14px var(--glass-accent-soft, rgba(0, 0, 0, 0.16))',
