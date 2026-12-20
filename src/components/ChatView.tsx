@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -293,6 +293,32 @@ function getEditorialGreeting(date: Date): string {
   return 'Boa noite';
 }
 
+function createChatDraft() {
+  let text = '';
+  const listeners = new Set<() => void>();
+  return {
+    getText: () => text,
+    setText(next: string) {
+      if (next === text) return;
+      text = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+type DraftComposerProps = Omit<React.ComponentProps<typeof ClaudeComposer>, 'value' | 'onChange'> & {
+  draft: ReturnType<typeof createChatDraft>;
+};
+
+function DraftComposer({ draft, ...props }: DraftComposerProps) {
+  const text = useSyncExternalStore(draft.subscribe, draft.getText, draft.getText);
+  return <ClaudeComposer {...props} value={text} onChange={draft.setText} />;
+}
+
 function renderMessageBody(content: string): React.ReactNode {
   const blocks = parseMarkdownMessageBlocks(content);
   return (
@@ -434,7 +460,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [showAnonymousInfoSheet, setShowAnonymousInfoSheet] = useState(false);
 
   const messages = isAnonymousMode ? anonymousMessages : activeThread.messages || [];
-  const [input, setInput] = useState('');
+  const [draft] = useState(createChatDraft);
   const [selectedChatMode, setSelectedChatMode] = useState<ChatMode>(activeThread.mode || 'geral');
   const [attachments, setAttachments] = useState<ClaudeComposerAttachment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -737,7 +763,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (pending.autoSend) {
       void sendMessage(pending.text);
     } else {
-      setInput(pending.text);
+      draft.setText(pending.text);
       window.setTimeout(() => inputRef.current?.focus(), 80);
     }
   }, [state.pendingOrionPrompt, loading]);
@@ -1424,7 +1450,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       whatsappConnectedOverride?: boolean;
     },
   ) => {
-    const rawText = (textOverride ?? input).trim();
+    const rawText = (textOverride ?? draft.getText()).trim();
     const activeAttachments = attachments;
     const hasActiveAttachments = activeAttachments.length > 0;
     if ((!rawText && !hasActiveAttachments) || loading || sendingLockRef.current) return;
@@ -1445,7 +1471,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       runtimeOverrides?.googleConnectedOverride ?? googleCalendarConnected;
     const currentCalendarEvents = runtimeOverrides?.calendarEventsOverride ?? googleEvents;
 
-    setInput('');
+    draft.setText('');
     setAttachments([]);
     setError(null);
     setErrorCode(null);
@@ -2256,7 +2282,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setActiveSubTab('chat');
     setSelectedChatMode(mode);
     onCreateNewChat(mode);
-    setInput('');
+    draft.setText('');
     setAttachments([]);
     setError(null);
     setErrorCode(null);
@@ -3224,9 +3250,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 anchorRef={plusButtonRef}
               />
 
-              <ClaudeComposer
-                value={input}
-                onChange={setInput}
+              <DraftComposer
+                draft={draft}
                 onSubmit={() => void sendMessage()}
                 onStop={() => {
                   requestIdRef.current += 1;
