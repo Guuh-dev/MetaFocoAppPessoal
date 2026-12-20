@@ -15,14 +15,14 @@ Updated: 2026-12-20 UTC. Discovery is **in progress**, not complete. Source chec
 ## In progress / next
 
 - Finish the full feature and trust-boundary inventory, inspect all workflows and relevant commit history, and test actual behavior with isolated data. Initial OAuth review identified multi-account selection and session recovery concerns; [issue #135](https://github.com/Guuh-dev/MetaFocoAppPessoal/issues/135) tracks the first fix. A synthetic regression test reproduces incorrect account fallback; implementation and full suite remain pending.
-- Test app flows with isolated data and test Android/OTA on an emulator or device. The official unit, security and contract suites passed with local socket access; visual and device checks remain outstanding.
+- Isolated Chromium completed onboarding and opened the five main areas with synthetic data and external requests blocked; screenshots and limits are in `DESIGN_SYSTEM.md`. Continue testing app flows and test Android/OTA on an emulator or device. The official unit, security and contract suites passed with local socket access; visual and device checks remain outstanding.
 - Initial dated official-source research, comparison and conditional cost scenario are recorded in `TECH_RESEARCH.md`, `COST_REPORT.md` and proposed ADRs 0001–0003. Research is not exhaustive and no provider, migration, recurring cost or production configuration has been approved. Verify the Gemini account/region/tier and applicable privacy terms before sending personal content under an unpaid modality; production settings are unknown.
 - Audit already-issued MCP tokens and the full-scope static fallback separately; do not silently revoke credentials. Production rollout requires final authorization.
-- Local review identified state recovery/truncation and backup coverage concerns. A synthetic MCP test confirmed that `flush()` can resolve when PostgreSQL persistence fails. Design and test recovery, concurrent writes and external-action uncertainty before changing behavior; production configuration remains unknown.
+- Local review identified state recovery/truncation and backup coverage concerns. Synthetic MCP tests confirmed that `flush()` can resolve after persistence failure, token creation can report success, and a synthetic external action can run before claim durability; [issue #137](https://github.com/Guuh-dev/MetaFocoAppPessoal/issues/137) tracks the work. These tests are not yet committed or fixed. Design and test recovery, concurrent writes and external-action uncertainty before changing behavior; production configuration remains unknown.
 
 ## Files changed in this cycle
 
-`docs/v3/MASTER_PLAN.md`, `docs/v3/CURRENT_STATUS.md`, `docs/v3/SECURITY_AUDIT.md`, `docs/v3/KNOWN_ISSUES.md`, `docs/v3/PERFORMANCE_BASELINE.md`, `docs/v3/TECH_RESEARCH.md`, `docs/v3/COST_REPORT.md` and `docs/v3/adr/0001`–`0003`.
+`docs/v3/MASTER_PLAN.md`, `docs/v3/CURRENT_STATUS.md`, `docs/v3/SECURITY_AUDIT.md`, `docs/v3/KNOWN_ISSUES.md`, `docs/v3/PERFORMANCE_BASELINE.md`, `docs/v3/TECH_RESEARCH.md`, `docs/v3/COST_REPORT.md`, `docs/v3/DESIGN_SYSTEM.md`, `docs/v3/screenshots/` and `docs/v3/adr/0001`–`0003`.
 
 ## Blockers and risks
 
