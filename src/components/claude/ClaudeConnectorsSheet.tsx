@@ -1,3 +1,4 @@
+import { ORION_FAST_TRANSITION, ORION_SHEET_TRANSITION } from '../MotionPrimitives';
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
@@ -9,7 +10,6 @@ import {
   Plug,
   Plus,
 } from 'lucide-react';
-const IOS_SHEET_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 const IOS26_TOGGLE_SPRING = {
   type: 'spring' as const,
   stiffness: 310,
@@ -278,17 +278,16 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Conectores"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
           animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: '100%' }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 32 }}
           transition={
-            prefersReducedMotion ? { duration: 0.05 } : { duration: 0.66, ease: IOS_SHEET_EASE }
+            prefersReducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION
           }
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden meta-glass-surface"
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden"
           style={{
             backgroundColor: sheetBg,
             color: primaryText,
-            willChange: 'transform, opacity',
           }}
         >
           {/* Top Bar (00:45-00:47, 01:11) */}
@@ -346,7 +345,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.2, ease: IOS_SHEET_EASE }}
+                transition={ORION_FAST_TRANSITION}
                 className="rounded-[14px] px-3.5 py-2.5 text-[13px] flex items-center justify-between gap-3 border"
                 style={{
                   backgroundColor: 'var(--glass-accent-soft, rgba(59, 130, 246, 0.12))',
