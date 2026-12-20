@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { Activity, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
@@ -122,13 +122,7 @@ import {
 import { BottomNav } from './components/BottomNav';
 import { HomeView } from './components/HomeView';
 import { ChatView } from './components/ChatView';
-import { RpgShopView } from './components/RpgShopView';
-import { WeekView } from './components/WeekView';
-import { InsightsView } from './components/InsightsView';
-import { McpView } from './components/McpView';
 import { MissionModal } from './components/MissionModal';
-import { AIPlannerModal } from './components/AIPlannerModal';
-import { FocusModeModal } from './components/FocusModeModal';
 import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
 import { syncNativeNotifications } from './services/nativeNotifications';
@@ -136,13 +130,36 @@ import {
   ProfileSettingsModal,
   type ProfessionPromptLaunchPayload,
 } from './components/ProfileSettingsModal';
-import {
-  OnboardingFlow,
-  type OnboardingCompletionPayload,
-} from './components/OnboardingFlow';
-import { CalendarSyncModal } from './components/CalendarSyncModal';
-import { WhatsAppConnectModal } from './components/WhatsAppConnectModal';
+import type { OnboardingCompletionPayload } from './components/OnboardingFlow';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
+
+const RpgShopView = lazy(() =>
+  import('./components/RpgShopView').then((m) => ({ default: m.RpgShopView })),
+);
+const WeekView = lazy(() =>
+  import('./components/WeekView').then((m) => ({ default: m.WeekView })),
+);
+const InsightsView = lazy(() =>
+  import('./components/InsightsView').then((m) => ({ default: m.InsightsView })),
+);
+const McpView = lazy(() =>
+  import('./components/McpView').then((m) => ({ default: m.McpView })),
+);
+const OnboardingFlow = lazy(() =>
+  import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
+);
+const AIPlannerModal = lazy(() =>
+  import('./components/AIPlannerModal').then((m) => ({ default: m.AIPlannerModal })),
+);
+const CalendarSyncModal = lazy(() =>
+  import('./components/CalendarSyncModal').then((m) => ({ default: m.CalendarSyncModal })),
+);
+const FocusModeModal = lazy(() =>
+  import('./components/FocusModeModal').then((m) => ({ default: m.FocusModeModal })),
+);
+const WhatsAppConnectModal = lazy(() =>
+  import('./components/WhatsAppConnectModal').then((m) => ({ default: m.WhatsAppConnectModal })),
+);
 import { fetchWhatsAppStatus } from './services/whatsappService';
 import {
   McpApiError,
@@ -2242,7 +2259,8 @@ export default function App() {
         </AnimatePresence>
 
         {showOnboarding ? (
-          <OnboardingFlow
+          <Suspense fallback={null}>
+            <OnboardingFlow
             initialProfile={state.profile}
             initialAttributes={state.attributes}
             initialFreeWindows={state.freeWindows}
@@ -2259,6 +2277,7 @@ export default function App() {
             onGoogleSignIn={handleOnboardingGoogleSignIn}
             onSkipToApp={handleSkipOnboarding}
           />
+          </Suspense>
         ) : (
           <>
             {pendingMcpApprovals > 0 && activeTab !== 'mcp' && (
@@ -2359,7 +2378,8 @@ export default function App() {
               </RetainedTab>
 
               <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <RpgShopView
+                <Suspense fallback={null}>
+                  <RpgShopView
                   state={state}
                   onOpenNewAttribute={() => {
                     setEditingAttr(null);
@@ -2373,10 +2393,12 @@ export default function App() {
                   onRedeemReward={handleRedeemReward}
                   onDeleteReward={handleDeleteReward}
                 />
+                </Suspense>
               </RetainedTab>
 
               <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <WeekView
+                <Suspense fallback={null}>
+                  <WeekView
                   state={state}
                   todayStr={todayStr}
                   googleConnected={Boolean(googleUser)}
@@ -2410,14 +2432,17 @@ export default function App() {
                     handleExportMissionsICS(weekMissions, 'semana-meta')
                   }
                 />
+                </Suspense>
               </RetainedTab>
 
               <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <InsightsView
+                <Suspense fallback={null}>
+                  <InsightsView
                   state={state}
                   todayStr={todayStr}
                   onSaveSundayReview={handleSaveSundayReview}
                 />
+                </Suspense>
               </RetainedTab>
 
               {(activeTab === 'chat' || activeTab === 'mcp') && (
@@ -2498,17 +2523,19 @@ export default function App() {
                       pendingMcpApprovals={pendingMcpApprovals}
                     />
                   ) : (
-                    <McpView
-                      onBack={() => handleSelectTab('home')}
-                      onSyncNow={syncWorkspaceWithMcp}
-                      onApplyPendingOps={applyMcpPendingOps}
-                      onPendingCountChange={setPendingMcpApprovals}
-                      onOpenSettings={() => {
-                        setProfileSection('general');
-                        setProfileModalOpen(true);
-                      }}
-                      onNotify={showToast}
-                    />
+                    <Suspense fallback={null}>
+                      <McpView
+                        onBack={() => handleSelectTab('home')}
+                        onSyncNow={syncWorkspaceWithMcp}
+                        onApplyPendingOps={applyMcpPendingOps}
+                        onPendingCountChange={setPendingMcpApprovals}
+                        onOpenSettings={() => {
+                          setProfileSection('general');
+                          setProfileModalOpen(true);
+                        }}
+                        onNotify={showToast}
+                      />
+                    </Suspense>
                   )}
                 </motion.div>
               )}
@@ -2618,6 +2645,7 @@ export default function App() {
         onExportMissionICS={(mission) => handleExportMissionsICS([mission], 'missao-meta')}
       />
 
+      <Suspense fallback={null}>
       <AIPlannerModal
         open={aiModalOpen}
         initialMode={aiInitialMode}
@@ -2717,6 +2745,7 @@ export default function App() {
         }
         onDisconnected={() => setWhatsappConnectedLabel(null)}
       />
+      </Suspense>
 
       <AttributeModal
         open={attrModalOpen}
