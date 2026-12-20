@@ -793,6 +793,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
   const prefersReducedMotion = useReducedMotion();
   const lockedSceneIdx = getMorphSceneIndexForProfession(activeProfessionId);
   const [displaySceneIdx, setDisplaySceneIdx] = useState<number>(() => lockedSceneIdx ?? 0);
+  const staticSceneIdx = prefersReducedMotion ? displaySceneIdx : null;
   const [docTheme, setDocTheme] = useState<string>(() =>
     typeof document !== 'undefined'
       ? document.documentElement.getAttribute('data-theme') || 'obsidian'
@@ -886,9 +887,10 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
 
     let sizeInfo = syncCanvasSize();
 
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
     const renderFrameAt = (nowMs: number) => {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
 
       const { rectW, rectH, dpr } = sizeInfo;
       const scale = Math.min(rectW / VIEW_W, rectH / VIEW_H);
@@ -904,9 +906,14 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
       let morphT = 0;
       let morphEased = 0;
 
-      const manual = manualTransitionRef.current;
+      const manual = prefersReducedMotion ? null : manualTransitionRef.current;
 
-      if (lockedSceneIdx !== null) {
+      if (staticSceneIdx !== null) {
+        const scene = PROFESSION_SCENES[lockedSceneIdx ?? staticSceneIdx];
+        fromPoints = toPoints = scene.points;
+        fromNodes = toNodes = scene.nodes;
+        fromEdges = toEdges = scene.edges;
+      } else if (lockedSceneIdx !== null) {
         const targetScene = PROFESSION_SCENES[lockedSceneIdx];
         if (manual && manual.toIdx === lockedSceneIdx && nowMs - manual.startMs < manual.durationMs) {
           morphT = Math.max(0, Math.min(1, (nowMs - manual.startMs) / manual.durationMs));
@@ -1023,7 +1030,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
       ctx.translate(offsetX, offsetY);
       ctx.scale(scale, scale);
 
-      const pulseScale = 1 + 0.08 * Math.sin(nowMs * 0.0032);
+      const pulseScale = prefersReducedMotion ? 1 : 1 + 0.08 * Math.sin(nowMs * 0.0032);
 
       // 1. Soft emerald outer halos
       for (let i = 0; i < curNodes.length; i++) {
@@ -1123,12 +1130,14 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
 
     let disposed = false;
     let rafId = 0;
+    let isInViewport = true;
+    const isVisible = () => isInViewport && !document.hidden;
     let hiddenAtMs: number | null =
       typeof document !== 'undefined' && document.hidden ? performance.now() : null;
 
     const tick = (nowMs: number) => {
       rafId = 0;
-      if (disposed || (typeof document !== 'undefined' && document.hidden)) {
+      if (disposed || !isVisible()) {
         return;
       }
       renderFrameAt(nowMs);
@@ -1136,7 +1145,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
     };
 
     const startLoop = () => {
-      if (disposed || rafId !== 0) return;
+      if (disposed || rafId !== 0 || prefersReducedMotion || !isVisible()) return;
       rafId = window.requestAnimationFrame(tick);
     };
 
@@ -1149,7 +1158,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
 
     const handleVisibilityChange = () => {
       if (disposed || typeof document === 'undefined') return;
-      if (document.hidden) {
+      if (!isVisible()) {
         stopLoop();
         if (hiddenAtMs === null) {
           hiddenAtMs = performance.now();
@@ -1186,11 +1195,20 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
       startLoop();
     }
 
+    const intersectionObserver = typeof IntersectionObserver === 'undefined'
+      ? null
+      : new IntersectionObserver(([entry]) => {
+          if (!entry || isInViewport === entry.isIntersecting) return;
+          isInViewport = entry.isIntersecting;
+          handleVisibilityChange();
+        });
+    intersectionObserver?.observe(container);
+
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
         sizeInfo = syncCanvasSize();
-        if (typeof document === 'undefined' || !document.hidden) {
+        if (isVisible()) {
           renderFrameAt(performance.now());
         }
       });
@@ -1204,8 +1222,9 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       ro?.disconnect();
+      intersectionObserver?.disconnect();
     };
-  }, [resolvedIsDark, isHero, isCompactLocked, lockedSceneIdx, updateDisplayedIdx]);
+  }, [resolvedIsDark, isHero, isCompactLocked, lockedSceneIdx, prefersReducedMotion, staticSceneIdx, updateDisplayedIdx]);
 
   const handleSelectIndex = (idx: number) => {
     triggerManualMorph(idx);
