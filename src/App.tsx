@@ -328,6 +328,7 @@ export default function App() {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [tabDirection, setTabDirection] = useState<TabDirection>(0);
   const [now, setNow] = useState<Date>(() => new Date());
@@ -2112,11 +2113,19 @@ export default function App() {
   };
 
   const openShopFromHome = () => {
+    pendingShopScroll.current = true;
     handleSelectTab('rpg', true);
-    window.setTimeout(() => {
-      document.getElementById('loja-section')?.scrollIntoView({ behavior: 'smooth' });
-    }, 120);
   };
+
+  useEffect(() => {
+    if (!pendingShopScroll.current) return;
+    pendingShopScroll.current = false;
+    if (activeTab === 'rpg') {
+      document.getElementById('loja-section')?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'instant' : 'smooth',
+      });
+    }
+  }, [activeTab, prefersReducedMotion]);
 
   const pendingMissionsForFocus = useMemo(
     () => state.missions.filter((m) => !m.completed),
