@@ -298,11 +298,19 @@ function normalizeStateWithThreads(raw: AppState): AppState {
 
 function RetainedTab({ visible, children }: { visible: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(visible);
+  const [hasBeenHidden, setHasBeenHidden] = useState(!visible);
+  if (!visible && !hasBeenHidden) setHasBeenHidden(true);
   if (visible && !visited) setVisited(true);
   if (!visible && !visited) return null;
 
   // Activity preserves the view state and DOM but cleans up effects while hidden.
-  return <Activity mode={visible ? 'visible' : 'hidden'}>{children}</Activity>;
+  return (
+    <Activity mode={visible ? 'visible' : 'hidden'}>
+      <div className={visible && hasBeenHidden ? 'meta-tab-entrance' : undefined}>
+        {children}
+      </div>
+    </Activity>
+  );
 }
 
 export default function App() {
