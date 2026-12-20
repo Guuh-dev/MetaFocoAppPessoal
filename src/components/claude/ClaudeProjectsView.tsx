@@ -389,7 +389,7 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                           ? { opacity: 0 }
                           : { opacity: 0, scale: 0.96, y: -4 }
                       }
-                      transition={{ duration: 0.52, ease: VISION_CAPSULE_EASE }}
+                      transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: VISION_CAPSULE_EASE }}
                       className="meta-glass-surface absolute right-0 top-11 z-40 w-[196px] overflow-hidden rounded-[18px] p-1.5 shadow-2xl"
                       style={{
                         backgroundColor:

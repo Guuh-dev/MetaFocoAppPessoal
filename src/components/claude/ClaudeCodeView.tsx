@@ -273,14 +273,14 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
         </header>
       )}
 
-      {/* Chromatic Rim Glass Card (780ms, cubic-bezier(0.23, 1, 0.32, 1)) */}
+      {/* Code panel entrance */}
       <motion.div
         initial={
           prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }
         }
         animate={{ opacity: 1, y: 0 }}
         transition={{
-          duration: prefersReducedMotion ? 0.08 : 0.78,
+          duration: prefersReducedMotion ? 0 : 0.21,
           ease: CHROMATIC_RIM_EASE,
         }}
         className="meta-glass-surface meta-chromatic-rim mx-1.5 flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto rounded-[28px] px-6 py-8 text-center"
@@ -329,18 +329,10 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
           </button>
         )}
 
-        {/* Iridescent Specular Pill CTA (600ms, Stripe cubic-bezier(0.23, 1, 0.32, 1)) */}
+        {/* MCP shortcut */}
         <motion.button
           type="button"
           onClick={onOpenMcpTab}
-          initial={
-            prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }
-          }
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: prefersReducedMotion ? 0.08 : 0.6,
-            ease: CHROMATIC_RIM_EASE,
-          }}
           className="meta-iridescent-pill meta-press-tactile mt-6 inline-flex h-11 items-center justify-center rounded-full px-6 text-[15px] font-medium active:scale-[0.97] transition-transform duration-150"
           style={{
             color: 'var(--text-primary, #F2F0EA)',

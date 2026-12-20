@@ -1182,7 +1182,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               }
               animate={{ opacity: 1, y: 0 }}
               transition={{
-                duration: prefersReducedMotion ? 0.08 : 0.58,
+                duration: prefersReducedMotion ? 0 : 0.21,
                 ease: RESTRAINED_REVEAL_EASE,
               }}
               className="grid grid-cols-2 gap-3"
@@ -1273,7 +1273,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               }
               animate={{ opacity: 1, y: 0 }}
               transition={{
-                duration: prefersReducedMotion ? 0.08 : 0.58,
+                duration: prefersReducedMotion ? 0 : 0.21,
                 ease: RESTRAINED_REVEAL_EASE,
               }}
               className="space-y-2"
@@ -1532,7 +1532,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               transition={
                 prefersReducedMotion
                   ? { duration: 0.08 }
-                  : { duration: 0.66, ease: IOS_SHEET_DRAWER_EASE }
+                  : { duration: 0.25, ease: IOS_SHEET_DRAWER_EASE }
               }
               className="meta-glass-surface mx-auto flex h-[92dvh] w-full max-w-[680px] flex-col overflow-hidden rounded-t-[28px]"
               style={{
