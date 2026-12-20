@@ -509,6 +509,47 @@ class Tier2DomIntegrationTests(unittest.TestCase):
         finally:
             ctx.close()
 
+    def test_bottom_nav_touch_cancel_and_keyboard_activation(self) -> None:
+        for reduced_motion in ("no-preference", "reduce"):
+            with self.subTest(reduced_motion=reduced_motion):
+                ctx = self.browser.new_context(
+                    viewport={"width": 390, "height": 844},
+                    is_mobile=True,
+                    has_touch=True,
+                    reduced_motion=reduced_motion,
+                )
+                seed_local_storage_before_load(ctx, make_legacy_v2_state(name="Gustavo"))
+                page = ctx.new_page()
+                try:
+                    open_app(page, self.server.base_url)
+                    nav = page.get_by_role("navigation", name="Navegação principal")
+                    home = nav.get_by_role("button", name="Home", exact=True)
+                    week = nav.get_by_role("button", name="Semana", exact=True)
+                    expect(home).to_have_attribute("aria-current", "page")
+                    bounds = week.bounding_box()
+                    assert bounds is not None
+                    cdp = ctx.new_cdp_session(page)
+                    cdp.send("Input.dispatchTouchEvent", {
+                        "type": "touchStart",
+                        "touchPoints": [{"x": bounds["x"] + bounds["width"] / 2, "y": bounds["y"] + bounds["height"] / 2}],
+                    })
+                    expect(week).to_have_attribute("data-pressed", "true")
+                    self.assertLessEqual(
+                        week.evaluate("el => parseFloat(getComputedStyle(el).transitionDuration)"), 0.00001
+                    )
+                    expect(home).to_have_attribute("aria-current", "page")
+                    cdp.send("Input.dispatchTouchEvent", {
+                        "type": "touchMove", "touchPoints": [{"x": 20, "y": 300}],
+                    })
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    expect(home).to_have_attribute("aria-current", "page")
+                    expect(week).not_to_have_attribute("data-pressed", "true")
+                    week.focus()
+                    page.keyboard.press("Enter")
+                    expect(week).to_have_attribute("aria-current", "page")
+                finally:
+                    ctx.close()
+
     def test_t2_30_live_os_media_change_updates_theme_when_system(self) -> None:
         state = make_legacy_v2_state(name="Ana", theme="system")
         state["onboardingCompleted"] = True

@@ -891,6 +891,23 @@ html[data-theme="glass"] body {
   animation: orionThinkingSheen 3200ms linear infinite;
 }
 
+/* Give a touch an immediate visual response without navigating until click,
+   so dragging away or cancelling the gesture remains safe. */
+.meta-nav-tab {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.meta-nav-tab:active,
+.meta-nav-tab[data-pressed="true"] {
+  transition-duration: 0ms;
+}
+
+.meta-nav-tab:active:not([aria-current="page"]),
+.meta-nav-tab[data-pressed="true"]:not([aria-current="page"]) {
+  background-color: var(--glass-accent-soft, rgba(125, 125, 125, 0.16));
+}
+
 @keyframes meta-tab-entrance {
   from { transform: translate3d(var(--meta-tab-offset, 0px), var(--meta-tab-rise, 0px), 0); }
   to { transform: none; }
