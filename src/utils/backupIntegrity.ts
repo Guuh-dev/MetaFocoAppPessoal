@@ -86,3 +86,108 @@ export async function verifyBackupEnvelope<T = unknown>(
     byteSize,
   };
 }
+
+export interface EncryptedBackupEnvelope {
+  encrypted: true;
+  algorithm: 'AES-256-GCM';
+  kdf: 'PBKDF2-SHA-256';
+  iterations: number;
+  saltBase64: string;
+  ivBase64: string;
+  ciphertextBase64: string;
+}
+
+const PBKDF2_ITERATIONS = 100_000;
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return globalThis.btoa(binary);
+}
+
+function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
+  const binary = globalThis.atob(b64);
+  const buffer = new ArrayBuffer(binary.length);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveAesKey(
+  passphrase: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number,
+  usage: KeyUsage[],
+): Promise<CryptoKey> {
+  const subtle = globalThis.crypto.subtle;
+  const keyMaterial = await subtle.importKey(
+    'raw',
+    new TextEncoder().encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    usage,
+  );
+}
+
+export async function encryptBackupPayload<T>(
+  payload: T,
+  passphrase: string,
+): Promise<EncryptedBackupEnvelope> {
+  if (!passphrase || passphrase.length < 8) {
+    throw new Error('Passphrase must be at least 8 characters long.');
+  }
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)));
+  const key = await deriveAesKey(passphrase, salt, PBKDF2_ITERATIONS, ['encrypt']);
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const cipherBuf = await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  return {
+    encrypted: true,
+    algorithm: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA-256',
+    iterations: PBKDF2_ITERATIONS,
+    saltBase64: toBase64(salt),
+    ivBase64: toBase64(iv),
+    ciphertextBase64: toBase64(new Uint8Array(cipherBuf)),
+  };
+}
+
+export async function decryptBackupPayload<T = unknown>(
+  envelope: EncryptedBackupEnvelope,
+  passphrase: string,
+): Promise<T> {
+  if (!envelope?.encrypted || envelope.algorithm !== 'AES-256-GCM') {
+    throw new Error('Invalid encrypted backup envelope.');
+  }
+  const salt = fromBase64(envelope.saltBase64);
+  const iv = fromBase64(envelope.ivBase64);
+  const ciphertext = fromBase64(envelope.ciphertextBase64);
+  const key = await deriveAesKey(passphrase, salt, envelope.iterations, ['decrypt']);
+  const plainBuf = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  return JSON.parse(new TextDecoder().decode(plainBuf)) as T;
+}
+
+export function restoreSelectedBackupDomains<T extends Record<string, unknown>>(
+  currentState: T,
+  backupState: Partial<T>,
+  domains: readonly (keyof T)[],
+): T {
+  const next: T = { ...currentState };
+  for (const domain of domains) {
+    if (Object.prototype.hasOwnProperty.call(backupState, domain) && backupState[domain] !== undefined) {
+      next[domain] = backupState[domain] as T[keyof T];
+    }
+  }
+  return next;
+}
