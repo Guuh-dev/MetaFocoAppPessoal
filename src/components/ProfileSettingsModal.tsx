@@ -34,7 +34,13 @@ import type {
 } from '../types/meta';
 import { DAY_NAMES_FULL, calculateLevelProgress } from '../utils/metaEngine';
 import { MEMORY_CATEGORY_LABELS } from '../utils/orionMemoryHelpers';
-import { getRememberedThemeVariant, getSystemPrefersLight, isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
+import {
+  getRememberedThemeVariant,
+  getSystemPrefersLight,
+  isDarkResolvedTheme,
+  resolveTheme,
+  resolveToggledThemeVariant,
+} from '../utils/themeHelpers';
 import type { ProfessionEntry, ProfessionSuggestion } from '../utils/professionsData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { META_APP_VERSION, META_WEB_VERSION } from '../constants/release';
@@ -613,9 +619,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           }}
           className="fixed inset-0 z-50 flex flex-col items-center overflow-hidden"
           style={{
-            backgroundColor: isGlassTheme ? 'rgba(5, 8, 17, 0.94)' : 'var(--bg-app)',
-            backdropFilter: isGlassTheme ? 'blur(24px) saturate(140%)' : undefined,
-            WebkitBackdropFilter: isGlassTheme ? 'blur(24px) saturate(140%)' : undefined,
+            backgroundColor: isGlassTheme ? '#050811' : 'var(--bg-app)',
+            backgroundImage: isGlassTheme
+              ? 'radial-gradient(62% 46% at 14% 10%, rgba(56, 189, 248, 0.24) 0%, transparent 66%), radial-gradient(54% 44% at 86% 18%, rgba(99, 102, 241, 0.24) 0%, transparent 64%), radial-gradient(52% 48% at 78% 84%, rgba(20, 184, 166, 0.20) 0%, transparent 64%), radial-gradient(46% 38% at 18% 82%, rgba(217, 119, 87, 0.15) 0%, transparent 66%)'
+              : undefined,
             color: 'var(--text-primary)',
           }}
         >
@@ -773,7 +780,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <ClearGlassToggle
                   checked={isDark}
                   ariaLabel="Alternar modo escuro"
-                  onToggle={() => onUpdateProfile({ theme: isDark ? 'sage' : 'obsidian' })}
+                  onToggle={() => onUpdateProfile({ theme: resolveToggledThemeVariant(resolvedTheme) })}
                   reducedMotion={prefersReducedMotion}
                 />
               </div>
@@ -1408,10 +1415,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
             {/* Backend Server Connection Card */}
             <div
-              className="rounded-[18px] p-4 border space-y-3"
+              className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
               }}
             >
               <div className="flex items-center gap-2.5">
@@ -1435,8 +1442,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   placeholder="https://seu-app.onrender.com"
                   className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
                   style={{
-                    backgroundColor: 'var(--bg-card-soft)',
-                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -1454,8 +1461,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   autoComplete="off"
                   className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
                   style={{
-                    backgroundColor: 'var(--bg-card-soft)',
-                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                    borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -1496,10 +1503,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
             {/* Native OTA Update & Version Card */}
             <div
-              className="rounded-[18px] p-4 border space-y-3"
+              className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
               }}
             >
               <div className="flex items-center justify-between gap-2">

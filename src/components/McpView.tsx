@@ -553,11 +553,8 @@ export const McpView: React.FC<McpViewProps> = ({
 
           {showResolvedApprovals && (
             <div
-              className="mt-1 rounded-[18px] border divide-y"
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
-              }}
+              className="mt-1 rounded-[18px] border divide-y meta-glass-surface"
+              style={GLASS_CARD_STYLE}
             >
               {resolvedApprovals.slice(0, 10).map((item) => (
                 <div
@@ -680,8 +677,8 @@ export const McpView: React.FC<McpViewProps> = ({
             <pre
               className="rounded-[12px] p-3 text-[11.5px] font-mono overflow-x-auto leading-relaxed border"
               style={{
-                backgroundColor: 'var(--bg-app)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             >
@@ -695,7 +692,7 @@ export const McpView: React.FC<McpViewProps> = ({
           <div
             role="region"
             aria-label="Token recém-gerado"
-            className="rounded-[18px] p-4 border space-y-3"
+            className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
             style={{
               backgroundColor: 'var(--bg-hero)',
               borderColor: 'var(--accent)',
@@ -726,8 +723,8 @@ export const McpView: React.FC<McpViewProps> = ({
               data-testid="mcp-created-token"
               className="block font-mono text-[12px] p-3 rounded-[12px] break-all select-all border"
               style={{
-                backgroundColor: 'var(--bg-app)',
-                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                borderColor: 'var(--glass-rim-side, var(--border-strong))',
                 color: 'var(--text-primary)',
               }}
             >
@@ -801,8 +798,10 @@ export const McpView: React.FC<McpViewProps> = ({
               placeholder="Ex.: Muse AI, Claude Desktop"
               className="w-full min-h-[44px] px-3.5 rounded-[12px] border text-[14px] outline-none"
               style={{
-                backgroundColor: 'var(--bg-app)',
-                borderColor: tokenFormError ? 'var(--pastel-rose-fg)' : 'var(--border-strong)',
+                backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                borderColor: tokenFormError
+                  ? 'var(--pastel-rose-fg)'
+                  : 'var(--glass-rim-side, var(--border-strong))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -825,13 +824,20 @@ export const McpView: React.FC<McpViewProps> = ({
                 }
                 className="w-full min-h-[44px] px-3 rounded-[12px] border text-[13px] outline-none"
                 style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-strong))',
                   color: 'var(--text-primary)',
                 }}
               >
                 {MCP_SCOPE_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
+                  <option
+                    key={preset.id}
+                    value={preset.id}
+                    style={{
+                      backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
                     {preset.label}
                   </option>
                 ))}
@@ -852,15 +858,47 @@ export const McpView: React.FC<McpViewProps> = ({
                 onChange={(e) => setExpiresDays(e.target.value)}
                 className="w-full min-h-[44px] px-3 rounded-[12px] border text-[13px] outline-none"
                 style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+                  borderColor: 'var(--glass-rim-side, var(--border-strong))',
                   color: 'var(--text-primary)',
                 }}
               >
-                <option value="none">Sem expiração</option>
-                <option value="30">30 dias</option>
-                <option value="90">90 dias</option>
-                <option value="365">1 ano</option>
+                <option
+                  value="none"
+                  style={{
+                    backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Sem expiração
+                </option>
+                <option
+                  value="30"
+                  style={{
+                    backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  30 dias
+                </option>
+                <option
+                  value="90"
+                  style={{
+                    backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  90 dias
+                </option>
+                <option
+                  value="365"
+                  style={{
+                    backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  1 ano
+                </option>
               </select>
             </div>
           </div>
@@ -1300,10 +1338,9 @@ export const McpView: React.FC<McpViewProps> = ({
       {/* Loading / Error / Content */}
       {loading && !bootstrap ? (
         <div
-          className="rounded-[18px] p-6 border text-center text-[13.5px]"
+          className="rounded-[18px] p-6 border text-center text-[13.5px] meta-glass-surface"
           style={{
-            backgroundColor: 'var(--bg-card)',
-            borderColor: 'var(--border-subtle)',
+            ...GLASS_CARD_STYLE,
             color: 'var(--text-secondary)',
           }}
         >

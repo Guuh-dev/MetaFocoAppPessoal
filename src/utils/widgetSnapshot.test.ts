@@ -43,7 +43,7 @@ test('light themes map to light palette', () => {
   const snap = buildWidgetSnapshot(state([], 'sage'), { now });
   assert.equal(snap.theme, 'light');
   assert.equal(snap.backgroundColor, '#FAF8F5');
-  assert.equal(snap.weeklyPercent, 100);
+  assert.equal(snap.weeklyPercent, 0);
 });
 
 test('syncWidgetSnapshot is a no-op outside native', async () => {

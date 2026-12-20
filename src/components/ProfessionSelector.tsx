@@ -360,8 +360,10 @@ export const ProfessionSelector: React.FC<ProfessionSelectorProps> = ({
               transition={{ duration: 0.16, ease: META_EASE }}
               className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-[260px] overflow-y-auto rounded-[12px] border py-1.5 text-left shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--claude-popover-bg, var(--bg-card))',
+                backdropFilter: 'blur(20px) saturate(160%)',
+                WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+                borderColor: 'var(--glass-rim-side, var(--border-strong))',
                 scrollbarWidth: 'thin',
                 scrollbarColor: 'var(--border-strong) transparent',
               }}

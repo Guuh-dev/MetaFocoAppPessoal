@@ -2,13 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
 import {
   META_EASE,
-  ORION_SPRING_CRITICALLY_DAMPED,
   ORION_STATUS_PILL,
   SPRING_SNAPPY,
 } from './components/MotionPrimitives';
@@ -503,6 +502,13 @@ export default function App() {
   };
   const nativeStateRef = useRef(state);
   nativeStateRef.current = state;
+  const redeemGuardRef = useRef<{ coinsSnapshot: number; spentInTick: number }>({
+    coinsSnapshot: state.coins,
+    spentInTick: 0,
+  });
+  redeemGuardRef.current.coinsSnapshot = state.coins;
+  redeemGuardRef.current.spentInTick = 0;
+  const refreshGoogleEventsRef = useRef<() => Promise<unknown>>(async () => []);
 
   useEffect(() => {
     return setupNativeBridge({
@@ -530,6 +536,9 @@ export default function App() {
     }
     if (preview.changed) {
       setState((prev) => reconcileMcpPendingOps(prev, ops).nextState);
+    }
+    if (preview.calendarRefreshNeeded && (latestGoogleUserRef.current || getCalendarAccessToken())) {
+      void refreshGoogleEventsRef.current();
     }
   }, []);
 
@@ -849,14 +858,21 @@ export default function App() {
 
   const handleDeleteAttribute = (attrId: string) => {
     if (state.attributes.length <= 1) return;
-    const fallbackId = state.attributes.find((a) => a.id !== attrId)!.id;
-    setState((prev) => ({
-      ...prev,
-      attributes: prev.attributes.filter((a) => a.id !== attrId),
-      missions: prev.missions.map((m) =>
-        m.attributeId === attrId ? { ...m, attributeId: fallbackId } : m,
-      ),
-    }));
+    setState((prev) => {
+      if (prev.attributes.length <= 1) return prev;
+      const fallback = prev.attributes.find((a) => a.id !== attrId);
+      if (!fallback) return prev;
+      return {
+        ...prev,
+        attributes: prev.attributes.filter((a) => a.id !== attrId),
+        missions: prev.missions.map((m) =>
+          m.attributeId === attrId ? { ...m, attributeId: fallback.id } : m,
+        ),
+        habits: prev.habits.map((h) =>
+          h.attributeId === attrId ? { ...h, attributeId: fallback.id } : h,
+        ),
+      };
+    });
     showToast('Atributo removido');
   };
 
@@ -876,21 +892,26 @@ export default function App() {
   };
 
   const handleRedeemReward = (reward: Reward) => {
-    if (state.coins < reward.cost) return;
-    setState((prev) => ({
-      ...prev,
-      coins: prev.coins - reward.cost,
-      redemptions: [
-        {
-          id: makeId('red'),
-          rewardId: reward.id,
-          rewardTitle: reward.title,
-          cost: reward.cost,
-          redeemedAt: new Date().toISOString(),
-        },
-        ...prev.redemptions,
-      ],
-    }));
+    const available = redeemGuardRef.current.coinsSnapshot - redeemGuardRef.current.spentInTick;
+    if (available < reward.cost) return;
+    redeemGuardRef.current.spentInTick += reward.cost;
+    setState((prev) => {
+      if (prev.coins < reward.cost) return prev;
+      return {
+        ...prev,
+        coins: prev.coins - reward.cost,
+        redemptions: [
+          {
+            id: makeId('red'),
+            rewardId: reward.id,
+            rewardTitle: reward.title,
+            cost: reward.cost,
+            redeemedAt: new Date().toISOString(),
+          },
+          ...prev.redemptions,
+        ],
+      };
+    });
     showToast(`Resgatado: ${reward.title} (−${reward.cost} moedas)`);
   };
 
@@ -1544,6 +1565,7 @@ export default function App() {
       setLoadingGoogleEvents(false);
     }
   };
+  refreshGoogleEventsRef.current = () => handleRefreshGoogleEvents();
 
   const handleCompleteFocusSession = (payload: {
     missionId?: string;
@@ -1673,6 +1695,7 @@ export default function App() {
       setLoadingGoogleEvents(false);
     }
   };
+  refreshGoogleEventsRef.current = () => handleRefreshGoogleEvents();
 
   const handleGoogleSignIn = async () => {
     setCalendarAuthError(null);
@@ -2064,7 +2087,10 @@ export default function App() {
     }, 120);
   };
 
-  const pendingMissionsForFocus = state.missions.filter((m) => !m.completed);
+  const pendingMissionsForFocus = useMemo(
+    () => state.missions.filter((m) => !m.completed),
+    [state.missions],
+  );
   const tabMotionProps = buildTabTransitionMotionProps({
     direction: tabDirection,
     isChat: activeTab === 'chat',
@@ -2137,9 +2163,14 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.36, ease: META_EASE }}
-              className="mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2"
+              className={`mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2 ${
+                isGlassTheme ? 'meta-glass-pill border' : ''
+              }`}
               style={{
-                backgroundColor: 'var(--pastel-amber-bg)',
+                backgroundColor: isGlassTheme
+                  ? 'var(--glass-surface-strong, var(--pastel-amber-bg))'
+                  : 'var(--pastel-amber-bg)',
+                borderColor: isGlassTheme ? 'var(--glass-rim-side)' : undefined,
                 color: 'var(--pastel-amber-fg)',
               }}
             >
@@ -2172,10 +2203,14 @@ export default function App() {
             {pendingMcpApprovals > 0 && activeTab !== 'mcp' && (
               <div
                 role="status"
-                className="mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-3"
+                className={`mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-3 ${
+                  isGlassTheme ? 'meta-glass-surface' : ''
+                }`}
                 style={{
-                  backgroundColor: 'var(--bg-hero)',
-                  borderColor: 'var(--accent)',
+                  backgroundColor: isGlassTheme
+                    ? 'var(--glass-surface-strong, var(--bg-hero))'
+                    : 'var(--bg-hero)',
+                  borderColor: isGlassTheme ? 'var(--glass-accent, var(--accent))' : 'var(--accent)',
                 }}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2212,10 +2247,7 @@ export default function App() {
                 key={activeTab}
                 initial={tabMotionProps.initial}
                 animate={tabMotionProps.animate}
-                transition={
-                  prefersReducedMotion ? tabMotionProps.transition : ORION_SPRING_CRITICALLY_DAMPED
-                }
-                style={{ willChange: 'transform, opacity' }}
+                transition={tabMotionProps.transition}
               >
               {activeTab === 'home' && (
                 <HomeView
@@ -2441,9 +2473,9 @@ export default function App() {
               exit={{ opacity: 0, y: -14, scale: 0.96 }}
               transition={SPRING_SNAPPY}
               aria-live="polite"
-              className="fixed top-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left"
+              className="fixed top-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left meta-glass-surface"
               style={{
-                backgroundColor: 'var(--bg-card)',
+                backgroundColor: 'var(--glass-dock-bg, var(--bg-card))',
                 borderColor: levelUpBanner.rankColor,
               }}
             >
@@ -2488,11 +2520,11 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
               transition={prefersReducedMotion ? { duration: 0.08 } : ORION_STATUS_PILL}
-              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] meta-glass-pill max-w-[380px] h-[37px] px-4 rounded-full text-[13px] font-semibold whitespace-nowrap inline-flex items-center gap-2"
+              className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] meta-glass-pill max-w-[calc(100%-2rem)] sm:max-w-[380px] min-h-[37px] px-4 py-1.5 rounded-full text-[13px] font-semibold inline-flex items-center gap-2"
               style={{
-                backgroundColor: 'var(--glass-surface-strong, var(--text-primary))',
+                backgroundColor: 'var(--glass-dock-bg, var(--text-primary))',
                 borderColor: 'var(--glass-rim-side, var(--border-subtle))',
-                color: 'var(--text-primary)',
+                color: isGlassTheme ? 'var(--text-primary)' : 'var(--bg-app)',
                 willChange: 'transform, opacity',
               }}
             >
@@ -2501,7 +2533,7 @@ export default function App() {
                 className="h-2 w-2 rounded-full shrink-0"
                 style={{ backgroundColor: 'var(--glass-accent, var(--accent))' }}
               />
-              <span className="truncate">{toast}</span>
+              <span className="leading-snug text-center">{toast}</span>
             </motion.div>
           )}
         </AnimatePresence>

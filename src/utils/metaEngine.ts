@@ -229,7 +229,7 @@ export function calculateWeeklySummary(state: AppState, todayStr: string): Weekl
   // Total includes scheduled missions in week + any older overdue still open
   const denominator = weekMissions.length + overdueAll.filter((m) => !weekSet.has(m.date)).length;
   const completionPercent =
-    denominator === 0 ? 100 : Math.round((completedInWeek.length / denominator) * 100);
+    denominator === 0 ? 0 : Math.round((completedInWeek.length / denominator) * 100);
 
   const missionXp = completedInWeek.reduce((acc, m) => acc + m.xp, 0);
   const habitsDoneThisWeek = state.habits.reduce(

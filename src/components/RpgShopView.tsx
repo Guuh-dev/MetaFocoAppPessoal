@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AppState, Attribute, Reward } from '../types/meta';
 import { calculateLevelProgress } from '../utils/metaEngine';
+import { isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import {
   RANK_TIERS,
   type RankTierInfo,
@@ -139,6 +140,8 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
   const [showRedemptions, setShowRedemptions] = useState(false);
   const [redeemedFlashId, setRedeemedFlashId] = useState<string | null>(null);
   const redeemTimerRef = useRef<number | null>(null);
+  const redeemLockRef = useRef<string | null>(null);
+  const isDarkOrGlass = isDarkResolvedTheme(resolveTheme(state.profile.theme));
   const globalLevel = calculateLevelProgress(state.totalXp);
   const rankSummary = getRankSummary(globalLevel.level);
   const [inspectedRankId, setInspectedRankId] = useState<RankTierInfo['id']>(
@@ -157,9 +160,14 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
 
   const handleTriggerRedeem = (reward: Reward) => {
     if (state.coins < reward.cost) return;
+    if (redeemLockRef.current === reward.id || redeemedFlashId === reward.id) return;
+    redeemLockRef.current = reward.id;
     setRedeemedFlashId(reward.id);
     if (redeemTimerRef.current) window.clearTimeout(redeemTimerRef.current);
     redeemTimerRef.current = window.setTimeout(() => {
+      if (redeemLockRef.current === reward.id) {
+        redeemLockRef.current = null;
+      }
       setRedeemedFlashId((prev) => (prev === reward.id ? null : prev));
     }, 1250);
     onRedeemReward(reward);
@@ -233,7 +241,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                 style={{
                   backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
                   borderColor: rankSummary.current.border,
-                  color: rankSummary.current.primary,
+                  color: isDarkOrGlass ? 'var(--text-primary)' : rankSummary.current.primary,
                   boxShadow:
                     'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.28)), 0 4px 12px rgba(0,0,0,0.08)',
                 }}
@@ -349,7 +357,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                       <span
                         className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center"
                         style={{
-                          backgroundColor: 'var(--bg-card)',
+                          backgroundColor: 'var(--glass-card-bg, var(--bg-card))',
                           color: 'var(--text-muted)',
                         }}
                       >
@@ -692,8 +700,12 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
 
                     <motion.button
                       type="button"
-                      disabled={!tier.canAfford}
-                      whileTap={tier.canAfford && !prefersReducedMotion ? { scale: 0.97 } : undefined}
+                      disabled={!tier.canAfford || justRedeemed}
+                      whileTap={
+                        tier.canAfford && !justRedeemed && !prefersReducedMotion
+                          ? { scale: 0.97 }
+                          : undefined
+                      }
                       transition={CRITICALLY_DAMPED_SPRING}
                       onClick={() => handleTriggerRedeem(reward)}
                       aria-label={
@@ -701,7 +713,11 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                           ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
                           : `Faltam ${tier.missingCoins} moedas para "${reward.title}"`
                       }
-                      className={`min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 border disabled:opacity-55 disabled:cursor-not-allowed meta-press-tactile ${
+                      className={`min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 border ${
+                        justRedeemed
+                          ? 'cursor-default'
+                          : 'disabled:opacity-55 disabled:cursor-not-allowed'
+                      } meta-press-tactile ${
                         justRedeemed || tier.canAfford ? 'meta-iridescent-pill' : 'meta-glass-pill'
                       }`}
                       style={{

@@ -399,19 +399,30 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         };
   };
 
-  const cardSurfaceStyle: React.CSSProperties = isDark
-    ? {
-        backgroundColor: resolvedTheme === 'obsidian' ? '#181B1A' : '#1B1A18',
-        borderColor: 'rgba(255, 255, 255, 0.08)',
-      }
-    : {
-        backgroundColor: 'var(--bg-card)',
-        borderColor: 'var(--border-subtle)',
-      };
+  const cardSurfaceStyle: React.CSSProperties =
+    resolvedTheme === 'glass'
+      ? {
+          backgroundColor: 'var(--glass-surface)',
+          borderColor: 'var(--glass-rim-side)',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-rim-top), inset 0 0 0 1px var(--glass-inner-glow), var(--glass-shadow)',
+        }
+      : isDark
+        ? {
+            backgroundColor: resolvedTheme === 'obsidian' ? '#181B1A' : '#1B1A18',
+            borderColor: 'rgba(255, 255, 255, 0.08)',
+          }
+        : {
+            backgroundColor: 'var(--bg-card)',
+            borderColor: 'var(--border-subtle)',
+          };
 
-  const radialGlow = isDark
-    ? 'radial-gradient(ellipse 95% 58% at 50% 102%, rgba(22, 46, 37, 0.72) 0%, rgba(22, 46, 37, 0.24) 48%, transparent 78%)'
-    : 'radial-gradient(ellipse 95% 58% at 50% 102%, rgba(213, 239, 228, 0.65) 0%, rgba(213, 239, 228, 0.22) 48%, transparent 78%)';
+  const radialGlow =
+    resolvedTheme === 'glass'
+      ? 'radial-gradient(62% 46% at 14% 10%, rgba(56, 189, 248, 0.24) 0%, transparent 66%), radial-gradient(54% 44% at 86% 18%, rgba(99, 102, 241, 0.24) 0%, transparent 64%), radial-gradient(52% 48% at 78% 84%, rgba(20, 184, 166, 0.20) 0%, transparent 64%), radial-gradient(46% 38% at 18% 82%, rgba(217, 119, 87, 0.15) 0%, transparent 66%)'
+      : isDark
+        ? 'radial-gradient(ellipse 95% 58% at 50% 102%, rgba(22, 46, 37, 0.72) 0%, rgba(22, 46, 37, 0.24) 48%, transparent 78%)'
+        : 'radial-gradient(ellipse 95% 58% at 50% 102%, rgba(213, 239, 228, 0.65) 0%, rgba(213, 239, 228, 0.22) 48%, transparent 78%)';
 
   const stepVariants = {
     enter: (dir: number) =>
@@ -436,6 +447,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     { id: 'obsidian', label: 'Obsidiana', bg: '#111312', accent: '#5EEAD4' },
     { id: 'sage', label: 'Sálvia', bg: '#FAF8F5', accent: '#1B6B52' },
     { id: 'terracotta', label: 'Terracota', bg: '#FAF4EC', accent: '#B84A2C' },
+    { id: 'glass', label: 'Liquid Glass', bg: '#050811', accent: '#7DD3FC' },
   ];
 
   const isNativeApp = Capacitor.isNativePlatform();
@@ -1171,7 +1183,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                                 type="button"
                                 aria-pressed={active}
                                 onClick={() => handleChooseTheme(t.id)}
-                                className="min-h-[44px] rounded-[12px] px-3 border flex items-center gap-2.5 text-left transition-colors"
+                                className={`min-h-[44px] rounded-[12px] px-3 border flex items-center gap-2.5 text-left transition-colors ${
+                                  t.id === 'glass' ? 'col-span-2' : ''
+                                }`}
                                 style={{
                                   backgroundColor: active ? 'var(--bg-hero)' : 'transparent',
                                   borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
@@ -1235,7 +1249,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                         >
                           <span
                             className="w-[22px] h-[22px] rounded-full flex items-center justify-center shadow-sm transition-transform"
-                            style={{ backgroundColor: 'var(--bg-app)' }}
+                            style={{ backgroundColor: 'var(--glass-accent-fg, var(--bg-card))' }}
                           >
                             {weeklyReviewReminderEnabled && (
                               <Check

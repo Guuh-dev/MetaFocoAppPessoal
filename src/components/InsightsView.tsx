@@ -123,6 +123,12 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       });
   }, [state.attributes, totalAttrXp, donutCircumference]);
 
+  const nonZeroDonutSegments = useMemo(
+    () => donutSegments.filter((seg) => seg.dash > 0),
+    [donutSegments],
+  );
+  const donutGap = nonZeroDonutSegments.length > 1 ? 2 : 0;
+
   const activeBar = visibleSeries[Math.min(selectedWeekIdx, Math.max(0, visibleSeries.length - 1))];
 
   const handleGenerateDiagnostic = async () => {
@@ -430,10 +436,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 cy="60"
                 r={donutRadius}
                 fill="none"
-                stroke="var(--bg-card-soft)"
+                stroke="var(--glass-rim-side, var(--bg-card-soft))"
                 strokeWidth="16"
               />
-              {donutSegments.map((seg) => (
+              {nonZeroDonutSegments.map((seg) => (
                 <circle
                   key={seg.attr.id}
                   cx="60"
@@ -442,7 +448,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                   fill="none"
                   stroke={seg.color}
                   strokeWidth="16"
-                  strokeDasharray={`${Math.max(0, seg.dash - 2)} ${donutCircumference}`}
+                  strokeDasharray={`${Math.max(0, seg.dash - donutGap)} ${donutCircumference}`}
                   strokeDashoffset={-seg.offset}
                 />
               ))}
@@ -840,8 +846,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       aria-label={`Editar revisão da semana de ${rev.weekStart}`}
                       className="w-full text-left rounded-[16px] p-3.5 text-[12.5px] space-y-1 border transition-all duration-200 active:scale-[0.99]"
                       style={{
-                        backgroundColor: 'var(--bg-card-soft)',
-                        borderColor: isEditingThis ? 'var(--accent)' : 'transparent',
+                        backgroundColor: 'var(--glass-surface, var(--bg-card-soft))',
+                        borderColor: isEditingThis
+                          ? 'var(--accent)'
+                          : 'var(--glass-rim-side, var(--border-subtle))',
                       }}
                     >
                       <div

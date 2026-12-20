@@ -826,7 +826,7 @@ export const WelcomeMorphIllustration: React.FC<WelcomeMorphIllustrationProps> =
   const resolvedIsDark =
     typeof isDark === 'boolean'
       ? isDark
-      : ['obsidian', 'claude'].includes(docTheme);
+      : ['obsidian', 'claude', 'glass'].includes(docTheme);
 
   const isHero = variant === 'hero';
   const isCompactLocked = !isHero && lockedSceneIdx !== null;

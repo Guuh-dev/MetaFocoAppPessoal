@@ -82,8 +82,10 @@ export const AttributeModal: React.FC<AttributeModalProps> = ({
               placeholder="Ex.: Finanças, Inglês, Criatividade"
               className="w-full min-h-[46px] rounded-[16px] px-4 text-[14.5px] border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: error ? 'var(--pastel-rose-fg)' : 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: error
+                  ? 'var(--pastel-rose-fg)'
+                  : 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -140,8 +142,10 @@ export const AttributeModal: React.FC<AttributeModalProps> = ({
                     aria-pressed={active}
                     className="h-11 rounded-[14px] flex items-center justify-center border"
                     style={{
-                      backgroundColor: active ? st.bg : 'var(--bg-card)',
-                      borderColor: active ? st.fg : 'var(--border-subtle)',
+                      backgroundColor: active ? st.bg : 'var(--glass-surface, var(--bg-card))',
+                      borderColor: active
+                        ? st.fg
+                        : 'var(--glass-rim-side, var(--border-subtle))',
                       color: active ? st.fg : 'var(--text-secondary)',
                     }}
                   >
@@ -190,7 +194,7 @@ interface RewardModalProps {
 export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave }) => {
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('Lazer liberado sem culpa');
-  const [cost, setCost] = useState(120);
+  const [cost, setCost] = useState('120');
   const [icon, setIcon] = useState<IconKey>('sparkles');
   const [error, setError] = useState('');
 
@@ -198,7 +202,7 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
     if (!open) return;
     setTitle('');
     setSubtitle('Lazer liberado sem culpa');
-    setCost(120);
+    setCost('120');
     setIcon('sparkles');
     setError('');
   }, [open]);
@@ -209,10 +213,14 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
       setError('Dê um nome para sua recompensa.');
       return;
     }
+    const parsedCost = Number(cost);
     onSave({
       title: title.trim(),
       subtitle: subtitle.trim() || 'Lazer liberado',
-      cost: Math.max(10, Number(cost) || 100),
+      cost: Math.max(
+        10,
+        Number.isFinite(parsedCost) && parsedCost > 0 ? Math.round(parsedCost) : 100,
+      ),
       icon,
     });
     onClose();
@@ -253,8 +261,10 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
               placeholder="Ex.: Jogar 1h de videogame, pedir pizza"
               className="w-full min-h-[46px] rounded-[16px] px-4 text-[14.5px] border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: error ? 'var(--pastel-rose-fg)' : 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: error
+                  ? 'var(--pastel-rose-fg)'
+                  : 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -275,8 +285,8 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
               onChange={(e) => setSubtitle(e.target.value)}
               className="w-full min-h-[44px] rounded-[16px] px-4 text-[14px] border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -291,11 +301,11 @@ export const RewardModal: React.FC<RewardModalProps> = ({ open, onClose, onSave 
               min={10}
               step={10}
               value={cost}
-              onChange={(e) => setCost(Number(e.target.value))}
+              onChange={(e) => setCost(e.target.value)}
               className="w-full min-h-[46px] rounded-[16px] px-4 text-[15px] tabular-nums border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -393,8 +403,10 @@ export const HabitModal: React.FC<HabitModalProps> = ({
               placeholder="Ex.: Dormir antes das 23h, Meditar 10 min"
               className="w-full min-h-[44px] rounded-[14px] px-3.5 text-[14px] border outline-none"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                borderColor: error ? 'var(--pastel-rose-fg)' : 'var(--border-subtle)',
+                backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                borderColor: error
+                  ? 'var(--pastel-rose-fg)'
+                  : 'var(--glass-rim-side, var(--border-subtle))',
                 color: 'var(--text-primary)',
               }}
             />
@@ -415,8 +427,12 @@ export const HabitModal: React.FC<HabitModalProps> = ({
                   onClick={() => setAttributeId(attr.id)}
                   className="min-h-[34px] px-3 rounded-full text-[12px] font-semibold border"
                   style={{
-                    backgroundColor: selected ? 'var(--bg-hero)' : 'var(--bg-card)',
-                    borderColor: selected ? 'var(--accent)' : 'var(--border-subtle)',
+                    backgroundColor: selected
+                      ? 'var(--bg-hero)'
+                      : 'var(--glass-surface, var(--bg-card))',
+                    borderColor: selected
+                      ? 'var(--accent)'
+                      : 'var(--glass-rim-side, var(--border-subtle))',
                     color: selected ? 'var(--accent)' : 'var(--text-secondary)',
                   }}
                 >
@@ -445,8 +461,8 @@ export const HabitModal: React.FC<HabitModalProps> = ({
                 key={h.id}
                 className="rounded-[14px] px-3.5 py-2.5 border flex items-center justify-between gap-2"
                 style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--glass-surface, var(--bg-card))',
+                  borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                 }}
               >
                 <span className="text-[13.5px] font-medium truncate">{h.title}</span>
