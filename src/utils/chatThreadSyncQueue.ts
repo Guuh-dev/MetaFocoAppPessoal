@@ -29,21 +29,23 @@ export function createChatThreadSyncQueue(deps: {
       return { ...thread, [syncRevision]: revision } as MarkedThread;
     },
     drain(threads: ChatThread[]) {
-      const batch = pending.filter((item) => {
-        const thread = threads.find((candidate) => candidate.id === item.threadId) as MarkedThread | undefined;
-        return thread && (thread[syncRevision] ?? 0) >= item.revision;
-      });
-      pending = pending.filter((item) => !batch.includes(item));
-      for (const item of batch) {
-        const thread = threads.find((candidate) => candidate.id === item.threadId);
-        chain = chain.then(async () => {
-          if (!thread) throw new Error('Chat thread not found after update');
-          await deps.updateMeta(item.uid, thread);
-          for (const message of item.messages) {
-            await deps.appendMessage(item.uid, thread.id, message);
+      chain = chain.then(async () => {
+        while (pending.length > 0) {
+          const item = pending[0];
+          const thread = threads.find((candidate) => candidate.id === item.threadId) as MarkedThread | undefined;
+          if (!thread || (thread[syncRevision] ?? 0) < item.revision) return;
+          try {
+            await deps.updateMeta(item.uid, thread);
+            for (const message of item.messages) {
+              await deps.appendMessage(item.uid, thread.id, message);
+            }
+          } catch {
+            deps.onFailure();
+            return;
           }
-        }).catch(() => { deps.onFailure(); });
-      }
+          pending.shift();
+        }
+      });
       return chain;
     },
   };
