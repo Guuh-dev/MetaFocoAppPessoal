@@ -47,3 +47,9 @@ Ainda falta verificar perda de conexão durante o COMMIT, reinício do servidor 
 ## Sessões do proprietário
 
 O backend oferece modo experimental opt-in com validação de credencial Google, comparação do identificador do proprietário, HTTPS, cookie HttpOnly e revogação persistida. O repositório passou em PostgreSQL 16 sintético, inclusive após recriação do repositório. A configuração e os limites estão em `OWNER_SESSIONS_STAGING.md`. A próxima tarefa executável é integrar login e logout na interface web e verificar fluxo Google e proxy em staging isolado. A migração recuperável das credenciais, recuperação de acesso, MFA, dispositivos e Android seguem pendentes.
+
+## Checkpoint de integração
+
+O PR #146 foi integrado em `develop/v3` como `4359110` após CI verde. A revisão seguinte corrigiu a retenção de aprovações MCP pendentes, aprovadas e incertas. O teste PostgreSQL preserva uma aprovação incerta antiga mesmo quando há mais de 100 resultados recentes resolvidos. A suíte de backend passou com 46 casos e zero skips no container local.
+
+O protótipo da fila de chat está preservado na branch local `feat/v3-chat-outbox-draft`, commit `e1aec99`. Ele usa locks distintos para armazenamento e envio e passou em nove testes direcionados. Continua com lacunas de atomicidade entre a atualização local e a gravação da fila, compatibilidade com WebViews sem Web Locks e idempotência de timestamps no Firestore. A próxima tarefa de sincronização é persistir estado e operação na mesma transação IndexedDB, validar a migração com fixtures e fazer o replay preservar timestamps. A próxima tarefa de autenticação é ligar a interface web ao login e logout opt-in e validar o fluxo HTTPS.
