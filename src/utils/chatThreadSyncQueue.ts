@@ -18,8 +18,10 @@ export function createChatThreadSyncQueue(deps: {
 }) {
   let pending: PendingThreadSync[] = [];
   let nextRevision = 0;
+  let activeUser: string | null = null;
   let chain: Promise<void> = Promise.resolve();
   return {
+    setActiveUser(uid: string | null) { activeUser = uid; },
     enqueue(uid: string, threadId: string, messages: ChatMessage[] = []) {
       const revision = ++nextRevision;
       pending.push({ uid, threadId, messages: [...messages], revision });
@@ -32,11 +34,13 @@ export function createChatThreadSyncQueue(deps: {
       chain = chain.then(async () => {
         while (pending.length > 0) {
           const item = pending[0];
+          if (!activeUser || item.uid !== activeUser) return;
           const thread = threads.find((candidate) => candidate.id === item.threadId) as MarkedThread | undefined;
           if (!thread || (thread[syncRevision] ?? 0) < item.revision) return;
           try {
             await deps.updateMeta(item.uid, thread);
             for (const message of item.messages) {
+              if (activeUser !== item.uid) return;
               await deps.appendMessage(item.uid, thread.id, message);
             }
           } catch {

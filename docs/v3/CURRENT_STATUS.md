@@ -67,3 +67,7 @@ A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/s
 ## Checkpoint — fila de chat
 
 `feat/v3-session-client` preserva em memória operações de chat que falham e processa novamente em ordem quando `drain` for chamado, com regressão sintética. A fila ainda não sobrevive ao reinício, não aciona retry automático e pode ficar bloqueada se a conversa for removida. Próxima tarefa executável: transacionar estado e outbox em IndexedDB, com isolamento por conta e testes de interrupção, quota e migração. A sessão de proprietário continua sem login de frontend e não está pronta para implantação.
+
+## Checkpoint — recuperação de conexão
+
+A branch `fix/v3-chat-retry` retoma a fila em memória ao receber o evento `online` e verifica o identificador da conta ativa antes de enviar operações. Testes sintéticos cobrem falha seguida de retry e troca de conta. As operações permanecem sujeitas a perda no fechamento do aplicativo; ainda não há armazenamento transacional nem resolução do bloqueio quando uma conversa pendente é removida. Próxima tarefa executável: integrar outbox IndexedDB transacional com testes de migração, concorrência entre abas e interrupção.
