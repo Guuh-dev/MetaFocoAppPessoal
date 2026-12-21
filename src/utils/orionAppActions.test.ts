@@ -2999,7 +2999,7 @@ test('v2.1.0 hotfix: POST /api/ai/chat Turn 2 with proposedBlocks in history ret
   }) as typeof fetch;
 
   const app = await createMetaApp({
-    env: { ...process.env, GEMINI_API_KEY: 'test-gemini-key-for-unit', NODE_ENV: 'production' },
+    env: { ...process.env, GEMINI_API_KEY: 'test-gemini-key-for-unit', META_API_KEY: 'orion-test-key', NODE_ENV: 'production' },
     enableViteDev: false,
   });
   const server = createServer(app);
@@ -3008,7 +3008,7 @@ test('v2.1.0 hotfix: POST /api/ai/chat Turn 2 with proposedBlocks in history ret
   try {
     const res = await realFetch('http://127.0.0.1:4398/api/ai/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer orion-test-key' },
       body: JSON.stringify({
         preferredMode: 'geral',
         userName: 'Gustavo',

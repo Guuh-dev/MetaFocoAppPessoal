@@ -218,8 +218,8 @@ test('CORS middleware runs before auth middleware, auth enforces timing-safe key
   );
 });
 
-test('Open mode (META_API_KEY unset) keeps /api/* open and reports authRequired: false', async () => {
-  await withEphemeralServer({ env: { NODE_ENV: 'production' } }, async (baseUrl) => {
+test('Development open mode (META_API_KEY unset) keeps /api/* open and reports authRequired: false', async () => {
+  await withEphemeralServer({ env: { NODE_ENV: 'development' } }, async (baseUrl) => {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     const healthJson = (await healthRes.json()) as Record<string, unknown>;
     assert.equal(healthJson.ok, true);
@@ -437,19 +437,23 @@ test('GET /api/ota/manifest and GET /api/ota/bundle proxy both private token API
 
   await withEphemeralServer(
     {
-      env: { NODE_ENV: 'production', APP_URL: 'https://public.metafoco.app' },
+      env: { NODE_ENV: 'production', APP_URL: 'https://public.metafoco.app', META_API_KEY: 'ota-public-test-key' },
       fetchImpl: publicFetch,
     },
     async (baseUrl) => {
-      const okPreview = await fetch(`${baseUrl}/api/ota/manifest?channel=preview`);
+      const okPreview = await fetch(`${baseUrl}/api/ota/manifest?channel=preview`, { headers: { Authorization: 'Bearer ota-public-test-key' } });
       assert.equal(okPreview.status, 200);
       const previewJson = (await okPreview.json()) as Record<string, unknown>;
+      const previewUrl = new URL(String(previewJson.downloadUrl));
       assert.equal(
-        previewJson.downloadUrl,
-        'https://public.metafoco.app/api/ota/bundle?channel=preview&asset=meta-ota-production-v1.0.0-abc1234.zip',
+        previewUrl.origin + previewUrl.pathname,
+        'https://public.metafoco.app/api/ota/bundle',
       );
+      assert.equal(previewUrl.searchParams.get('channel'), 'preview');
+      assert.equal(previewUrl.searchParams.get('asset'), 'meta-ota-production-v1.0.0-abc1234.zip');
+      assert.ok(previewUrl.searchParams.get('sig'));
 
-      const errProd = await fetch(`${baseUrl}/api/ota/manifest?channel=production`);
+      const errProd = await fetch(`${baseUrl}/api/ota/manifest?channel=production`, { headers: { Authorization: 'Bearer ota-public-test-key' } });
       assert.equal(errProd.status, 502);
     },
   );

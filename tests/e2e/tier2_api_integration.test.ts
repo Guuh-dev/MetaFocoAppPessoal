@@ -8,10 +8,11 @@ import {
   type EphemeralServerHandle,
 } from './helpers/ephemeral_server.ts';
 
+const TEST_API_KEY = 'contract-test-api-key';
 let serverHandle: EphemeralServerHandle | null = null;
 
 before(async () => {
-  serverHandle = await startEphemeralServer();
+  serverHandle = await startEphemeralServer({ apiKey: TEST_API_KEY });
 });
 
 after(async () => {
@@ -47,7 +48,7 @@ test('T2-API-02: GET / serves HTML with #111312 dark theme-color and inline anti
 test('T2-API-03: POST /api/ai/chat rejects invalid payloads (empty messages or missing todayDate) with 400 or 503 JSON', async () => {
   const res = await fetch(`${getBaseUrl()}/api/ai/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({ messages: [], todayDate: '2026-12-03' }),
   });
   // When AI key is configured, invalid payload must fail validation with 400.
@@ -61,7 +62,7 @@ test('T2-API-03: POST /api/ai/chat rejects invalid payloads (empty messages or m
 test('T2-API-04: POST /api/ai/plan rejects missing mode/todayDate with 400 or 503 JSON', async () => {
   const res = await fetch(`${getBaseUrl()}/api/ai/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({ objective: 'Sem data' }),
   });
   assert.ok(res.status === 400 || res.status === 503, `Unexpected status ${res.status}`);
@@ -83,7 +84,7 @@ test('T2-API-05: POST /api/ai/chat accepts userProfession, userPrimaryGoal, week
 
   const res = await fetch(`${getBaseUrl()}/api/ai/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({
       messages: [{ role: 'user', content: 'Responda apenas OK em uma palavra.' }],
       preferredMode: 'geral',
@@ -119,7 +120,7 @@ test('T2-API-06: POST /api/ai/plan accepts userProfession, userPrimaryGoal, week
 
   const res = await fetch(`${getBaseUrl()}/api/ai/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({
       mode: 'goal',
       objective: 'Criar curso de Python',
@@ -141,7 +142,7 @@ test('T2-API-06: POST /api/ai/plan accepts userProfession, userPrimaryGoal, week
 test('T2-API-07: POST /api/ai/chat remains backward-compatible when optional onboarding fields are omitted', async () => {
   const res = await fetch(`${getBaseUrl()}/api/ai/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({
       messages: [{ role: 'user', content: 'Oi' }],
       preferredMode: 'geral',
@@ -157,7 +158,7 @@ test('T2-API-07: POST /api/ai/chat remains backward-compatible when optional onb
 test('T2-API-08: POST /api/ai/plan remains backward-compatible when optional onboarding fields are omitted', async () => {
   const res = await fetch(`${getBaseUrl()}/api/ai/plan`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({
       mode: 'goal',
       objective: 'Organizar semana',
@@ -171,7 +172,7 @@ test('T2-API-08: POST /api/ai/plan remains backward-compatible when optional onb
 });
 
 test('T2-API-09: GET /api/tools/web-search returns 400 when q query param is missing', async () => {
-  const res = await fetch(`${getBaseUrl()}/api/tools/web-search`);
+  const res = await fetch(`${getBaseUrl()}/api/tools/web-search`, { headers: { Authorization: `Bearer ${TEST_API_KEY}` } });
   assert.equal(res.status, 400);
   const data = (await res.json()) as { error?: unknown };
   assert.equal(typeof data.error, 'string');
@@ -180,7 +181,7 @@ test('T2-API-09: GET /api/tools/web-search returns 400 when q query param is mis
 test('T2-API-10: POST /api/whatsapp/send returns 400 JSON when required fields are missing', async () => {
   const res = await fetch(`${getBaseUrl()}/api/whatsapp/send`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({ to: '123' }),
   });
   assert.equal(res.status, 400);
@@ -191,7 +192,7 @@ test('T2-API-10: POST /api/whatsapp/send returns 400 JSON when required fields a
 test('T2-API-11: POST /api/ai/chat accepts conversationId, tiered memories, freeWindows and appSummary without schema failure', async () => {
   const res = await fetch(`${getBaseUrl()}/api/ai/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({
       conversationId: 'contract-conv-246',
       messages: [{ role: 'user', content: 'Oi Orion' }],
