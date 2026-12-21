@@ -280,8 +280,7 @@ export class McpPostgresBackend {
         await client.query(
           `SELECT id, client_label, tool_name, args_json, summary, status, result_json, created_at, expires_at, resolved_at
            FROM mcp_approvals
-           ORDER BY created_at DESC
-           LIMIT 100`,
+           ORDER BY created_at DESC, id`,
         ),
         await client.query(
           `SELECT id, client_label, tool_name, status, receipt_id, payload_json, created_at
