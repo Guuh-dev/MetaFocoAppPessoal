@@ -332,7 +332,7 @@ export function mergeUniqueMemories(
         });
 
   return {
-    nextMemories: [...added, ...retainedExisting].slice(0, 80),
+    nextMemories: [...added, ...retainedExisting],
     added,
   };
 }

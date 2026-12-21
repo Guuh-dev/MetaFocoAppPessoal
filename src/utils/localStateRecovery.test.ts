@@ -39,14 +39,29 @@ test('storage access errors block startup instead of initializing a new account'
 test('lossy normalization preserves the original for recovery', () => {
   const initial = createNewUserInitialState(new Date('2025-01-01T00:00:00Z'));
   for (const patch of [
-    { chatMessages: Array.from({ length: 61 }, (_, i) => ({ id: String(i) })) },
-    { chatThreads: Array.from({ length: 41 }, (_, i) => ({ id: String(i) })) },
-    { orionMemories: Array.from({ length: 81 }, (_, i) => ({ id: String(i) })) },
     { futureData: { important: true } },
     { totalXp: -10 },
   ]) {
     const raw = JSON.stringify({ ...initial, ...patch });
     assert.deepEqual(readInitialState(storage({ [STORAGE_KEY]: raw })),
       { status: 'recovery', raw, reason: 'invalid' });
+  }
+});
+
+
+test('opening state preserves collections beyond former size limits', () => {
+  const initial = createNewUserInitialState(new Date('2025-01-01T00:00:00Z'));
+  const original = {
+    ...initial,
+    chatMessages: Array.from({ length: 61 }, (_, i) => ({ id: String(i) })),
+    chatThreads: Array.from({ length: 41 }, (_, i) => ({ id: String(i) })),
+    orionMemories: Array.from({ length: 81 }, (_, i) => ({ id: String(i) })),
+  };
+  const result = readInitialState(storage({ [STORAGE_KEY]: JSON.stringify(original) }));
+  assert.equal(result.status, 'ready');
+  if (result.status === 'ready') {
+    assert.equal(result.state.chatMessages?.length, 61);
+    assert.equal(result.state.chatThreads?.length, 41);
+    assert.equal(result.state.orionMemories?.length, 81);
   }
 });

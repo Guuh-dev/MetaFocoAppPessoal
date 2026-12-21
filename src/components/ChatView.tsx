@@ -511,7 +511,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       newAppendedMessages?: ChatMessage[],
     ) => {
       if (isAnonymousMode) {
-        setAnonymousMessages((prev) => updater(prev).slice(-60));
+        setAnonymousMessages((prev) => updater(prev));
         return;
       }
       onUpdateActiveThreadMessages(updater, modeHint, newAppendedMessages);
@@ -1034,7 +1034,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             etapasPensamento: [...prevSteps, ...appliedSteps],
           };
           updateDisplayedMessages(
-            (prev) => [...prev, committedMsg].slice(-60),
+            (prev) => [...prev, committedMsg],
             resolvedMode || 'geral',
             [committedMsg],
           );
@@ -1294,7 +1294,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             etapasPensamento: updatedSteps,
           };
           updateDisplayedMessages(
-            (prev) => [...prev, declinedMsg].slice(-60),
+            (prev) => [...prev, declinedMsg],
             resolvedMode || 'geral',
             [declinedMsg],
           );
@@ -1499,7 +1499,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ? nextHistory
         : [...messages, { ...userMsg, content: outboundContent }];
     isPinnedToBottomRef.current = true;
-    updateDisplayedMessages(() => nextHistory.slice(-60), targetMode, [userMsg]);
+    updateDisplayedMessages(() => nextHistory, targetMode, [userMsg]);
     scrollToBottom('auto');
 
     const initialLiveSteps = buildLiveThinkingSteps(text, targetMode, isGoogleConnectedNow);
@@ -2144,7 +2144,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         );
       } else {
         updateDisplayedMessages(
-          (prev) => [...prev, assistantMsg].slice(-60),
+          (prev) => [...prev, assistantMsg],
           resolvedMode,
           [assistantMsg],
         );
