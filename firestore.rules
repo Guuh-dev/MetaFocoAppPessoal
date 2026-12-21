@@ -139,7 +139,7 @@ service cloud.firestore {
       allow get: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidId(chatId)
-        && existing().userId == request.auth.uid;
+        && (resource == null || existing().userId == request.auth.uid);
 
       allow list: if isVerifiedOwner(userId)
         && existing().userId == request.auth.uid;
