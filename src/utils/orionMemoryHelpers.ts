@@ -776,6 +776,9 @@ function normalizeCreateCalendarItems(
       ...(typeof rec.calendarId === 'string' && rec.calendarId.trim()
         ? { calendarId: rec.calendarId.trim() }
         : {}),
+      ...(typeof rec.accountEmail === 'string' && rec.accountEmail.trim()
+        ? { accountEmail: rec.accountEmail.trim() }
+        : {}),
       descricao:
         typeof rec.descricao === 'string' && rec.descricao.trim()
           ? rec.descricao.trim()
