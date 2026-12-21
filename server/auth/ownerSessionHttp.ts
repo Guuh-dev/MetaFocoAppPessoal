@@ -64,6 +64,7 @@ export function createOwnerSessionMiddleware(options: {
 
   return (req, res, next) => {
     const path = req.path;
+    if (path === '/auth/session') res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') return next();
     if (req.method === 'GET' && (path === '/health' || path === '/auth/google/callback')) return next();
     if (!req.secure) {
@@ -106,6 +107,10 @@ export function createOwnerSessionMiddleware(options: {
       const session = token ? await store.authenticate(token) : null;
       if (!session || session.ownerSubject !== ownerSubject) {
         res.status(401).json({ error: 'Não autorizado.' });
+        return;
+      }
+      if (path === '/auth/session' && req.method === 'GET') {
+        res.status(200).json({ ok: true, expiresAt: session.expiresAt.toISOString() });
         return;
       }
       if (path === '/auth/session' && req.method === 'DELETE') {

@@ -59,3 +59,7 @@ O protótipo da fila de chat está preservado na branch local `feat/v3-chat-outb
 O PR #147 foi integrado a `develop/v3` em `7a7c6dc`, incluindo retenção de aprovações MCP não resolvidas e verificação de mensagens repetidas no Firestore. A branch `fix/v3-preserve-conversation-history` remove os cortes automáticos de conversas e memórias durante abertura, edição e sincronização local, com regressão acima dos limites antigos. Os gates locais passaram. A remoção dos limites pode aumentar uso de memória e armazenamento; medir cenários reais com históricos grandes. O CI do PR #148 ainda deve ser conferido no commit final.
 
 Próxima tarefa executável: integrar armazenamento transacional e fila persistente com testes de reinício e migração de dados sintéticos. Para oferecer backend a outros usuários é necessário definir isolamento e autorização por usuário em cada domínio antes de liberar acesso; o modo de sessão atual autoriza apenas o proprietário. A matriz permanece a referência para as demais pendências.
+
+## Checkpoint P0/P1 — estado da sessão
+
+A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/session` no modo opt-in do proprietário, retornando somente expiração e desativando cache inclusive em falhas. O teste HTTP sintético cobre sessão válida e revogada. A interface de login, fila transacional, migração e recuperação continuam pendentes. Próxima tarefa executável: integrar login web ao fluxo Google e comprovar sessão em HTTPS isolado, preservando o acesso legado até migração recuperável.
