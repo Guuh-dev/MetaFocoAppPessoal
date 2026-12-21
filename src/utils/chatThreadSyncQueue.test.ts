@@ -78,3 +78,81 @@ test('pending operations never retry under another account', async () => {
   await queue.drain([committed]);
   assert.deepEqual(calls, ['owner', 'owner']);
 });
+
+test('another account can sync its own queued work while the first account remains pending', async () => {
+  const calls: string[] = [];
+  const queue = createChatThreadSyncQueue({
+    updateMeta: async (uid) => { calls.push(`meta:${uid}`); },
+    appendMessage: async (uid) => { calls.push(`message:${uid}`); },
+    onFailure: () => {},
+  });
+  const first = queue.enqueue('first', 't1', [message]);
+  const second = queue.enqueue('second', 't2', [message]);
+  const threads = [queue.markCommitted(thread, first), queue.markCommitted({ ...thread, id: 't2' }, second)];
+  queue.setActiveUser('second');
+  await queue.drain(threads);
+  assert.deepEqual(calls, ['meta:second', 'message:second']);
+  queue.setActiveUser('first');
+  await queue.drain(threads);
+  assert.deepEqual(calls, ['meta:second', 'message:second', 'meta:first', 'message:first']);
+});
+
+test('a queued drain cannot use stale threads after switching away and back', async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let firstCall = true;
+  const queue = createChatThreadSyncQueue({
+    updateMeta: async (_uid, current) => {
+      calls.push(current.title);
+      if (firstCall) { firstCall = false; entered(); await blocked; }
+    },
+    appendMessage: async () => { calls.push('message'); },
+    onFailure: () => {},
+  });
+  queue.setActiveUser('owner');
+  const revision = queue.enqueue('owner', 't1', [message]);
+  const stale = queue.markCommitted({ ...thread, title: 'stale' }, revision);
+  const running = queue.drain([stale]);
+  await started;
+  const waiting = queue.drain([stale]);
+  queue.setActiveUser('other');
+  queue.setActiveUser('owner');
+  const fresh = queue.drain([queue.markCommitted({ ...thread, title: 'fresh' }, revision)]);
+  release();
+  await Promise.all([running, waiting, fresh]);
+  assert.deepEqual(calls, ['stale', 'fresh', 'message']);
+});
+
+test('an account switch during an append retains unsent messages for their owner', async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let firstAppend = true;
+  const queue = createChatThreadSyncQueue({
+    updateMeta: async () => {},
+    appendMessage: async (uid, _threadId, saved) => {
+      calls.push(`${uid}:${saved.id}`);
+      if (firstAppend) { firstAppend = false; entered(); await blocked; }
+    },
+    onFailure: () => {},
+  });
+  const first = queue.enqueue('first', 't1', [message, { ...message, id: 'm2' }]);
+  const second = queue.enqueue('second', 't2', [{ ...message, id: 'other' }]);
+  const threads = [queue.markCommitted(thread, first), queue.markCommitted({ ...thread, id: 't2' }, second)];
+  queue.setActiveUser('first');
+  const running = queue.drain(threads);
+  await started;
+  queue.setActiveUser('second');
+  const next = queue.drain(threads);
+  release();
+  await Promise.all([running, next]);
+  assert.deepEqual(calls, ['first:m1', 'second:other']);
+  queue.setActiveUser('first');
+  await queue.drain(threads);
+  assert.deepEqual(calls, ['first:m1', 'second:other', 'first:m1', 'first:m2']);
+});

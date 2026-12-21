@@ -458,8 +458,10 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   useEffect(() => {
     const queue = threadSyncQueue.current;
     queue?.setActiveUser(cloudUser?.uid || null);
-    if (cloudUser?.uid) void queue?.drain(state.chatThreads || []);
     return () => queue?.setActiveUser(null);
+  }, [cloudUser?.uid]);
+  useEffect(() => {
+    if (cloudUser?.uid) void threadSyncQueue.current?.drain(state.chatThreads || []);
   }, [cloudUser?.uid, state.chatThreads, threadSyncRevision]);
   useEffect(() => {
     const retry = () => { if (cloudUser?.uid) setThreadSyncRevision((value) => value + 1); };

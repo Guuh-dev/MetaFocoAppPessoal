@@ -19,9 +19,13 @@ export function createChatThreadSyncQueue(deps: {
   let pending: PendingThreadSync[] = [];
   let nextRevision = 0;
   let activeUser: string | null = null;
+  let activeGeneration = 0;
   let chain: Promise<void> = Promise.resolve();
   return {
-    setActiveUser(uid: string | null) { activeUser = uid; },
+    setActiveUser(uid: string | null) {
+      if (uid !== activeUser) activeGeneration++;
+      activeUser = uid;
+    },
     enqueue(uid: string, threadId: string, messages: ChatMessage[] = []) {
       const revision = ++nextRevision;
       pending.push({ uid, threadId, messages: [...messages], revision });
@@ -31,23 +35,28 @@ export function createChatThreadSyncQueue(deps: {
       return { ...thread, [syncRevision]: revision } as MarkedThread;
     },
     drain(threads: ChatThread[]) {
+      const owner = activeUser;
+      const generation = activeGeneration;
+      const stillActive = () => owner !== null && activeUser === owner && activeGeneration === generation;
       chain = chain.then(async () => {
-        while (pending.length > 0) {
-          const item = pending[0];
-          if (!activeUser || item.uid !== activeUser) return;
+        while (stillActive()) {
+          // A different account's pending work must remain queued without blocking this owner.
+          const index = pending.findIndex((item) => item.uid === owner);
+          if (index < 0) return;
+          const item = pending[index];
           const thread = threads.find((candidate) => candidate.id === item.threadId) as MarkedThread | undefined;
           if (!thread || (thread[syncRevision] ?? 0) < item.revision) return;
           try {
             await deps.updateMeta(item.uid, thread);
             for (const message of item.messages) {
-              if (activeUser !== item.uid) return;
+              if (!stillActive()) return;
               await deps.appendMessage(item.uid, thread.id, message);
             }
           } catch {
             deps.onFailure();
             return;
           }
-          pending.shift();
+          pending.splice(index, 1);
         }
       });
       return chain;

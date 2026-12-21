@@ -1,5 +1,11 @@
 # META 3.0 — Estado atual
 
+## Checkpoint — fila de chat e troca de conta
+
+Base: `develop/v3` em `391df9e09fd0ac9cb8fd721e968b4a0daa44a350`; branch `fix/v3-chat-account-queue`, issue #156. A fila em memória processa a primeira operação pertencente à conta ativa sem descartar operações de outras contas, preservando a ordem por proprietário. Uma geração invalida drains agendados antes de uma troca de conta, inclusive quando a conta anterior volta; o efeito React de identidade foi separado do processamento para que streaming não invalide a geração. Testes sintéticos cobrem conta pendente, retorno à conta, estado obsoleto e troca durante append. Uma chamada de rede em voo que não termina ainda bloqueia a cadeia global. O retry de mensagens usa o mecanismo existente de reconciliação de IDs; não foi comprovada idempotência geral. Ainda não há teste integrado React/Firestore nem durabilidade após reinício.
+
+O PR #152 permanece em draft; a fundação IndexedDB e o teste manual de navegador incluído pelo PR #155 ainda não estão integrados ao runtime. O snapshot legado v2 não identifica seu proprietário: não associá-lo silenciosamente à conta Google ativa. Próxima ação P0: desenhar e testar vínculo explícito ou verificável, migração validada sem alterar a cópia original, transação antes do envio e recuperação após reinício/quota. O legado v1 permanece em recuperação até existir migração comprovada.
+
 ## Checkpoint — escopos do token MCP estático
 
 Base verificada: `develop/v3` em `2f4373fcc6249fa21d65fb36e248f461c4357043`; trabalho em `fix/v3-data-reliability`. O fallback estático MCP agora rejeita autenticação quando `MCP_STATIC_TOKEN_SCOPES` está ausente, vazio ou contém qualquer escopo inválido, inclusive na verificação inicial sem escopo solicitado. Os quatro testes de `tests/security/mcpSecurity.test.ts` passaram localmente com servidor HTTP sintético. A configuração de produção não foi inspecionada: antes de implantar, verificar e configurar explicitamente os escopos mínimos necessários, pois instalações que dependiam do acesso amplo implícito deixarão de autenticar. Nenhum deploy ou alteração de conta foi realizado.
