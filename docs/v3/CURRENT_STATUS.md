@@ -71,3 +71,7 @@ A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/s
 ## Checkpoint — recuperação de conexão
 
 A branch `fix/v3-chat-retry` retoma a fila em memória ao receber o evento `online` e verifica o identificador da conta ativa antes de enviar operações. Testes sintéticos cobrem falha seguida de retry e troca de conta. As operações permanecem sujeitas a perda no fechamento do aplicativo; ainda não há armazenamento transacional nem resolução do bloqueio quando uma conversa pendente é removida. Próxima tarefa executável: integrar outbox IndexedDB transacional com testes de migração, concorrência entre abas e interrupção.
+
+## Checkpoint — IndexedDB transacional em desenvolvimento
+
+A branch `feat/v3-indexeddb-outbox` contém uma camada IndexedDB que grava snapshot e operação em uma transação, rejeita versões antigas e IDs duplicados, e vincula o snapshot à conta. Testes com `fake-indexeddb` cobrem reabertura, conflito entre conexões e rollback por ID duplicado. **Ainda não está conectada ao runtime**, não possui migração nem processamento/retry ou ACK, e não foi validada em navegador real. Não declarar offline-first concluído. Próxima tarefa executável: adicionar migração preservando `localStorage`, ACK seguro e testes de falhas/quota e navegador antes de integrar ao ciclo React.
