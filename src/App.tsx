@@ -54,6 +54,7 @@ import {
   validateBackupState,
 } from './utils/metaEngine';
 import { getRankSummary } from './utils/rankHelpers';
+import { executeCalendarActionOnce } from './utils/calendarActionExecution';
 import {
   generateCustomICS,
   isBrokenCalendarMetadataTitle,
@@ -97,6 +98,7 @@ import {
   createDirectGoogleCalendarEvent,
   deleteMissionFromGoogleCalendar,
   getAccessTokenForGoogleAccount,
+  getPrimaryGoogleAccountEmail,
   getCalendarAccessToken,
   getPrimaryGoogleSessionHandle,
   initGoogleCalendarAuth,
@@ -1366,7 +1368,8 @@ export default function App() {
             continue;
           }
           try {
-            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
             const delRes = await deleteMissionFromGoogleCalendar(
               itemToken,
               item.googleEventId,
@@ -1408,7 +1411,8 @@ export default function App() {
             continue;
           }
           try {
-            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
             await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
             updatedCount += 1;
           } catch (itemErr) {
@@ -1422,6 +1426,9 @@ export default function App() {
 
         // 3. Create new events idempotently (update instead of duplicating if same date + title + startTime)
         const existingEditableByKey = new Map<string, GoogleCalendarEvent>();
+        const primaryEmail = getPrimaryGoogleAccountEmail()?.trim().toLowerCase() || '';
+        const scopedKey = (key: string | null, accountEmail?: string, calendarId?: string) =>
+          `${(accountEmail?.trim().toLowerCase() || primaryEmail)}::${calendarId || 'primary'}::${key}`;
         for (const ev of googleEvents) {
           if (deletedEventIds.has(ev.id)) continue;
           if (ev.canEdit === false || isReadOnlyGoogleEventType(ev.eventType)) continue;
@@ -1431,8 +1438,9 @@ export default function App() {
             startTime: ev.startTime,
             allDay: ev.allDay,
           });
-          if (key && !existingEditableByKey.has(key)) {
-            existingEditableByKey.set(key, ev);
+          const scoped = scopedKey(key, ev.accountEmail, ev.calendarId);
+          if (key && !existingEditableByKey.has(scoped)) {
+            existingEditableByKey.set(scoped, ev);
           }
         }
         const seenCreateKeys = new Set<string>();
@@ -1445,17 +1453,19 @@ export default function App() {
             startTime: item.horario,
             allDay: item.diaTodo,
           });
-          if (key && seenCreateKeys.has(key)) {
+          const scoped = scopedKey(key, item.accountEmail, item.calendarId);
+          if (key && seenCreateKeys.has(scoped)) {
             continue;
           }
 
-          const existingMatch = key ? existingEditableByKey.get(key) : undefined;
+          const existingMatch = key ? existingEditableByKey.get(scoped) : undefined;
           if (
             existingMatch &&
             (!item.calendarId || !existingMatch.calendarId || existingMatch.calendarId === item.calendarId)
           ) {
             try {
-              const itemToken = getAccessTokenForGoogleAccount(existingMatch.accountEmail) || token;
+              const itemToken = getAccessTokenForGoogleAccount(existingMatch.accountEmail);
+              if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
               await updateDirectGoogleCalendarEvent(
                 itemToken,
                 {
@@ -1475,7 +1485,7 @@ export default function App() {
                 todayStr,
               );
               updatedCount += 1;
-              if (key) seenCreateKeys.add(key);
+              if (key) seenCreateKeys.add(scoped);
             } catch (itemErr) {
               if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
                 throw itemErr;
@@ -1487,9 +1497,11 @@ export default function App() {
           }
 
           try {
-            await createDirectGoogleCalendarEvent(token, item);
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
+            await createDirectGoogleCalendarEvent(itemToken, item);
             createdCount += 1;
-            if (key) seenCreateKeys.add(key);
+            if (key) seenCreateKeys.add(scoped);
           } catch (itemErr) {
             if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
               throw itemErr;
@@ -1539,29 +1551,11 @@ export default function App() {
     }
 
     try {
-      await executeWithToken(token);
+      await executeCalendarActionOnce(() => executeWithToken(token));
     } catch (err) {
-      // If cached token expired (401 cleared cachedAccessToken), try silent refresh then interactive re-auth
       if (!getCalendarAccessToken()) {
-        try {
-          const silentToken = await tryRefreshGoogleAccessToken();
-          if (silentToken) {
-            loadedGoogleTokenRef.current = silentToken;
-            await executeWithToken(silentToken);
-            return;
-          }
-          const refreshed = await signInWithGoogleCalendar();
-          loadedGoogleTokenRef.current = refreshed.accessToken;
-          setGoogleUser(refreshed.user);
-          await executeWithToken(refreshed.accessToken);
-          return;
-        } catch (retryErr) {
-          if (!getCalendarAccessToken()) {
-            loadedGoogleTokenRef.current = null;
-            setGoogleUser(null);
-          }
-          throw retryErr;
-        }
+        loadedGoogleTokenRef.current = null;
+        setGoogleUser(null);
       }
       throw err;
     }
@@ -1829,7 +1823,8 @@ export default function App() {
     setSyncingCalendar(true);
     try {
       for (const ev of broken) {
-        const itemToken = getAccessTokenForGoogleAccount(ev.accountEmail) || primaryToken;
+        const itemToken = getAccessTokenForGoogleAccount(ev.accountEmail);
+        if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
         await deleteMissionFromGoogleCalendar(itemToken, ev.id, ev.calendarId || 'primary');
       }
       showToast(`${broken.length} ${broken.length === 1 ? 'evento vazio removido' : 'eventos vazios removidos'}`);

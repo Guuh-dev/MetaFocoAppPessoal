@@ -273,6 +273,7 @@ export interface ChatDeleteItem {
 }
 
 export interface GoogleCalendarCreateItem {
+  accountEmail?: string;
   titulo: string;
   data: string; // YYYY-MM-DD
   horario: string; // HH:MM

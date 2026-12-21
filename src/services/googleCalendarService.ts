@@ -24,6 +24,7 @@ import {
   isValidGoogleColorId,
   normalizeGoogleCalendarItem,
 } from '../utils/calendarHelpers';
+import { selectGoogleAccount } from '../utils/googleAccountSelection';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { apiFetch } from './apiClient';
 import { auth } from './firebaseClient';
@@ -381,6 +382,9 @@ export async function connectWithExternalGoogleToken(
     photoURL: info.picture?.trim() || null,
   };
 
+  cachedPrimaryEmail = user.email;
+  cachedPrimarySessionHandle = null;
+  cachedPrimaryUser = user;
   return { user, accessToken: token };
 }
 
@@ -612,6 +616,7 @@ export async function tryRefreshGoogleAccessToken(accountEmail?: string): Promis
       if (!target.sessionHandle) return null;
       const res = await requestSessionRefresh(target.sessionHandle);
       if (res.status === 'ok' && res.accessToken) {
+        if (res.user?.email && res.user.email.trim().toLowerCase() !== norm) return null;
         extraGoogleAccounts[extraIdx] = {
           ...target,
           accessToken: res.accessToken,
@@ -625,6 +630,8 @@ export async function tryRefreshGoogleAccessToken(accountEmail?: string): Promis
       }
       return null;
     }
+    // An explicitly selected account may only refresh its own session.
+    if (!cachedPrimaryEmail || cachedPrimaryEmail.trim().toLowerCase() !== norm) return null;
   }
 
   if (inFlightPrimaryRefresh) {
@@ -643,6 +650,9 @@ export async function tryRefreshGoogleAccessToken(accountEmail?: string): Promis
 
     const refreshed = await requestSessionRefresh(handle);
     if (refreshed.status === 'ok' && refreshed.accessToken) {
+      const expectedEmail = cachedPrimaryEmail || cachedPrimaryUser?.email || savedPrimary?.email;
+      if (expectedEmail && refreshed.user?.email &&
+          refreshed.user.email.trim().toLowerCase() !== expectedEmail.trim().toLowerCase()) return null;
       cachedAccessToken = refreshed.accessToken;
       cachedPrimarySessionHandle = refreshed.sessionHandle || handle;
       cachedPrimaryUser = {
@@ -1016,7 +1026,9 @@ export async function signInWithGoogleCalendar(): Promise<{
     }
     cachedAccessToken = credential.accessToken;
     const pub = toPublicUser(result.user);
-    if (pub.email) cachedPrimaryEmail = pub.email;
+    cachedPrimaryEmail = pub.email;
+    cachedPrimarySessionHandle = null;
+    cachedPrimaryUser = pub;
     return {
       user: pub,
       accessToken: cachedAccessToken,
@@ -1037,20 +1049,9 @@ export async function signInWithGoogleCalendar(): Promise<{
     ) {
       try {
         const gisToken = await requestCalendarTokenViaGIS(firebaseConfig.oAuthClientId);
-        cachedAccessToken = gisToken;
-        const currentUser = auth.currentUser
-          ? toPublicUser(auth.currentUser)
-          : {
-              uid: 'google-calendar-oauth',
-              displayName: 'Google Calendar',
-              email: null,
-              photoURL: null,
-            };
-        if (currentUser.email) cachedPrimaryEmail = currentUser.email;
-        return {
-          user: currentUser,
-          accessToken: gisToken,
-        };
+        // The GIS account picker can choose a different account from Firebase Auth.
+        // Resolve the identity from this token, never from the existing Firebase user.
+        return await connectWithExternalGoogleToken(gisToken);
       } catch {
         // Fall through to friendly iframe/popup guidance below
       }
@@ -1077,6 +1078,10 @@ export function getCalendarAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export function getPrimaryGoogleAccountEmail(): string | null {
+  return cachedPrimaryEmail;
+}
+
 export function getPrimaryGoogleSessionHandle(): string | null {
   return cachedPrimarySessionHandle;
 }
@@ -1092,12 +1097,10 @@ export function removeExtraGoogleAccount(email: string): void {
 }
 
 export function getAccessTokenForGoogleAccount(accountEmail?: string): string | null {
-  if (accountEmail) {
-    const norm = accountEmail.trim().toLowerCase();
-    const extra = extraGoogleAccounts.find((a) => a.email.toLowerCase() === norm);
-    if (extra && extra.accessToken) return extra.accessToken;
-  }
-  return cachedAccessToken;
+  const primary = cachedAccessToken
+    ? { email: cachedPrimaryEmail || '', accessToken: cachedAccessToken }
+    : null;
+  return selectGoogleAccount(accountEmail, cachedPrimaryEmail, primary, extraGoogleAccounts)?.accessToken || null;
 }
 
 export function getLastCalendarSyncDiagnostics(): GoogleCalendarSyncDiagnostics | null {
@@ -1148,7 +1151,10 @@ export async function addExtraGoogleAccount(): Promise<{
     }
   }
 
-  const resolvedEmail = email || `conta-extra-${extraGoogleAccounts.length + 1}@google`;
+  if (!email) {
+    throw new Error('Não foi possível verificar a identidade da conta Google selecionada.');
+  }
+  const resolvedEmail = email;
   if (cachedPrimaryEmail && resolvedEmail.toLowerCase() === cachedPrimaryEmail.toLowerCase()) {
     // Refresh primary token cleanly in place
     cachedAccessToken = token;
@@ -1781,7 +1787,11 @@ function extractExistingDateTimeParts(existing: RawGoogleCalendarEvent): {
 export async function createDirectGoogleCalendarEvent(
   accessToken: string,
   item: GoogleCalendarCreateItem,
+  retried = false,
 ): Promise<{ eventId: string; htmlLink?: string }> {
+  if (item.accountEmail && getAccessTokenForGoogleAccount(item.accountEmail) !== accessToken) {
+    throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
+  }
   const timeZone = getBrowserTimeZone();
   const reminderMinutes =
     typeof item.lembreteMinutos === 'number' &&
@@ -1836,11 +1846,11 @@ export async function createDirectGoogleCalendarEvent(
   );
 
   if (res.status === 401) {
-    const refreshedToken = await tryRefreshGoogleAccessToken();
+    const refreshedToken = retried ? null : await tryRefreshForUsedToken(accessToken, item.accountEmail);
     if (refreshedToken && refreshedToken !== accessToken) {
-      return createDirectGoogleCalendarEvent(refreshedToken, item);
+      return createDirectGoogleCalendarEvent(refreshedToken, item, true);
     }
-    cachedAccessToken = null;
+    if (accessToken === cachedAccessToken) cachedAccessToken = null;
     throw new Error('Sua sessão do Google Calendar expirou. Conecte-se novamente.');
   }
 
@@ -1863,6 +1873,9 @@ export async function updateDirectGoogleCalendarEvent(
   fallbackDate: string,
   retried = false,
 ): Promise<void> {
+  if (item.accountEmail && getAccessTokenForGoogleAccount(item.accountEmail) !== accessToken) {
+    throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
+  }
   const timeZone = getBrowserTimeZone();
   const patchBody: Record<string, unknown> = {};
   if (item.novoTitulo) {

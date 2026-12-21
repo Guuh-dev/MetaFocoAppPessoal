@@ -9,9 +9,16 @@ import type { UserCredential } from 'firebase/auth';
 import { db, firebaseApp } from '../services/firebaseClient';
 import {
   connectWithExternalGoogleToken,
+  addExtraGoogleAccount,
+  deleteMissionFromGoogleCalendar,
+  removeExtraGoogleAccount,
   consumeGoogleRedirectResult,
   formatGoogleAuthErrorMessage,
   getCalendarAccessToken,
+  getAccessTokenForGoogleAccount,
+  tryRefreshGoogleAccessToken,
+  createDirectGoogleCalendarEvent,
+  updateDirectGoogleCalendarEvent,
   openExternalUrl,
   parseGoogleOAuthCallbackUrl,
   signInWithGoogleCalendarNative,
@@ -231,6 +238,13 @@ test('connectWithExternalGoogleToken validates format, strips Bearer prefix, ver
   assert.equal(connected.user.email, 'gustavo@example.com');
   assert.equal(connected.user.displayName, 'Gustavo Dev');
   assert.equal(getCalendarAccessToken(), validToken);
+  assert.equal(getAccessTokenForGoogleAccount('GUSTAVO@example.com'), validToken);
+  assert.equal(getAccessTokenForGoogleAccount('someone-else@example.com'), null);
+  assert.equal(await tryRefreshGoogleAccessToken('someone-else@example.com'), null);
+
+  const create = { titulo: 'Synthetic', data: '2030-01-01', horario: '10:00', duracaoMin: 30, accountEmail: 'someone-else@example.com' };
+  await assert.rejects(() => createDirectGoogleCalendarEvent(validToken, create), /Conta Google selecionada indisponível/);
+  await assert.rejects(() => updateDirectGoogleCalendarEvent(validToken, { googleEventId: 'synthetic', tituloAtual: 'Synthetic', accountEmail: create.accountEmail }, '2030-01-01'), /Conta Google selecionada indisponível/);
 
   await signOutGoogleCalendar();
   assert.equal(getCalendarAccessToken(), null);
@@ -243,6 +257,61 @@ test('connectWithExternalGoogleToken validates format, strips Bearer prefix, ver
     /inválido ou expirado/i,
   );
   assert.equal(getCalendarAccessToken(), null);
+});
+
+test('multi-account calendar operations retain the selected token and fail closed after removal or expiry', async () => {
+  await signOutGoogleCalendar();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const primaryToken = 'synthetic-primary-token-1234567890';
+  const extraToken = 'synthetic-extra-token-1234567890';
+  const requests: Array<{ method: string; authorization: string; url: string }> = [];
+  let expire = false;
+  let identifyExtra = false;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    google: { accounts: { oauth2: { initTokenClient: (config: { callback: (result: { access_token: string }) => void }) => ({
+      requestAccessToken: () => config.callback({ access_token: extraToken }),
+    }) } } },
+  } });
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    const authorization = (init?.headers as Record<string, string> | undefined)?.Authorization || '';
+    if (url.includes('/userinfo')) return new Response(JSON.stringify(identifyExtra ? { email: 'work@example.com', name: 'Work' } : {}), { status: 200 });
+    requests.push({ method: init?.method || 'GET', authorization, url });
+    return new Response(JSON.stringify({ id: 'event-1' }), { status: expire ? 401 : 200 });
+  }) as typeof fetch;
+  try {
+    await connectWithExternalGoogleToken(primaryToken, { fetchFn: (async () =>
+      new Response(JSON.stringify({ email: 'personal@example.com' }), { status: 200 })) as typeof fetch });
+    await assert.rejects(() => addExtraGoogleAccount(), /verificar a identidade/);
+    assert.equal(getAccessTokenForGoogleAccount('work@example.com'), null);
+    identifyExtra = true;
+    await addExtraGoogleAccount();
+    assert.equal(getAccessTokenForGoogleAccount('personal@example.com'), primaryToken);
+    assert.equal(getAccessTokenForGoogleAccount('work@example.com'), extraToken);
+    const item = { titulo: 'Synthetic', data: '2030-01-01', horario: '10:00', duracaoMin: 30, accountEmail: 'work@example.com', calendarId: 'work-calendar' };
+    await createDirectGoogleCalendarEvent(extraToken, item);
+    await updateDirectGoogleCalendarEvent(extraToken, { accountEmail: item.accountEmail, calendarId: item.calendarId, googleEventId: 'event-1', tituloAtual: 'Synthetic', novoTitulo: 'Updated' }, item.data);
+    await deleteMissionFromGoogleCalendar(extraToken, 'event-1', item.calendarId);
+    assert.deepEqual(requests.map((r) => r.method), ['POST', 'PATCH', 'DELETE']);
+    assert.ok(requests.every((r) => r.authorization === `Bearer ${extraToken}` && r.url.includes('work-calendar')));
+    expire = true;
+    await assert.rejects(() => createDirectGoogleCalendarEvent(extraToken, item), /expirou/);
+    assert.equal(getCalendarAccessToken(), primaryToken);
+    await assert.rejects(() => updateDirectGoogleCalendarEvent(extraToken, { accountEmail: item.accountEmail, calendarId: item.calendarId, googleEventId: 'event-1', tituloAtual: 'Synthetic', novoTitulo: 'Updated' }, item.data), /expirou/);
+    await assert.rejects(() => deleteMissionFromGoogleCalendar(extraToken, 'event-1', item.calendarId), /expirou/);
+    assert.equal(requests.length, 6, 'expired extra account must not retry with primary credentials');
+    assert.ok(requests.every((r) => r.authorization === `Bearer ${extraToken}`));
+    removeExtraGoogleAccount('work@example.com');
+    assert.equal(getAccessTokenForGoogleAccount('work@example.com'), null);
+    await assert.rejects(() => createDirectGoogleCalendarEvent(primaryToken, item), /Conta Google selecionada indisponível/);
+    assert.equal(requests.length, 6);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+    await signOutGoogleCalendar();
+  }
 });
 
 test('consumeGoogleRedirectResult recovers accessToken when present and returns null safely otherwise', async () => {
