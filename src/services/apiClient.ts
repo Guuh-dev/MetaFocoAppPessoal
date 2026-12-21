@@ -298,9 +298,39 @@ export async function apiFetch(
 ): Promise<Response> {
   const url = resolveApiUrl(path, overrideConfig);
   const headers = buildApiHeaders(init.headers, overrideConfig);
+  const rawPath = path.trim();
+  if (/^[\\/]{2}/.test(rawPath) || rawPath.includes('\\') || CONTROL_OR_SPACE_REGEX.test(rawPath)) {
+    throw new Error('Destino da API inválido.');
+  }
+  if (/^https?:\/\//i.test(rawPath)) {
+    const configuredBase = overrideConfig?.backendUrl !== undefined
+      ? normalizeBackendUrl(overrideConfig.backendUrl)
+      : normalizeBackendUrl(getServerConnectionConfig().backendUrl);
+    const currentOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined;
+    const trustedBase = configuredBase || currentOrigin;
+    try {
+      const target = new URL(url);
+      if (target.username || target.password || !trustedBase || target.origin !== new URL(trustedBase).origin) {
+        throw new Error('Destino da API não autorizado.');
+      }
+    } catch {
+      throw new Error('Destino da API não autorizado.');
+    }
+  }
+  const hasAuth = Object.keys(headers).some((name) =>
+    ['authorization', 'x-meta-api-key', 'x-api-key'].includes(name.toLowerCase()),
+  );
+  const securityUrl = url.startsWith('/') && typeof window !== 'undefined' && window.location?.href
+    ? new URL(url, window.location.href).href
+    : url;
+  if (hasAuth && isInsecureRemoteBackendUrl(securityUrl)) {
+    throw new Error('Por segurança, credenciais exigem HTTPS para servidores remotos.');
+  }
   const hasHeaders = Object.keys(headers).length > 0;
   return fetch(url, {
     ...init,
+    // Custom credential headers are not necessarily stripped on cross-origin redirects.
+    redirect: 'error',
     ...(hasHeaders ? { headers } : {}),
   });
 }
