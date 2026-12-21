@@ -19,7 +19,6 @@ import {
 
 const MAX_AUDIT_LOGS = 200;
 const MAX_APPROVALS = 100;
-const MAX_PENDING_CLIENT_OPS = 120;
 
 export function createEmptyWorkspaceSnapshot(nowIso = new Date().toISOString()): McpWorkspaceSnapshot {
   return {
@@ -142,7 +141,7 @@ function hydrateStoreData(raw: unknown): McpStoreData {
       : [],
     workspace,
     pendingClientOps: Array.isArray(obj.pendingClientOps)
-      ? (obj.pendingClientOps as McpClientPendingOp[]).slice(0, MAX_PENDING_CLIENT_OPS)
+      ? (obj.pendingClientOps as McpClientPendingOp[])
       : [],
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : defaults.updatedAt,
   };
@@ -402,7 +401,6 @@ export class McpStore {
     mutator(this.data);
     this.data.approvals = this.data.approvals.slice(0, MAX_APPROVALS);
     this.data.auditLogs = this.data.auditLogs.slice(0, MAX_AUDIT_LOGS);
-    this.data.pendingClientOps = this.data.pendingClientOps.slice(-MAX_PENDING_CLIENT_OPS);
     this.data.updatedAt = this.nowIso();
     if (this.pgBackend) {
       this.schedulePostgresPersist();

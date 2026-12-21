@@ -875,3 +875,25 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
     await srv3.close();
   }
 });
+
+test('unacknowledged client operations survive a backlog and file restart', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-mcp-backlog-'));
+  try {
+    const store = new McpStore({ dataDir });
+    const ids = Array.from({ length: 121 }, (_, index) =>
+      store.enqueueClientOp({
+        kind: 'workspace_patch',
+        auditLogId: 'synthetic-audit',
+        summary: 'Synthetic workspace update',
+        workspacePatch: { coins: index },
+      }).id,
+    );
+    const restarted = new McpStore({ dataDir });
+    assert.deepEqual(restarted.getPendingClientOps().map((op) => op.id), ids);
+    assert.equal(restarted.ackClientOps([ids[0]]), 1);
+    const afterAck = new McpStore({ dataDir });
+    assert.deepEqual(afterAck.getPendingClientOps().map((op) => op.id), ids.slice(1));
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
