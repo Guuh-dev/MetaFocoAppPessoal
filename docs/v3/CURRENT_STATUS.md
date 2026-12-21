@@ -77,3 +77,15 @@ A branch `fix/v3-chat-retry` retoma a fila em memória ao receber o evento `onli
 A branch `feat/v3-indexeddb-outbox` contém uma camada IndexedDB que grava snapshot e operação em uma transação, rejeita versões antigas e IDs duplicados, e vincula o snapshot à conta. Testes com `fake-indexeddb` cobrem reabertura, conflito entre conexões e rollback por ID duplicado. **Ainda não está conectada ao runtime**, não possui migração nem processamento/retry ou ACK, e não foi validada em navegador real. Não declarar offline-first concluído. Próxima tarefa executável: adicionar migração preservando `localStorage`, ACK seguro e testes de falhas/quota e navegador antes de integrar ao ciclo React.
 
 A continuação do PR #152 acrescentou importação de snapshot legado somente quando o banco está vazio e confirmação de operações restrita à conta. O teste simulado verifica recusa de sobrescrita, ACK de outra conta e ACK repetido. Ainda faltam validação do snapshot pelo chamador, integração com o runtime, retry/ordenação durável, teste real em navegador, quota e migração completa. Próxima tarefa executável: criar testes em navegador real para transação, interrupção e falha de quota antes de integrar a inicialização React.
+
+## Checkpoint — teste IndexedDB em navegador
+
+No commit base `6196535` do PR #152, o teste sintético manual em
+`tests/browser/chatOutbox.browser.ts` passou no Chrome do ambiente Cloud: duas
+conexões competiram pela mesma revisão, ID duplicado causou rollback, dados foram
+reabertos, importação protegida e ACK entre contas foram verificados. O teste
+foi servido em loopback com `node tests/browser/run-chat-outbox.mjs`. A tentativa
+de executar Chromium headless com `--dump-dom` não terminou neste ambiente.
+O teste não prova reinício do processo, quota, migração real ou integração React;
+esses itens continuam P0. Próxima ação: automatizar a suíte num navegador de CI,
+incluir interrupção e quota e integrar a gravação transacional antes do envio.
