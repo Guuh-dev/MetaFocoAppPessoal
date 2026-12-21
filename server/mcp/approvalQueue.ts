@@ -196,6 +196,16 @@ export class McpApprovalQueue {
     return updated;
   }
 
+  public markUncertain(approvalId: string): void {
+    this.store.update((draft) => {
+      const target = draft.approvals.find((entry) => entry.id === approvalId);
+      if (target) {
+        target.status = 'uncertain';
+        target.error = 'O resultado da ação não pôde ser confirmado; verifique antes de repetir.';
+      }
+    });
+  }
+
   public reject(approvalId: string, reason?: string): ClaimApprovalResult {
     const cleanId = String(approvalId || '').trim();
     if (!cleanId) {
