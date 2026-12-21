@@ -50,6 +50,14 @@ export function sanitizeScopes(rawScopes: unknown): McpScope[] {
   return Array.from(unique);
 }
 
+function configuredStaticScopes(env: NodeJS.ProcessEnv): McpScope[] | null {
+  try {
+    return sanitizeScopes((env.MCP_STATIC_TOKEN_SCOPES || '').split(',').map((scope) => scope.trim()));
+  } catch {
+    return null;
+  }
+}
+
 export function toPublicToken(record: McpTokenRecord, nowMs = Date.now()): McpPublicToken {
   const expired =
     typeof record.expiresAt === 'string' &&
@@ -108,6 +116,10 @@ export class McpTokenService {
     private readonly store: McpStore,
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  public isStaticTokenConfigured(): boolean {
+    return SHA256_HEX_REGEX.test((this.env.MCP_STATIC_TOKEN_HASH || '').trim()) && configuredStaticScopes(this.env) !== null;
+  }
 
   public createToken(input: CreateMcpTokenInput): CreateMcpTokenResult {
     const cleanLabel = String(input.label || '')
@@ -212,11 +224,8 @@ export class McpTokenService {
     if (!matchedRecord) {
       const staticHash = (this.env.MCP_STATIC_TOKEN_HASH || '').trim();
       if (staticHash && timingSafeHashEquals(staticHash, providedHash)) {
-        const rawStaticScopes = (this.env.MCP_STATIC_TOKEN_SCOPES || '').trim();
-        let staticScopes: McpScope[];
-        try {
-          staticScopes = sanitizeScopes(rawStaticScopes.split(',').map((s) => s.trim()));
-        } catch {
+        const staticScopes = configuredStaticScopes(this.env);
+        if (!staticScopes) {
           return {
             ok: false,
             code: 'INSUFFICIENT_SCOPE',

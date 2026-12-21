@@ -80,7 +80,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       endpointUrl: resolvePublicMcpUrl(req, env),
       protocolVersion: MCP_PROTOCOL_VERSION,
       storageMode: deps.store.getStorageMode(),
-      staticTokenConfigured: Boolean((env.MCP_STATIC_TOKEN_HASH || '').trim()),
+      staticTokenConfigured: deps.tokenService.isStaticTokenConfigured(),
       tokens: deps.tokenService.listTokens(),
       policies,
       toolOverrides,

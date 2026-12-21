@@ -10,6 +10,8 @@ async function startSecuredServer(options?: {
   apiKey?: string;
   nowFn?: () => number;
   mcpApprovalTtlMs?: number;
+  staticTokenHash?: string;
+  staticTokenScopes?: string;
 }) {
   const apiKey = options?.apiKey ?? 'meta_admin_secret_key_999';
   const app = await createMetaApp({
@@ -21,6 +23,8 @@ async function startSecuredServer(options?: {
     env: {
       META_API_KEY: apiKey,
       NODE_ENV: 'production',
+      MCP_STATIC_TOKEN_HASH: options?.staticTokenHash,
+      MCP_STATIC_TOKEN_SCOPES: options?.staticTokenScopes,
     },
   });
   const server = http.createServer(app);
@@ -131,6 +135,25 @@ test('MCP security: /mcp rejects unauthenticated requests and rejects META_API_K
     assert.equal(afterRevoke.status, 401);
   } finally {
     await srv.close();
+  }
+});
+
+test('MCP HTTP rejects a static token without scopes and reports its configuration accurately', async () => {
+  const token = 'meta_mcp_static_http_test_token_1234567890';
+  for (const scopes of [undefined, 'routine:read']) {
+    const srv = await startSecuredServer({ staticTokenHash: hashMcpToken(token), staticTokenScopes: scopes });
+    try {
+      const response = await fetch(`${srv.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      assert.equal(response.status, scopes ? 200 : 401);
+      const bootstrap = await fetch(`${srv.baseUrl}/api/mcp/bootstrap`, { headers: { Authorization: `Bearer ${srv.apiKey}` } });
+      assert.equal(bootstrap.status, 200);
+      const body = await bootstrap.json() as { staticTokenConfigured: boolean };
+      assert.equal(body.staticTokenConfigured, Boolean(scopes));
+    } finally { await srv.close(); }
   }
 });
 
