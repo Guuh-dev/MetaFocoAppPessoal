@@ -387,9 +387,6 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       onFailure: () => setCloudSyncFailed(true),
     });
   }
-  useEffect(() => {
-    void threadSyncQueue.current?.drain(state.chatThreads || []);
-  }, [state.chatThreads, threadSyncRevision]);
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
@@ -458,6 +455,17 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
   const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
   const [cloudUser, setCloudUser] = useState<GoogleCalendarUser | null>(null);
+  useEffect(() => {
+    const queue = threadSyncQueue.current;
+    queue?.setActiveUser(cloudUser?.uid || null);
+    if (cloudUser?.uid) void queue?.drain(state.chatThreads || []);
+    return () => queue?.setActiveUser(null);
+  }, [cloudUser?.uid, state.chatThreads, threadSyncRevision]);
+  useEffect(() => {
+    const retry = () => { if (cloudUser?.uid) setThreadSyncRevision((value) => value + 1); };
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [cloudUser?.uid]);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
   const [googleCalendarDiagnostics, setGoogleCalendarDiagnostics] =
     useState<GoogleCalendarSyncDiagnostics | null>(null);

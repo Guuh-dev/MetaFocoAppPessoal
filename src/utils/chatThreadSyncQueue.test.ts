@@ -13,6 +13,7 @@ test('waits for the actual React state commit before syncing and appends once', 
     appendMessage: async (_uid, _id, saved) => { calls.push(`message:${saved.id}`); },
     onFailure: () => { calls.push('failed'); },
   });
+  queue.setActiveUser('owner');
   const revision = queue.enqueue('owner', 't1', [message]);
   await queue.drain([thread]); // React has not executed its updater yet
   assert.deepEqual(calls, []);
@@ -32,6 +33,7 @@ test('late cloud read does not replace locally typed messages', () => {
 test('failed cloud writes are reported', async () => {
   let failed = 0;
   const queue = createChatThreadSyncQueue({ updateMeta: async () => { throw new Error('offline'); }, appendMessage: async () => {}, onFailure: () => { failed++; } });
+  queue.setActiveUser('owner');
   const rev = queue.enqueue('owner', 't1', [message]);
   await queue.drain([queue.markCommitted(thread, rev)]);
   assert.equal(failed, 1);
@@ -46,6 +48,7 @@ test('failed operations remain queued and block later operations until retried',
     appendMessage: async (_uid, _id, saved) => { calls.push(saved.id); },
     onFailure: () => { calls.push('failed'); },
   });
+  queue.setActiveUser('owner');
   const first = queue.enqueue('owner', 't1', [message]);
   const second = queue.enqueue('owner', 't1', [{ ...message, id: 'm2' }]);
   const committed = queue.markCommitted(thread, second);
@@ -55,4 +58,23 @@ test('failed operations remain queued and block later operations until retried',
   offline = false;
   await queue.drain([committed]);
   assert.deepEqual(calls, ['meta', 'failed', 'meta', 'm1', 'meta', 'm2']);
+});
+
+
+test('pending operations never retry under another account', async () => {
+  const calls: string[] = [];
+  const queue = createChatThreadSyncQueue({
+    updateMeta: async (uid) => { calls.push(uid); },
+    appendMessage: async (uid) => { calls.push(uid); },
+    onFailure: () => {},
+  });
+  queue.setActiveUser('owner');
+  const revision = queue.enqueue('owner', 't1', [message]);
+  const committed = queue.markCommitted(thread, revision);
+  queue.setActiveUser('other');
+  await queue.drain([committed]);
+  assert.deepEqual(calls, []);
+  queue.setActiveUser('owner');
+  await queue.drain([committed]);
+  assert.deepEqual(calls, ['owner', 'owner']);
 });
