@@ -1,6 +1,7 @@
 # META 3.0 — Deep Technology Research Matrix
 
 **Date:** 2026-12-20  
+**Caution:** Historical research; prices, limits, provider terms and recommendations below have not been verified for the actual accounts. See COST_REPORT.md.
 **Criteria:** Zero/minimal cost, security, durability, portability, official API compliance, and compatibility with React 19 + Vite 8 + Capacitor 8 + Express + Postgres + Firebase.
 
 ---
@@ -19,7 +20,7 @@
 
 | Provider | Free Tier | Storage | Inactivity Behavior | Verdict |
 | :--- | :--- | :--- | :--- | :--- |
-| **Neon Serverless Postgres** | Up to 100 projects, 100 CU-hrs/mo | 1 GB/project (20 GB pooled) | Scale-to-zero after 5 min, auto-wakes in ms | **Approved (ADR-001)** for MCP, workspaces, automations, audit logs |
+| **Neon Serverless Postgres** | Up to 100 projects, 100 CU-hrs/mo | 1 GB/project (20 GB pooled) | Scale-to-zero after 5 min, auto-wakes in ms | Candidate for evaluation; ADR 0001 remains a proposal and does not approve a provider or migration |
 | **Supabase** | 2 active projects, 50k Auth MAU | 500 MB/project | **Hard pause after 7 days idle** (manual dashboard restore) | Risky for unattended personal app |
 | **Render Postgres** | Free | 1 GB | **Deleted after 30 days** | **Reject** for durable data |
 
