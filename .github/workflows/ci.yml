@@ -52,7 +52,7 @@ jobs:
           npx tsx --test src/utils/*.test.ts
           npm run test:mcp
           npx tsx --test tests/security/*.test.ts
-          npx tsx --test tests/e2e/tier1_contracts.test.ts
+          npm run test:contracts
 
       - name: Build production web & server bundle
         run: |
