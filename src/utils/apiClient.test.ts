@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import {
   META_APP_ID,
   META_APP_NAME,
@@ -284,6 +285,48 @@ test('apiFetch routes requests with normalized URL, merged headers, and override
       'X-META-API-Key': 'token-abc',
     });
   });
+});
+
+test('apiFetch confines credentials to the configured origin and HTTPS', async () => {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    calls.push(String(input));
+    return new Response('{}');
+  }) as typeof fetch;
+  await withBrowserEnv({ storage: createMemoryStorage(), fetchImpl }, async () => {
+    const config = { backendUrl: 'https://meta.example.com', apiKey: 'synthetic-key' };
+    await assert.rejects(apiFetch('https://attacker.example/api', {}, config), /não autorizado/);
+    await assert.rejects(apiFetch('//attacker.example/api', {}, config), /inválido/);
+    await assert.rejects(apiFetch('/\\attacker.example/api', {}, config), /inválido/);
+    await assert.rejects(apiFetch('/api/health', {}, { backendUrl: 'http://remote.example', apiKey: 'synthetic-key' }), /HTTPS/);
+    assert.deepEqual(calls, []);
+    await apiFetch('https://meta.example.com/api/health', {}, config);
+    assert.deepEqual(calls, ['https://meta.example.com/api/health']);
+  });
+});
+
+test('apiFetch does not forward credential headers through redirects', async () => {
+  let attackerRequests = 0;
+  const attacker = http.createServer((_req, res) => { attackerRequests++; res.end('unexpected'); });
+  await new Promise<void>((resolve) => attacker.listen(0, '127.0.0.1', resolve));
+  const attackerAddress = attacker.address();
+  assert.ok(attackerAddress && typeof attackerAddress !== 'string');
+  const origin = http.createServer((_req, res) => {
+    res.writeHead(302, { Location: `http://127.0.0.1:${attackerAddress.port}/stolen` });
+    res.end();
+  });
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const address = origin.address();
+  assert.ok(address && typeof address !== 'string');
+  try {
+    await assert.rejects(apiFetch('/api/health', { redirect: 'follow' }, {
+      backendUrl: `http://127.0.0.1:${address.port}`,
+      apiKey: 'synthetic-key',
+    }));
+    assert.equal(attackerRequests, 0);
+  } finally {
+    await Promise.all([new Promise<void>((resolve) => origin.close(() => resolve())), new Promise<void>((resolve) => attacker.close(() => resolve()))]);
+  }
 });
 
 test('testServerConnection succeeds on open backend (authRequired: false) with single /api/health request', async () => {
