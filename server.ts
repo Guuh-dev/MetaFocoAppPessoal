@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import { formatStructuredLog } from './server/observability/structuredLogger.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -1393,7 +1394,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
 
       if (!tokenRes.ok || typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
         const failureCode = tokenData?.error || String(tokenRes.status);
-        console.error(`[META Google OAuth exchange failed]: ${failureCode}`);
+        console.error(formatStructuredLog('error', 'google_oauth_exchange_failed', { status: tokenRes.status }));
         const status = tokenRes.status === 400 ? 400 : 502;
         res.status(status).send(
           renderOAuthCallbackPage({
@@ -4593,10 +4594,7 @@ Responda como Orion à última mensagem de ${userName}.`;
       res.json(responsePayload);
     } catch (err) {
       const { status, message, errorCode } = formatGeminiError(err);
-      const rawDiag = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
-      console.error(
-        `[META /api/ai/chat error] status=${status} code=${errorCode} route=${selectedRoute} intent=${preCallIntent} raw=${rawDiag}`,
-      );
+      console.error(formatStructuredLog('error', 'ai_chat_failed', { status, errorCode }));
       res.status(status).json({ error: message, errorCode });
     }
   });
