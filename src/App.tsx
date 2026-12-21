@@ -4,6 +4,7 @@
  */
 import { Activity, type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { createChatThreadSyncQueue, mergeLoadedChatMessages } from './utils/chatThreadSyncQueue';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
 import {
@@ -54,6 +55,8 @@ import {
   validateBackupState,
 } from './utils/metaEngine';
 import { getRankSummary } from './utils/rankHelpers';
+import { readInitialState, type InitialStateResult } from './utils/localStateRecovery';
+import { reportCloudSyncFailures } from './utils/cloudSyncStatus';
 import { executeCalendarActionOnce } from './utils/calendarActionExecution';
 import {
   generateCustomICS,
@@ -171,21 +174,6 @@ import {
   reconcileMcpPendingOps,
   syncMcpWorkspace,
 } from './services/mcpService';
-
-function loadInitialState(): AppState {
-  try {
-    window.localStorage.removeItem('meta_personal_app_state_v1');
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (!saved) {
-      return createNewUserInitialState(new Date());
-    }
-    const parsed = validateBackupState(JSON.parse(saved));
-    if (parsed) return parsed;
-  } catch {
-    // Fallback cleanly to fresh new-user state if localStorage JSON is corrupt
-  }
-  return createNewUserInitialState(new Date());
-}
 
 function makeId(prefix: string): string {
   return sanitizeFirestoreId(
@@ -349,8 +337,59 @@ function RetainedTab({
 }
 
 export default function App() {
+  const [initial, setInitial] = useState<InitialStateResult>(() => {
+    try {
+      return readInitialState(window.localStorage);
+    } catch {
+      return { status: 'recovery', raw: null, reason: 'unavailable' };
+    }
+  });
+
+  if (initial.status === 'recovery') {
+    return (
+      <main style={{ maxWidth: 600, margin: '4rem auto', padding: '1.5rem', fontFamily: 'sans-serif' }}>
+        <h1>Não foi possível abrir seus dados</h1>
+        <p role="alert">
+          {initial.reason === 'legacy'
+            ? 'Encontramos dados de uma versão anterior. Eles foram preservados e precisam de uma migração segura.'
+            : initial.reason === 'invalid'
+              ? 'Os dados locais estão inválidos ou incompletos. O original foi preservado e não será substituído.'
+              : 'O armazenamento local está indisponível. Verifique as permissões e tente novamente.'}
+        </p>
+        {initial.raw !== null && (
+          <button type="button" onClick={() => triggerBlobDownload('meta-dados-recuperacao.json', 'application/json', initial.raw!)}>
+            Baixar dados originais
+          </button>
+        )}{' '}
+        <button type="button" onClick={() => {
+          try { setInitial(readInitialState(window.localStorage)); }
+          catch { setInitial({ status: 'recovery', raw: null, reason: 'unavailable' }); }
+        }}>
+          Tentar novamente
+        </button>
+      </main>
+    );
+  }
+  return <MetaApp initialState={initial.state} />;
+}
+
+function MetaApp({ initialState }: { initialState: AppState }) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
+  const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(initialState));
+  const [storageWriteFailed, setStorageWriteFailed] = useState(false);
+  const [cloudSyncFailed, setCloudSyncFailed] = useState(false);
+  const [threadSyncRevision, setThreadSyncRevision] = useState(0);
+  const threadSyncQueue = useRef<ReturnType<typeof createChatThreadSyncQueue> | null>(null);
+  if (!threadSyncQueue.current) {
+    threadSyncQueue.current = createChatThreadSyncQueue({
+      updateMeta: updateChatThreadMetaInCloud,
+      appendMessage: appendChatMessageToCloud,
+      onFailure: () => setCloudSyncFailed(true),
+    });
+  }
+  useEffect(() => {
+    void threadSyncQueue.current?.drain(state.chatThreads || []);
+  }, [state.chatThreads, threadSyncRevision]);
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
@@ -490,8 +529,9 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      setStorageWriteFailed(false);
     } catch {
-      // Ignore quota errors
+      setStorageWriteFailed(true);
     }
   }, [state]);
 
@@ -745,7 +785,7 @@ export default function App() {
               .slice(0, 80),
           };
         });
-      });
+      }, () => setCloudSyncFailed(true));
 
       unsubThreads = subscribeOrionChatThreads(uid, (cloudThreads) => {
         if (cloudThreads.length === 0) return;
@@ -775,9 +815,9 @@ export default function App() {
             activeChatId: prev.activeChatId || merged[0]?.id,
           };
         });
-      });
+      }, () => setCloudSyncFailed(true));
     } catch {
-      // Firestore error already logged via handleFirestoreError; local state stays intact
+      setCloudSyncFailed(true);
     }
 
     return () => {
@@ -1059,14 +1099,10 @@ export default function App() {
           if (cloudMsgs.length === 0) return;
           setState((prev) => ({
             ...prev,
-            chatThreads: (prev.chatThreads || []).map((t) =>
-              t.id === chatId ? { ...t, messages: cloudMsgs } : t,
-            ),
+            chatThreads: mergeLoadedChatMessages(prev.chatThreads || [], chatId, cloudMsgs),
           }));
         })
-        .catch(() => {
-          // Ignore cloud read fallback error; local state remains usable
-        });
+        .catch(() => setCloudSyncFailed(true));
     }
   };
 
@@ -1107,7 +1143,7 @@ export default function App() {
     });
 
     if (cloudUser?.uid) {
-      void deleteChatThreadFromCloud(cloudUser.uid, chatId).catch(() => {});
+      void reportCloudSyncFailures([deleteChatThreadFromCloud(cloudUser.uid, chatId)], () => setCloudSyncFailed(true));
     }
     showToast('Conversa removida');
   };
@@ -1118,8 +1154,9 @@ export default function App() {
     newAppendedMessages?: ChatMessage[],
   ) => {
     const targetId = activeChatThread.id;
-    let updatedThreadSnapshot: ChatThread | null = null;
-
+    const syncRevision = cloudUser?.uid
+      ? threadSyncQueue.current!.enqueue(cloudUser.uid, targetId, newAppendedMessages)
+      : null;
     setState((prev) => {
       const list =
         Array.isArray(prev.chatThreads) && prev.chatThreads.length > 0
@@ -1135,8 +1172,7 @@ export default function App() {
           messages: nextMessages,
           updatedAt: new Date().toISOString(),
         };
-        updatedThreadSnapshot = nextThread;
-        return nextThread;
+        return syncRevision === null ? nextThread : threadSyncQueue.current!.markCommitted(nextThread, syncRevision);
       });
 
       nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -1144,25 +1180,11 @@ export default function App() {
         ...prev,
         chatThreads: nextList.slice(0, 40),
         activeChatId: targetId,
-        chatMessages: updatedThreadSnapshot?.messages || prev.chatMessages,
+        chatMessages: nextList.find((thread) => thread.id === targetId)?.messages || prev.chatMessages,
       };
     });
 
-    if (cloudUser?.uid && updatedThreadSnapshot) {
-      const snap = updatedThreadSnapshot as ChatThread;
-      void updateChatThreadMetaInCloud(cloudUser.uid, snap)
-        .then(() => {
-          if (newAppendedMessages && newAppendedMessages.length > 0) {
-            return Promise.allSettled(
-              newAppendedMessages.map((msg) =>
-                appendChatMessageToCloud(cloudUser.uid, snap.id, msg),
-              ),
-            );
-          }
-          return undefined;
-        })
-        .catch(() => {});
-    }
+    if (syncRevision !== null) setThreadSyncRevision((revision) => revision + 1);
   };
 
   const handleSaveOrionMemories = (
@@ -1177,8 +1199,9 @@ export default function App() {
     }));
 
     if (cloudUser?.uid) {
-      void Promise.allSettled(
+      void reportCloudSyncFailures(
         added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)),
+        () => setCloudSyncFailed(true),
       );
     }
 
@@ -1194,7 +1217,7 @@ export default function App() {
       orionMemories: (prev.orionMemories || []).filter((m) => m.id !== memoryId),
     }));
     if (cloudUser?.uid) {
-      void deleteOrionMemoryFromCloud(cloudUser.uid, memoryId).catch(() => {});
+      void reportCloudSyncFailures([deleteOrionMemoryFromCloud(cloudUser.uid, memoryId)], () => setCloudSyncFailed(true));
     }
     showToast('Memória removida');
   };
@@ -1206,8 +1229,9 @@ export default function App() {
       orionMemories: [],
     }));
     if (cloudUser?.uid && currentIds.length > 0) {
-      void Promise.allSettled(
+      void reportCloudSyncFailures(
         currentIds.map((id) => deleteOrionMemoryFromCloud(cloudUser.uid, id)),
+        () => setCloudSyncFailed(true),
       );
     }
     showToast('Memórias do Orion limpas');
@@ -2059,7 +2083,7 @@ export default function App() {
     });
 
     if (cloudUser?.uid && added.length > 0) {
-      void Promise.allSettled(added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)));
+      void reportCloudSyncFailures(added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)), () => setCloudSyncFailed(true));
     }
 
     setOnboardingPreviewTheme(null);
@@ -2188,6 +2212,16 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+    {cloudSyncFailed && (
+      <div role="alert" style={{ position: 'fixed', zIndex: 9998, bottom: 0, left: 0, right: 0, padding: '1rem', background: '#7c2d12', color: '#fff' }}>
+        Uma operação de sincronização com a nuvem falhou. Os dados locais e da nuvem podem estar diferentes; verifique a conexão e preserve uma cópia dos seus dados.
+      </div>
+    )}
+    {storageWriteFailed && (
+      <div role="alert" style={{ position: 'fixed', zIndex: 9999, top: 0, left: 0, right: 0, padding: '1rem', background: '#7f1d1d', color: '#fff' }}>
+        Não foi possível salvar os dados neste dispositivo. Libere espaço ou verifique o armazenamento; suas alterações atuais podem ser perdidas ao fechar o aplicativo.
+      </div>
+    )}
     <div
       className={`relative min-h-dvh w-full flex justify-center transition-colors duration-500 ${
         isGlassTheme
