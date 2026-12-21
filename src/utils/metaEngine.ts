@@ -550,10 +550,10 @@ export function validateBackupState(raw: unknown): AppState | null {
       : ['Instagram', 'TikTok', 'YouTube', 'WhatsApp', 'Notícias'],
     weeklyHistory: Array.isArray(obj.weeklyHistory) ? obj.weeklyHistory : [],
     aiDeviationDismissedDate: obj.aiDeviationDismissedDate,
-    chatMessages: Array.isArray(obj.chatMessages) ? obj.chatMessages.slice(-60) : [],
-    chatThreads: Array.isArray(obj.chatThreads) ? obj.chatThreads.slice(0, 40) : undefined,
+    chatMessages: Array.isArray(obj.chatMessages) ? obj.chatMessages : [],
+    chatThreads: Array.isArray(obj.chatThreads) ? obj.chatThreads : undefined,
     activeChatId: typeof obj.activeChatId === 'string' ? obj.activeChatId : undefined,
-    orionMemories: Array.isArray(obj.orionMemories) ? obj.orionMemories.slice(0, 80) : [],
+    orionMemories: Array.isArray(obj.orionMemories) ? obj.orionMemories : [],
     onboardingCompleted:
       typeof obj.onboardingCompleted === 'boolean' ? obj.onboardingCompleted : true,
     welcomeGoalDismissed:

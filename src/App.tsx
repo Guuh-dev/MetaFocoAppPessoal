@@ -781,8 +781,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           return {
             ...prev,
             orionMemories: Array.from(byId.values())
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .slice(0, 80),
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
           };
         });
       }, () => setCloudSyncFailed(true));
@@ -811,7 +810,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           return {
             ...prev,
-            chatThreads: merged.slice(0, 40),
+            chatThreads: merged,
             activeChatId: prev.activeChatId || merged[0]?.id,
           };
         });
@@ -1123,7 +1122,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     const fresh = { ...createEmptyThread(), mode };
     setState((prev) => ({
       ...prev,
-      chatThreads: [fresh, ...(prev.chatThreads || [])].slice(0, 40),
+      chatThreads: [fresh, ...(prev.chatThreads || [])],
       activeChatId: fresh.id,
       chatMessages: [],
     }));
@@ -1164,7 +1163,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           : [activeChatThread];
       const nextList = list.map((t) => {
         if (t.id !== targetId) return t;
-        const nextMessages = updater(t.messages || []).slice(-60);
+        const nextMessages = updater(t.messages || []);
         const nextThread: ChatThread = {
           ...t,
           title: deriveChatTitle(nextMessages, t.title || 'Nova conversa'),
@@ -1178,7 +1177,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return {
         ...prev,
-        chatThreads: nextList.slice(0, 40),
+        chatThreads: nextList,
         activeChatId: targetId,
         chatMessages: nextList.find((thread) => thread.id === targetId)?.messages || prev.chatMessages,
       };
@@ -2052,7 +2051,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       });
       const nextMemories =
         uniqueAdded.length > 0
-          ? [...uniqueAdded, ...existingMemories].slice(0, 80)
+          ? [...uniqueAdded, ...existingMemories]
           : existingMemories;
       const goalChanged = (cleanGoal || '') !== (prev.profile.primaryGoal || '').trim();
 
