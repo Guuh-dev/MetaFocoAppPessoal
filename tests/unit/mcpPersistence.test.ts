@@ -391,7 +391,7 @@ test('MCP reports an uncertain result when persistence fails after tool executio
   } as unknown as McpPostgresBackend;
   const bearer = 'meta_mcp_test_bearer_1234567890';
   const mcp = createMcpSubsystem({ pgBackend: backend, env: {
-    NODE_ENV: 'test', MCP_STATIC_TOKEN_HASH: hashMcpToken(bearer),
+    NODE_ENV: 'test', MCP_STATIC_TOKEN_HASH: hashMcpToken(bearer), MCP_STATIC_TOKEN_SCOPES: 'routine:write',
   } });
   mcp.policyEngine.updatePolicies({ policies: { routine_write: 'allow' } });
   await mcp.store.flush();
@@ -618,6 +618,7 @@ test('MCP_STATIC_TOKEN_HASH remains fully compatible alongside PostgreSQL persis
   const env = {
     MCP_STATIC_TOKEN_HASH: hashMcpToken(staticRawToken),
     MCP_STATIC_TOKEN_LABEL: 'Render Static Emergency',
+    MCP_STATIC_TOKEN_SCOPES: 'routine:read',
   };
 
   const store = new McpStore({ pgPool: pool, env });

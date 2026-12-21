@@ -291,4 +291,17 @@ test('MCP security: MCP_STATIC_TOKEN_SCOPES limits static fallback token permiss
   if (!blocked.ok) {
     assert.equal(blocked.code, 'INSUFFICIENT_SCOPE');
   }
+
+  for (const configuredScopes of [undefined, '', '  ', 'routine:read,invalid:scope', 'routine:read,']) {
+    const misconfigured = new McpTokenService(store, {
+      MCP_STATIC_TOKEN_HASH: hashMcpToken(rawToken),
+      MCP_STATIC_TOKEN_SCOPES: configuredScopes,
+    });
+    for (const requiredScope of [undefined, 'routine:read'] as const) {
+      const result = misconfigured.verifyToken(rawToken, requiredScope);
+      assert.equal(result.ok, false, `accepted scopes ${JSON.stringify(configuredScopes)}`);
+      if (!result.ok) assert.equal(result.code, 'INSUFFICIENT_SCOPE');
+    }
+  }
+  assert.equal(service.verifyToken(rawToken).ok, true);
 });

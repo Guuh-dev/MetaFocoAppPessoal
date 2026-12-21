@@ -1,5 +1,13 @@
 # META 3.0 — Estado atual
 
+## Checkpoint — escopos do token MCP estático
+
+Base verificada: `develop/v3` em `2f4373fcc6249fa21d65fb36e248f461c4357043`; trabalho em `fix/v3-data-reliability`. O fallback estático MCP agora rejeita autenticação quando `MCP_STATIC_TOKEN_SCOPES` está ausente, vazio ou contém qualquer escopo inválido, inclusive na verificação inicial sem escopo solicitado. Os quatro testes de `tests/security/mcpSecurity.test.ts` passaram localmente com servidor HTTP sintético. A configuração de produção não foi inspecionada: antes de implantar, verificar e configurar explicitamente os escopos mínimos necessários, pois instalações que dependiam do acesso amplo implícito deixarão de autenticar. Nenhum deploy ou alteração de conta foi realizado.
+
+Os gates locais `lint`, `lint:rules`, `test:unit` (259), `test:security` (19), `test:contracts` (81), `build:prod` e `verify` passaram. O `verify` inclui 27 testes MCP aprovados e dois ignorados por ausência de PostgreSQL real configurado; os testes não demonstram configuração de produção. Foram usadas dependências já instaladas no checkout anterior, sem reinstalação limpa. O build alertou para chunks acima de 500 kB.
+
+O PR #152 (`6196535`) permanece em draft e é descendente da base acima. Sua fundação IndexedDB não está integrada ao React. Próxima ação P0: validar transações, interrupção e quota em navegador real e integrar snapshot e operação atomicamente antes do envio; preservar cópias legadas, isolar contas e comprovar recuperação após reinício. A fila atual é volátil e uma conversa removida pode bloquear operações posteriores. Critérios de aceitação: nenhuma operação enviada antes da persistência local confirmada; falhas visíveis sem perda; replay seguro após reinício e troca de conta; testes reais com dados sintéticos. O trabalho cumulativo dos PRs #140, #142 e #144 divergiu de `develop/v3` e requer comparação antes de qualquer consolidação.
+
 O PR #145 consolidou o histórico cumulativo e as correções revisadas em `develop/v3` no commit `9e12682`. Os workflows de CI e segurança passaram no PR e em `develop/v3` após a integração. O ciclo seguinte ocorre em `fix/v3-durable-foundation`.
 
 ## História e revisão

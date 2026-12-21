@@ -214,19 +214,14 @@ export class McpTokenService {
       if (staticHash && timingSafeHashEquals(staticHash, providedHash)) {
         const rawStaticScopes = (this.env.MCP_STATIC_TOKEN_SCOPES || '').trim();
         let staticScopes: McpScope[];
-        if (rawStaticScopes) {
-          try {
-            staticScopes = sanitizeScopes(
-              rawStaticScopes
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean),
-            );
-          } catch {
-            staticScopes = [];
-          }
-        } else {
-          staticScopes = [...ALL_MCP_SCOPES];
+        try {
+          staticScopes = sanitizeScopes(rawStaticScopes.split(',').map((s) => s.trim()));
+        } catch {
+          return {
+            ok: false,
+            code: 'INSUFFICIENT_SCOPE',
+            message: 'Static token scopes are not configured correctly.',
+          };
         }
         if (requiredScope && !staticScopes.includes(requiredScope)) {
           return {
