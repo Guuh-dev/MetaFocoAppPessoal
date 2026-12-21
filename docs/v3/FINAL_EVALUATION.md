@@ -1,27 +1,18 @@
-# META 3.0 — Independent Engineering Evaluation
+# META 3.0 — Avaliação independente da fundação
 
-**Date:** 2026-12-20  
-**Comparison:** `main` (`v2.6.10`) vs `feat/v3-qa-and-rc` (META 3.0 foundation)
+Esta avaliação descreve evidências locais, não certifica produção nem atribui notas. A branch cumulativa `feat/v3-qa-and-rc` contém trabalho das branches de fundação, persistência, proatividade, design e performance. A integração dessas alterações não comprova a execução das funcionalidades.
 
-> Scores are intentionally honest and evidence-based. Items below 9 reflect real remaining work (mostly external infrastructure, native APK work, or large legacy refactors).
+| Área | Estado | Evidência e próxima ação |
+| --- | --- | --- |
+| Segurança e privacidade | Implementado parcialmente | API usa chave estática e `src/services/apiClient.ts` a armazena em localStorage; faltam identidade do proprietário validada no backend, sessões revogáveis e migração segura. Revisar os dados do health público e integrar o logger redigido ao runtime. |
+| Arquitetura e código | Implementado parcialmente | `server.ts` e `src/App.tsx` ainda concentram responsabilidades. Refatorar incrementalmente após testes de caracterização. |
+| Persistência e recuperação | Implementado parcialmente | `server/persistence/v3Schema.ts` define repositório, mas não há ligação ao runtime. Persistência MCP, conflitos, recuperação de corrupção e backups exigem testes adicionais de falha e restauração. |
+| Orion | Implementado parcialmente | Receipts e controles existentes devem ser preservados; `OrionBudgetTracker` é criado em memória e reinicia com o processo. Avaliações com modelos reais e privacidade por provedor não foram comprovadas. |
+| Automações | Implementado parcialmente | `/api/automations/tick` calcula candidatos a partir de regras fornecidas na requisição; não é um executor durável nem demonstra entrega de notificações. O template de cron envia regras vazias. |
+| Integrações | Implementado parcialmente | `server/mcp/dedup.ts` existe sem integração comprovada no fluxo de execução. Autorização, idempotência e resultado incerto precisam ser verificados ponta a ponta. |
+| Performance | Implementado parcialmente | Há resultados históricos de tamanho de build em PR; métricas de inicialização, FPS, CPU, memória e bateria não foram demonstradas por esses números. |
+| UI e acessibilidade | Implementado parcialmente | Revisões pontuais não equivalem à auditoria de todas as telas e cinco temas, teclado, axe e tecnologias assistivas. |
+| Android e OTA | Bloqueado | Sem validação em dispositivo/emulador nesta avaliação; Keystore, biometria e assinatura de OTA exigem etapa nativa separada e aprovação. |
+| Documentação e custos | Implementado parcialmente | Existem apenas ADRs 0001–0003, todos propostas. Custos reais e termos aplicáveis não foram confirmados. |
 
-| Dimension | v2.6.10 | META 3.0 | Evidence & Remaining Gaps |
-| :--- | :---: | :---: | :--- |
-| **Security** | 6.5 | **8.5** | Fail-closed MCP scopes, parent chat check on `messages list`, native HTTP guard, WhatsApp safety guard, PII-redacting logger, prompt-injection tests. *Gap:* local GitHub PAT rotation (manual) & native Keystore/Passkeys. |
-| **Architecture** | 6.0 | **7.5** | Extracted `server/middleware/security.ts`, `server/orion/budgetTracker.ts`, `server/proactivity/scheduler.ts`, `server/persistence/v3Schema.ts`, `server/mcp/dedup.ts`. *Gap:* `server.ts`, `orionAppActions.ts`, `ChatView.tsx` still large. |
-| **Code Quality** | 7.0 | **8.0** | Zero TypeScript errors, zero Firestore rule lint warnings, clean atomic commits. *Gap:* legacy monolith files need progressive extraction. |
-| **Maintainability** | 6.0 | **7.5** | Clear `docs/v3/` ADRs and modular new domains. *Gap:* full breakup of `orionAppActions.ts` (4.6k lines). |
-| **Performance** | 5.5 | **8.5** | `dist/` **-85.4%** (12.80 MB → 1.87 MB); `index-*.js` **-67.4%** (1,792.2 KB → 584.9 KB); 5 vendor chunks + 10 lazy chunks. *Gap:* real Android mid-range FPS/battery profiling. |
-| **Reliability** | 6.5 | **8.0** | Idempotent scheduler with `catchUpMinutes`, `/healthz` alias, cross-agent MCP dedup. *Gap:* live Neon + Cloudflare Cron deployment. |
-| **Persistence** | 6.0 | **8.0** | Neon Postgres schema/repo ready + SHA-256 + AES-256-GCM encrypted backups + selective restore. *Gap:* live `DATABASE_URL` & client IndexedDB/Dexie. |
-| **Orion Intelligence** | 7.5 | **8.5** | Existing `ExecutionLedger`, `ExecutionReceipts`, `Undo`, circuit breaker + new real `usageMetadata` budget tracking & tier downgrade. *Gap:* optional OpenRouter fallback adapter. |
-| **Automation** | 4.5 | **7.5** | Deterministic timezone-aware scheduler + `quietHours` + `/api/automations/tick` + Cloudflare Cron Worker template. *Gap:* live Worker deployment & UI manager. |
-| **Integrations** | 6.5 | **8.0** | Cross-agent dedup + Baileys opt-in/rate-limit/ToS guard + researched official APIs. *Gap:* wire dedup into `/mcp` HTTP handler & optional Telegram alerts. |
-| **Android** | 7.5 | **7.5** | Preserved 100% intact (`0` edits in `android/`) + Maestro smoke flow added. *Gap:* Keystore/biometrics require approved native APK cycle. |
-| **UI** | 7.5 | **8.5** | WCAG AA contrast fixes in `sage` & `terracotta`, `HomeView` mobile pill wrap, `OnboardingFlow` scroll fix. *Gap:* wider desktop shell (>428px). |
-| **UX** | 7.5 | **8.2** | Before/after verified in real `390×844` browser, zero console errors. *Gap:* full visual pass across all 5 themes on secondary tabs. |
-| **Accessibility** | 6.5 | **8.0** | All 7 audited token pairs pass WCAG 2.1 AA across all 4 main themes. *Gap:* automated axe/keyboard focus audit on every modal. |
-| **Tests** | 7.0 | **8.8** | **360+ passing tests** across unit, MCP, security, prompt-injection, and API contracts + Windows `spawn EINVAL` fixed. *Gap:* Playwright CI & Maestro on device. |
-| **Documentation** | 6.5 | **9.0** | Complete `docs/v3/` suite (`MASTER_PLAN`, `CURRENT_STATUS`, `SECURITY_AUDIT`, `PERFORMANCE_BASELINE`, `PERFORMANCE_RESULTS`, `TECH_RESEARCH`, `TECH_RESEARCH_DEEP`, `DESIGN_SYSTEM`, `RELEASE_CHECKLIST`, `COST_REPORT`, `FINAL_EVALUATION`, ADRs 001–005). |
-| **Privacy** | 6.5 | **8.5** | Structured PII-redacting logger, AES-256-GCM backups, Firestore error redaction, zero secrets scanned. *Gap:* in-app privacy kill-switch UI. |
-| **Future Evolution** | 6.5 | **8.8** | Modular new boundaries, RPG 3.0 sustainable campaign engine, $0/mo scalable blueprint. |
+A avaliação anterior citava `PERFORMANCE_RESULTS.md` e ADRs 0004–0005, que não existem neste checkout, e apresentava pontuações sem evidência suficiente. Não há base para declarar Release Candidate pronto.

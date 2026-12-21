@@ -1,24 +1,16 @@
-# META 3.0 — Release Candidate Checklist
+# META 3.0 — Checklist de Release Candidate
 
-**Target:** `develop/v3` → `release/v3-rc` → `main` (only after explicit approval)
+**Estado: não pronto.** Os resultados históricos de PRs não certificam o código consolidado.
 
-## Automated Gates (Verified on `feat/v3-qa-and-rc`)
-- [x] `npm run lint` (TypeScript) — PASS
-- [x] `npm run lint:rules` (`firestore.rules`) — PASS
-- [x] `npm run test:unit` — PASS
-- [x] `npx tsx --test tests/unit/*.test.ts` — PASS
-- [x] `npm run test:security` (including prompt-injection tests) — PASS
-- [x] `npm run test:contracts` (Tier 1 + Tier 2 API) — PASS
-- [x] `npm run build:prod` — PASS (`dist/` **1.87 MB**, `index-*.js` **584.9 KB**)
-- [x] `npm run security:secrets` — 0 leaks
-- [x] `npm run release:check` — PASS (`app v2.0.0`, `web v2.6.10`)
-- [x] `git diff --name-only origin/main -- android/` — empty
+- [ ] Integrar a história cumulativa com revisão de divergências, sem mesclar PRs cumulativos indiscriminadamente; validar o commit final de `develop/v3`.
+- [ ] Resolver riscos críticos de autenticação, persistência e recuperação; testar backups e restauração com dados sintéticos.
+- [ ] Executar lint, regras Firestore, unitários, MCP, segurança, contratos, build, scanner de segredos e `verify` no código consolidado.
+- [ ] Executar Playwright, acessibilidade e regressão visual dos cinco temas e viewports relevantes; registrar limitações.
+- [ ] Comprovar automações duráveis, recuperação e entrega; validar integrações autorizadas em ambiente isolado.
+- [ ] Medir performance equivalente e registrar métricas ainda não medidas.
+- [ ] Executar Maestro em emulador ou dispositivo disponível; trabalho nativo e release Android requerem aprovação separada.
+- [ ] Preparar staging isolado, migrações, recuperação e rollback; obter autorização para infraestrutura externa e custos.
+- [ ] Preparar `release/v3-rc` e checklist de 14 dias após aprovação dos gates anteriores.
+- [ ] Somente com autorização explícita: rotação de credenciais, mudanças em contas externas, release Android ou implantação de produção.
 
-## Manual / External Gates (Pending Gustavo)
-- [ ] Rotate GitHub PAT previously embedded in local `.git/config` and switch to Git Credential Manager / SSH.
-- [ ] Merge PRs (#140, #142, and QA/RC PR) into `develop/v3`.
-- [ ] Provision Neon Serverless Postgres (`DATABASE_URL`) and run `V3PostgresRepository.migrate()`.
-- [ ] Deploy `infra/cloudflare-cron/` with `META_API_KEY` secret.
-- [ ] Run `maestro test maestro/smoke_flow.yaml` on physical Android device or emulator (after approved APK release if native plugins are added).
-- [ ] Complete **14 consecutive days** of personal dogfooding on Release Candidate with zero critical bugs.
-- [ ] Explicit final approval before merging `release/v3-rc` into `main` and deploying to production.
+Não combinar os PRs #140, #142 e #144 sequencialmente sem considerar que suas histórias são cumulativas. Nenhum template de cron comprova execução autônoma.
