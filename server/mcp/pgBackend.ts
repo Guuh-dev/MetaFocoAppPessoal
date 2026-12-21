@@ -267,34 +267,34 @@ export class McpPostgresBackend {
     let results: PgQueryResult[];
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      results = await Promise.all([
-      client.query(
-        `SELECT id, label, prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at
-         FROM mcp_tokens
-         ORDER BY created_at DESC`,
-      ),
-      client.query(
-        `SELECT domain, policy, updated_at
-         FROM mcp_policies`,
-      ),
-      client.query(
-        `SELECT id, client_label, tool_name, args_json, summary, status, result_json, created_at, expires_at, resolved_at
-         FROM mcp_approvals
-         ORDER BY created_at DESC
-         LIMIT 100`,
-      ),
-      client.query(
-        `SELECT id, client_label, tool_name, status, receipt_id, payload_json, created_at
-         FROM mcp_logs
-         ORDER BY created_at DESC
-         LIMIT 200`,
-      ),
-      client.query(
-        `SELECT key, payload_json, updated_at
-         FROM mcp_state`,
-      ),
-      client.query('SELECT revision::text AS revision FROM mcp_snapshot_revision WHERE id = 1'),
-      ]);
+      results = [
+        await client.query(
+          `SELECT id, label, prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at
+           FROM mcp_tokens
+           ORDER BY created_at DESC`,
+        ),
+        await client.query(
+          `SELECT domain, policy, updated_at
+           FROM mcp_policies`,
+        ),
+        await client.query(
+          `SELECT id, client_label, tool_name, args_json, summary, status, result_json, created_at, expires_at, resolved_at
+           FROM mcp_approvals
+           ORDER BY created_at DESC
+           LIMIT 100`,
+        ),
+        await client.query(
+          `SELECT id, client_label, tool_name, status, receipt_id, payload_json, created_at
+           FROM mcp_logs
+           ORDER BY created_at DESC
+           LIMIT 200`,
+        ),
+        await client.query(
+          `SELECT key, payload_json, updated_at
+           FROM mcp_state`,
+        ),
+        await client.query('SELECT revision::text AS revision FROM mcp_snapshot_revision WHERE id = 1'),
+      ];
       await client.query('COMMIT');
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch { /* connection may be lost */ }
