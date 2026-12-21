@@ -63,3 +63,7 @@ Próxima tarefa executável: integrar armazenamento transacional e fila persiste
 ## Checkpoint P0/P1 — estado da sessão
 
 A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/session` no modo opt-in do proprietário, retornando somente expiração e desativando cache inclusive em falhas. O teste HTTP sintético cobre sessão válida e revogada. A interface de login, fila transacional, migração e recuperação continuam pendentes. Próxima tarefa executável: integrar login web ao fluxo Google e comprovar sessão em HTTPS isolado, preservando o acesso legado até migração recuperável.
+
+## Checkpoint — fila de chat
+
+`feat/v3-session-client` preserva em memória operações de chat que falham e processa novamente em ordem quando `drain` for chamado, com regressão sintética. A fila ainda não sobrevive ao reinício, não aciona retry automático e pode ficar bloqueada se a conversa for removida. Próxima tarefa executável: transacionar estado e outbox em IndexedDB, com isolamento por conta e testes de interrupção, quota e migração. A sessão de proprietário continua sem login de frontend e não está pronta para implantação.
