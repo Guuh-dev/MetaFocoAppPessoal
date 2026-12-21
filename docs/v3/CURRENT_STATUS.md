@@ -1,6 +1,6 @@
 # META 3.0 — Estado atual
 
-Auditoria de continuidade sobre `origin/feat/v3-qa-and-rc` (`06d1ca7`), em branch local `fix/v3-foundation-completion`. `origin/develop/v3` aponta para `86d39f4`; a integração remota não foi realizada. As alterações locais ainda requerem revisão e validação do conjunto final. Não houve deploy nem alteração de produção.
+O PR #145 consolidou o histórico cumulativo e as correções revisadas em `develop/v3` no commit `9e12682`. Os workflows de CI e segurança passaram no PR e em `develop/v3` após a integração. O ciclo seguinte ocorre em `fix/v3-durable-foundation`.
 
 ## História e revisão
 
@@ -37,3 +37,13 @@ Nenhuma credencial foi rotacionada. A pesquisa anterior registrou agregado de 16
 A revisão independente encontrou e tratou: sincronização de mensagens antes do commit React, leitura tardia que podia substituir mensagens locais, reexecução de lote Calendar após execução parcial, erros assíncronos em handlers MCP, substituição de arquivo MCP com JSON inválido e normalização destrutiva na abertura de estado local. Há testes sintéticos de regressão; a fila de mensagens permanece em memória e um item cujo chat desapareça antes do commit pode ficar pendente. A verificação conservadora de estado pode bloquear snapshots antigos que precisam de migração.
 
 Próxima tarefa executável: implementar preservação e reconciliação dos registros e operações MCP que excedem os limites atuais e provar a persistência transacional em PostgreSQL real isolado; em paralelo, implementar fila durável de sincronização com recuperação após reinício. Persistem ausência de intenção/idempotência durável para efeitos externos e risco de normalização estrutural de snapshots MCP legados. As sessões seguras, recuperação completa e todas as demais fases seguem pendentes. Não houve deploy ou alteração de credenciais.
+
+## Persistência MCP e CI PostgreSQL
+
+O teste com PostgreSQL 16 isolado confirmou que uma revisão só pode ser gravada por um dos dois escritores concorrentes. Uma nova instância do MCP recarregou o estado persistido. A suíte de backend executou 45 testes sem falhas ou skips com a URL de teste configurada. O CI desta branch inclui serviço PostgreSQL efêmero e a suíte completa em `tests/unit`. Operações sem ACK deixam de ser descartadas ao ultrapassar 120 itens, com regressão que reabre o armazenamento em arquivo e verifica o ACK de uma única operação.
+
+Ainda falta verificar perda de conexão durante o COMMIT, reinício do servidor completo e recuperação de ações externas cujo resultado é incerto. A próxima tarefa MCP é persistir a intenção antes de cada efeito externo e reconciliar o resultado antes de autorizar repetição. Definir retenção de aprovações e logs separadamente das operações pendentes.
+
+## Sessões do proprietário
+
+O backend oferece modo experimental opt-in com validação de credencial Google, comparação do identificador do proprietário, HTTPS, cookie HttpOnly e revogação persistida. O repositório passou em PostgreSQL 16 sintético, inclusive após recriação do repositório. A configuração e os limites estão em `OWNER_SESSIONS_STAGING.md`. A próxima tarefa executável é integrar login e logout na interface web e verificar fluxo Google e proxy em staging isolado. A migração recuperável das credenciais, recuperação de acesso, MFA, dispositivos e Android seguem pendentes.
