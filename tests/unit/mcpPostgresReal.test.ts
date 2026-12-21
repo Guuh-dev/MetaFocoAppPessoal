@@ -30,11 +30,35 @@ test('real PostgreSQL rejects a stale MCP snapshot and survives restart', { skip
     await fresh.init();
     const winner = fresh.getWorkspace().coins;
     assert.ok(winner === 42 || winner === 7);
-    fresh.update((draft) => { draft.workspace.coins = winner + 1; });
+    const oldApproval = {
+      id: 'apr_unconfirmed',
+      status: 'uncertain' as const,
+      toolName: 'meta_create_mission',
+      domain: 'routine_write' as const,
+      requiredScope: 'routine:write' as const,
+      tokenId: 'synthetic-token',
+      tokenLabel: 'Fixture',
+      args: {},
+      preview: { summary: 'Synthetic action', domain: 'routine_write' as const, toolName: 'meta_create_mission' },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      expiresAt: '2026-01-02T00:00:00.000Z',
+    };
+    fresh.update((draft) => {
+      draft.workspace.coins = winner + 1;
+      draft.approvals = Array.from({ length: 101 }, (_, index) => ({
+        ...oldApproval,
+        id: `apr_resolved_${index}`,
+        status: 'executed',
+        createdAt: '2026-01-02T00:00:00.000Z',
+      }));
+      draft.approvals.push(oldApproval);
+    });
     await fresh.flush();
     const restarted = new McpStore({ pgPool: pool as unknown as PgPoolLike });
     await restarted.init();
     assert.equal(restarted.getWorkspace().coins, winner + 1);
+    assert.equal(restarted.getApprovals().length, 101);
+    assert.equal(restarted.getApprovals().find(({ id }) => id === oldApproval.id)?.status, 'uncertain');
   } finally {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

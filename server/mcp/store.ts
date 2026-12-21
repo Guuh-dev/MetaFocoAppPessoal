@@ -18,7 +18,15 @@ import {
 } from './types';
 
 const MAX_AUDIT_LOGS = 200;
-const MAX_APPROVALS = 100;
+const MAX_RESOLVED_APPROVALS = 100;
+
+function retainApprovals(approvals: McpApprovalEntry[]): McpApprovalEntry[] {
+  let resolved = 0;
+  return approvals.filter(({ status }) => {
+    if (status === 'pending' || status === 'approved' || status === 'uncertain') return true;
+    return resolved++ < MAX_RESOLVED_APPROVALS;
+  });
+}
 
 export function createEmptyWorkspaceSnapshot(nowIso = new Date().toISOString()): McpWorkspaceSnapshot {
   return {
@@ -134,7 +142,7 @@ function hydrateStoreData(raw: unknown): McpStoreData {
     policies,
     toolOverrides,
     approvals: Array.isArray(obj.approvals)
-      ? (obj.approvals as McpApprovalEntry[]).slice(0, MAX_APPROVALS)
+      ? retainApprovals(obj.approvals as McpApprovalEntry[])
       : [],
     auditLogs: Array.isArray(obj.auditLogs)
       ? (obj.auditLogs as McpAuditLogEntry[]).slice(0, MAX_AUDIT_LOGS)
@@ -399,7 +407,7 @@ export class McpStore {
 
   public update(mutator: (draft: McpStoreData) => void): McpStoreData {
     mutator(this.data);
-    this.data.approvals = this.data.approvals.slice(0, MAX_APPROVALS);
+    this.data.approvals = retainApprovals(this.data.approvals);
     this.data.auditLogs = this.data.auditLogs.slice(0, MAX_AUDIT_LOGS);
     this.data.updatedAt = this.nowIso();
     if (this.pgBackend) {
