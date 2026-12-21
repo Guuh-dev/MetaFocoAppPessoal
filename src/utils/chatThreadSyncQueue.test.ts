@@ -36,3 +36,23 @@ test('failed cloud writes are reported', async () => {
   await queue.drain([queue.markCommitted(thread, rev)]);
   assert.equal(failed, 1);
 });
+
+
+test('failed operations remain queued and block later operations until retried', async () => {
+  const calls: string[] = [];
+  let offline = true;
+  const queue = createChatThreadSyncQueue({
+    updateMeta: async () => { calls.push('meta'); if (offline) throw new Error('offline'); },
+    appendMessage: async (_uid, _id, saved) => { calls.push(saved.id); },
+    onFailure: () => { calls.push('failed'); },
+  });
+  const first = queue.enqueue('owner', 't1', [message]);
+  const second = queue.enqueue('owner', 't1', [{ ...message, id: 'm2' }]);
+  const committed = queue.markCommitted(thread, second);
+  assert.ok(second > first);
+  await queue.drain([committed]);
+  assert.deepEqual(calls, ['meta', 'failed']);
+  offline = false;
+  await queue.drain([committed]);
+  assert.deepEqual(calls, ['meta', 'failed', 'meta', 'm1', 'meta', 'm2']);
+});
