@@ -683,6 +683,10 @@ export function createApiAuthMiddleware(options?: {
       options?.apiKey !== undefined ? options.apiKey : getConfiguredApiKey(options?.env)
     ).trim();
     if (!expected) {
+      if ((options?.env ?? process.env).NODE_ENV === 'production') {
+        res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
+        return;
+      }
       next();
       return;
     }
@@ -1696,7 +1700,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({
       ok: true,
       aiConfigured: Boolean(getGeminiClient(env)),
-      authRequired: Boolean(getConfiguredApiKey(env)),
+      authRequired: env.NODE_ENV === 'production' || Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
@@ -4648,7 +4652,7 @@ export async function startServer() {
 
   if (process.env.NODE_ENV === 'production' && !getConfiguredApiKey()) {
     console.warn(
-      '[META security warning] NODE_ENV=production sem META_API_KEY configurada. Defina META_API_KEY para proteger /api/*.',
+      '[META security error] NODE_ENV=production sem META_API_KEY configurada. Rotas privadas /api/* estão bloqueadas.',
     );
   }
 

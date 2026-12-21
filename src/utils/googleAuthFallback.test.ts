@@ -482,11 +482,12 @@ test('Backend /api/auth/google/start returns 503 when unconfigured (or placehold
     {
       env: {
         NODE_ENV: 'production',
+        META_API_KEY: 'oauth-test-key',
         GOOGLE_OAUTH_CLIENT_SECRET: 'MY_GOOGLE_OAUTH_CLIENT_SECRET',
       },
     },
     async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const res = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST', headers: { Authorization: 'Bearer oauth-test-key' } });
       assert.equal(res.status, 503);
       const body = (await res.json()) as { code?: string; error?: string };
       assert.equal(body.code, 'GOOGLE_OAUTH_NOT_CONFIGURED');
@@ -497,13 +498,14 @@ test('Backend /api/auth/google/start returns 503 when unconfigured (or placehold
     {
       env: {
         NODE_ENV: 'production',
+        META_API_KEY: 'oauth-test-key',
         APP_URL: 'https://api.metafoco.app',
         GOOGLE_OAUTH_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
         GOOGLE_OAUTH_CLIENT_SECRET: 'real-test-secret',
       },
     },
     async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const res = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST', headers: { Authorization: 'Bearer oauth-test-key' } });
       assert.equal(res.status, 200);
       const body = (await res.json()) as { authUrl: string; state: string };
       const authUrl = new URL(body.authUrl);
@@ -647,6 +649,7 @@ test('Backend /api/auth/google/callback escapes XSS payloads and handles unknown
     {
       env: {
         NODE_ENV: 'production',
+        META_API_KEY: 'oauth-test-key',
         APP_URL: 'https://api.metafoco.app',
         GOOGLE_OAUTH_CLIENT_ID: 'client-123',
         GOOGLE_OAUTH_CLIENT_SECRET: 'secret-123',
@@ -658,7 +661,7 @@ test('Backend /api/auth/google/callback escapes XSS payloads and handles unknown
       assert.equal(badState.status, 400);
 
       // Valid state + malicious XSS error param -> escaped HTML & sanitized deep-link error
-      const startRes = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const startRes = await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST', headers: { Authorization: 'Bearer oauth-test-key' } });
       const { state } = (await startRes.json()) as { state: string };
 
       const xssRes = await fetch(
@@ -688,6 +691,7 @@ test('Backend PKCE bridge enforces 10-minute state TTL and 60-second handoff TTL
     {
       env: {
         NODE_ENV: 'production',
+        META_API_KEY: 'oauth-test-key',
         APP_URL: 'https://api.metafoco.app',
         GOOGLE_OAUTH_CLIENT_ID: 'client-123',
         GOOGLE_OAUTH_CLIENT_SECRET: 'secret-123',
@@ -697,7 +701,7 @@ test('Backend PKCE bridge enforces 10-minute state TTL and 60-second handoff TTL
     },
     async (baseUrl) => {
       // Test 10-minute state expiry
-      const s1 = (await (await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST' })).json()) as {
+      const s1 = (await (await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST', headers: { Authorization: 'Bearer oauth-test-key' } })).json()) as {
         state: string;
       };
       fakeNow += 11 * 60 * 1000;
@@ -707,7 +711,7 @@ test('Backend PKCE bridge enforces 10-minute state TTL and 60-second handoff TTL
       assert.equal(expiredStateRes.status, 400);
 
       // Test 60-second handoff expiry
-      const s2 = (await (await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST' })).json()) as {
+      const s2 = (await (await fetch(`${baseUrl}/api/auth/google/start`, { method: 'POST', headers: { Authorization: 'Bearer oauth-test-key' } })).json()) as {
         state: string;
       };
       const cbRes = await fetch(
@@ -721,7 +725,7 @@ test('Backend PKCE bridge enforces 10-minute state TTL and 60-second handoff TTL
       fakeNow += 61 * 1000;
       const expiredHandoffRes = await fetch(`${baseUrl}/api/auth/google/exchange`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer oauth-test-key' },
         body: JSON.stringify({ handoff }),
       });
       assert.equal(expiredHandoffRes.status, 401);

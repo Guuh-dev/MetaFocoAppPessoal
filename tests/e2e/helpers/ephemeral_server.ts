@@ -82,6 +82,7 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, logs: () => s
 export async function startEphemeralServer(options?: {
   mode?: 'production' | 'dev';
   timeoutMs?: number;
+  apiKey?: string;
 }): Promise<EphemeralServerHandle> {
   const distIndex = path.join(REPO_ROOT, 'dist', 'index.html');
   const requestedMode =
@@ -101,6 +102,7 @@ export async function startEphemeralServer(options?: {
     ...process.env,
     PORT: String(port),
     DISABLE_HMR: 'true',
+    ...(options?.apiKey ? { META_API_KEY: options.apiKey } : {}),
   };
   if (requestedMode === 'production') {
     env.NODE_ENV = 'production';
