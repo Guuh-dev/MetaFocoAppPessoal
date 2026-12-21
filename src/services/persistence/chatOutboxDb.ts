@@ -92,3 +92,51 @@ export async function readSnapshotAndOperations<T, P>(db: IDBDatabase, ownerId: 
   if (snapshot && snapshot.ownerId !== ownerId) throw new Error('Snapshot belongs to another account');
   return { snapshot, operations: entries.filter((entry) => entry.ownerId === ownerId) };
 }
+
+/** Import a validated legacy snapshot only into a new database. The legacy copy is untouched. */
+export async function importLegacySnapshot<T>(db: IDBDatabase, ownerId: string, state: T): Promise<void> {
+  if (!ownerId) throw new Error('Invalid account');
+  const tx = db.transaction([SNAPSHOTS, OUTBOX], 'readwrite');
+  const done = completed(tx);
+  try {
+    const snapshots = tx.objectStore(SNAPSHOTS);
+    const [current, pendingCount] = await Promise.all([
+      result(snapshots.get(STATE_KEY)),
+      result(tx.objectStore(OUTBOX).count()),
+    ]);
+    if (current !== undefined || pendingCount !== 0) {
+      throw new Error('Existing local data must not be replaced');
+    }
+    snapshots.add({ revision: 1, ownerId, state }, STATE_KEY);
+    await done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already completed or aborted */ }
+    await done.catch(() => {});
+    throw error;
+  }
+}
+
+/** Remove only a confirmed operation owned by the active account. */
+export async function acknowledgeOperation(db: IDBDatabase, ownerId: string, id: string): Promise<boolean> {
+  if (!ownerId || !id) throw new Error('Invalid account or operation');
+  const tx = db.transaction([SNAPSHOTS, OUTBOX], 'readwrite');
+  const done = completed(tx);
+  try {
+    const snapshots = tx.objectStore(SNAPSHOTS);
+    const outbox = tx.objectStore(OUTBOX);
+    const [snapshot, entry] = await Promise.all([
+      result(snapshots.get(STATE_KEY)) as Promise<LocalSnapshot<unknown> | undefined>,
+      result(outbox.get(id)) as Promise<OutboxEntry<unknown> | undefined>,
+    ]);
+    if (!snapshot || snapshot.ownerId !== ownerId || (entry && entry.ownerId !== ownerId)) {
+      throw new Error('Operation belongs to another account');
+    }
+    if (entry) outbox.delete(id);
+    await done;
+    return Boolean(entry);
+  } catch (error) {
+    try { tx.abort(); } catch { /* already completed or aborted */ }
+    await done.catch(() => {});
+    throw error;
+  }
+}

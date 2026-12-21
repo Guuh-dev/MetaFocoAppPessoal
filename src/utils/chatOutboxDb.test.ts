@@ -32,3 +32,19 @@ test('concurrent stale writers and duplicate operation IDs do not overwrite stat
   first.close();
   second.close();
 });
+
+test('legacy import never replaces a snapshot and ACK is account scoped', async () => {
+  const { importLegacySnapshot, acknowledgeOperation } = await import('../services/persistence/chatOutboxDb');
+  const factory = new IDBFactory();
+  const db = await openChatOutboxDatabase('synthetic-migration', factory);
+  const original = { messages: ['preserved'] };
+  await importLegacySnapshot(db, 'owner', original);
+  await assert.rejects(importLegacySnapshot(db, 'owner', { messages: [] }), /must not be replaced/);
+  await commitSnapshotAndOperation(db, 1, original, { id: 'queued', ownerId: 'owner', payload: 'op' });
+  await assert.rejects(acknowledgeOperation(db, 'other', 'queued'), /another account/);
+  assert.equal((await readSnapshotAndOperations(db, 'owner')).operations.length, 1);
+  assert.equal(await acknowledgeOperation(db, 'owner', 'queued'), true);
+  assert.equal(await acknowledgeOperation(db, 'owner', 'queued'), false);
+  assert.deepEqual((await readSnapshotAndOperations(db, 'owner')).snapshot?.state, original);
+  db.close();
+});
