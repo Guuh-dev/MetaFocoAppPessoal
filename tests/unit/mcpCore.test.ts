@@ -96,6 +96,7 @@ test('McpTokenService supports static Render env token hash fallback and Bearer 
   const service = new McpTokenService(store, {
     MCP_STATIC_TOKEN_HASH: staticHash,
     MCP_STATIC_TOKEN_LABEL: 'Render Static Client',
+    MCP_STATIC_TOKEN_SCOPES: 'calendar:read',
   });
 
   const extracted = extractBearerTokenFromHeader(`Bearer ${rawStatic}`);
