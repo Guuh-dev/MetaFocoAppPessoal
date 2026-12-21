@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
+import { OwnerSessionRepository, type SessionQuery } from '../../server/auth/ownerSessionRepository.ts';
 import { McpStore } from '../../server/mcp/store.ts';
 import type { PgPoolLike } from '../../server/mcp/pgBackend.ts';
 
@@ -38,5 +39,38 @@ test('real PostgreSQL rejects a stale MCP snapshot and survives restart', { skip
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
     await admin.end();
+  }
+});
+
+test('PostgreSQL owner sessions survive repository recreation and stop at revoke or expiry', { skip: !url }, async () => {
+  const connection = new URL(url!);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(connection.hostname), 'only a local synthetic database is permitted');
+  assert.equal(connection.pathname, '/meta_mcp_test', 'dedicated synthetic database required');
+  const schema = `session_test_${crypto.randomBytes(8).toString('hex')}`;
+  const admin = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+  try {
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+    const repo = new OwnerSessionRepository(pool as unknown as SessionQuery);
+    await repo.migrate();
+    const { token, session } = await repo.issue('synthetic-owner', 3600);
+    const restarted = new OwnerSessionRepository(pool as unknown as SessionQuery);
+    assert.equal((await restarted.authenticate(token))?.id, session.id);
+    assert.equal(await restarted.revoke('different-owner', session.id), false);
+    assert.equal(await restarted.revoke('synthetic-owner', session.id), true);
+    assert.equal(await restarted.authenticate(token), null);
+    const expiring = await repo.issue('synthetic-owner', 3600);
+    await pool.query(
+      "UPDATE meta_owner_sessions SET created_at = NOW() - INTERVAL '2 hours', expires_at = NOW() - INTERVAL '1 hour' WHERE id = $1",
+      [expiring.session.id],
+    );
+    assert.equal(await restarted.authenticate(expiring.token), null);
+  } finally {
+    await pool.end();
+    try {
+      await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    } finally {
+      await admin.end();
+    }
   }
 });

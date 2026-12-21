@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import { isIP } from 'node:net';
 import { formatStructuredLog } from './server/observability/structuredLogger.ts';
+import { createOwnerSessionMiddleware, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -1652,6 +1654,8 @@ export interface CreateMetaAppOptions {
   mcpDatabaseUrl?: string;
   mcpPgPool?: PgPoolLike;
   mcpApprovalTtlMs?: number;
+  ownerSessionStore?: OwnerSessionStore;
+  verifyOwnerIdentity?: VerifyOwnerIdentity;
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -1659,6 +1663,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const app = express();
+  // Trust forwarding headers only from explicitly named proxy IPs.
+  if (env.META_AUTH_MODE === 'owner_session' && env.META_OWNER_TRUST_PROXY_IPS) {
+    const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
+    if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
+  }
   app.use(express.json({ limit: '1mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
@@ -1693,7 +1702,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   // Mount CORS BEFORE API key authentication so OPTIONS preflights succeed cleanly
   app.use('/api', createCorsMiddleware({ env }));
-  app.use('/api', createApiAuthMiddleware({ env }));
+  app.use('/api', env.META_AUTH_MODE === 'owner_session'
+    ? createOwnerSessionMiddleware({ env, store: options.ownerSessionStore, verify: options.verifyOwnerIdentity })
+    : createApiAuthMiddleware({ env }));
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
 
@@ -1701,7 +1712,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({
       ok: true,
       aiConfigured: Boolean(getGeminiClient(env)),
-      authRequired: env.NODE_ENV === 'production' || Boolean(getConfiguredApiKey(env)),
+      authRequired: env.META_AUTH_MODE === 'owner_session' || env.NODE_ENV === 'production' || Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
