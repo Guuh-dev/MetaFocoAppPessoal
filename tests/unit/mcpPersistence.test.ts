@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import express from 'express';
 import { createMetaApp } from '../../server.ts';
+import { createMcpSubsystem } from '../../server/mcp/index.ts';
 import {
   McpPostgresBackend,
   resolvePgSslConfig,
@@ -18,6 +20,49 @@ import { ALL_MCP_SCOPES } from '../../server/mcp/types.ts';
 import { McpTokenService, hashMcpToken } from '../../server/mcp/tokenService.ts';
 import { McpPolicyEngine } from '../../server/mcp/policyEngine.ts';
 import { McpApprovalQueue } from '../../server/mcp/approvalQueue.ts';
+
+test('an unconfirmed PostgreSQL write rejects flush and blocks later snapshots', async () => {
+  let rejectWrite!: (error: Error) => void;
+  let writes = 0;
+  const backend = {
+    saveSnapshot: async () => {
+      writes += 1;
+      await new Promise<void>((_resolve, reject) => { rejectWrite = reject; });
+    },
+  } as unknown as McpPostgresBackend;
+  const store = new McpStore({ pgBackend: backend });
+
+  store.update((draft) => { draft.workspace.coins = 1; });
+  store.update((draft) => { draft.workspace.coins = 2; });
+  await Promise.resolve();
+  const failure = new Error('connection lost during COMMIT');
+  rejectWrite(failure);
+
+  await assert.rejects(store.flush(), { name: 'McpPersistenceError' });
+  assert.equal(store.getLastPersistError(), failure);
+  assert.equal(store.getWorkspace().coins, 2);
+  assert.equal(writes, 1);
+
+  store.update((draft) => { draft.workspace.coins = 3; });
+  await assert.rejects(store.flush(), { name: 'McpPersistenceError' });
+  assert.equal(store.getWorkspace().coins, 3);
+  assert.equal(writes, 1);
+});
+
+test('queued PostgreSQL snapshots are persisted in order before flush resolves', async () => {
+  const persisted: number[] = [];
+  const backend = {
+    saveSnapshot: async (snapshot: { workspace: { coins: number } }) => {
+      persisted.push(snapshot.workspace.coins);
+    },
+  } as unknown as McpPostgresBackend;
+  const store = new McpStore({ pgBackend: backend });
+  store.update((draft) => { draft.workspace.coins = 1; });
+  store.update((draft) => { draft.workspace.coins = 2; });
+
+  await store.flush();
+  assert.deepEqual(persisted, [1, 2]);
+});
 
 interface RecordedQuery {
   text: string;
@@ -39,6 +84,8 @@ class FakePostgresPool implements PgPoolLike {
   };
   public readonly createdTables = new Set<string>();
   public closed = false;
+  public failWrites = false;
+  public revision = 0;
 
   public async query<Row = Record<string, unknown>>(
     text: string,
@@ -47,8 +94,22 @@ class FakePostgresPool implements PgPoolLike {
     const normalized = text.replace(/\s+/g, ' ').trim();
     this.queries.push({ text: normalized, values });
 
-    if (normalized === 'BEGIN' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
+    if (this.failWrites && normalized === 'BEGIN') throw new Error('simulated disconnect');
+
+    if (normalized === 'BEGIN' || normalized === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' || normalized === 'COMMIT' || normalized === 'ROLLBACK') {
       return { rows: [], rowCount: 0 };
+    }
+
+    if (/^INSERT INTO mcp_snapshot_revision/i.test(normalized)) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (/^SELECT revision::text AS revision FROM mcp_snapshot_revision/i.test(normalized)) {
+      return { rows: [{ revision: String(this.revision) } as Row], rowCount: 1 };
+    }
+    if (/^UPDATE mcp_snapshot_revision SET revision/i.test(normalized)) {
+      if (String(this.revision) !== String(values?.[0])) return { rows: [], rowCount: 0 };
+      this.revision += 1;
+      return { rows: [{ revision: String(this.revision) } as Row], rowCount: 1 };
     }
 
     const createMatch = normalized.match(/^CREATE TABLE IF NOT EXISTS (\w+)/i);
@@ -199,6 +260,168 @@ class FakePostgresPool implements PgPoolLike {
   }
 }
 
+test('HTTP mutation fails closed after a database disconnect', async () => {
+  const pool = new FakePostgresPool();
+  const apiKey = 'test_key_for_mcp_disconnect';
+  const app = await createMetaApp({
+    env: { NODE_ENV: 'test', META_API_KEY: apiKey, DATABASE_URL: 'postgres://localhost/meta' },
+    enableViteDev: false,
+    restoreWhatsApp: false,
+    mcpPgPool: pool,
+  });
+  const server = await startTestServer(app);
+  try {
+    pool.failWrites = true;
+    const request = () => fetch(`${server.baseUrl}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-meta-api-key': apiKey },
+      body: JSON.stringify({ label: 'test token', scopes: [...ALL_MCP_SCOPES] }),
+    });
+    const first = await request();
+    assert.equal(first.status, 503);
+    assert.equal((await first.json() as { code: string }).code, 'MCP_PERSISTENCE_UNCONFIRMED');
+    pool.failWrites = false;
+    const second = await request();
+    assert.equal(second.status, 503);
+    const rpc = await fetch(`${server.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(rpc.status, 503);
+  } finally {
+    await assert.rejects(server.close(), { name: 'McpPersistenceError' });
+  }
+});
+
+test('admin returns a persistence error when a mutation fails after its preflight check', async () => {
+  let failWrites = false;
+  const backend = {
+    saveSnapshot: async () => { if (failWrites) throw new Error('disconnected'); },
+    close: async () => {},
+  } as unknown as McpPostgresBackend;
+  const mcp = createMcpSubsystem({ pgBackend: backend, env: { NODE_ENV: 'test' } });
+  await mcp.store.flush();
+  const app = express();
+  app.use(express.json());
+  app.use('/admin', mcp.adminRouter);
+  const server = await startTestServer(app);
+  try {
+    failWrites = true;
+    const response = await fetch(`${server.baseUrl}/admin/policies`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ policies: { routine_write: 'deny' } }),
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { code: string }).code, 'MCP_PERSISTENCE_UNCONFIRMED');
+  } finally {
+    await server.close();
+    await mcp.dispose().catch(() => {});
+  }
+});
+
+test('admin reports an uncertain undo when persistence fails after execution', async () => {
+  let failWrites = false;
+  const backend = {
+    saveSnapshot: async () => { if (failWrites) throw new Error('disconnected'); },
+    close: async () => {},
+  } as unknown as McpPostgresBackend;
+  const mcp = createMcpSubsystem({ pgBackend: backend, env: { NODE_ENV: 'test' } });
+  await mcp.store.flush();
+  mcp.executor.undoAuditLog = async () => {
+    failWrites = true;
+    mcp.store.update((draft) => { draft.workspace.coins = 1; });
+    return { ok: true, summary: 'undone', data: {} };
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/admin', mcp.adminRouter);
+  const server = await startTestServer(app);
+  try {
+    const response = await fetch(`${server.baseUrl}/admin/logs/test/undo`, { method: 'POST' });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { code: string }).code, 'MCP_ACTION_UNCERTAIN');
+  } finally {
+    await server.close();
+    await mcp.dispose().catch(() => {});
+  }
+});
+
+test('approval execution exception remains uncertain even if recording it also fails', async () => {
+  let failWrites = false;
+  const backend = {
+    saveSnapshot: async () => { if (failWrites) throw new Error('disconnected'); },
+    close: async () => {},
+  } as unknown as McpPostgresBackend;
+  const mcp = createMcpSubsystem({ pgBackend: backend, env: { NODE_ENV: 'test' } });
+  const approval = mcp.approvalQueue.enqueue({
+    toolName: 'meta_create_mission', domain: 'routine_write', requiredScope: 'routine:write',
+    tokenId: 'token', tokenLabel: 'test', args: {},
+    preview: { summary: 'test', domain: 'routine_write', toolName: 'meta_create_mission' },
+  });
+  await mcp.store.flush();
+  let executions = 0;
+  mcp.executor.executeTool = async () => {
+    executions += 1;
+    failWrites = true;
+    throw new Error('connection lost after external request');
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/admin', mcp.adminRouter);
+  const server = await startTestServer(app);
+  try {
+    const response = await fetch(`${server.baseUrl}/admin/approvals/${approval.id}/approve`, { method: 'POST' });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { code: string }).code, 'MCP_ACTION_UNCERTAIN');
+    assert.equal(mcp.approvalQueue.getById(approval.id)?.status, 'uncertain');
+    const retry = await fetch(`${server.baseUrl}/admin/approvals/${approval.id}/approve`, { method: 'POST' });
+    assert.equal(retry.status, 503);
+    assert.equal(executions, 1);
+  } finally {
+    await server.close();
+    await mcp.dispose().catch(() => {});
+  }
+});
+
+test('MCP reports an uncertain result when persistence fails after tool execution', async () => {
+  let failWrites = false;
+  const backend = {
+    saveSnapshot: async () => { if (failWrites) throw new Error('disconnected'); },
+    close: async () => {},
+  } as unknown as McpPostgresBackend;
+  const bearer = 'meta_mcp_test_bearer_1234567890';
+  const mcp = createMcpSubsystem({ pgBackend: backend, env: {
+    NODE_ENV: 'test', MCP_STATIC_TOKEN_HASH: hashMcpToken(bearer),
+  } });
+  mcp.policyEngine.updatePolicies({ policies: { routine_write: 'allow' } });
+  await mcp.store.flush();
+  let executions = 0;
+  mcp.executor.executeTool = async () => {
+    executions += 1;
+    failWrites = true;
+    return { ok: true, summary: 'executed', data: {} };
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/mcp', mcp.mcpRouter);
+  const server = await startTestServer(app);
+  try {
+    const response = await fetch(`${server.baseUrl}/mcp`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+        name: 'meta_create_missions', arguments: { items: [{ title: 'test' }] },
+      } }),
+    });
+    assert.equal(response.status, 503);
+    const body = await response.json() as { error: { data: { code: string } } };
+    assert.equal(body.error.data.code, 'MCP_ACTION_UNCERTAIN');
+    assert.equal(executions, 1);
+  } finally {
+    await server.close();
+    await mcp.dispose().catch(() => {});
+  }
+});
+
 async function startTestServer(app: Awaited<ReturnType<typeof createMetaApp>>) {
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -214,6 +437,57 @@ async function startTestServer(app: Awaited<ReturnType<typeof createMetaApp>>) {
     },
   };
 }
+
+test('a stale PostgreSQL instance cannot overwrite a newer snapshot', async () => {
+  const pool = new FakePostgresPool();
+  const first = new McpStore({ pgPool: pool });
+  const stale = new McpStore({ pgPool: pool });
+  await first.init();
+  await stale.init();
+  first.update((draft) => { draft.workspace.coins = 42; });
+  await first.flush();
+  stale.update((draft) => { draft.workspace.coins = 7; });
+  await assert.rejects(stale.flush(), { name: 'McpPersistenceError' });
+  assert.match(stale.getLastPersistError()?.message ?? '', /version conflict/);
+  const reloaded = new McpStore({ pgPool: pool });
+  await reloaded.init();
+  assert.equal(reloaded.getWorkspace().coins, 42);
+  assert.equal(stale.getWorkspace().coins, 7);
+});
+
+test('concurrent snapshot writers cannot both commit the same revision', async () => {
+  const pool = new FakePostgresPool();
+  const a = new McpStore({ pgPool: pool });
+  const b = new McpStore({ pgPool: pool });
+  await a.init();
+  await b.init();
+  a.update((draft) => { draft.workspace.coins = 10; });
+  b.update((draft) => { draft.workspace.coins = 20; });
+  const outcomes = await Promise.allSettled([a.flush(), b.flush()]);
+  assert.equal(outcomes.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.filter((result) => result.status === 'rejected').length, 1);
+  const reloaded = new McpStore({ pgPool: pool });
+  await reloaded.init();
+  assert.ok([10, 20].includes(reloaded.getWorkspace().coins));
+});
+
+test('file store refuses corrupt snapshots without replacing their original bytes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-corrupt-test-'));
+  const filePath = path.join(dir, 'mcp-store.json');
+  try {
+    for (const original of ['{broken', '', 'null', '[]']) {
+      fs.writeFileSync(filePath, original);
+      assert.throws(() => new McpStore({ filePath }), /MCP store is invalid/);
+      assert.equal(fs.readFileSync(filePath, 'utf8'), original);
+    }
+    fs.unlinkSync(filePath);
+    const fresh = new McpStore({ filePath });
+    fresh.update((draft) => { draft.workspace.coins = 10; });
+    assert.equal(JSON.parse(fs.readFileSync(filePath, 'utf8')).workspace.coins, 10);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('default MCP fallback resolves inside os.tmpdir() instead of process.cwd() and writes without EACCES', () => {
   const defaultDir = resolveDefaultMcpDataDir({});

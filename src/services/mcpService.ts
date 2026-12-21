@@ -78,6 +78,7 @@ export type McpApprovalStatus =
   | 'rejected'
   | 'expired'
   | 'executed'
+  | 'uncertain'
   | 'failed';
 
 export interface McpApprovalEntry {

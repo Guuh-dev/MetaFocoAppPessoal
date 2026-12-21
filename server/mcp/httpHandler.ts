@@ -10,7 +10,7 @@ import {
   listMcpResourcesForProtocol,
   readMcpResource,
 } from './resources';
-import type { McpStore } from './store';
+import { McpPersistenceError, type McpStore } from './store';
 import { getMcpToolMeta, listMcpToolsForProtocol } from './toolCatalog';
 import {
   extractBearerTokenFromHeader,
@@ -417,6 +417,12 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
   }
 
   router.post('/', async (req, res) => {
+    try {
+      await deps.store.flush();
+    } catch {
+      res.status(503).json(makeJsonRpcError(null, -32603, 'MCP persistence is unconfirmed; verify previous actions before retrying.'));
+      return;
+    }
     const token = authenticate(req, res);
     if (!token) return;
 
@@ -427,6 +433,8 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
     }
 
     try {
+      // Authentication can schedule a token last-used update.
+      await deps.store.flush();
       if (Array.isArray(body)) {
         if (body.length === 0 || body.length > 20) {
           res.status(400).json(makeJsonRpcError(null, -32600, 'Batch size must be between 1 and 20.'));
@@ -434,6 +442,8 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
         }
         const responses: JsonRpcResponse[] = [];
         for (const item of body) {
+          // Stop a batch before another action if a preceding write failed.
+          await deps.store.flush();
           const out = await dispatchSingleRpc(item as JsonRpcRequest, token, req, res);
           if (out) responses.push(out);
         }
@@ -454,6 +464,12 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
       }
       res.status(200).json(out);
     } catch (err) {
+      if (err instanceof McpPersistenceError) {
+        res.status(503).json(makeJsonRpcError(null, -32603,
+          'Persistence is unconfirmed; an action may have completed. Verify before retrying.',
+          { code: 'MCP_ACTION_UNCERTAIN' }));
+        return;
+      }
       res
         .status(500)
         .json(

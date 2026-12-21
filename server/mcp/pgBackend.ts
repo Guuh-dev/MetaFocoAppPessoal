@@ -99,6 +99,11 @@ export const MCP_POSTGRES_MIGRATIONS: readonly string[] = [
     payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS mcp_snapshot_revision (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    revision BIGINT NOT NULL DEFAULT 0
+  )`,
+  `INSERT INTO mcp_snapshot_revision (id, revision) VALUES (1, 0) ON CONFLICT (id) DO NOTHING`,
 ];
 
 const VALID_DOMAINS = new Set<string>(ALL_MCP_DOMAINS);
@@ -109,6 +114,7 @@ const VALID_APPROVAL_STATUSES = new Set<string>([
   'rejected',
   'expired',
   'executed',
+  'uncertain',
   'failed',
 ]);
 const VALID_AUDIT_STATUSES = new Set<string>([
@@ -194,6 +200,7 @@ export class McpPostgresBackend {
   private readonly pool: PgPoolLike;
   private readonly ownsPool: boolean;
   private initialized = false;
+  private revision: string | null = null;
 
   constructor(options: McpPostgresBackendOptions) {
     const env = options.env ?? process.env;
@@ -255,33 +262,52 @@ export class McpPostgresBackend {
       await this.migrate();
     }
 
-    const [tokensRes, policiesRes, approvalsRes, logsRes, stateRes] = await Promise.all([
-      this.pool.query(
+    // Read all tables and the version from one MVCC snapshot.
+    const client = await this.pool.connect();
+    let results: PgQueryResult[];
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      results = await Promise.all([
+      client.query(
         `SELECT id, label, prefix, token_hash, scopes, expires_at, last_used_at, revoked_at, created_at
          FROM mcp_tokens
          ORDER BY created_at DESC`,
       ),
-      this.pool.query(
+      client.query(
         `SELECT domain, policy, updated_at
          FROM mcp_policies`,
       ),
-      this.pool.query(
+      client.query(
         `SELECT id, client_label, tool_name, args_json, summary, status, result_json, created_at, expires_at, resolved_at
          FROM mcp_approvals
          ORDER BY created_at DESC
          LIMIT 100`,
       ),
-      this.pool.query(
+      client.query(
         `SELECT id, client_label, tool_name, status, receipt_id, payload_json, created_at
          FROM mcp_logs
          ORDER BY created_at DESC
          LIMIT 200`,
       ),
-      this.pool.query(
+      client.query(
         `SELECT key, payload_json, updated_at
          FROM mcp_state`,
       ),
-    ]);
+      client.query('SELECT revision::text AS revision FROM mcp_snapshot_revision WHERE id = 1'),
+      ]);
+      await client.query('COMMIT');
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { /* connection may be lost */ }
+      throw err;
+    } finally {
+      client.release();
+    }
+    const [tokensRes, policiesRes, approvalsRes, logsRes, stateRes, revisionRes] = results;
+    const revision = revisionRes.rows[0]?.revision;
+    if (typeof revision !== 'string' || !/^\d+$/.test(revision)) {
+      throw new Error('Invalid MCP snapshot revision');
+    }
+    this.revision = revision;
 
     const tokens: McpTokenRecord[] = tokensRes.rows
       .map((row): McpTokenRecord | null => {
@@ -468,10 +494,19 @@ export class McpPostgresBackend {
     if (!this.initialized) {
       await this.migrate();
     }
+    if (this.revision === null) throw new Error('MCP snapshot must be loaded before writing');
 
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      // The guarded update locks the revision row until commit. Stale writers
+      // fail before modifying any domain tables, including destructive deletes.
+      const nextRevision = await client.query<{ revision: string }>(
+        'UPDATE mcp_snapshot_revision SET revision = revision + 1 WHERE id = 1 AND revision = $1::bigint RETURNING revision::text AS revision',
+        [this.revision],
+      );
+      if (nextRevision.rows.length !== 1) throw new Error('MCP snapshot version conflict');
 
       // 1. Sync mcp_tokens
       const tokenIds = data.tokens.map((t) => t.id);
@@ -640,6 +675,7 @@ export class McpPostgresBackend {
       }
 
       await client.query('COMMIT');
+      this.revision = nextRevision.rows[0].revision;
     } catch (err) {
       try {
         await client.query('ROLLBACK');

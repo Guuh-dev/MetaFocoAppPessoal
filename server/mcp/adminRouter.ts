@@ -4,7 +4,7 @@ import { MCP_PROTOCOL_VERSION } from './httpHandler';
 import type { McpApprovalQueue } from './approvalQueue';
 import type { McpToolExecutor } from './executors';
 import { MCP_DOMAIN_METADATA, type McpPolicyEngine } from './policyEngine';
-import type { McpStore } from './store';
+import { McpPersistenceError, type McpStore } from './store';
 import { MCP_TOOL_CATALOG } from './toolCatalog';
 import type { McpTokenService } from './tokenService';
 import type { McpWorkspaceSnapshot } from './types';
@@ -29,6 +29,29 @@ function resolvePublicMcpUrl(req: express.Request, env: NodeJS.ProcessEnv): stri
   return `${proto}://${host}/mcp`;
 }
 
+// Express 4 does not forward rejected promises from async route handlers.
+function asyncAdminRoute(
+  handler: (req: express.Request, res: express.Response) => Promise<void>,
+  actionMayHaveRun = false,
+): express.RequestHandler {
+  return (req, res, next) => {
+    void handler(req, res).catch((err: unknown) => {
+      if (res.headersSent) return next(err);
+      if (err instanceof McpPersistenceError || actionMayHaveRun) {
+        res.status(503).json({
+          ok: false,
+          code: actionMayHaveRun ? 'MCP_ACTION_UNCERTAIN' : 'MCP_PERSISTENCE_UNCONFIRMED',
+          error: actionMayHaveRun
+            ? 'Não foi possível confirmar o resultado; verifique antes de repetir a ação.'
+            : 'Não foi possível confirmar a persistência.',
+        });
+        return;
+      }
+      res.status(500).json({ ok: false, error: 'Erro interno ao processar operação MCP.' });
+    });
+  };
+}
+
 export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
   const router = express.Router();
   const env = deps.env ?? process.env;
@@ -36,6 +59,14 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
+  });
+
+  // Do not start another mutation while an earlier write is unconfirmed.
+  router.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    void deps.store.flush().then(() => next()).catch(() => {
+      res.status(503).json({ ok: false, code: 'MCP_PERSISTENCE_UNCONFIRMED' });
+    });
   });
 
   router.get('/bootstrap', (req, res) => {
@@ -86,7 +117,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     });
   });
 
-  router.post('/tokens', async (req, res) => {
+  router.post('/tokens', asyncAdminRoute(async (req, res) => {
     try {
       const label = typeof req.body?.label === 'string' ? req.body.label : '';
       const scopes: unknown = req.body?.scopes;
@@ -101,14 +132,18 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
         record: created.record,
       });
     } catch (err) {
+      if (err instanceof McpPersistenceError) {
+        res.status(503).json({ ok: false, code: 'MCP_PERSISTENCE_UNCONFIRMED' });
+        return;
+      }
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Erro ao criar token MCP.',
       });
     }
-  });
+  }));
 
-  router.delete('/tokens/:id', async (req, res) => {
+  router.delete('/tokens/:id', asyncAdminRoute(async (req, res) => {
     const revoked = deps.tokenService.revokeToken(req.params.id);
     if (!revoked) {
       res.status(404).json({ ok: false, error: 'Token MCP não encontrado.' });
@@ -116,9 +151,9 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     }
     await deps.store.flush();
     res.status(200).json({ ok: true, record: revoked });
-  });
+  }));
 
-  router.put('/policies', async (req, res) => {
+  router.put('/policies', asyncAdminRoute(async (req, res) => {
     const updated = deps.policyEngine.updatePolicies({
       policies: req.body?.policies,
       toolOverrides: req.body?.toolOverrides,
@@ -129,7 +164,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       policies: updated.policies,
       toolOverrides: updated.toolOverrides,
     });
-  });
+  }));
 
   router.get('/approvals', (req, res) => {
     const statusParam = typeof req.query.status === 'string' ? req.query.status : undefined;
@@ -150,7 +185,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     });
   });
 
-  router.post('/approvals/:id/approve', async (req, res) => {
+  router.post('/approvals/:id/approve', asyncAdminRoute(async (req, res) => {
     const claimed = deps.approvalQueue.claimForApproval(req.params.id);
     if (!claimed.ok) {
       const statusCode =
@@ -166,8 +201,12 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
 
     const entry = claimed.entry;
     const requestId = `mcp_hitl_${crypto.randomUUID()}`;
+    let executionStarted = false;
 
     try {
+      // A claimed approval must be durable before triggering an external action.
+      await deps.store.flush();
+      executionStarted = true;
       const execResult = await deps.executor.executeTool({
         toolName: entry.toolName,
         args: entry.args,
@@ -226,18 +265,27 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
         pendingClientOps: deps.store.getPendingClientOps(),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erro interno ao executar ação aprovada.';
-      const failedApproval = deps.approvalQueue.markFailed(entry.id, message);
-      await deps.store.flush();
-      res.status(500).json({
+      if (executionStarted) {
+        // An exception may occur after the external service performed the action.
+        // Keep the claim non-retryable and persist uncertainty when possible.
+        try {
+          deps.approvalQueue.markUncertain(entry.id);
+          await deps.store.flush();
+        } catch {
+          // The durable claim remains approved if this write cannot be confirmed.
+        }
+      }
+      res.status(503).json({
         ok: false,
-        error: message,
-        approval: failedApproval,
+        code: executionStarted ? 'MCP_ACTION_UNCERTAIN' : 'MCP_PERSISTENCE_UNCONFIRMED',
+        error: executionStarted
+          ? 'Não foi possível confirmar o resultado; verifique antes de repetir a ação.'
+          : 'Não foi possível confirmar a persistência; a ação não foi iniciada.',
       });
     }
-  });
+  }));
 
-  router.post('/approvals/:id/reject', async (req, res) => {
+  router.post('/approvals/:id/reject', asyncAdminRoute(async (req, res) => {
     const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
     const rejected = deps.approvalQueue.reject(req.params.id, reason);
     if (!rejected.ok) {
@@ -264,7 +312,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     await deps.store.flush();
 
     res.status(200).json({ ok: true, approval: rejected.entry });
-  });
+  }));
 
   router.get('/logs', (req, res) => {
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
@@ -287,7 +335,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
     res.status(200).json({ ok: true, logs });
   });
 
-  router.post('/logs/:id/undo', async (req, res) => {
+  router.post('/logs/:id/undo', asyncAdminRoute(async (req, res) => {
     const result = await deps.executor.undoAuditLog(req.params.id);
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error || result.summary });
@@ -299,9 +347,9 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       summary: result.summary,
       pendingClientOps: deps.store.getPendingClientOps(),
     });
-  });
+  }, true));
 
-  router.post('/sync', async (req, res) => {
+  router.post('/sync', asyncAdminRoute(async (req, res) => {
     const workspacePatch =
       req.body?.workspace && typeof req.body.workspace === 'object'
         ? (req.body.workspace as Partial<McpWorkspaceSnapshot>)
@@ -322,7 +370,7 @@ export function createMcpAdminRouter(deps: McpAdminRouterDeps): express.Router {
       pendingClientOps: synced.pendingClientOps,
       pendingApprovalsCount,
     });
-  });
+  }));
 
   return router;
 }
