@@ -79,6 +79,7 @@ const APPROVAL_STATUS_LABELS: Record<McpApprovalEntry['status'], string> = {
   pending: 'Pendente',
   approved: 'Aprovado',
   executed: 'Executado',
+  uncertain: 'Resultado não confirmado',
   rejected: 'Recusado',
   expired: 'Expirado',
   failed: 'Falhou',

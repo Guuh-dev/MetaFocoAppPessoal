@@ -78,6 +78,7 @@ export type McpApprovalStatus =
   | 'rejected'
   | 'expired'
   | 'executed'
+  | 'uncertain'
   | 'failed';
 
 export interface McpApprovalEntry {
@@ -580,7 +581,7 @@ export async function fetchMcpBootstrap(): Promise<McpBootstrapResponse> {
 
 export async function createMcpToken(input: {
   label: string;
-  scopes?: McpScope[];
+  scopes: McpScope[];
   expiresInDays?: number | null;
 }): Promise<{ ok: true; token: string; record: McpPublicToken }> {
   const res = await apiFetch('/api/mcp/tokens', {

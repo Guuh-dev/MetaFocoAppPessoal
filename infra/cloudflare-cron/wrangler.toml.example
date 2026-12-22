@@ -1,0 +1,13 @@
+name = "meta-v3-cron"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# Runs every 30 minutes (free tier supports up to 3 triggers per Worker)
+crons = ["*/30 * * * *"]
+
+[vars]
+META_BACKEND_URL = "https://metafocoapppessoal.onrender.com"
+
+# Set secret via CLI (never commit):
+# wrangler secret put META_API_KEY

@@ -64,6 +64,10 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { initNativeNotifications, sendTestNotification } from '../services/nativeNotifications';
 import { ORION_FAST_TRANSITION, ORION_SHEET_TRANSITION } from './MotionPrimitives';
 import { ProfessionSelector } from './ProfessionSelector';
+import { PrivacySessionSection } from './PrivacySessionSection';
+import { ProactivitySection } from './ProactivitySection';
+import { BackupRecoverySection } from './BackupRecoverySection';
+import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
 
 const GLASS_THEME_ID = 'glass' as ThemeId;
 const CLEAR_GLASS_TOGGLE_SPRING = {
@@ -97,6 +101,9 @@ interface ProfileSettingsModalProps {
   googleUserEmail?: string | null;
   whatsappConnectedLabel?: string | null;
   pendingMcpApprovals?: number;
+  persistenceHealth?: DurablePersistenceHealth | null;
+  onSyncOutboxNow?: () => Promise<void> | void;
+  onRetryDeadLetters?: () => Promise<void> | void;
   onClose: () => void;
   onOpenCalendarSync: () => void;
   onOpenWhatsApp?: () => void;
@@ -107,8 +114,13 @@ interface ProfileSettingsModalProps {
   onDeleteOrionMemory?: (memoryId: string) => void;
   onClearOrionMemories?: () => void;
   onReplayOnboarding: () => void;
+  accountId?: string;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => boolean | void;
+  onApplyRestoredState?: (result: {
+    nextState: AppState;
+    nextMemories?: OrionMemory[];
+  }) => Promise<void> | void;
   onResetApp: (keepStructure: boolean) => void;
 }
 
@@ -236,6 +248,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   googleUserEmail,
   whatsappConnectedLabel,
   pendingMcpApprovals = 0,
+  persistenceHealth,
+  onSyncOutboxNow,
+  onRetryDeadLetters,
   onClose,
   onOpenCalendarSync,
   onOpenWhatsApp,
@@ -246,8 +261,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   onDeleteOrionMemory,
   onClearOrionMemories,
   onReplayOnboarding,
+  accountId,
   onExportBackup,
   onImportBackup,
+  onApplyRestoredState,
   onResetApp,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -1493,6 +1510,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               )}
             </div>
 
+            <PrivacySessionSection
+              googleConnected={googleConnected}
+              googleUserEmail={googleUserEmail}
+              persistenceHealth={persistenceHealth}
+              onSyncOutboxNow={onSyncOutboxNow}
+              onRetryDeadLetters={onRetryDeadLetters}
+              onExportBackup={onExportBackup}
+            />
+
+            <ProactivitySection />
+
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
               Atualizações OTA
             </p>
@@ -1768,10 +1796,22 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               )}
             </div>
 
-            {/* Backup JSON */}
+            <BackupRecoverySection
+              accountId={accountId || googleUserEmail || 'local'}
+              state={state}
+              orionMemories={savedMemories}
+              onApplyRestoredState={
+                onApplyRestoredState ??
+                (({ nextState }) => {
+                  onImportBackup(JSON.stringify(nextState));
+                })
+              }
+            />
+
+            {/* Backup JSON (compatibilidade legada rápida) */}
             <div className="space-y-2">
               <span className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Segurança dos dados (Backup)
+                Exportação / Importação JSON rápida (legado)
               </span>
               <div className="grid grid-cols-2 gap-2.5">
                 <button

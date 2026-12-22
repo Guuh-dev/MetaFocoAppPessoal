@@ -2,6 +2,7 @@ import {
   getCandidateModelsForLane,
   OrionCapacityError,
 } from './circuitBreaker';
+import type { OrionBudgetTracker } from './budgetTracker';
 import { buildOrionSystemInstruction } from './contextBuilder';
 import { ExecutionLedger } from './executionLedger';
 import { GeminiNativeLLMDriver } from './modelClient';
@@ -83,6 +84,7 @@ export interface OrionAgentLoopInput {
   seedRepos?: GitHubRepoRaw[];
   driver?: LLMDriver;
   apiKey?: string;
+  budgetTracker?: OrionBudgetTracker;
 }
 
 export interface OrionAgentLoopOutput {
@@ -111,6 +113,7 @@ export async function runOrionAgentLoop(
   const route = routeOrionRequest({
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
+    budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatio,
   });
 
   // R8 Guard: Validate upfront that at least one valid model is available for this lane
@@ -162,6 +165,7 @@ export async function runOrionAgentLoop(
       apiKey: input.apiKey || process.env.GEMINI_API_KEY || '',
       fallbackModels: route.fallbackModels,
       thinkingLevel: route.thinkingLevel,
+      budgetTracker: input.budgetTracker,
     });
 
   const previousSteps: Array<{

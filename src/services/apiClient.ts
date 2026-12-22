@@ -81,6 +81,22 @@ export function normalizeBackendUrl(raw: string | null | undefined): string {
 }
 
 /**
+ * Returns true when the URL uses plaintext HTTP against a non-loopback host.
+ */
+export function isInsecureRemoteBackendUrl(raw: string | null | undefined): boolean {
+  const normalized = normalizeBackendUrl(raw);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Convenience helper for user-entered URLs in Settings: automatically prepends
  * `https://` only when the input looks like a bare hostname (e.g. `app.onrender.com`),
  * then runs strict `normalizeBackendUrl` validation.
@@ -282,9 +298,39 @@ export async function apiFetch(
 ): Promise<Response> {
   const url = resolveApiUrl(path, overrideConfig);
   const headers = buildApiHeaders(init.headers, overrideConfig);
+  const rawPath = path.trim();
+  if (/^[\\/]{2}/.test(rawPath) || rawPath.includes('\\') || CONTROL_OR_SPACE_REGEX.test(rawPath)) {
+    throw new Error('Destino da API inválido.');
+  }
+  if (/^https?:\/\//i.test(rawPath)) {
+    const configuredBase = overrideConfig?.backendUrl !== undefined
+      ? normalizeBackendUrl(overrideConfig.backendUrl)
+      : normalizeBackendUrl(getServerConnectionConfig().backendUrl);
+    const currentOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined;
+    const trustedBase = configuredBase || currentOrigin;
+    try {
+      const target = new URL(url);
+      if (target.username || target.password || !trustedBase || target.origin !== new URL(trustedBase).origin) {
+        throw new Error('Destino da API não autorizado.');
+      }
+    } catch {
+      throw new Error('Destino da API não autorizado.');
+    }
+  }
+  const hasAuth = Object.keys(headers).some((name) =>
+    ['authorization', 'x-meta-api-key', 'x-api-key'].includes(name.toLowerCase()),
+  );
+  const securityUrl = url.startsWith('/') && typeof window !== 'undefined' && window.location?.href
+    ? new URL(url, window.location.href).href
+    : url;
+  if (hasAuth && isInsecureRemoteBackendUrl(securityUrl)) {
+    throw new Error('Por segurança, credenciais exigem HTTPS para servidores remotos.');
+  }
   const hasHeaders = Object.keys(headers).length > 0;
   return fetch(url, {
     ...init,
+    // Custom credential headers are not necessarily stripped on cross-origin redirects.
+    redirect: 'error',
     ...(hasHeaders ? { headers } : {}),
   });
 }
@@ -396,6 +442,19 @@ export async function testServerConnection(
       googleOAuthConfigured: false,
       endpoint,
       error: 'Configure a URL HTTPS do servidor META antes de testar no app nativo.',
+    };
+  }
+
+  if (isCapacitorNativeRuntime() && isInsecureRemoteBackendUrl(endpoint)) {
+    return {
+      ok: false,
+      reachable: false,
+      authenticated: false,
+      authRequired: false,
+      aiConfigured: false,
+      googleOAuthConfigured: false,
+      endpoint,
+      error: 'Por segurança, o app nativo exige HTTPS para servidores remotos.',
     };
   }
 
@@ -544,3 +603,630 @@ export async function testServerConnection(
     globalThis.clearTimeout(timer);
   }
 }
+
+export interface OwnerSessionStatusResult {
+  ok: boolean;
+  authenticated: boolean;
+  expiresAt?: string;
+  status?: number;
+  error?: string;
+}
+
+function resolveSecureSessionEndpoint(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): string {
+  const endpoint = resolveApiUrl('/api/auth/session', overrideConfig);
+  const fullUrl =
+    endpoint.startsWith('/') && typeof window !== 'undefined' && window.location?.href
+      ? new URL(endpoint, window.location.href).href
+      : endpoint;
+  if (isInsecureRemoteBackendUrl(fullUrl)) {
+    throw new Error('Sessão do proprietário exige HTTPS em servidores remotos.');
+  }
+  return endpoint;
+}
+
+/**
+ * Exchanges a Google OIDC ID token for an HttpOnly `__Host-meta_session` cookie.
+ * Never persists any session credential in `localStorage` or `sessionStorage`.
+ */
+export async function createOwnerSession(
+  idToken: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OwnerSessionStatusResult> {
+  const trimmedToken = typeof idToken === 'string' ? idToken.trim() : '';
+  if (!trimmedToken) {
+    return { ok: false, authenticated: false, error: 'Token de identidade Google ausente.' };
+  }
+  const endpoint = resolveSecureSessionEndpoint(overrideConfig);
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    credentials: 'include',
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: trimmedToken }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || payload.ok !== true) {
+    return {
+      ok: false,
+      authenticated: false,
+      status: res.status,
+      error: payload.error || `Falha ao autenticar sessão (HTTP ${res.status}).`,
+    };
+  }
+  resetProtectedBackendAuthCache();
+  return { ok: true, authenticated: true, status: res.status };
+}
+
+/**
+ * Checks active owner session status using the HttpOnly cookie without touching `localStorage`.
+ */
+export async function fetchOwnerSessionStatus(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OwnerSessionStatusResult> {
+  const endpoint = resolveSecureSessionEndpoint(overrideConfig);
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    expiresAt?: string;
+    error?: string;
+  };
+  if (!res.ok || payload.ok !== true) {
+    return {
+      ok: false,
+      authenticated: false,
+      status: res.status,
+      error: payload.error || `Sessão inativa (HTTP ${res.status}).`,
+    };
+  }
+  return {
+    ok: true,
+    authenticated: true,
+    expiresAt: typeof payload.expiresAt === 'string' ? payload.expiresAt : undefined,
+    status: res.status,
+  };
+}
+
+/**
+ * Revokes the current HttpOnly owner session on the server and clears the browser cookie.
+ */
+export async function revokeOwnerSession(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OwnerSessionStatusResult> {
+  const endpoint = resolveSecureSessionEndpoint(overrideConfig);
+  const res = await fetch(endpoint, {
+    method: 'DELETE',
+    credentials: 'include',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  resetProtectedBackendAuthCache();
+  if (!res.ok || payload.ok !== true) {
+    return {
+      ok: false,
+      authenticated: false,
+      status: res.status,
+      error: payload.error || `Falha ao encerrar sessão (HTTP ${res.status}).`,
+    };
+  }
+  return { ok: true, authenticated: false, status: res.status };
+}
+
+export interface OrionPrivacyBudgetStatus {
+  ok: boolean;
+  status?: number;
+  budget?: {
+    dateKey: string;
+    totalTokens: number;
+    dailyTokenBudget: number | null;
+    utilizationRatio: number;
+    requestsCount: number;
+  };
+  privacy?: {
+    billingTier: 'free' | 'paid';
+    trainingOptOutGuaranteed: boolean;
+    storeStatelessDefault: boolean;
+  };
+  error?: string;
+}
+
+/**
+ * Fetches Orion daily token budget and Gemini privacy tier metadata from `/api/orion/budget`.
+ * Uses `credentials: 'include'` and existing API headers so it works in both `owner_session`
+ * and legacy `META_API_KEY` modes without exposing or caching sensitive credentials.
+ */
+export async function fetchOrionPrivacyBudgetStatus(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OrionPrivacyBudgetStatus> {
+  try {
+    const res = await apiFetch(
+      '/api/orion/budget',
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      budget?: OrionPrivacyBudgetStatus['budget'];
+      privacy?: OrionPrivacyBudgetStatus['privacy'];
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return {
+        ok: false,
+        status: res.status,
+        error: payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      budget: payload.budget,
+      privacy: payload.privacy,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Não foi possível consultar privacidade e orçamento.',
+    };
+  }
+}
+
+export interface OwnerSessionConfigResult {
+  ok: boolean;
+  authMode?: 'owner_session' | 'api_key';
+  ownerSessionConfigured?: boolean;
+  googleClientId?: string | null;
+  error?: string;
+}
+
+/**
+ * Fetches non-secret session discovery metadata (`authMode`, public `googleClientId`)
+ * so the frontend can render the official Sign In with Google (GIS) button.
+ */
+export async function fetchOwnerSessionConfig(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OwnerSessionConfigResult> {
+  try {
+    const res = await apiFetch(
+      '/api/auth/session/config',
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      authMode?: 'owner_session' | 'api_key';
+      ownerSessionConfigured?: boolean;
+      googleClientId?: string | null;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return {
+        ok: false,
+        error: payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      authMode: payload.authMode,
+      ownerSessionConfigured: Boolean(payload.ownerSessionConfigured),
+      googleClientId: typeof payload.googleClientId === 'string' && payload.googleClientId.trim()
+        ? payload.googleClientId.trim()
+        : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Não foi possível consultar a configuração de autenticação.',
+    };
+  }
+}
+
+// ── P3: Orion Proactivity API Client Helpers ─────────────────────────────────
+
+export type ProactivityAutomationKind =
+  | 'morning_briefing'
+  | 'evening_briefing'
+  | 'weekly_review'
+  | 'monthly_close'
+  | 'deadline_alert'
+  | 'custom_routine';
+
+export interface ProactivityRuleDto {
+  id: string;
+  name: string;
+  kind: ProactivityAutomationKind;
+  enabled: boolean;
+  paused?: boolean;
+  timezone: string;
+  hour: number;
+  minute: number;
+  daysOfWeek?: number[];
+  dayOfMonth?: number;
+  catchUpMinutes?: number;
+  quietHours?: {
+    startHour: number;
+    endHour: number;
+  };
+}
+
+export interface ProactivityRunDto {
+  idempotencyKey: string;
+  ruleId: string;
+  ruleName: string;
+  kind: ProactivityAutomationKind;
+  status:
+    | 'running'
+    | 'succeeded'
+    | 'failed'
+    | 'interrupted'
+    | 'halted_kill_switch'
+    | 'skipped_quiet_hours'
+    | 'skipped_paused'
+    | 'duplicate';
+  executedAtIso: string;
+  attempts: number;
+  maxAttempts: number;
+  durationMs: number;
+  nextRetryAtIso?: string;
+  error?: string;
+  output?: {
+    summary: string;
+    deliveredChannel?: 'in_app' | 'push' | 'telegram' | 'none';
+    details?: Record<string, unknown>;
+  };
+}
+
+export interface ProactivityKillSwitchDto {
+  active: boolean;
+  reason?: string;
+  updatedAtIso?: string;
+}
+
+export interface ProactivityNotificationDto {
+  id: string;
+  ruleId: string;
+  idempotencyKey: string;
+  kind: ProactivityAutomationKind;
+  title: string;
+  body: string;
+  channel: 'in_app' | 'push' | 'telegram';
+  createdAtIso: string;
+  readAtIso?: string;
+}
+
+export interface ProactivityOverviewResult {
+  ok: boolean;
+  storage?: 'postgres' | 'memory';
+  killSwitch?: ProactivityKillSwitchDto;
+  rules?: ProactivityRuleDto[];
+  runs?: ProactivityRunDto[];
+  notifications?: ProactivityNotificationDto[];
+  error?: string;
+}
+
+export async function fetchProactivityOverview(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<ProactivityOverviewResult> {
+  try {
+    const [rulesRes, runsRes, notifRes] = await Promise.all([
+      apiFetch('/api/automations/rules', { method: 'GET', credentials: 'include', cache: 'no-store' }, overrideConfig),
+      apiFetch('/api/automations/runs?limit=25', { method: 'GET', credentials: 'include', cache: 'no-store' }, overrideConfig),
+      apiFetch('/api/automations/notifications?limit=20', { method: 'GET', credentials: 'include', cache: 'no-store' }, overrideConfig),
+    ]);
+
+    if (!rulesRes.ok) {
+      const errPayload = (await rulesRes.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, error: errPayload.error || `Servidor respondeu com HTTP ${rulesRes.status}.` };
+    }
+
+    const rulesPayload = (await rulesRes.json().catch(() => ({}))) as {
+      ok?: boolean;
+      storage?: 'postgres' | 'memory';
+      killSwitch?: ProactivityKillSwitchDto;
+      rules?: ProactivityRuleDto[];
+    };
+    const runsPayload = (await runsRes.json().catch(() => ({}))) as {
+      runs?: ProactivityRunDto[];
+    };
+    const notifPayload = (await notifRes.json().catch(() => ({}))) as {
+      notifications?: ProactivityNotificationDto[];
+    };
+
+    return {
+      ok: true,
+      storage: rulesPayload.storage ?? 'memory',
+      killSwitch: rulesPayload.killSwitch ?? { active: false },
+      rules: Array.isArray(rulesPayload.rules) ? rulesPayload.rules : [],
+      runs: Array.isArray(runsPayload.runs) ? runsPayload.runs : [],
+      notifications: Array.isArray(notifPayload.notifications) ? notifPayload.notifications : [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Não foi possível carregar automações do servidor.',
+    };
+  }
+}
+
+export async function saveProactivityRule(
+  rule: ProactivityRuleDto,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; rule?: ProactivityRuleDto; error?: string }> {
+  try {
+    const res = await apiFetch(
+      `/api/automations/rules/${encodeURIComponent(rule.id)}`,
+      {
+        method: 'PUT',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rule),
+      },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      rule?: ProactivityRuleDto;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `Falha ao salvar regra (HTTP ${res.status}).` };
+    }
+    return { ok: true, rule: payload.rule };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro ao salvar regra.' };
+  }
+}
+
+export async function deleteProactivityRule(
+  ruleId: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(
+      `/api/automations/rules/${encodeURIComponent(ruleId)}`,
+      { method: 'DELETE', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `Falha ao remover regra (HTTP ${res.status}).` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro ao remover regra.' };
+  }
+}
+
+export async function toggleProactivityKillSwitch(
+  active: boolean,
+  reason?: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; killSwitch?: ProactivityKillSwitchDto; error?: string }> {
+  try {
+    const res = await apiFetch(
+      '/api/automations/kill-switch',
+      {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active, ...(reason ? { reason } : {}) }),
+      },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      killSwitch?: ProactivityKillSwitchDto;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `Falha ao atualizar Kill Switch (HTTP ${res.status}).` };
+    }
+    return { ok: true, killSwitch: payload.killSwitch };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro ao atualizar Kill Switch.' };
+  }
+}
+
+export async function triggerProactivityTick(
+  params?: { execute?: boolean; nowIso?: string },
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{
+  ok: boolean;
+  dueCount?: number;
+  executedCount?: number;
+  killSwitchActive?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch(
+      '/api/automations/tick',
+      {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          useStoredRules: true,
+          execute: params?.execute !== false,
+          ...(params?.nowIso ? { nowIso: params.nowIso } : {}),
+        }),
+      },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      dueCount?: number;
+      executedRuns?: unknown[];
+      killSwitchActive?: boolean;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `Falha ao executar tick (HTTP ${res.status}).` };
+    }
+    return {
+      ok: true,
+      dueCount: payload.dueCount ?? 0,
+      executedCount: Array.isArray(payload.executedRuns) ? payload.executedRuns.length : 0,
+      killSwitchActive: Boolean(payload.killSwitchActive),
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro ao disparar tick.' };
+  }
+}
+
+export async function ackProactivityNotification(
+  notificationId: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(
+      `/api/automations/notifications/${encodeURIComponent(notificationId)}/ack`,
+      { method: 'POST', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `Falha ao confirmar notificação (HTTP ${res.status}).` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro ao marcar notificação.' };
+  }
+}
+
+// ── P5: Encrypted Backup Metadata Registry Client Helpers ────────────────────
+
+export interface BackupMetadataDto {
+  id: string;
+  accountId: string;
+  label: string;
+  kind: 'manual' | 'auto' | 'pre_restore';
+  schemaVersion: number;
+  byteSize: number;
+  outerSha256: string;
+  domains: string[];
+  hasRecoveryKeySlot: boolean;
+  integrityStatus: 'verified' | 'unverified' | 'corrupted';
+  storageTarget: 'local_indexeddb' | 'local_file' | 'cloudflare_r2';
+  createdAtIso: string;
+  verifiedAtIso?: string;
+}
+
+export async function fetchBackupMetadataList(
+  accountId: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{
+  ok: boolean;
+  storage?: 'postgres' | 'memory';
+  r2Configured?: boolean;
+  backups?: BackupMetadataDto[];
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch(
+      `/api/backups/metadata?accountId=${encodeURIComponent(accountId)}`,
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      storage?: 'postgres' | 'memory';
+      r2Configured?: boolean;
+      backups?: BackupMetadataDto[];
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return { ok: false, error: payload.error || `HTTP ${res.status}` };
+    }
+    return {
+      ok: true,
+      storage: payload.storage ?? 'memory',
+      r2Configured: Boolean(payload.r2Configured),
+      backups: Array.isArray(payload.backups) ? payload.backups : [],
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+
+export async function syncBackupMetadataRecord(
+  record: BackupMetadataDto,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(
+      '/api/backups/metadata',
+      {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...record, sha256: record.outerSha256 }),
+      },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    return res.ok && payload.ok === true
+      ? { ok: true }
+      : { ok: false, error: payload.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+
+export async function markBackupMetadataVerified(
+  backupId: string,
+  params: { accountId: string; integrityStatus: 'verified' | 'corrupted'; verifiedAtIso?: string },
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(
+      `/api/backups/metadata/${encodeURIComponent(backupId)}/verify`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    return res.ok && payload.ok === true
+      ? { ok: true }
+      : { ok: false, error: payload.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+
+export async function deleteBackupMetadataRecord(
+  backupId: string,
+  accountId: string,
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(
+      `/api/backups/metadata/${encodeURIComponent(backupId)}?accountId=${encodeURIComponent(accountId)}`,
+      { method: 'DELETE', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    return res.ok && payload.ok === true
+      ? { ok: true }
+      : { ok: false, error: payload.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+

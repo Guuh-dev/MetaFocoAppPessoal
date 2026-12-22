@@ -2,8 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { Activity, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { createChatThreadSyncQueue, mergeLoadedChatMessages } from './utils/chatThreadSyncQueue';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
 import {
@@ -54,6 +55,9 @@ import {
   validateBackupState,
 } from './utils/metaEngine';
 import { getRankSummary } from './utils/rankHelpers';
+import { readInitialState, type InitialStateResult } from './utils/localStateRecovery';
+import { reportCloudSyncFailures } from './utils/cloudSyncStatus';
+import { executeCalendarActionOnce } from './utils/calendarActionExecution';
 import {
   generateCustomICS,
   isBrokenCalendarMetadataTitle,
@@ -97,6 +101,7 @@ import {
   createDirectGoogleCalendarEvent,
   deleteMissionFromGoogleCalendar,
   getAccessTokenForGoogleAccount,
+  getPrimaryGoogleAccountEmail,
   getCalendarAccessToken,
   getPrimaryGoogleSessionHandle,
   initGoogleCalendarAuth,
@@ -122,27 +127,51 @@ import {
 import { BottomNav } from './components/BottomNav';
 import { HomeView } from './components/HomeView';
 import { ChatView } from './components/ChatView';
-import { RpgShopView } from './components/RpgShopView';
-import { WeekView } from './components/WeekView';
-import { InsightsView } from './components/InsightsView';
-import { McpView } from './components/McpView';
 import { MissionModal } from './components/MissionModal';
-import { AIPlannerModal } from './components/AIPlannerModal';
-import { FocusModeModal } from './components/FocusModeModal';
 import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
 import { syncNativeNotifications } from './services/nativeNotifications';
 import {
-  ProfileSettingsModal,
-  type ProfessionPromptLaunchPayload,
-} from './components/ProfileSettingsModal';
-import {
-  OnboardingFlow,
-  type OnboardingCompletionPayload,
-} from './components/OnboardingFlow';
-import { CalendarSyncModal } from './components/CalendarSyncModal';
-import { WhatsAppConnectModal } from './components/WhatsAppConnectModal';
+  getSharedAppPersistenceBridge,
+  type CloudOutboxDispatcher,
+  type DurableCloudOutboxInput,
+  type DurablePersistenceHealth,
+} from './services/persistence/appPersistenceBridge';
+import type { ProfessionPromptLaunchPayload } from './components/ProfileSettingsModal';
+import type { OnboardingCompletionPayload } from './components/OnboardingFlow';
 import { AttributeModal, HabitModal, RewardModal } from './components/EntityModals';
+
+const ProfileSettingsModal = lazy(() =>
+  import('./components/ProfileSettingsModal').then((m) => ({ default: m.ProfileSettingsModal })),
+);
+
+const RpgShopView = lazy(() =>
+  import('./components/RpgShopView').then((m) => ({ default: m.RpgShopView })),
+);
+const WeekView = lazy(() =>
+  import('./components/WeekView').then((m) => ({ default: m.WeekView })),
+);
+const InsightsView = lazy(() =>
+  import('./components/InsightsView').then((m) => ({ default: m.InsightsView })),
+);
+const McpView = lazy(() =>
+  import('./components/McpView').then((m) => ({ default: m.McpView })),
+);
+const OnboardingFlow = lazy(() =>
+  import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
+);
+const AIPlannerModal = lazy(() =>
+  import('./components/AIPlannerModal').then((m) => ({ default: m.AIPlannerModal })),
+);
+const CalendarSyncModal = lazy(() =>
+  import('./components/CalendarSyncModal').then((m) => ({ default: m.CalendarSyncModal })),
+);
+const FocusModeModal = lazy(() =>
+  import('./components/FocusModeModal').then((m) => ({ default: m.FocusModeModal })),
+);
+const WhatsAppConnectModal = lazy(() =>
+  import('./components/WhatsAppConnectModal').then((m) => ({ default: m.WhatsAppConnectModal })),
+);
 import { fetchWhatsAppStatus } from './services/whatsappService';
 import {
   McpApiError,
@@ -151,21 +180,6 @@ import {
   reconcileMcpPendingOps,
   syncMcpWorkspace,
 } from './services/mcpService';
-
-function loadInitialState(): AppState {
-  try {
-    window.localStorage.removeItem('meta_personal_app_state_v1');
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (!saved) {
-      return createNewUserInitialState(new Date());
-    }
-    const parsed = validateBackupState(JSON.parse(saved));
-    if (parsed) return parsed;
-  } catch {
-    // Fallback cleanly to fresh new-user state if localStorage JSON is corrupt
-  }
-  return createNewUserInitialState(new Date());
-}
 
 function makeId(prefix: string): string {
   return sanitizeFirestoreId(
@@ -329,8 +343,70 @@ function RetainedTab({
 }
 
 export default function App() {
+  const [initial, setInitial] = useState<InitialStateResult>(() => {
+    try {
+      return readInitialState(window.localStorage);
+    } catch {
+      return { status: 'recovery', raw: null, reason: 'unavailable' };
+    }
+  });
+
+  if (initial.status === 'recovery') {
+    return (
+      <main style={{ maxWidth: 600, margin: '4rem auto', padding: '1.5rem', fontFamily: 'sans-serif' }}>
+        <h1>Não foi possível abrir seus dados</h1>
+        <p role="alert">
+          {initial.reason === 'legacy'
+            ? 'Encontramos dados de uma versão anterior. Eles foram preservados e precisam de uma migração segura.'
+            : initial.reason === 'invalid'
+              ? 'Os dados locais estão inválidos ou incompletos. O original foi preservado e não será substituído.'
+              : 'O armazenamento local está indisponível. Verifique as permissões e tente novamente.'}
+        </p>
+        {initial.raw !== null && (
+          <button type="button" onClick={() => triggerBlobDownload('meta-dados-recuperacao.json', 'application/json', initial.raw!)}>
+            Baixar dados originais
+          </button>
+        )}{' '}
+        <button type="button" onClick={() => {
+          try { setInitial(readInitialState(window.localStorage)); }
+          catch { setInitial({ status: 'recovery', raw: null, reason: 'unavailable' }); }
+        }}>
+          Tentar novamente
+        </button>
+      </main>
+    );
+  }
+  return <MetaApp initialState={initial.state} />;
+}
+
+function MetaApp({ initialState }: { initialState: AppState }) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(loadInitialState()));
+  const [state, setState] = useState<AppState>(() => normalizeStateWithThreads(initialState));
+  const [storageWriteFailed, setStorageWriteFailed] = useState(false);
+  const [cloudSyncFailed, setCloudSyncFailed] = useState(false);
+  const [persistenceHealth, setPersistenceHealth] = useState<DurablePersistenceHealth | null>(null);
+  const [durableHydrated, setDurableHydrated] = useState(false);
+  const hadLocalStorageOnBootRef = useRef<boolean>(
+    (() => {
+      try {
+        return typeof window !== 'undefined' && Boolean(window.localStorage.getItem(STORAGE_KEY));
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  const persistenceBridgeRef = useRef(getSharedAppPersistenceBridge());
+  const stagedOutboxOpsRef = useRef<DurableCloudOutboxInput[]>([]);
+  const latestCloudUidRef = useRef<string | null>(null);
+  const [threadSyncRevision, setThreadSyncRevision] = useState(0);
+  const threadSyncQueue = useRef<ReturnType<typeof createChatThreadSyncQueue> | null>(null);
+  if (!threadSyncQueue.current) {
+    threadSyncQueue.current = createChatThreadSyncQueue({
+      updateMeta: updateChatThreadMetaInCloud,
+      appendMessage: appendChatMessageToCloud,
+      onFailure: () => setCloudSyncFailed(true),
+    });
+  }
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
@@ -399,6 +475,79 @@ export default function App() {
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
   const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
   const [cloudUser, setCloudUser] = useState<GoogleCalendarUser | null>(null);
+  latestCloudUidRef.current = cloudUser?.uid || null;
+
+  const cloudOutboxDispatcherRef = useRef<CloudOutboxDispatcher>({
+    updateChatThreadMeta: updateChatThreadMetaInCloud,
+    appendChatMessage: appendChatMessageToCloud,
+    deleteChatThread: deleteChatThreadFromCloud,
+    saveOrionMemory: saveOrionMemoryToCloud,
+    deleteOrionMemory: deleteOrionMemoryFromCloud,
+  });
+
+  const drainDurableOutboxForActiveAccount = async (explicitUid?: string | null) => {
+    const uid = explicitUid ?? latestCloudUidRef.current;
+    if (!uid) {
+      const health = await persistenceBridgeRef.current.getHealth(null, storageWriteFailed);
+      setPersistenceHealth(health);
+      return;
+    }
+    const { result, health } = await persistenceBridgeRef.current.drainCloudOutbox({
+      accountId: uid,
+      getActiveAccountId: () => latestCloudUidRef.current,
+      dispatcher: cloudOutboxDispatcherRef.current,
+    });
+    setPersistenceHealth(health);
+    if (result.failed > 0 || health.deadLetterCount > 0) {
+      setCloudSyncFailed(true);
+    } else if (health.pendingOutboxCount === 0 && health.deadLetterCount === 0) {
+      setCloudSyncFailed(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const hydrated = await persistenceBridgeRef.current.hydrateForAccount({
+        accountId: cloudUser?.uid || null,
+      });
+      if (cancelled) return;
+      if (hydrated.snapshotState && !hadLocalStorageOnBootRef.current) {
+        hadLocalStorageOnBootRef.current = true;
+        setState(normalizeStateWithThreads(hydrated.snapshotState));
+      }
+      setPersistenceHealth(hydrated.health);
+      if (hydrated.health.quotaExceeded) {
+        setStorageWriteFailed(true);
+      }
+      setDurableHydrated(true);
+      if (cloudUser?.uid && hydrated.health.pendingOutboxCount > 0) {
+        await drainDurableOutboxForActiveAccount(cloudUser.uid);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudUser?.uid]);
+
+  useEffect(() => {
+    const queue = threadSyncQueue.current;
+    queue?.setActiveUser(cloudUser?.uid || null);
+    return () => queue?.setActiveUser(null);
+  }, [cloudUser?.uid]);
+  useEffect(() => {
+    if (cloudUser?.uid) void threadSyncQueue.current?.drain(state.chatThreads || []);
+  }, [cloudUser?.uid, state.chatThreads, threadSyncRevision]);
+  useEffect(() => {
+    const retry = () => {
+      if (cloudUser?.uid) {
+        setThreadSyncRevision((value) => value + 1);
+        void drainDurableOutboxForActiveAccount(cloudUser.uid);
+      }
+    };
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [cloudUser?.uid]);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
   const [googleCalendarDiagnostics, setGoogleCalendarDiagnostics] =
     useState<GoogleCalendarSyncDiagnostics | null>(null);
@@ -466,14 +615,35 @@ export default function App() {
     levelUpTimerRef.current = window.setTimeout(() => setLevelUpBanner(null), 4200);
   };
 
-  // Persist state to localStorage
+  // Persist state transactionally to IndexedDB (+ staged durable outbox) and best-effort localStorage mirror
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [state]);
+    if (!durableHydrated) return;
+    const outboxBatch = stagedOutboxOpsRef.current.splice(0, stagedOutboxOpsRef.current.length);
+    const activeUid = latestCloudUidRef.current;
+    let cancelled = false;
+
+    void (async () => {
+      const committed = await persistenceBridgeRef.current.commitStateAndOutbox({
+        accountId: activeUid,
+        state,
+        outboxOps: outboxBatch,
+      });
+      if (cancelled) return;
+      setPersistenceHealth(committed.health);
+      if (!committed.ok) {
+        setStorageWriteFailed(true);
+      } else {
+        setStorageWriteFailed(false);
+        if (activeUid && outboxBatch.length > 0) {
+          await drainDurableOutboxForActiveAccount(activeUid);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [state, durableHydrated]);
 
   const showOnboarding = state.onboardingCompleted === false || replayOnboardingOpen;
   const effectiveTheme = showOnboarding
@@ -721,11 +891,10 @@ export default function App() {
           return {
             ...prev,
             orionMemories: Array.from(byId.values())
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .slice(0, 80),
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
           };
         });
-      });
+      }, () => setCloudSyncFailed(true));
 
       unsubThreads = subscribeOrionChatThreads(uid, (cloudThreads) => {
         if (cloudThreads.length === 0) return;
@@ -751,13 +920,13 @@ export default function App() {
           merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           return {
             ...prev,
-            chatThreads: merged.slice(0, 40),
+            chatThreads: merged,
             activeChatId: prev.activeChatId || merged[0]?.id,
           };
         });
-      });
+      }, () => setCloudSyncFailed(true));
     } catch {
-      // Firestore error already logged via handleFirestoreError; local state stays intact
+      setCloudSyncFailed(true);
     }
 
     return () => {
@@ -1039,14 +1208,10 @@ export default function App() {
           if (cloudMsgs.length === 0) return;
           setState((prev) => ({
             ...prev,
-            chatThreads: (prev.chatThreads || []).map((t) =>
-              t.id === chatId ? { ...t, messages: cloudMsgs } : t,
-            ),
+            chatThreads: mergeLoadedChatMessages(prev.chatThreads || [], chatId, cloudMsgs),
           }));
         })
-        .catch(() => {
-          // Ignore cloud read fallback error; local state remains usable
-        });
+        .catch(() => setCloudSyncFailed(true));
     }
   };
 
@@ -1067,13 +1232,21 @@ export default function App() {
     const fresh = { ...createEmptyThread(), mode };
     setState((prev) => ({
       ...prev,
-      chatThreads: [fresh, ...(prev.chatThreads || [])].slice(0, 40),
+      chatThreads: [fresh, ...(prev.chatThreads || [])],
       activeChatId: fresh.id,
       chatMessages: [],
     }));
   };
 
   const handleDeleteChatThread = (chatId: string) => {
+    if (cloudUser?.uid) {
+      stagedOutboxOpsRef.current.push({
+        entityType: 'chat_thread',
+        entityId: chatId,
+        action: 'delete',
+        payload: { chatId },
+      });
+    }
     setState((prev) => {
       const remaining = (prev.chatThreads || []).filter((t) => t.id !== chatId);
       const nextThreads = remaining.length > 0 ? remaining : [createEmptyThread()];
@@ -1086,9 +1259,6 @@ export default function App() {
       };
     });
 
-    if (cloudUser?.uid) {
-      void deleteChatThreadFromCloud(cloudUser.uid, chatId).catch(() => {});
-    }
     showToast('Conversa removida');
   };
 
@@ -1098,8 +1268,19 @@ export default function App() {
     newAppendedMessages?: ChatMessage[],
   ) => {
     const targetId = activeChatThread.id;
-    let updatedThreadSnapshot: ChatThread | null = null;
-
+    const syncRevision = cloudUser?.uid
+      ? threadSyncQueue.current!.enqueue(cloudUser.uid, targetId, newAppendedMessages)
+      : null;
+    if (cloudUser?.uid && Array.isArray(newAppendedMessages) && newAppendedMessages.length > 0 && !isOnline) {
+      for (const message of newAppendedMessages) {
+        stagedOutboxOpsRef.current.push({
+          entityType: 'chat_message',
+          entityId: message.id,
+          action: 'upsert',
+          payload: { chatId: targetId, message },
+        });
+      }
+    }
     setState((prev) => {
       const list =
         Array.isArray(prev.chatThreads) && prev.chatThreads.length > 0
@@ -1107,7 +1288,7 @@ export default function App() {
           : [activeChatThread];
       const nextList = list.map((t) => {
         if (t.id !== targetId) return t;
-        const nextMessages = updater(t.messages || []).slice(-60);
+        const nextMessages = updater(t.messages || []);
         const nextThread: ChatThread = {
           ...t,
           title: deriveChatTitle(nextMessages, t.title || 'Nova conversa'),
@@ -1115,34 +1296,19 @@ export default function App() {
           messages: nextMessages,
           updatedAt: new Date().toISOString(),
         };
-        updatedThreadSnapshot = nextThread;
-        return nextThread;
+        return syncRevision === null ? nextThread : threadSyncQueue.current!.markCommitted(nextThread, syncRevision);
       });
 
       nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return {
         ...prev,
-        chatThreads: nextList.slice(0, 40),
+        chatThreads: nextList,
         activeChatId: targetId,
-        chatMessages: updatedThreadSnapshot?.messages || prev.chatMessages,
+        chatMessages: nextList.find((thread) => thread.id === targetId)?.messages || prev.chatMessages,
       };
     });
 
-    if (cloudUser?.uid && updatedThreadSnapshot) {
-      const snap = updatedThreadSnapshot as ChatThread;
-      void updateChatThreadMetaInCloud(cloudUser.uid, snap)
-        .then(() => {
-          if (newAppendedMessages && newAppendedMessages.length > 0) {
-            return Promise.allSettled(
-              newAppendedMessages.map((msg) =>
-                appendChatMessageToCloud(cloudUser.uid, snap.id, msg),
-              ),
-            );
-          }
-          return undefined;
-        })
-        .catch(() => {});
-    }
+    if (syncRevision !== null) setThreadSyncRevision((revision) => revision + 1);
   };
 
   const handleSaveOrionMemories = (
@@ -1151,16 +1317,21 @@ export default function App() {
     const { nextMemories, added } = mergeUniqueMemories(state.orionMemories || [], items);
     if (added.length === 0) return [];
 
+    if (cloudUser?.uid) {
+      for (const mem of added) {
+        stagedOutboxOpsRef.current.push({
+          entityType: 'memory',
+          entityId: mem.id,
+          action: 'upsert',
+          payload: { memory: mem },
+        });
+      }
+    }
+
     setState((prev) => ({
       ...prev,
       orionMemories: nextMemories,
     }));
-
-    if (cloudUser?.uid) {
-      void Promise.allSettled(
-        added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)),
-      );
-    }
 
     if (items.some((i) => i.source === 'usuario')) {
       showToast('Memória salva no Orion');
@@ -1169,27 +1340,37 @@ export default function App() {
   };
 
   const handleDeleteOrionMemory = (memoryId: string) => {
+    if (cloudUser?.uid) {
+      stagedOutboxOpsRef.current.push({
+        entityType: 'memory',
+        entityId: memoryId,
+        action: 'delete',
+        payload: { memoryId },
+      });
+    }
     setState((prev) => ({
       ...prev,
       orionMemories: (prev.orionMemories || []).filter((m) => m.id !== memoryId),
     }));
-    if (cloudUser?.uid) {
-      void deleteOrionMemoryFromCloud(cloudUser.uid, memoryId).catch(() => {});
-    }
     showToast('Memória removida');
   };
 
   const handleClearOrionMemories = () => {
     const currentIds = (state.orionMemories || []).map((m) => m.id);
+    if (cloudUser?.uid && currentIds.length > 0) {
+      for (const id of currentIds) {
+        stagedOutboxOpsRef.current.push({
+          entityType: 'memory',
+          entityId: id,
+          action: 'delete',
+          payload: { memoryId: id },
+        });
+      }
+    }
     setState((prev) => ({
       ...prev,
       orionMemories: [],
     }));
-    if (cloudUser?.uid && currentIds.length > 0) {
-      void Promise.allSettled(
-        currentIds.map((id) => deleteOrionMemoryFromCloud(cloudUser.uid, id)),
-      );
-    }
     showToast('Memórias do Orion limpas');
   };
 
@@ -1348,7 +1529,8 @@ export default function App() {
             continue;
           }
           try {
-            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
             const delRes = await deleteMissionFromGoogleCalendar(
               itemToken,
               item.googleEventId,
@@ -1390,7 +1572,8 @@ export default function App() {
             continue;
           }
           try {
-            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail) || token;
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
             await updateDirectGoogleCalendarEvent(itemToken, item, todayStr);
             updatedCount += 1;
           } catch (itemErr) {
@@ -1404,6 +1587,9 @@ export default function App() {
 
         // 3. Create new events idempotently (update instead of duplicating if same date + title + startTime)
         const existingEditableByKey = new Map<string, GoogleCalendarEvent>();
+        const primaryEmail = getPrimaryGoogleAccountEmail()?.trim().toLowerCase() || '';
+        const scopedKey = (key: string | null, accountEmail?: string, calendarId?: string) =>
+          `${(accountEmail?.trim().toLowerCase() || primaryEmail)}::${calendarId || 'primary'}::${key}`;
         for (const ev of googleEvents) {
           if (deletedEventIds.has(ev.id)) continue;
           if (ev.canEdit === false || isReadOnlyGoogleEventType(ev.eventType)) continue;
@@ -1413,8 +1599,9 @@ export default function App() {
             startTime: ev.startTime,
             allDay: ev.allDay,
           });
-          if (key && !existingEditableByKey.has(key)) {
-            existingEditableByKey.set(key, ev);
+          const scoped = scopedKey(key, ev.accountEmail, ev.calendarId);
+          if (key && !existingEditableByKey.has(scoped)) {
+            existingEditableByKey.set(scoped, ev);
           }
         }
         const seenCreateKeys = new Set<string>();
@@ -1427,17 +1614,19 @@ export default function App() {
             startTime: item.horario,
             allDay: item.diaTodo,
           });
-          if (key && seenCreateKeys.has(key)) {
+          const scoped = scopedKey(key, item.accountEmail, item.calendarId);
+          if (key && seenCreateKeys.has(scoped)) {
             continue;
           }
 
-          const existingMatch = key ? existingEditableByKey.get(key) : undefined;
+          const existingMatch = key ? existingEditableByKey.get(scoped) : undefined;
           if (
             existingMatch &&
             (!item.calendarId || !existingMatch.calendarId || existingMatch.calendarId === item.calendarId)
           ) {
             try {
-              const itemToken = getAccessTokenForGoogleAccount(existingMatch.accountEmail) || token;
+              const itemToken = getAccessTokenForGoogleAccount(existingMatch.accountEmail);
+              if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
               await updateDirectGoogleCalendarEvent(
                 itemToken,
                 {
@@ -1457,7 +1646,7 @@ export default function App() {
                 todayStr,
               );
               updatedCount += 1;
-              if (key) seenCreateKeys.add(key);
+              if (key) seenCreateKeys.add(scoped);
             } catch (itemErr) {
               if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
                 throw itemErr;
@@ -1469,9 +1658,11 @@ export default function App() {
           }
 
           try {
-            await createDirectGoogleCalendarEvent(token, item);
+            const itemToken = getAccessTokenForGoogleAccount(item.accountEmail);
+            if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
+            await createDirectGoogleCalendarEvent(itemToken, item);
             createdCount += 1;
-            if (key) seenCreateKeys.add(key);
+            if (key) seenCreateKeys.add(scoped);
           } catch (itemErr) {
             if (itemErr instanceof Error && /expirou|autentic|401/i.test(itemErr.message)) {
               throw itemErr;
@@ -1521,29 +1712,11 @@ export default function App() {
     }
 
     try {
-      await executeWithToken(token);
+      await executeCalendarActionOnce(() => executeWithToken(token));
     } catch (err) {
-      // If cached token expired (401 cleared cachedAccessToken), try silent refresh then interactive re-auth
       if (!getCalendarAccessToken()) {
-        try {
-          const silentToken = await tryRefreshGoogleAccessToken();
-          if (silentToken) {
-            loadedGoogleTokenRef.current = silentToken;
-            await executeWithToken(silentToken);
-            return;
-          }
-          const refreshed = await signInWithGoogleCalendar();
-          loadedGoogleTokenRef.current = refreshed.accessToken;
-          setGoogleUser(refreshed.user);
-          await executeWithToken(refreshed.accessToken);
-          return;
-        } catch (retryErr) {
-          if (!getCalendarAccessToken()) {
-            loadedGoogleTokenRef.current = null;
-            setGoogleUser(null);
-          }
-          throw retryErr;
-        }
+        loadedGoogleTokenRef.current = null;
+        setGoogleUser(null);
       }
       throw err;
     }
@@ -1811,7 +1984,8 @@ export default function App() {
     setSyncingCalendar(true);
     try {
       for (const ev of broken) {
-        const itemToken = getAccessTokenForGoogleAccount(ev.accountEmail) || primaryToken;
+        const itemToken = getAccessTokenForGoogleAccount(ev.accountEmail);
+        if (!itemToken) throw new Error('Conta Google selecionada indisponível. Conecte-a novamente.');
         await deleteMissionFromGoogleCalendar(itemToken, ev.id, ev.calendarId || 'primary');
       }
       showToast(`${broken.length} ${broken.length === 1 ? 'evento vazio removido' : 'eventos vazios removidos'}`);
@@ -2015,7 +2189,7 @@ export default function App() {
       });
       const nextMemories =
         uniqueAdded.length > 0
-          ? [...uniqueAdded, ...existingMemories].slice(0, 80)
+          ? [...uniqueAdded, ...existingMemories]
           : existingMemories;
       const goalChanged = (cleanGoal || '') !== (prev.profile.primaryGoal || '').trim();
 
@@ -2046,7 +2220,7 @@ export default function App() {
     });
 
     if (cloudUser?.uid && added.length > 0) {
-      void Promise.allSettled(added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)));
+      void reportCloudSyncFailures(added.map((mem) => saveOrionMemoryToCloud(cloudUser.uid, mem)), () => setCloudSyncFailed(true));
     }
 
     setOnboardingPreviewTheme(null);
@@ -2175,6 +2349,56 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+    {cloudSyncFailed && (
+      <div
+        role="alert"
+        className="fixed bottom-0 left-0 right-0 z-[9998] px-4 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2"
+        style={{ background: '#7c2d12', color: '#fff' }}
+      >
+        <span>
+          Uma operação de sincronização com a nuvem falhou. Os dados locais foram preservados na fila offline.
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {cloudUser?.uid && (
+            <button
+              type="button"
+              onClick={() => {
+                setThreadSyncRevision((value) => value + 1);
+                void drainDurableOutboxForActiveAccount(cloudUser.uid);
+              }}
+              className="rounded-full px-3 py-1 text-[12px] font-semibold bg-white/15 hover:bg-white/25"
+            >
+              Tentar sincronizar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCloudSyncFailed(false)}
+            className="rounded-full px-2.5 py-1 text-[12px] font-medium bg-black/20 hover:bg-black/30"
+          >
+            Fechar
+          </button>
+        </div>
+      </div>
+    )}
+    {storageWriteFailed && (
+      <div
+        role="alert"
+        className="fixed top-0 left-0 right-0 z-[9999] px-4 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2"
+        style={{ background: '#7f1d1d', color: '#fff' }}
+      >
+        <span>
+          Não foi possível salvar os dados neste dispositivo. Libere espaço ou exporte um backup agora para evitar perdas.
+        </span>
+        <button
+          type="button"
+          onClick={handleExportBackup}
+          className="rounded-full px-3 py-1 text-[12px] font-semibold bg-white/20 hover:bg-white/30 shrink-0"
+        >
+          Exportar backup
+        </button>
+      </div>
+    )}
     <div
       className={`relative min-h-dvh w-full flex justify-center transition-colors duration-500 ${
         isGlassTheme
@@ -2242,7 +2466,8 @@ export default function App() {
         </AnimatePresence>
 
         {showOnboarding ? (
-          <OnboardingFlow
+          <Suspense fallback={null}>
+            <OnboardingFlow
             initialProfile={state.profile}
             initialAttributes={state.attributes}
             initialFreeWindows={state.freeWindows}
@@ -2259,6 +2484,7 @@ export default function App() {
             onGoogleSignIn={handleOnboardingGoogleSignIn}
             onSkipToApp={handleSkipOnboarding}
           />
+          </Suspense>
         ) : (
           <>
             {pendingMcpApprovals > 0 && activeTab !== 'mcp' && (
@@ -2359,7 +2585,8 @@ export default function App() {
               </RetainedTab>
 
               <RetainedTab key={`rpg-${workspaceRevision}`} visible={activeTab === 'rpg'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <RpgShopView
+                <Suspense fallback={null}>
+                  <RpgShopView
                   state={state}
                   onOpenNewAttribute={() => {
                     setEditingAttr(null);
@@ -2373,10 +2600,12 @@ export default function App() {
                   onRedeemReward={handleRedeemReward}
                   onDeleteReward={handleDeleteReward}
                 />
+                </Suspense>
               </RetainedTab>
 
               <RetainedTab key={`week-${workspaceRevision}`} visible={activeTab === 'week'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <WeekView
+                <Suspense fallback={null}>
+                  <WeekView
                   state={state}
                   todayStr={todayStr}
                   googleConnected={Boolean(googleUser)}
@@ -2410,14 +2639,17 @@ export default function App() {
                     handleExportMissionsICS(weekMissions, 'semana-meta')
                   }
                 />
+                </Suspense>
               </RetainedTab>
 
               <RetainedTab key={`insights-${workspaceRevision}`} visible={activeTab === 'insights'} direction={tabDirection} prewarm={tabsPrewarmed}>
-                <InsightsView
+                <Suspense fallback={null}>
+                  <InsightsView
                   state={state}
                   todayStr={todayStr}
                   onSaveSundayReview={handleSaveSundayReview}
                 />
+                </Suspense>
               </RetainedTab>
 
               {(activeTab === 'chat' || activeTab === 'mcp') && (
@@ -2498,17 +2730,19 @@ export default function App() {
                       pendingMcpApprovals={pendingMcpApprovals}
                     />
                   ) : (
-                    <McpView
-                      onBack={() => handleSelectTab('home')}
-                      onSyncNow={syncWorkspaceWithMcp}
-                      onApplyPendingOps={applyMcpPendingOps}
-                      onPendingCountChange={setPendingMcpApprovals}
-                      onOpenSettings={() => {
-                        setProfileSection('general');
-                        setProfileModalOpen(true);
-                      }}
-                      onNotify={showToast}
-                    />
+                    <Suspense fallback={null}>
+                      <McpView
+                        onBack={() => handleSelectTab('home')}
+                        onSyncNow={syncWorkspaceWithMcp}
+                        onApplyPendingOps={applyMcpPendingOps}
+                        onPendingCountChange={setPendingMcpApprovals}
+                        onOpenSettings={() => {
+                          setProfileSection('general');
+                          setProfileModalOpen(true);
+                        }}
+                        onNotify={showToast}
+                      />
+                    </Suspense>
                   )}
                 </motion.div>
               )}
@@ -2618,6 +2852,7 @@ export default function App() {
         onExportMissionICS={(mission) => handleExportMissionsICS([mission], 'missao-meta')}
       />
 
+      <Suspense fallback={null}>
       <AIPlannerModal
         open={aiModalOpen}
         initialMode={aiInitialMode}
@@ -2679,6 +2914,29 @@ export default function App() {
         googleUserEmail={googleUser?.email}
         whatsappConnectedLabel={whatsappConnectedLabel}
         pendingMcpApprovals={pendingMcpApprovals}
+        persistenceHealth={persistenceHealth}
+        onSyncOutboxNow={async () => {
+          if (cloudUser?.uid) {
+            setThreadSyncRevision((value) => value + 1);
+            await drainDurableOutboxForActiveAccount(cloudUser.uid);
+            showToast('Fila de sincronização verificada');
+          } else {
+            const health = await persistenceBridgeRef.current.getHealth(null, storageWriteFailed);
+            setPersistenceHealth(health);
+            showToast('Dados locais salvos em IndexedDB');
+          }
+        }}
+        onRetryDeadLetters={async () => {
+          if (!cloudUser?.uid) return;
+          const { resetCount, health } = await persistenceBridgeRef.current.retryDeadLetters(
+            cloudUser.uid,
+          );
+          setPersistenceHealth(health);
+          if (resetCount > 0) {
+            await drainDurableOutboxForActiveAccount(cloudUser.uid);
+            showToast(`${resetCount} operação(ões) reenviada(s) para sincronização`);
+          }
+        }}
         onClose={() => {
           setProfileModalOpen(false);
           resetProtectedBackendAuthCache();
@@ -2704,8 +2962,30 @@ export default function App() {
           setOnboardingPreviewTheme(null);
           setReplayOnboardingOpen(true);
         }}
+        accountId={cloudUser?.uid || googleUser?.email || 'local'}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        onApplyRestoredState={async ({ nextState, nextMemories }) => {
+          const merged = normalizeStateWithThreads({
+            ...nextState,
+            ...(nextMemories ? { orionMemories: nextMemories } : {}),
+            onboardingCompleted: true,
+          });
+          const committed = await persistenceBridgeRef.current.commitStateAndOutbox({
+            accountId: cloudUser?.uid ?? null,
+            state: merged,
+            outboxOps: [],
+          });
+          if (!committed.ok) {
+            throw new Error('Falha ao gravar estado restaurado no IndexedDB.');
+          }
+          setPersistenceHealth(committed.health);
+          setState(merged);
+          setWorkspaceRevision((revision) => revision + 1);
+          setReplayOnboardingOpen(false);
+          setOnboardingPreviewTheme(null);
+          showToast('Restauração criptografada aplicada com backup preventivo');
+        }}
         onResetApp={handleResetApp}
       />
 
@@ -2717,6 +2997,7 @@ export default function App() {
         }
         onDisconnected={() => setWhatsappConnectedLabel(null)}
       />
+      </Suspense>
 
       <AttributeModal
         open={attrModalOpen}

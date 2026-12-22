@@ -332,7 +332,7 @@ export function mergeUniqueMemories(
         });
 
   return {
-    nextMemories: [...added, ...retainedExisting].slice(0, 80),
+    nextMemories: [...added, ...retainedExisting],
     added,
   };
 }
@@ -775,6 +775,9 @@ function normalizeCreateCalendarItems(
       duracaoMin: Number.isFinite(rawDur) && rawDur >= 15 ? Math.min(240, Math.round(rawDur)) : 45,
       ...(typeof rec.calendarId === 'string' && rec.calendarId.trim()
         ? { calendarId: rec.calendarId.trim() }
+        : {}),
+      ...(typeof rec.accountEmail === 'string' && rec.accountEmail.trim()
+        ? { accountEmail: rec.accountEmail.trim() }
         : {}),
       descricao:
         typeof rec.descricao === 'string' && rec.descricao.trim()

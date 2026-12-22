@@ -2,9 +2,9 @@ name: META CI — Lint, Contracts & Build
 
 on:
   push:
-    branches: [main, "feat/**", "release/**", "fix/**"]
+    branches: [main, "develop/v3", "feat/**", "release/**", "fix/**", "docs/**", "refactor/**", "perf/**", "test/**", "design/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "develop/v3"]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +19,20 @@ jobs:
     name: META TypeScript, Rules, Unit Tests & Web Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: meta_test
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: meta_mcp_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U meta_test -d meta_mcp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -48,10 +62,13 @@ jobs:
           npx eslint firestore.rules
 
       - name: Run unit & security test suites
+        env:
+          MCP_TEST_DATABASE_URL: postgresql://meta_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/meta_mcp_test
         run: |
           npx tsx --test src/utils/*.test.ts
+          npx tsx --test tests/unit/*.test.ts
           npx tsx --test tests/security/*.test.ts
-          npx tsx --test tests/e2e/tier1_contracts.test.ts
+          npm run test:contracts
 
       - name: Build production web & server bundle
         run: |

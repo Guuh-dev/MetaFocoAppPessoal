@@ -38,15 +38,24 @@ export function extractBearerTokenFromHeader(
 
 export function sanitizeScopes(rawScopes: unknown): McpScope[] {
   if (!Array.isArray(rawScopes) || rawScopes.length === 0) {
-    return [...ALL_MCP_SCOPES];
+    throw new Error('At least one valid MCP scope is required.');
   }
   const unique = new Set<McpScope>();
   for (const item of rawScopes) {
-    if (typeof item === 'string' && VALID_SCOPE_SET.has(item)) {
-      unique.add(item as McpScope);
+    if (typeof item !== 'string' || !VALID_SCOPE_SET.has(item)) {
+      throw new Error('Invalid MCP scope.');
     }
+    unique.add(item as McpScope);
   }
-  return unique.size > 0 ? Array.from(unique) : [...ALL_MCP_SCOPES];
+  return Array.from(unique);
+}
+
+function configuredStaticScopes(env: NodeJS.ProcessEnv): McpScope[] | null {
+  try {
+    return sanitizeScopes((env.MCP_STATIC_TOKEN_SCOPES || '').split(',').map((scope) => scope.trim()));
+  } catch {
+    return null;
+  }
 }
 
 export function toPublicToken(record: McpTokenRecord, nowMs = Date.now()): McpPublicToken {
@@ -70,7 +79,7 @@ export function toPublicToken(record: McpTokenRecord, nowMs = Date.now()): McpPu
 
 export interface CreateMcpTokenInput {
   label: string;
-  scopes?: McpScope[];
+  scopes: unknown;
   expiresInDays?: number | null;
 }
 
@@ -107,6 +116,10 @@ export class McpTokenService {
     private readonly store: McpStore,
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  public isStaticTokenConfigured(): boolean {
+    return SHA256_HEX_REGEX.test((this.env.MCP_STATIC_TOKEN_HASH || '').trim()) && configuredStaticScopes(this.env) !== null;
+  }
 
   public createToken(input: CreateMcpTokenInput): CreateMcpTokenResult {
     const cleanLabel = String(input.label || '')
@@ -211,7 +224,14 @@ export class McpTokenService {
     if (!matchedRecord) {
       const staticHash = (this.env.MCP_STATIC_TOKEN_HASH || '').trim();
       if (staticHash && timingSafeHashEquals(staticHash, providedHash)) {
-        const staticScopes = [...ALL_MCP_SCOPES];
+        const staticScopes = configuredStaticScopes(this.env);
+        if (!staticScopes) {
+          return {
+            ok: false,
+            code: 'INSUFFICIENT_SCOPE',
+            message: 'Static token scopes are not configured correctly.',
+          };
+        }
         if (requiredScope && !staticScopes.includes(requiredScope)) {
           return {
             ok: false,

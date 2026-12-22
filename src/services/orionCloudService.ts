@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -17,6 +18,8 @@ import {
   sanitizeFirestoreId,
 } from '../utils/orionMemoryHelpers';
 import { db, handleFirestoreError, OperationType } from './firebaseClient';
+import { createImmutableCloudMessage } from '../utils/immutableCloudMessage';
+import { cloudContentOrThrow, CLOUD_MEMORY_CONTENT_LIMIT, CLOUD_MESSAGE_CONTENT_LIMIT } from '../utils/orionCloudContent';
 
 const VALID_MODES = new Set<ChatMode>(['geral', 'grill_me', 'professor', 'agenda']);
 
@@ -35,6 +38,7 @@ function toIsoString(val: unknown): string {
 export function subscribeOrionMemories(
   userId: string,
   onData: (memories: OrionMemory[]) => void,
+  onError?: () => void,
 ): () => void {
   const safeUid = sanitizeFirestoreId(userId);
   const path = `users/${safeUid}/memories`;
@@ -47,7 +51,7 @@ export function subscribeOrionMemories(
         const data = d.data();
         return {
           id: d.id,
-          content: String(data.content || '').slice(0, 500),
+          content: String(data.content || ''),
           category: normalizeMemoryCategory(data.category),
           source: data.source === 'usuario' ? 'usuario' : 'orion',
           createdAt: toIsoString(data.createdAt),
@@ -58,7 +62,11 @@ export function subscribeOrionMemories(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try { handleFirestoreError(error, OperationType.LIST, path); }
+      catch (reportedError) {
+        if (onError) onError();
+        else throw reportedError;
+      }
     },
   );
 }
@@ -70,13 +78,13 @@ export async function saveOrionMemoryToCloud(
   const safeUid = sanitizeFirestoreId(userId);
   const safeMemId = sanitizeFirestoreId(memory.id, 'mem');
   const path = `users/${safeUid}/memories/${safeMemId}`;
-  const trimmedContent = memory.content.trim().slice(0, 500);
-  if (!trimmedContent) return;
+  const content = cloudContentOrThrow(memory.content, CLOUD_MEMORY_CONTENT_LIMIT);
+  if (content === null) return;
 
   try {
     await setDoc(doc(db, path), {
       userId: safeUid,
-      content: trimmedContent,
+      content,
       category: normalizeMemoryCategory(memory.category),
       source: memory.source === 'usuario' ? 'usuario' : 'orion',
       createdAt: serverTimestamp(),
@@ -114,6 +122,7 @@ export interface CloudChatThreadMeta {
 export function subscribeOrionChatThreads(
   userId: string,
   onData: (threads: CloudChatThreadMeta[]) => void,
+  onError?: () => void,
 ): () => void {
   const safeUid = sanitizeFirestoreId(userId);
   const path = `users/${safeUid}/chats`;
@@ -138,7 +147,11 @@ export function subscribeOrionChatThreads(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try { handleFirestoreError(error, OperationType.LIST, path); }
+      catch (reportedError) {
+        if (onError) onError();
+        else throw reportedError;
+      }
     },
   );
 }
@@ -231,18 +244,23 @@ export async function appendChatMessageToCloud(
   const safeChatId = sanitizeFirestoreId(chatId, 'chat');
   const safeMsgId = sanitizeFirestoreId(message.id, 'msg');
   const path = `users/${safeUid}/chats/${safeChatId}/messages/${safeMsgId}`;
-  const trimmed = message.content.trim().slice(0, 6000);
-  if (!trimmed) return;
+  const content = cloudContentOrThrow(message.content, CLOUD_MESSAGE_CONTENT_LIMIT);
+  if (content === null) return;
 
+  const ref = doc(db, path);
+  const fields = {
+    userId: safeUid,
+    chatId: safeChatId,
+    role: message.role === 'assistant' ? 'assistant' : 'user',
+    content,
+    mode: normalizeMode(message.mode),
+  };
   try {
-    await setDoc(doc(db, path), {
-      userId: safeUid,
-      chatId: safeChatId,
-      role: message.role === 'assistant' ? 'assistant' : 'user',
-      content: trimmed,
-      mode: normalizeMode(message.mode),
-      createdAt: serverTimestamp(),
-    });
+    await createImmutableCloudMessage(
+      fields,
+      () => setDoc(ref, { ...fields, createdAt: serverTimestamp() }),
+      async () => (await getDocFromServer(ref)).data(),
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -264,7 +282,10 @@ export async function deleteChatThreadFromCloud(
       where('chatId', '==', safeChatId),
     );
     const snap = await getDocs(q);
-    await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
+    const results = await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new Error('Failed to delete one or more cloud messages');
+    }
     await deleteDoc(doc(db, threadPath));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, threadPath);

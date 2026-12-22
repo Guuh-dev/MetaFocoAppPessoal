@@ -82,6 +82,7 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, logs: () => s
 export async function startEphemeralServer(options?: {
   mode?: 'production' | 'dev';
   timeoutMs?: number;
+  apiKey?: string;
 }): Promise<EphemeralServerHandle> {
   const distIndex = path.join(REPO_ROOT, 'dist', 'index.html');
   const requestedMode =
@@ -101,6 +102,7 @@ export async function startEphemeralServer(options?: {
     ...process.env,
     PORT: String(port),
     DISABLE_HMR: 'true',
+    ...(options?.apiKey ? { META_API_KEY: options.apiKey } : {}),
   };
   if (requestedMode === 'production') {
     env.NODE_ENV = 'production';
@@ -108,13 +110,21 @@ export async function startEphemeralServer(options?: {
     env.NODE_ENV = 'development';
   }
 
-  const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const child = spawn(npxCmd, ['tsx', 'server.ts'], {
-    cwd: REPO_ROOT,
-    env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const tsxCli = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const child = fs.existsSync(tsxCli)
+    ? spawn(process.execPath, [tsxCli, 'server.ts'], {
+        cwd: REPO_ROOT,
+        env,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    : spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tsx', 'server.ts'], {
+        cwd: REPO_ROOT,
+        env,
+        detached: process.platform !== 'win32',
+        shell: process.platform === 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
 
   const chunks: string[] = [];
   const appendChunk = (data: Buffer) => {

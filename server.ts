@@ -1,5 +1,8 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import { isIP } from 'node:net';
+import { formatStructuredLog } from './server/observability/structuredLogger.ts';
+import { createOwnerSessionMiddleware, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -628,145 +631,46 @@ function formatGeminiError(err: unknown): { status: number; message: string; err
 // F04: CORS & Timing-Safe API Key Authentication Helpers
 // ============================================================================
 
-export const DEFAULT_CORS_ORIGINS: readonly string[] = [
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:5173',
-];
+import {
+  DEFAULT_CORS_ORIGINS,
+  createCorsMiddleware,
+  extractApiKeyFromRequest,
+  getConfiguredApiKey,
+  isAuthorizedCronTickRequest,
+  isOriginAllowed,
+  parseAllowedOrigins,
+  sanitizeHostHeader as sanitizeHostHeaderWithPort,
+  timingSafeKeyEquals,
+} from './server/middleware/security';
+import {
+  OrionBudgetTracker,
+  createPostgresOrionBudgetAdapter,
+} from './server/orion/budgetTracker';
+import { createPostgresMcpDedupAdapter } from './server/mcp/dedup';
+import {
+  type AutomationRule,
+  type AutomationRunRecord,
+} from './server/proactivity/scheduler';
+import {
+  DurableAutomationExecutor,
+  createPostgresAutomationPersistenceAdapter,
+} from './server/proactivity/executor';
+import { validateAutomationRulePayload } from './server/proactivity/validation';
+import { createV3PostgresRepository } from './server/persistence/v3Schema';
+import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
 
-const SAFE_HOST_HEADER_REGEX = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/;
+export {
+  DEFAULT_CORS_ORIGINS,
+  createCorsMiddleware,
+  extractApiKeyFromRequest,
+  getConfiguredApiKey,
+  isOriginAllowed,
+  parseAllowedOrigins,
+  timingSafeKeyEquals,
+};
 
 function sanitizeHostHeader(rawHost: string | undefined, fallbackPort: number = PORT): string {
-  const firstSegment = String(rawHost || '').split(',')[0].trim();
-  if (firstSegment && SAFE_HOST_HEADER_REGEX.test(firstSegment)) {
-    return firstSegment;
-  }
-  return `localhost:${fallbackPort}`;
-}
-
-export function getConfiguredApiKey(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.META_API_KEY || env.API_SECRET_KEY || '').trim();
-}
-
-export function timingSafeKeyEquals(expected: string, provided: string): boolean {
-  if (!expected || !provided) return false;
-  const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
-  const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
-  return crypto.timingSafeEqual(expectedDigest, providedDigest);
-}
-
-export function extractApiKeyFromRequest(req: Pick<express.Request, 'headers'>): string {
-  const authHeader = req.headers.authorization;
-  const authStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (typeof authStr === 'string') {
-    const bearerMatch = authStr.match(/^Bearer\s+(.+)$/i);
-    if (bearerMatch?.[1]) {
-      return bearerMatch[1].trim();
-    }
-  }
-
-  const metaKeyHeader = req.headers['x-meta-api-key'];
-  const metaKeyStr = Array.isArray(metaKeyHeader) ? metaKeyHeader[0] : metaKeyHeader;
-  if (typeof metaKeyStr === 'string' && metaKeyStr.trim()) {
-    return metaKeyStr.trim();
-  }
-
-  const legacyKeyHeader = req.headers['x-api-key'];
-  const legacyKeyStr = Array.isArray(legacyKeyHeader) ? legacyKeyHeader[0] : legacyKeyHeader;
-  if (typeof legacyKeyStr === 'string' && legacyKeyStr.trim()) {
-    return legacyKeyStr.trim();
-  }
-
-  return '';
-}
-
-function parseSingleOrigin(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === 'MY_APP_URL') return null;
-  if (trimmed === 'capacitor://localhost') return 'capacitor://localhost';
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === 'http:' ||
-      parsed.protocol === 'https:' ||
-      parsed.protocol === 'capacitor:'
-    ) {
-      if (parsed.origin && parsed.origin !== 'null') {
-        return parsed.origin;
-      }
-      if (parsed.protocol === 'capacitor:' && parsed.host) {
-        return `capacitor://${parsed.host}`;
-      }
-    }
-  } catch {
-    // Ignore invalid URL entries
-  }
-  return null;
-}
-
-export function parseAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const origins = new Set<string>(DEFAULT_CORS_ORIGINS);
-  if (env.APP_URL) {
-    const appOrigin = parseSingleOrigin(env.APP_URL);
-    if (appOrigin) origins.add(appOrigin);
-  }
-  if (env.CORS_ALLOWED_ORIGINS) {
-    for (const part of env.CORS_ALLOWED_ORIGINS.split(',')) {
-      const origin = parseSingleOrigin(part);
-      if (origin) origins.add(origin);
-    }
-  }
-  return origins;
-}
-
-export function isOriginAllowed(
-  origin: string | undefined,
-  hostHeader: string | undefined,
-  allowedOrigins: Set<string>,
-): boolean {
-  if (!origin) return false;
-  if (allowedOrigins.has(origin)) return true;
-  if (hostHeader && SAFE_HOST_HEADER_REGEX.test(hostHeader.trim())) {
-    const cleanHost = hostHeader.trim();
-    if (origin === `http://${cleanHost}` || origin === `https://${cleanHost}`) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): express.RequestHandler {
-  const env = options?.env ?? process.env;
-  const allowedOrigins = parseAllowedOrigins(env);
-
-  return (req, res, next) => {
-    const originHeader = req.headers.origin;
-    const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-    const hostHeader = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
-
-    if (origin) {
-      res.vary('Origin');
-      if (isOriginAllowed(origin, hostHeader, allowedOrigins)) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-        res.setHeader(
-          'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-META-API-Key, X-API-Key',
-        );
-        res.setHeader('Access-Control-Max-Age', '600');
-      }
-    }
-
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-
-    next();
-  };
+  return sanitizeHostHeaderWithPort(rawHost, fallbackPort);
 }
 
 export function createApiAuthMiddleware(options?: {
@@ -782,7 +686,9 @@ export function createApiAuthMiddleware(options?: {
     const normalizedPath = req.path.startsWith('/api/') ? req.path : `/api${req.path}`;
     if (
       req.method === 'GET' &&
-      (normalizedPath === '/api/health' || normalizedPath === '/api/auth/google/callback')
+      (normalizedPath === '/api/health' ||
+        normalizedPath === '/api/auth/google/callback' ||
+        normalizedPath === '/api/auth/session/config')
     ) {
       next();
       return;
@@ -792,11 +698,16 @@ export function createApiAuthMiddleware(options?: {
       options?.apiKey !== undefined ? options.apiKey : getConfiguredApiKey(options?.env)
     ).trim();
     if (!expected) {
+      if ((options?.env ?? process.env).NODE_ENV === 'production') {
+        res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
+        return;
+      }
       next();
       return;
     }
 
     const provided = extractApiKeyFromRequest(req);
+    const isCronTickAuthorized = isAuthorizedCronTickRequest(req, options?.env ?? process.env);
     const isSignedOtaBundleRequest =
       req.method === 'GET' &&
       normalizedPath === '/api/ota/bundle' &&
@@ -808,7 +719,7 @@ export function createApiAuthMiddleware(options?: {
         secret: expected,
       });
 
-    if (!isSignedOtaBundleRequest && !timingSafeKeyEquals(expected, provided)) {
+    if (!isCronTickAuthorized && !isSignedOtaBundleRequest && !timingSafeKeyEquals(expected, provided)) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="META API"');
       res.status(401).json({
         error:
@@ -1498,7 +1409,7 @@ export function createGoogleOAuthBridge(deps: GoogleOAuthBridgeDeps = {}) {
 
       if (!tokenRes.ok || typeof tokenData?.access_token !== 'string' || !tokenData.access_token) {
         const failureCode = tokenData?.error || String(tokenRes.status);
-        console.error(`[META Google OAuth exchange failed]: ${failureCode}`);
+        console.error(formatStructuredLog('error', 'google_oauth_exchange_failed', { status: tokenRes.status }));
         const status = tokenRes.status === 400 ? 400 : 502;
         res.status(status).send(
           renderOAuthCallbackPage({
@@ -1755,7 +1666,11 @@ export interface CreateMetaAppOptions {
   mcpInMemory?: boolean;
   mcpDatabaseUrl?: string;
   mcpPgPool?: PgPoolLike;
+  v3DatabaseUrl?: string;
+  v3PgPool?: PgPoolLike;
   mcpApprovalTtlMs?: number;
+  ownerSessionStore?: OwnerSessionStore;
+  verifyOwnerIdentity?: VerifyOwnerIdentity;
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -1763,6 +1678,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const app = express();
+  // Trust forwarding headers only from explicitly named proxy IPs.
+  if (env.META_AUTH_MODE === 'owner_session' && env.META_OWNER_TRUST_PROXY_IPS) {
+    const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
+    if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
+  }
   app.use(express.json({ limit: '1mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
@@ -1797,25 +1717,384 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   // Mount CORS BEFORE API key authentication so OPTIONS preflights succeed cleanly
   app.use('/api', createCorsMiddleware({ env }));
-  app.use('/api', createApiAuthMiddleware({ env }));
+  app.use('/api', env.META_AUTH_MODE === 'owner_session'
+    ? createOwnerSessionMiddleware({ env, store: options.ownerSessionStore, verify: options.verifyOwnerIdentity })
+    : createApiAuthMiddleware({ env }));
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
+  let v3StorageMode: 'postgres' | 'memory' = 'memory';
 
-  app.get('/api/health', (_req, res) => {
+  // P2: Initialize Neon/PostgreSQL V3 operational repository (budget, MCP dedup, proactivity)
+  // Without creating conflicting sources of truth with Firestore/IndexedDB user productivity state.
+  const v3Repo =
+    (options.mcpInMemory || options.mcpPgPool) && !options.v3PgPool && !options.v3DatabaseUrl
+      ? null
+      : createV3PostgresRepository({
+          env,
+          pool: options.v3PgPool,
+          connectionString: options.v3DatabaseUrl,
+        });
+
+  const orionBudgetTracker = new OrionBudgetTracker({
+    dailyTokenBudget: env.ORION_DAILY_TOKEN_BUDGET ? Number(env.ORION_DAILY_TOKEN_BUDGET) : null,
+    nowFn: options.nowFn,
+  });
+  const automationExecutor = new DurableAutomationExecutor({
+    nowFn: options.nowFn,
+  });
+
+  if (v3Repo) {
+    try {
+      await v3Repo.migrateVersioned();
+      orionBudgetTracker.attachPersistence(createPostgresOrionBudgetAdapter(v3Repo));
+      await orionBudgetTracker.hydrate();
+      automationExecutor.attachPersistence(createPostgresAutomationPersistenceAdapter(v3Repo));
+      await automationExecutor.hydrate();
+      v3StorageMode = 'postgres';
+    } catch (err) {
+      console.error(
+        formatStructuredLog('error', 'v3_postgres_init_failed', {
+          error: err instanceof Error ? err.message : 'unknown_error',
+        }),
+      );
+    }
+  }
+
+  const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
       ok: true,
       aiConfigured: Boolean(getGeminiClient(env)),
-      authRequired: Boolean(getConfiguredApiKey(env)),
+      authRequired: env.META_AUTH_MODE === 'owner_session' || env.NODE_ENV === 'production' || Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
+      v3PostgresStorage: v3StorageMode,
       version: META_APP_VERSION,
+    });
+  };
+  app.get('/api/health', healthHandler);
+  app.get('/healthz', healthHandler);
+
+  // P1: Non-secret session discovery so frontend can render official Google Sign-In (GIS)
+  app.get('/api/auth/session/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authMode = env.META_AUTH_MODE === 'owner_session' ? 'owner_session' : 'api_key';
+    const ownerClientId = (env.META_OWNER_GOOGLE_CLIENT_ID || '').trim();
+    const generalClientId = (env.GOOGLE_CLIENT_ID || '').trim();
+    const isGoogleClientId = (val: string) => val.endsWith('.apps.googleusercontent.com');
+    const googleClientId =
+      (isGoogleClientId(ownerClientId) ? ownerClientId : '') ||
+      (isGoogleClientId(generalClientId) ? generalClientId : '') ||
+      ownerClientId ||
+      generalClientId ||
+      null;
+    const ownerSessionConfigured = Boolean(
+      authMode === 'owner_session' &&
+        ownerClientId &&
+        (env.META_OWNER_GOOGLE_SUB || '').trim() &&
+        (env.META_OWNER_ORIGIN || '').trim() &&
+        (options.ownerSessionStore || (env.META_OWNER_DATABASE_URL || '').trim()),
+    );
+    res.json({
+      ok: true,
+      authMode,
+      ownerSessionConfigured,
+      googleClientId,
     });
   });
 
   if (options.restoreWhatsApp !== false) {
     tryRestoreWhatsAppOnBoot();
   }
+
+  app.get('/api/orion/budget', async (_req, res) => {
+    const billingTier = env.GEMINI_BILLING_TIER === 'paid' ? 'paid' : 'free';
+    const budget = await orionBudgetTracker.hydrate();
+    res.json({
+      ok: true,
+      budget,
+      storage: v3StorageMode,
+      privacy: {
+        billingTier,
+        trainingOptOutGuaranteed: billingTier === 'paid',
+        storeStatelessDefault: true,
+      },
+    });
+  });
+
+  // P3: Persisted Proactivity Rules, Runs, Notifications & Kill Switch
+  app.get('/api/automations/rules', async (_req, res) => {
+    const rules = await automationExecutor.listRules();
+    res.json({
+      ok: true,
+      storage: v3StorageMode,
+      killSwitch: automationExecutor.getKillSwitchState(),
+      rules,
+    });
+  });
+
+  app.put('/api/automations/rules/:id', async (req, res) => {
+    const validated = validateAutomationRulePayload(req.params.id, req.body);
+    if (!validated.ok) {
+      res.status(400).json({ ok: false, error: validated.error });
+      return;
+    }
+    const saved = await automationExecutor.upsertRule(validated.rule);
+    res.json({ ok: true, rule: saved, storage: v3StorageMode });
+  });
+
+  app.delete('/api/automations/rules/:id', async (req, res) => {
+    const ruleId = String(req.params.id || '').trim();
+    if (!ruleId || ruleId.length > 64) {
+      res.status(400).json({ ok: false, error: 'ID de regra inválido.' });
+      return;
+    }
+    const deleted = await automationExecutor.deleteRule(ruleId);
+    if (!deleted) {
+      res.status(404).json({ ok: false, error: 'Regra de automação não encontrada.' });
+      return;
+    }
+    res.json({ ok: true, deletedId: ruleId });
+  });
+
+  app.get('/api/automations/runs', async (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+    const runs = await automationExecutor.listRunsDurable(limit);
+    res.json({
+      ok: true,
+      storage: v3StorageMode,
+      killSwitch: automationExecutor.getKillSwitchState(),
+      runs,
+    });
+  });
+
+  app.get('/api/automations/notifications', async (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 30);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 30;
+    const notifications = await automationExecutor.listNotifications(limit);
+    res.json({
+      ok: true,
+      storage: v3StorageMode,
+      notifications,
+    });
+  });
+
+  app.post('/api/automations/notifications/:id/ack', async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    if (!id || id.length > 80) {
+      res.status(400).json({ ok: false, error: 'ID de notificação inválido.' });
+      return;
+    }
+    const updated = await automationExecutor.ackNotification(id);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: 'Notificação não encontrada.' });
+      return;
+    }
+    res.json({ ok: true, id });
+  });
+
+  app.post('/api/automations/kill-switch', async (req, res) => {
+    const body = req.body ?? {};
+    if (typeof body.active !== 'boolean') {
+      res.status(400).json({ ok: false, error: 'Campo active (boolean) é obrigatório.' });
+      return;
+    }
+    const reason = typeof body.reason === 'string' ? body.reason : undefined;
+    const killSwitch = await automationExecutor.setKillSwitchDurable(body.active, reason);
+    res.json({ ok: true, killSwitch, storage: v3StorageMode });
+  });
+
+  app.post('/api/automations/tick', async (req, res) => {
+    const body = req.body ?? {};
+    const useStoredRules = body.useStoredRules === true;
+    if (!useStoredRules && body.rules !== undefined && !Array.isArray(body.rules)) {
+      res.status(400).json({ ok: false, error: 'Campo rules (array) é obrigatório.' });
+      return;
+    }
+    if (!useStoredRules && body.rules === undefined) {
+      res.status(400).json({ ok: false, error: 'Campo rules (array) é obrigatório.' });
+      return;
+    }
+    const rules = Array.isArray(body.rules) ? (body.rules as AutomationRule[]) : undefined;
+    const existingRuns = Array.isArray(body.existingRuns)
+      ? (body.existingRuns as AutomationRunRecord[])
+      : [];
+    const nowMs =
+      typeof body.nowIso === 'string' && !Number.isNaN(Date.parse(body.nowIso))
+        ? Date.parse(body.nowIso)
+        : (options.nowFn ? options.nowFn() : Date.now());
+    const logicalTriggerId =
+      typeof body.logicalTriggerId === 'string' && body.logicalTriggerId.trim()
+        ? body.logicalTriggerId.trim().slice(0, 120)
+        : typeof req.headers['idempotency-key'] === 'string' && req.headers['idempotency-key'].trim()
+          ? req.headers['idempotency-key'].trim().slice(0, 120)
+          : undefined;
+    const report = await automationExecutor.processTick({
+      rules,
+      useStoredRules,
+      existingRuns,
+      nowMs,
+      execute: body.execute === true,
+      ...(logicalTriggerId ? { logicalTriggerId } : {}),
+    });
+    res.json({
+      ok: true,
+      storage: v3StorageMode,
+      ...report,
+    });
+  });
+
+  // P5: Encrypted Backup Metadata & Integrity Registry (metadata only; encrypted blobs stay local or optional R2)
+  const inMemoryBackupMeta = new Map<
+    string,
+    {
+      id: string;
+      accountId: string;
+      label: string;
+      sha256: string;
+      byteSize: number;
+      schemaVersion: number;
+      encrypted: boolean;
+      algorithm: string;
+      kdf: string;
+      domains: string[];
+      storageTarget: 'local_indexeddb' | 'local_file' | 'cloudflare_r2';
+      integrityStatus: 'verified' | 'unverified' | 'corrupted';
+      verifiedAtIso?: string;
+      createdAtIso: string;
+    }
+  >();
+
+  app.get('/api/backups/metadata', async (req, res) => {
+    const accountId =
+      typeof req.query.accountId === 'string' && req.query.accountId.trim()
+        ? req.query.accountId.trim().slice(0, 120)
+        : undefined;
+    const rawLimit = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.round(rawLimit))) : 50;
+    const r2Configured = Boolean(
+      (env.CLOUDFLARE_R2_BUCKET || '').trim() &&
+        (env.CLOUDFLARE_R2_ACCESS_KEY_ID || '').trim() &&
+        (env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim(),
+    );
+
+    if (v3Repo && v3StorageMode === 'postgres') {
+      const items = await v3Repo.listBackupMetadata(accountId, limit);
+      res.json({ ok: true, storage: 'postgres', r2Configured, items, backups: items });
+      return;
+    }
+
+    const items = Array.from(inMemoryBackupMeta.values())
+      .filter((item) => (!accountId ? true : item.accountId === accountId))
+      .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
+      .slice(0, limit);
+    res.json({ ok: true, storage: 'memory', r2Configured, items, backups: items });
+  });
+
+  app.post('/api/backups/metadata', async (req, res) => {
+    const body = req.body ?? {};
+    const id = typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '';
+    const rawSha = typeof body.sha256 === 'string' ? body.sha256 : typeof body.outerSha256 === 'string' ? body.outerSha256 : '';
+    const sha256 = rawSha.trim().toLowerCase();
+    const byteSize = Number(body.byteSize);
+    const schemaVersion = Number(body.schemaVersion ?? 2);
+    if (!id || !/^[a-f0-9]{64}$/.test(sha256) || !Number.isFinite(byteSize) || byteSize < 0) {
+      res.status(400).json({ ok: false, error: 'Metadados de backup inválidos (id, sha256 ou byteSize).' });
+      return;
+    }
+    const record = {
+      id,
+      accountId:
+        typeof body.accountId === 'string' && body.accountId.trim()
+          ? body.accountId.trim().slice(0, 120)
+          : 'local',
+      label: typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '',
+      sha256,
+      byteSize: Math.round(byteSize),
+      schemaVersion: Number.isFinite(schemaVersion) ? Math.max(1, Math.round(schemaVersion)) : 2,
+      encrypted: body.encrypted !== false,
+      algorithm: typeof body.algorithm === 'string' ? body.algorithm.trim().slice(0, 40) : 'AES-256-GCM',
+      kdf: typeof body.kdf === 'string' ? body.kdf.trim().slice(0, 40) : 'PBKDF2-SHA-256',
+      domains: Array.isArray(body.domains)
+        ? body.domains.filter((d: unknown): d is string => typeof d === 'string').slice(0, 32)
+        : [],
+      storageTarget: (
+        body.storageTarget === 'local_file' || body.storageTarget === 'cloudflare_r2'
+          ? body.storageTarget
+          : 'local_indexeddb'
+      ) as 'local_indexeddb' | 'local_file' | 'cloudflare_r2',
+      integrityStatus: (
+        body.integrityStatus === 'unverified' || body.integrityStatus === 'corrupted'
+          ? body.integrityStatus
+          : 'verified'
+      ) as 'verified' | 'unverified' | 'corrupted',
+      verifiedAtIso:
+        typeof body.verifiedAtIso === 'string' && !Number.isNaN(Date.parse(body.verifiedAtIso))
+          ? body.verifiedAtIso
+          : new Date(options.nowFn ? options.nowFn() : Date.now()).toISOString(),
+      createdAtIso:
+        typeof body.createdAtIso === 'string' && !Number.isNaN(Date.parse(body.createdAtIso))
+          ? body.createdAtIso
+          : new Date(options.nowFn ? options.nowFn() : Date.now()).toISOString(),
+    };
+
+    if (v3Repo && v3StorageMode === 'postgres') {
+      await v3Repo.recordBackupMetadata(record);
+    } else {
+      inMemoryBackupMeta.set(record.id, record);
+    }
+    res.status(201).json({ ok: true, storage: v3StorageMode, item: record });
+  });
+
+  app.post('/api/backups/metadata/:id/verify', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 80);
+    const status = req.body?.integrityStatus;
+    if (!id || (status !== 'verified' && status !== 'unverified' && status !== 'corrupted')) {
+      res.status(400).json({ ok: false, error: 'Status de integridade inválido.' });
+      return;
+    }
+    const verifiedAtIso = new Date(options.nowFn ? options.nowFn() : Date.now()).toISOString();
+    if (v3Repo && v3StorageMode === 'postgres') {
+      const updated = await v3Repo.updateBackupVerification(id, status, verifiedAtIso);
+      if (!updated) {
+        res.status(404).json({ ok: false, error: 'Backup não encontrado.' });
+        return;
+      }
+      res.json({ ok: true, id, integrityStatus: status, verifiedAtIso });
+      return;
+    }
+    const existing = inMemoryBackupMeta.get(id);
+    if (!existing) {
+      res.status(404).json({ ok: false, error: 'Backup não encontrado.' });
+      return;
+    }
+    existing.integrityStatus = status;
+    existing.verifiedAtIso = verifiedAtIso;
+    res.json({ ok: true, id, integrityStatus: status, verifiedAtIso });
+  });
+
+  app.delete('/api/backups/metadata/:id', async (req, res) => {
+    const id = String(req.params.id || '').trim().slice(0, 80);
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'ID inválido.' });
+      return;
+    }
+    if (v3Repo && v3StorageMode === 'postgres') {
+      const deleted = await v3Repo.deleteBackupMetadata(id);
+      if (!deleted) {
+        res.status(404).json({ ok: false, error: 'Backup não encontrado.' });
+        return;
+      }
+      res.json({ ok: true, deletedId: id });
+      return;
+    }
+    if (!inMemoryBackupMeta.delete(id)) {
+      res.status(404).json({ ok: false, error: 'Backup não encontrado.' });
+      return;
+    }
+    res.json({ ok: true, deletedId: id });
+  });
 
   app.get('/api/tools/web-search', async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
@@ -1846,15 +2125,33 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ messages: getWhatsAppMessages() });
   });
 
+  const whatsappOutboundTimestamps: number[] = [];
+
   app.post('/api/whatsapp/send', async (req, res) => {
-    const { to, text } = req.body ?? {};
+    const { to, text, optInConfirmed } = req.body ?? {};
     if (typeof to !== 'string' || typeof text !== 'string') {
       res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
       return;
     }
+    const oneHourAgo = Date.now() - 60 * 60 * 1000;
+    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
+      whatsappOutboundTimestamps.shift();
+    }
+    const guard = evaluateOutboundWhatsAppGuard({
+      recipient: to,
+      text,
+      recentCountLastHour: whatsappOutboundTimestamps.length,
+      optInConfirmed: optInConfirmed !== false,
+    });
+    if (!guard.allowed) {
+      const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
+      res.status(status).json({ error: guard.message, code: guard.code });
+      return;
+    }
     try {
-      await sendWhatsAppText(to, text);
-      res.json({ ok: true });
+      await sendWhatsAppText(guard.normalizedRecipient, text);
+      whatsappOutboundTimestamps.push(Date.now());
+      res.json({ ok: true, warning: guard.warning });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Erro ao enviar mensagem no WhatsApp.',
@@ -1998,6 +2295,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     databaseUrl: options.mcpDatabaseUrl,
     pgPool: options.mcpPgPool,
     approvalTtlMs: options.mcpApprovalTtlMs,
+    dedupPersistence: v3Repo && v3StorageMode === 'postgres' ? createPostgresMcpDedupAdapter(v3Repo) : undefined,
     nowFn: options.nowFn,
     calendarAdapterFactory: (workspace): CalendarServiceAdapter | undefined => {
       const handle = workspace.googleSessionHandle?.trim();
@@ -2071,7 +2369,13 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   await mcpSubsystem.init();
   mcpStorageMode = mcpSubsystem.store.getStorageMode();
   app.locals.mcpStorageMode = mcpStorageMode;
-  app.locals.disposeMcp = mcpSubsystem.dispose;
+  app.locals.v3StorageMode = v3StorageMode;
+  app.locals.disposeMcp = async () => {
+    await mcpSubsystem.dispose();
+    if (v3Repo) {
+      await v3Repo.close();
+    }
+  };
   app.use('/mcp', mcpSubsystem.mcpRouter);
   app.use('/api/mcp', mcpSubsystem.adminRouter);
 
@@ -2713,6 +3017,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
             env.GEMINI_API_KEY?.trim() ||
             process.env.GEMINI_API_KEY?.trim() ||
             '',
+          budgetTracker: orionBudgetTracker,
         });
 
         const v2Response = adaptOrionLoopOutputToChatResponse({
@@ -4645,10 +4950,7 @@ Responda como Orion à última mensagem de ${userName}.`;
       res.json(responsePayload);
     } catch (err) {
       const { status, message, errorCode } = formatGeminiError(err);
-      const rawDiag = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
-      console.error(
-        `[META /api/ai/chat error] status=${status} code=${errorCode} route=${selectedRoute} intent=${preCallIntent} raw=${rawDiag}`,
-      );
+      console.error(formatStructuredLog('error', 'ai_chat_failed', { status, errorCode }));
       res.status(status).json({ error: message, errorCode });
     }
   });
@@ -4704,7 +5006,7 @@ export async function startServer() {
 
   if (process.env.NODE_ENV === 'production' && !getConfiguredApiKey()) {
     console.warn(
-      '[META security warning] NODE_ENV=production sem META_API_KEY configurada. Defina META_API_KEY para proteger /api/*.',
+      '[META security error] NODE_ENV=production sem META_API_KEY configurada. Rotas privadas /api/* estão bloqueadas.',
     );
   }
 

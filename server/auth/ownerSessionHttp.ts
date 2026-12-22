@@ -1,0 +1,172 @@
+import type { Request, RequestHandler, Response } from 'express';
+import { OAuth2Client, type TokenPayload } from 'google-auth-library';
+import { Pool } from 'pg';
+import { isAuthorizedCronTickRequest } from '../middleware/security';
+import { OwnerSessionRepository, type OwnerSession, type SessionQuery } from './ownerSessionRepository';
+
+const COOKIE_NAME = '__Host-meta_session';
+const TTL_SECONDS = 12 * 60 * 60;
+const VALID_GOOGLE_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
+
+export interface OwnerSessionStore {
+  issue(subject: string, ttlSeconds: number): Promise<{ token: string; session: OwnerSession }>;
+  authenticate(token: string): Promise<OwnerSession | null>;
+  revoke(subject: string, id: string): Promise<boolean>;
+}
+export type VerifyOwnerIdentity = (idToken: string, audience: string) => Promise<string | null>;
+
+/**
+ * Strictly validates Google OIDC ID token claims beyond signature verification:
+ * issuer, exact audience, expiration, email_verified (when email present), and subject.
+ */
+export function validateGoogleIdTokenPayload(
+  payload: Partial<TokenPayload> | null | undefined,
+  expectedAudience: string,
+  nowMs = Date.now(),
+): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  if (typeof payload.iss !== 'string' || !VALID_GOOGLE_ISSUERS.has(payload.iss)) return null;
+  if (typeof payload.aud !== 'string' || payload.aud !== expectedAudience) return null;
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 <= nowMs) {
+    return null;
+  }
+  if (typeof payload.iat === 'number' && payload.iat * 1000 > nowMs + 300_000) {
+    return null;
+  }
+  if (typeof payload.email === 'string' && payload.email.length > 0 && payload.email_verified !== true) {
+    return null;
+  }
+  const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+  return sub || null;
+}
+
+export async function verifyGoogleOwnerIdentity(idToken: string, audience: string): Promise<string | null> {
+  const ticket = await new OAuth2Client().verifyIdToken({ idToken, audience });
+  return validateGoogleIdTokenPayload(ticket.getPayload(), audience);
+}
+
+function validOrigin(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.origin === value && !parsed.username && !parsed.password;
+  } catch { return false; }
+}
+
+function readCookie(req: Request): string | null {
+  const parts = (req.headers.cookie || '').split(';').map((p) => p.trim());
+  const matches = parts.filter((part) => part.startsWith(`${COOKIE_NAME}=`));
+  if (matches.length !== 1) return null;
+  return matches[0].slice(COOKIE_NAME.length + 1);
+}
+
+function resolveCookieSameSite(env: NodeJS.ProcessEnv): 'Strict' | 'None' {
+  const raw = (env.META_OWNER_COOKIE_SAMESITE || '').trim().toLowerCase();
+  return raw === 'none' ? 'None' : 'Strict';
+}
+
+function setSessionCookie(res: Response, token: string, maxAge: number, sameSite: 'Strict' | 'None'): void {
+  const sameSitePart = sameSite === 'None' ? 'SameSite=None; Partitioned' : 'SameSite=Strict';
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; ${sameSitePart}; Max-Age=${maxAge}`);
+}
+
+export function createOwnerSessionMiddleware(options: {
+  env: NodeJS.ProcessEnv;
+  store?: OwnerSessionStore;
+  verify?: VerifyOwnerIdentity;
+}): RequestHandler {
+  const { env } = options;
+  const clientId = (env.META_OWNER_GOOGLE_CLIENT_ID || '').trim();
+  const ownerSubject = (env.META_OWNER_GOOGLE_SUB || '').trim();
+  const origin = (env.META_OWNER_ORIGIN || '').trim();
+  const sameSite = resolveCookieSameSite(env);
+  const connectionString = (env.META_OWNER_DATABASE_URL || '').trim();
+  const configured = Boolean(clientId && ownerSubject && validOrigin(origin) && (options.store || connectionString));
+  const store = options.store || (connectionString
+    ? new OwnerSessionRepository(new Pool({ connectionString }) as unknown as SessionQuery)
+    : null);
+  const verify = options.verify || verifyGoogleOwnerIdentity;
+  // Local per-process throttle, not a substitute for a distributed edge limit.
+  const attempts = new Map<string, { count: number; until: number }>();
+  function loginAllowed(ip: string): boolean {
+    const now = Date.now();
+    for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
+    const entry = attempts.get(ip);
+    if (entry) { entry.count += 1; return entry.count <= 5; }
+    if (attempts.size >= 2048) return false;
+    attempts.set(ip, { count: 1, until: now + 60_000 });
+    return true;
+  }
+
+  return (req, res, next) => {
+    const path = req.path;
+    if (path === '/auth/session' || path === '/auth/session/config') res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') return next();
+    if (req.method === 'GET' && (path === '/health' || path === '/auth/google/callback' || path === '/auth/session/config')) return next();
+    if (!req.secure) {
+      res.status(403).json({ error: 'HTTPS obrigatório.' });
+      return;
+    }
+
+    // Least-privilege machine-to-machine auth strictly scoped to POST /api/automations/tick
+    if (isAuthorizedCronTickRequest(req, env)) {
+      return next();
+    }
+
+    if (!configured || !store) {
+      res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
+      return;
+    }
+    const reqOrigin = req.get('origin');
+    const originMatches = reqOrigin === origin;
+    const secFetchSite = (req.get('sec-fetch-site') || '').trim().toLowerCase();
+    const crossSiteBlocked = sameSite === 'Strict' && secFetchSite === 'cross-site';
+    if (!['GET', 'HEAD'].includes(req.method) && (!originMatches || crossSiteBlocked)) {
+      res.status(403).json({ error: 'Origem não autorizada.' });
+      return;
+    }
+    void (async () => {
+      if (path === '/auth/session' && req.method === 'POST') {
+        if (!loginAllowed(req.ip || 'unknown')) {
+          res.status(429).json({ error: 'Muitas tentativas. Tente novamente mais tarde.' });
+          return;
+        }
+        if (!req.is('application/json') || typeof req.body?.idToken !== 'string' || req.body.idToken.length > 16384) {
+          res.status(400).json({ error: 'Solicitação inválida.' });
+          return;
+        }
+        let subject: string | null;
+        try { subject = await verify(req.body.idToken, clientId); }
+        catch { subject = null; }
+        if (!subject || subject !== ownerSubject) {
+          res.status(401).json({ error: 'Não autorizado.' });
+          return;
+        }
+        const created = await store.issue(subject, TTL_SECONDS);
+        setSessionCookie(res, created.token, TTL_SECONDS, sameSite);
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({ ok: true });
+        return;
+      }
+      const token = readCookie(req);
+      const session = token ? await store.authenticate(token) : null;
+      if (!session || session.ownerSubject !== ownerSubject) {
+        res.status(401).json({ error: 'Não autorizado.' });
+        return;
+      }
+      if (path === '/auth/session' && req.method === 'GET') {
+        res.status(200).json({ ok: true, expiresAt: session.expiresAt.toISOString() });
+        return;
+      }
+      if (path === '/auth/session' && req.method === 'DELETE') {
+        await store.revoke(ownerSubject, session.id);
+        setSessionCookie(res, '', 0, sameSite);
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({ ok: true });
+        return;
+      }
+      next();
+    })().catch(() => {
+      if (!res.headersSent) res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
+    });
+  };
+}

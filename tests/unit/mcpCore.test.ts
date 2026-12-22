@@ -77,7 +77,7 @@ test('McpTokenService stores only SHA-256 hash, validates with timingSafeEqual, 
     }
 
     // Expiration rejects expired tokens
-    const expiring = tokens.createToken({ label: 'Short Lived', expiresInDays: 1 });
+    const expiring = tokens.createToken({ label: 'Short Lived', scopes: ['routine:read'], expiresInDays: 1 });
     now += 2 * 24 * 60 * 60 * 1000;
     const afterExpiry = tokens.verifyToken(expiring.token);
     assert.equal(afterExpiry.ok, false);
@@ -96,6 +96,7 @@ test('McpTokenService supports static Render env token hash fallback and Bearer 
   const service = new McpTokenService(store, {
     MCP_STATIC_TOKEN_HASH: staticHash,
     MCP_STATIC_TOKEN_LABEL: 'Render Static Client',
+    MCP_STATIC_TOKEN_SCOPES: 'calendar:read',
   });
 
   const extracted = extractBearerTokenFromHeader(`Bearer ${rawStatic}`);

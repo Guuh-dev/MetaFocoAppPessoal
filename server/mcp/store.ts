@@ -18,8 +18,15 @@ import {
 } from './types';
 
 const MAX_AUDIT_LOGS = 200;
-const MAX_APPROVALS = 100;
-const MAX_PENDING_CLIENT_OPS = 120;
+const MAX_RESOLVED_APPROVALS = 100;
+
+function retainApprovals(approvals: McpApprovalEntry[]): McpApprovalEntry[] {
+  let resolved = 0;
+  return approvals.filter(({ status }) => {
+    if (status === 'pending' || status === 'approved' || status === 'uncertain') return true;
+    return resolved++ < MAX_RESOLVED_APPROVALS;
+  });
+}
 
 export function createEmptyWorkspaceSnapshot(nowIso = new Date().toISOString()): McpWorkspaceSnapshot {
   return {
@@ -135,20 +142,28 @@ function hydrateStoreData(raw: unknown): McpStoreData {
     policies,
     toolOverrides,
     approvals: Array.isArray(obj.approvals)
-      ? (obj.approvals as McpApprovalEntry[]).slice(0, MAX_APPROVALS)
+      ? retainApprovals(obj.approvals as McpApprovalEntry[])
       : [],
     auditLogs: Array.isArray(obj.auditLogs)
       ? (obj.auditLogs as McpAuditLogEntry[]).slice(0, MAX_AUDIT_LOGS)
       : [],
     workspace,
     pendingClientOps: Array.isArray(obj.pendingClientOps)
-      ? (obj.pendingClientOps as McpClientPendingOp[]).slice(0, MAX_PENDING_CLIENT_OPS)
+      ? (obj.pendingClientOps as McpClientPendingOp[])
       : [],
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : defaults.updatedAt,
   };
 }
 
 export type McpStorageMode = 'postgres' | 'file' | 'memory';
+
+/** A write may have reached the database even when its acknowledgement was lost. */
+export class McpPersistenceError extends Error {
+  constructor() {
+    super('MCP persistence could not be confirmed; the operation may have completed.');
+    this.name = 'McpPersistenceError';
+  }
+}
 
 export function resolveDefaultMcpDataDir(env: NodeJS.ProcessEnv = process.env): string {
   const configured = (env.MCP_DATA_DIR || '').trim();
@@ -255,9 +270,10 @@ export class McpStore {
   }
 
   public async close(): Promise<void> {
-    await this.flush();
-    if (this.pgBackend) {
-      await this.pgBackend.close();
+    try {
+      await this.flush();
+    } finally {
+      if (this.pgBackend) await this.pgBackend.close();
     }
   }
 
@@ -273,17 +289,25 @@ export class McpStore {
     if (!this.filePath) {
       return createDefaultStoreData(this.nowIso());
     }
+    let content: string;
     try {
-      if (!fs.existsSync(this.filePath)) {
+      content = fs.readFileSync(this.filePath, 'utf8');
+    } catch (err) {
+      // Only a missing file means a first run; unreadable data must never be reset.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         return createDefaultStoreData(this.nowIso());
       }
-      const content = fs.readFileSync(this.filePath, 'utf8');
-      if (!content.trim()) {
-        return createDefaultStoreData(this.nowIso());
+      throw new Error('MCP store could not be read; existing data was preserved.');
+    }
+    try {
+      const parsed: unknown = JSON.parse(content);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid snapshot');
       }
-      return hydrateStoreData(JSON.parse(content));
+      return hydrateStoreData(parsed);
     } catch {
-      return createDefaultStoreData(this.nowIso());
+      // Do not start with defaults: a later update would replace the original file.
+      throw new Error('MCP store is invalid; existing data was preserved.');
     }
   }
 
@@ -302,8 +326,9 @@ export class McpStore {
     }
   }
 
-  public flush(): Promise<void> {
-    return this.writeChain;
+  public async flush(): Promise<void> {
+    await this.writeChain;
+    if (this.lastPersistError) throw new McpPersistenceError();
   }
 
   private schedulePostgresPersist(): void {
@@ -312,12 +337,14 @@ export class McpStore {
     const snapshot = structuredClone(this.data);
     this.writeChain = this.writeChain
       .then(async () => {
+        // Do not silently overwrite an unconfirmed write with a newer snapshot.
+        // Recovery requires reconciliation; a failed COMMIT can have succeeded.
+        if (this.lastPersistError) return;
         await backend.saveSnapshot(snapshot);
-        this.lastPersistError = null;
       })
       .catch((err) => {
         this.lastPersistError = err instanceof Error ? err : new Error(String(err));
-        console.error('[META MCP Postgres] Failed to persist snapshot:', this.lastPersistError.message);
+        console.error('[META MCP Postgres] Snapshot persistence could not be confirmed.');
       });
   }
 
@@ -329,10 +356,12 @@ export class McpStore {
     if (!this.filePath) return;
     this.writeChain = this.writeChain
       .then(() => {
+        if (this.lastPersistError) return;
         this.persistSync();
       })
-      .catch(() => {
-        // Keep queue alive if an unexpected disk write error occurs
+      .catch((err) => {
+        this.lastPersistError = err instanceof Error ? err : new Error(String(err));
+        console.error('[META MCP] Snapshot persistence could not be confirmed.');
       });
   }
 
@@ -378,9 +407,8 @@ export class McpStore {
 
   public update(mutator: (draft: McpStoreData) => void): McpStoreData {
     mutator(this.data);
-    this.data.approvals = this.data.approvals.slice(0, MAX_APPROVALS);
+    this.data.approvals = retainApprovals(this.data.approvals);
     this.data.auditLogs = this.data.auditLogs.slice(0, MAX_AUDIT_LOGS);
-    this.data.pendingClientOps = this.data.pendingClientOps.slice(-MAX_PENDING_CLIENT_OPS);
     this.data.updatedAt = this.nowIso();
     if (this.pgBackend) {
       this.schedulePostgresPersist();
