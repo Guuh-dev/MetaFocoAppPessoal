@@ -106,7 +106,7 @@ service cloud.firestore {
       allow get: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidId(memoryId)
-        && existing().userId == request.auth.uid;
+        && (resource == null || existing().userId == request.auth.uid);
 
       allow list: if isVerifiedOwner(userId)
         && existing().userId == request.auth.uid;
@@ -134,12 +134,29 @@ service cloud.firestore {
         && existing().userId == request.auth.uid;
     }
 
+    // Deletion tombstones: a stale queued write must never revive a deleted chat.
+    match /users/{userId}/chatDeletions/{chatId} {
+      allow get, list: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId);
+
+      allow create, update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId)
+        && incoming().userId == request.auth.uid
+        && incoming().chatId == chatId;
+
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(chatId);
+    }
+
     // Multi-chat threads for Orion sidebar
     match /users/{userId}/chats/{chatId} {
       allow get: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidId(chatId)
-        && existing().userId == request.auth.uid;
+        && (resource == null || existing().userId == request.auth.uid);
 
       allow list: if isVerifiedOwner(userId)
         && existing().userId == request.auth.uid;
@@ -159,6 +176,7 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && incoming().messageCount >= existing().messageCount
         && (
           // Action: Rename thread
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
@@ -171,13 +189,13 @@ service cloud.firestore {
         && isValidId(chatId)
         && existing().userId == request.auth.uid;
 
-      // Subcollection: messages inside a chat thread
-      match /messages/{messageId} {
+    // Subcollection: messages inside a chat thread
+    match /messages/{messageId} {
         allow get: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(chatId)
           && isValidId(messageId)
-          && existing().userId == request.auth.uid
+          && (resource == null || existing().userId == request.auth.uid)
           && get(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.userId == request.auth.uid;
 
         allow list: if isVerifiedOwner(userId)

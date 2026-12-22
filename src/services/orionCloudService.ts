@@ -20,6 +20,10 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebaseClient';
 import { createImmutableCloudMessage } from '../utils/immutableCloudMessage';
 import { cloudContentOrThrow, CLOUD_MEMORY_CONTENT_LIMIT, CLOUD_MESSAGE_CONTENT_LIMIT } from '../utils/orionCloudContent';
+import {
+  deleteChatThreadMetadata,
+  saveChatThreadMetadata,
+} from './chatThreadMetadata';
 
 const VALID_MODES = new Set<ChatMode>(['geral', 'grill_me', 'professor', 'agenda']);
 
@@ -198,14 +202,11 @@ export async function createChatThreadInCloud(
   const lastMsg = thread.messages[thread.messages.length - 1];
 
   try {
-    await setDoc(doc(db, path), {
-      userId: safeUid,
+    await saveChatThreadMetadata(db, safeUid, safeChatId, {
       title: (thread.title || 'Nova conversa').trim().slice(0, 120) || 'Nova conversa',
       mode: normalizeMode(thread.mode),
       messageCount: Math.min(500, Math.max(0, thread.messages.length)),
       lastMessagePreview: (lastMsg?.content || '').replace(/\s+/g, ' ').trim().slice(0, 200),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -222,16 +223,14 @@ export async function updateChatThreadMetaInCloud(
   const lastMsg = thread.messages[thread.messages.length - 1];
 
   try {
-    await updateDoc(doc(db, path), {
+    await saveChatThreadMetadata(db, safeUid, safeChatId, {
       title: (thread.title || 'Nova conversa').trim().slice(0, 120) || 'Nova conversa',
       mode: normalizeMode(thread.mode),
       messageCount: Math.min(500, Math.max(0, thread.messages.length)),
       lastMessagePreview: (lastMsg?.content || '').replace(/\s+/g, ' ').trim().slice(0, 200),
-      updatedAt: serverTimestamp(),
     });
-  } catch {
-    // If the thread document doesn't exist in Firestore yet (created offline), create it cleanly
-    await createChatThreadInCloud(userId, thread);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -286,7 +285,7 @@ export async function deleteChatThreadFromCloud(
     if (results.some((result) => result.status === 'rejected')) {
       throw new Error('Failed to delete one or more cloud messages');
     }
-    await deleteDoc(doc(db, threadPath));
+    await deleteChatThreadMetadata(db, safeUid, safeChatId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, threadPath);
   }

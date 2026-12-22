@@ -13,7 +13,30 @@
   - `aeb7eac` — `docs(v3): record recovered verification and remaining gaps`
   - `70b5537` — `feat(v3): reconcile AI Studio Round 3 runtime and tests`
   - `e99b13a` — `docs(v3): integrate Round 3 research, ADRs and checkpoints`
+  - `dacf8f0` — `docs(v3): record AI Studio Round 3 reconciliation and gates`
+- **Local safety reference:** annotated tag `checkpoint/v3-round3-reconciled-dacf8f0` → `dacf8f0` (created locally, not pushed).
 - **Not pushed. No PR opened. No deploy. `main`, production, billing and `android/` untouched.**
+
+## Commit-history audit (36 commits ahead of `origin/develop/v3`)
+
+- **Inherited QA/RC history:** 27 commits (`61144ee`…`06d1ca7`) were merged locally at `02669be`; their ancestry was preserved without rewrite.
+- **Superseded by the newer AI Studio Round 3 import:** early budget tracker (`c44b214`, `09b568c`), automation scheduler/API wiring (`5b16380`, `f6017ed`), Postgres schema (`a7bd1f0`), SHA/AES backup helpers (`f35536a`, `7203c6f`), MCP dedup (`62bf35a`), research/cost/checklist docs (`1f0df39`, `06d1ca7`) and Cron template (`e286bc8`). They remain in history; the reconciled files are the source of truth.
+- **Out of P0–P7 scope but preserved:** design/WCAG and lazy-loading work (`725830c`, `c7764e0`, `d8b3246`, `420568e`, `1a7a265`, `42a9cc8`, `bd0776b`), RPG campaign feature (`cac3739`), WhatsApp guard (`62bf35a`, `0322f86`), observability (`233052f`), prompt-injection tests (`6e7f463`), Maestro smoke flow (`e286bc8`) and the Windows `tsx` test fix (`21d4642`).
+- **Merge conflicts were resolved conservatively** at `02669be` in favor of the stricter `develop/v3` side for historical docs, `server/mcp/tokenService.ts` and `tests/security/mcpSecurity.test.ts`; later AI Studio docs were imported only where newer and relevant. No history was rewritten.
+
+## Local tooling inventory (no global installs)
+
+| Tool | Local state | Action |
+| --- | --- | --- |
+| Node.js / npm | `v26.15.0` / `11.21.3` | Ready |
+| Bun | absent | User install: `irm https://bun.sh/install.ps1 \| iex` (CI pins 1.4.0) |
+| Java | Temurin `17.0.21.1` | Firestore emulator runs with a non-blocking "drop support for <21 soon" warning; Java 21 recommended |
+| Docker / PostgreSQL binaries | absent | User install (admin): `winget install PostgreSQL.PostgreSQL.16` or Docker Desktop; no production DB used |
+| Firebase CLI | installed locally in `tools/firestore-emulator` via `npm.cmd install --no-save --package-lock=false --ignore-scripts firebase-tools@14.24.2` | Reusable; no global install |
+| Firestore emulator | working with `demo-meta-test` after fixing the Windows script path in `package.json` | Ready |
+| Chromium | installed at `C:\Program Files\Google\Chrome\Application\chrome.exe` | Ready |
+| Playwright / Axe | absent | Local install command: `npm.cmd install --no-save --package-lock=false @playwright/test axe-core @axe-core/playwright` |
+| Existing test suites | `test:v3`, `test:mcp`, `test:security`, `test:contracts`, `test:firestore:emulator` | Ready |
 
 ## AI Studio export reconciliation
 
@@ -47,17 +70,20 @@
 | `npm run test:security` | PASS — 30 passed, 0 failed |
 | `npm run test:contracts` | PASS — 81 passed, 0 failed |
 | `npm run test:v3` | PASS — 76 passed, 0 failed, 2 skipped (78 total) |
+| `npm run test:firestore:emulator` | PASS — 4 passed, 0 failed with `META_TEST_KNOWN_RACES=1` (both historical races now green); Java 17 warning only |
 | `npm run build:prod` | PASS — exit 0 (Vite + esbuild; chunk-size warning only) |
 | `npm run security:secrets` | PASS — 0 leaks |
 | `npm run release:check` | PASS — app v2.0.0, web v2.6.10 |
 | `npm run verify` | PASS — exit 0 |
 | `git diff --name-only origin/main -- android/` | empty |
 
-Not executed / blocked locally: real PostgreSQL tests (no isolated test DB), Firestore emulator tests (Firebase CLI not installed in `tools/firestore-emulator`, Java 17 available while workflow expects Java 21), real Google OAuth/HTTPS staging, Cloudflare Cron deploy, R2 backup replica, visual/axe QA, Android/Maestro. The imported Chromium screenshots are evidence from the AI Studio checkpoint, not a re-run in this session.
+Firestore emulator is now available locally: Firebase CLI was installed only inside `tools/firestore-emulator` (no global install), the Windows script path in `package.json` was corrected, and all four emulator tests pass with `META_TEST_KNOWN_RACES=1`. Two real P0 regressions were found and fixed: the stricter imported rules denied `get` on absent documents, and stale queued writes could recreate deleted chats or roll back newer metadata. `chatThreadMetadata.ts` now uses a deletion tombstone plus a monotonic `messageCount` guard, and `orionCloudService.ts` delegates thread create/update/delete to that helper instead of raw `setDoc`/`updateDoc`/`deleteDoc`.
+
+Still blocked locally: real PostgreSQL tests (no isolated DB or Docker/Postgres binaries), real Google OAuth/HTTPS staging, Cloudflare Cron deploy, R2 backup replica, Playwright/Axe visual QA (packages absent; Chromium itself is installed), Android/Maestro and Java 21. The imported Chromium screenshots are historical evidence, not a re-run in this session.
 
 ## P0–P7 status summary (evidence-based)
 
-- **P0 Persistence:** implemented locally — transactional IndexedDB bridge/outbox and strict account isolation with imported unit tests; stricter Firestore rules restored. Historical chat-race analysis remains documented; no real Firestore emulator re-run here.
+- **P0 Persistence:** implemented and emulator-validated — transactional IndexedDB bridge/outbox with strict account isolation; Firestore rules fixed for absent-document reads and deletion tombstones; both historical chat races now pass with `META_TEST_KNOWN_RACES=1`; runtime cloud sync delegates to the safe helper. Real PostgreSQL outbox replay remains untested.
 - **P1 Security/Auth:** implemented locally — rigid Google ID-token claims, HttpOnly owner session, CORS/CSRF hardening, privacy session UI and Google identity service. Real HTTPS staging login/logout still pending.
 - **P2 PostgreSQL/MCP:** implemented locally — versioned migrations, persistent Orion budget and MCP idempotency adapters. Real isolated PostgreSQL tests remain skipped.
 - **P3 Proactivity:** implemented locally — durable executor, leases, stored rules, notifications, kill switch and Cloudflare Worker template. Live Cloudflare Cron deploy/push channels remain pending.
@@ -68,7 +94,7 @@ Not executed / blocked locally: real PostgreSQL tests (no isolated test DB), Fir
 
 ## Next concrete actions
 
-1. Provide an isolated PostgreSQL test database (never production) and Java 21 + Firebase CLI emulator setup, then run the skipped Postgres and Firestore emulator suites.
-2. Validate owner-session login/logout in isolated HTTPS staging with a real OAuth client; validate Cloudflare Cron Worker in staging; prepare R2 backup replica with least-privilege credentials (no billing).
-3. If P6/P7 expansion beyond the current foundation is required, obtain the actual Round 4 export; do not reconstruct pgvector/embeddings or new paid providers from assumptions.
-4. Freeze docs after evidence and stop before P8/P9. Ask for explicit approval before any push, PR, deploy, publish or production change.
+1. Provide an isolated PostgreSQL test database (never production) — Docker/Postgres binaries are absent locally — then run the two skipped real-Postgres tests.
+2. Run local Chromium/Playwright + Axe QA with synthetic data after installing the local test packages; Java 21 is recommended for the Firestore emulator but not required by the passing run.
+3. Validate owner-session login/logout in isolated HTTPS staging with a real OAuth client; validate Cloudflare Cron Worker in staging; prepare R2 backup replica with least-privilege credentials (no billing).
+4. Continue P6/P7 from verified local foundations; do not reconstruct pgvector/embeddings or new paid providers from assumptions. Stop before P8/P9 and ask for explicit approval before any push, PR, deploy, publish or production change.

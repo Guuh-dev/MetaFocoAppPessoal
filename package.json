@@ -19,7 +19,7 @@
     "test:security": "tsx --test tests/security/*.test.ts",
     "test:contracts": "tsx --test tests/e2e/tier1_contracts.test.ts tests/e2e/tier2_api_integration.test.ts",
     "test:v3": "tsx --test tests/unit/*.test.ts",
-    "test:firestore:emulator": "tools/firestore-emulator/node_modules/.bin/firebase emulators:exec --project demo-meta-test --config firebase.emulator.json --only firestore 'tsx --test tests/firestore/*.emulator.test.ts'",
+    "test:firestore:emulator": "node tools/firestore-emulator/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-meta-test --config firebase.emulator.json --only firestore \"tsx --test tests/firestore/*.emulator.test.ts\"",
     "test:e2e:v1": "node tests/e2e/v1/run_all.mjs --tier all",
     "security:secrets": "node scripts/scan-secrets.mjs",
     "release:check": "node scripts/release-check.mjs",

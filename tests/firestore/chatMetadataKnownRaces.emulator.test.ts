@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDocFromServer, type Firestore } from 'firebase/firestore';
-import { saveChatThreadMetadata } from '../../src/services/chatThreadMetadata';
+import { doc, getDocFromServer, type Firestore } from 'firebase/firestore';
+import {
+  deleteChatThreadMetadata,
+  saveChatThreadMetadata,
+} from '../../src/services/chatThreadMetadata';
 
 if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8787') {
   throw new Error('This test requires the local Firestore emulator at 127.0.0.1:8787');
@@ -19,7 +22,7 @@ knownRace('an older queued operation must not recreate a deleted chat', async ()
     const owner = env.authenticatedContext('owner', { email_verified: true }).firestore() as unknown as Firestore;
     const ref = doc(owner, 'users/owner/chats/deletion-race');
     await saveChatThreadMetadata(owner, 'owner', 'deletion-race', metadata);
-    await deleteDoc(ref);
+    await deleteChatThreadMetadata(owner, 'owner', 'deletion-race');
     await saveChatThreadMetadata(owner, 'owner', 'deletion-race', metadata);
     assert.equal((await getDocFromServer(ref)).exists(), false, 'a stale write recreated the deleted chat');
   } finally { await env.cleanup(); }
