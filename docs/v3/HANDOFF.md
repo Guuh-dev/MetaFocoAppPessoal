@@ -89,8 +89,8 @@ Still blocked locally: real PostgreSQL tests (no isolated DB or Docker/Postgres 
 - **P3 Proactivity:** implemented locally — durable executor, leases, stored rules, notifications, kill switch and Cloudflare Worker template. Live Cloudflare Cron deploy/push channels remain pending.
 - **P4 Research/ADRs:** integrated — `TECH_RESEARCH_DEEP.md`, `COST_REPORT.md`, `ARCHITECTURE.md` and ADRs 0004–0010 from the Round 3 checkpoint; external price/quota claims were not re-verified in this session.
 - **P5 Backups:** implemented locally — AES-256-GCM with dual key slots, recovery key, sanitization, backup vault/UI and P5 test suite. R2 remote replica remains pending (no billing/credentials touched).
-- **P6 Orion Intelligence/Memory:** partial — ExecutionLedger, receipts, undo, memory helpers and profile memory UI exist; per-provider cost telemetry collection and reporting now implemented as reversible local commit; multi-provider adapter abstraction and reproducible eval harness pending; standalone Model Router UI component pending.
-- **P7 Model Router/Cost Governor:** implemented at foundation level — 3-tier budget-aware router, persistent daily usage and hard 429 budget gate are wired and tested. Per-provider cost telemetry now tracked; memory↔privacy router integration and financial limits integration pending.
+- **P6 Orion Intelligence/Memory:** partial — ExecutionLedger, receipts, undo, memory helpers and profile memory UI exist; per-provider cost telemetry collection and reporting now implemented as reversible local commit; multi-provider adapter abstraction (Google GenAI vs OpenAI) now implemented as reversible local commit; reproducible eval harness and standalone Model Router UI component pending.
+- **P7 Model Router/Cost Governor:** implemented at foundation level — 3-tier budget-aware router, persistent daily usage and hard 429 budget gate are wired and tested. Per-provider cost telemetry now tracked across adapters; memory↔privacy router integration and financial limits integration pending.
 
 ## Next concrete actions
 
@@ -100,4 +100,5 @@ Still blocked locally: real PostgreSQL tests (no isolated DB or Docker/Postgres 
 4. Run local Chromium/Playwright + Axe QA with synthetic data after installing the local test packages; Java 21 is recommended for the Firestore emulator but not required by the passing run.
 5. Validate owner-session login/logout in isolated HTTPS staging with a real OAuth client; validate Cloudflare Cron Worker in staging; prepare R2 backup replica with least-privilege credentials (no billing).
 6. ✅ P6 unit "Per-provider cost telemetry collection and reporting" implemented as reversible local commit (src/services/costTelemetry.ts + test).
-7. Continue P7 from verified local foundations; do not reconstruct pgvector/embeddings or new paid providers from assumptions. Stop before P8/P9 and ask for explicit approval before any push, PR, deploy, publish or production change.
+7. ✅ P6 unit "Multi-provider adapter abstraction (Google GenAI vs OpenAI)" implemented as reversible local commit (src/services/multiProviderAdapter.ts + test).
+8. Continue P7 from verified local foundations; do not reconstruct pgvector/embeddings or new paid providers from assumptions. Stop before P8/P9 and ask for explicit approval before any push, PR, deploy, publish or production change.
