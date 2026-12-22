@@ -101,3 +101,7 @@ A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/s
 ## Checkpoint — recuperação de conexão
 
 A branch `fix/v3-chat-retry` retoma a fila em memória ao receber o evento `online` e verifica o identificador da conta ativa antes de enviar operações. Testes sintéticos cobrem falha seguida de retry e troca de conta. As operações permanecem sujeitas a perda no fechamento do aplicativo; ainda não há armazenamento transacional nem resolução do bloqueio quando uma conversa pendente é removida. Próxima tarefa executável: integrar outbox IndexedDB transacional com testes de migração, concorrência entre abas e interrupção.
+
+## Recovery checkpoint - 2026-12-21 (local branch recovery/v3-foundation-gate)
+
+The QA/RC branch was merged into a local branch based on origin/develop/v3 at affa775 (merge 02669be). The untracked infra/cloudflare-cron/wrangler.toml was preserved. P7 budget wiring was fixed: OrionBudgetTracker is now passed into runOrionAgentLoop/GeminiNativeLLMDriver, real usage is recorded, exhausted daily budgets return HTTP 429 via OrionBudgetExceededError, and test:v3 was added. Gateway results, blocked environments and the list of unlocated AI Studio Round 4 files are recorded in docs/v3/HANDOFF.md. Nothing was pushed, deployed, or changed in production, android/, billing or main. P6/P7 remain partial; Round 4 AI Studio work still requires an export.
