@@ -1,5 +1,20 @@
 export type ModelTier = 'fast' | 'balanced' | 'deep' | 'fallback';
 
+export class OrionBudgetExceededError extends Error {
+  public readonly statusCode = 429;
+  public readonly dailyTokenBudget: number;
+  public readonly totalTokens: number;
+
+  constructor(dailyTokenBudget: number, totalTokens: number) {
+    super(
+      `Orion daily token budget exceeded (${totalTokens}/${dailyTokenBudget}). Try again after the next UTC day or raise ORION_DAILY_TOKEN_BUDGET.`
+    );
+    this.name = 'OrionBudgetExceededError';
+    this.dailyTokenBudget = dailyTokenBudget;
+    this.totalTokens = totalTokens;
+  }
+}
+
 export interface TokenUsageEntry {
   model: string;
   tier: ModelTier;

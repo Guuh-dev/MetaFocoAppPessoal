@@ -641,7 +641,10 @@ import {
   sanitizeHostHeader as sanitizeHostHeaderWithPort,
   timingSafeKeyEquals,
 } from './server/middleware/security';
-import { OrionBudgetTracker } from './server/orion/budgetTracker';
+import {
+  OrionBudgetExceededError,
+  OrionBudgetTracker,
+} from './server/orion/budgetTracker';
 import {
   computeDueAutomations,
   type AutomationRule,
@@ -2673,6 +2676,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
             env.GEMINI_API_KEY?.trim() ||
             process.env.GEMINI_API_KEY?.trim() ||
             '',
+          budgetTracker: orionBudgetTracker,
         });
 
         const v2Response = adaptOrionLoopOutputToChatResponse({
@@ -2688,7 +2692,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
         res.json(v2Response);
         return;
       } catch (err) {
-        if (err instanceof OrionCapacityError) {
+        if (err instanceof OrionCapacityError || err instanceof OrionBudgetExceededError) {
           res.status(err.statusCode).json({ error: err.message });
           return;
         }

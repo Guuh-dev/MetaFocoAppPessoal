@@ -2,6 +2,11 @@ import {
   getCandidateModelsForLane,
   OrionCapacityError,
 } from './circuitBreaker';
+import {
+  OrionBudgetExceededError,
+  resolveModelTierForThinking,
+  type OrionBudgetTracker,
+} from './budgetTracker';
 import { buildOrionSystemInstruction } from './contextBuilder';
 import { ExecutionLedger } from './executionLedger';
 import { GeminiNativeLLMDriver } from './modelClient';
@@ -83,6 +88,7 @@ export interface OrionAgentLoopInput {
   seedRepos?: GitHubRepoRaw[];
   driver?: LLMDriver;
   apiKey?: string;
+  budgetTracker?: OrionBudgetTracker;
 }
 
 export interface OrionAgentLoopOutput {
@@ -112,6 +118,17 @@ export async function runOrionAgentLoop(
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
   });
+
+  // P7 Cost Governor: block new executions once the daily token budget is exhausted.
+  if (input.budgetTracker) {
+    const snapshot = input.budgetTracker.getSnapshot();
+    if (snapshot.dailyTokenBudget && snapshot.totalTokens >= snapshot.dailyTokenBudget) {
+      throw new OrionBudgetExceededError(
+        snapshot.dailyTokenBudget,
+        snapshot.totalTokens,
+      );
+    }
+  }
 
   // R8 Guard: Validate upfront that at least one valid model is available for this lane
   // (throws OrionCapacityError if plan_schedule / research_recommend models are all in 503 cooldown,
@@ -162,6 +179,7 @@ export async function runOrionAgentLoop(
       apiKey: input.apiKey || process.env.GEMINI_API_KEY || '',
       fallbackModels: route.fallbackModels,
       thinkingLevel: route.thinkingLevel,
+      budgetTracker: input.budgetTracker,
     });
 
   const previousSteps: Array<{
