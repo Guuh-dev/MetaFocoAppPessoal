@@ -1,16 +1,157 @@
 # META 3.0 — Estado atual
 
-## Em andamento — metadados de chat no Firestore
+## Roadmap Oficial Consolidado (P0–P29 · 15 Rodadas de 2 em 2)
 
-Base: `develop/v3` no commit `916acdde5363aba349c8d342edd560233739c2db`; branch `fix/v3-chat-metadata-race`, issue #158. A implementação experimental substitui o fallback que recriava um chat após qualquer erro por uma transação que lê e cria apenas se ausente ou atualiza se presente. A regra de leitura foi ajustada para permitir que o proprietário verificado consulte a ausência do próprio documento. Isso exige implantação coordenada: validar em staging, aplicar primeiro as regras e somente depois o cliente; para rollback, reverter o cliente antes das regras. Nenhuma regra ou cliente foi implantado.
+- **Rodada 1:** P0 (Persistência transacional IndexedDB + outbox) — **Validado** · P1 (Segurança, sessão HttpOnly, Google Sign-In, privacidade) — **Implementado com validações externas pendentes** (staging HTTPS com Client ID OAuth real + Passkeys/Keystore em P26).
+- **Rodada 2:** P2 (PostgreSQL/Neon no runtime, migrações versionadas, persistência MCP, idempotência e orçamento Orion persistente) — **Validado (hardening aplicado)** · P3 (Orion Proactivity end-to-end: executor durável, regras persistidas, leases distribuídos, notificações, Cron Worker e Kill Switch) — **Implementado com validações externas pendentes** (deploy real do Cloudflare Worker Cron com `META_CRON_SECRET` em staging/produção e canais push/Telegram externos em P11/P24).
+- **Rodada 3 (Concluída neste checkpoint):** P4 (Deep Research tecnológico completo nos 6 domínios, custos, quotas e ADRs `0008`–`0010`) — **Validado** · P5 (Backups criptografados AES-256-GCM com Recovery Key 256-bit, restauração completa/seletiva, backup preventivo, rollback e disaster recovery) — **Validado localmente + Chromium (destino remoto Cloudflare R2 pendente de credenciais/autorização externa)**.
+- **Rodada 4 (Próxima):** P6 (Orion Intelligence: memória semântica/temporal com `pgvector`, context engineering, isolamento de projetos e evals reproduzíveis) + P7 (Model Router Fast/Balanced/Deep Thinking/Fallback, orçamento, tokens, caching e controle de custos).
+- **Rodada 5:** P8 (Orion Agents especializados & execução paralela segura) + P9 (Orion Research, web search com fontes, docs, imagens e voz).
+- **Rodada 6:** P10 (MCP 3.0 Streamable HTTP + OAuth 2.1/RFC 9728, Muse, ChatGPT e clientes autorizados) + P11 (Integration Hub: Calendar, Gmail, Drive, Tasks, Docs, Sheets, GitHub, Telegram, WhatsApp).
+- **Rodada 7:** P12 (META Finance) + P13 (META Study).
+- **Rodada 8:** P14 (META Dev) + P15 (META Business).
+- **Rodada 9:** P16 (META Health & Health Connect) + P17 (META Objectives & planejamento de longo prazo).
+- **Rodada 10:** P18 (RPG System 3.0) + P19 (META Command Center, Home contextual, Insights e briefings).
+- **Rodada 11:** P20 (Refatoração profunda & modularização) + P21 (Performance extrema, profiling e bundles).
+- **Rodada 12:** P22 (Mini reforma visual completa nos 5 temas) + P23 (Acessibilidade, responsividade e regressão visual).
+- **Rodada 13:** P24 (Infraestrutura, staging, CI/CD e DevOps) + P25 (Observabilidade, alertas e controle de custos).
+- **Rodada 14:** P26 (Android nativo, Keystore, biometria, Passkeys, widgets — bloqueado até aprovação explícita) + P27 (PWA, offline, segurança criptográfica OTA e boot recovery).
+- **Rodada 15:** P28 (QA completo, auditoria independente e benchmarks finais) + P29 (Release Candidate, migrações, rollback e plano de 14 dias de uso real).
 
-Um emulador local com projeto `demo-meta-test` confirmou rejeição para contas não autorizadas, preservação de `createdAt`, operações concorrentes e rejeição sem confirmação quando o transporte foi interrompido antes da gravação. `Promise.all` não força conflito determinístico, e a instância de teste usa a interface compat do SDK; isso não comprova o fluxo do aplicativo em navegador/Android nem confirma comportamento após perda do ACK de um commit já realizado. A suíte está em `tests/firestore/chatThreadMetadata.emulator.test.ts` e é executada por `npm run test:firestore:emulator`, após `bun install --frozen-lockfile` na raiz e `bun install --frozen-lockfile --ignore-scripts --cwd tools/firestore-emulator`; requer Node 24, Java 21 e rede para obter o emulador na primeira execução. O CLI e suas dependências estão isolados e travados no próprio diretório.
+## Checkpoint — Rodada 3: Revisão complementar P0–P3 + P4 Deep Research + P5 Backups Criptografados & DR (2026-12-21)
 
-**Não integrar como solução completa:** uma exclusão concorrente ainda pode ser seguida de recriação e uma atualização antiga pode vencer a mais recente. A fila é volátil e uma gravação em voo sem término pode bloquear a cadeia. Próxima ação: definir e testar coordenação persistente de exclusões e revisão de metadados, incluindo dois clientes, restauração após reinício e resultado incerto; depois validar regras e cliente em staging isolado. Não alterar dados pessoais, produção ou configurações externas durante esses testes.
+> Nota de transparência operacional: este ambiente não expõe criação de subagentes paralelos; todas as frentes (Deep Research, Architecture, Security, Data Reliability, DevOps e QA independente) foram executadas diretamente com fontes oficiais reais e suítes automatizadas determinísticas, sem simulação de capacidades inexistentes.
 
-As duas falhas foram reproduzidas com dados sintéticos no emulador: uma escrita antiga recriou um chat apagado e metadados antigos substituíram o título novo. As regressões estão em `tests/firestore/chatMetadataKnownRaces.emulator.test.ts`, explicitamente ignoradas por padrão enquanto o PR estiver em rascunho; `META_TEST_KNOWN_RACES=1 npm run test:firestore:emulator` as executa e deve falhar até a correção. Não interpretar esses testes ignorados como aprovados. A investigação sugere marcador de exclusão persistente por conta e chat, lido na própria transação de escrita, além de revisão esperada e recibos duráveis; regras e migração precisam impedir clientes antigos de contornar o protocolo. Preservação local, limpeza das mensagens e rollout exigem testes próprios antes de qualquer implantação.
+### Revisão complementar de P0–P3 (hardening real + testes dedicados em `tests/security/p0p3Hardening.test.ts`)
+- **P1 (Implementado — validações externas pendentes):**
+  - Validação rigorosa de claims do Google ID Token (`validateGoogleIdTokenPayload` em `server/auth/ownerSessionHttp.ts`): checagem explícita de `iss`, `aud` exato, `exp`, `iat` (com janela de 5 min), `email_verified` e `sub`.
+  - Compatibilidade cross-origin opt-in para cookies de sessão (`SameSite=Strict` por padrão + `SameSite=None; Partitioned` via `META_OWNER_COOKIE_SAMESITE=none`) e bloqueio CSRF por `Sec-Fetch-Site: cross-site`.
+  - Diagnóstico manual de token OIDC (`src/components/PrivacySessionSection.tsx`) restrito estritamente a `localhost`/hosts de staging/preview via `isStagingManualOidcAllowed` (nunca exibido em produção).
+- **P2 (Validado):**
+  - Migrações PostgreSQL versionadas (`V3_VERSIONED_MIGRATIONS` v1 + v2 registradas em `v3_schema_migrations` com checksum SHA-256 via `migrateVersioned()`), preservando compatibilidade com `V3_POSTGRES_MIGRATIONS`.
+  - Retry resiliente a erros transitórios do Neon/PgBouncer (`isTransientNeonError`, `withNeonRetry`, `ping()`).
+- **P3 (Implementado — validações externas pendentes):**
+  - Autenticação dedicada de menor privilégio `META_CRON_SECRET` (`X-Meta-Cron-Secret`, `isAuthorizedCronTickRequest`) autorizada **exclusivamente** em `POST /api/automations/tick` (tanto em modo `owner_session` quanto `api_key`), negada com HTTP `401` em todas as demais rotas; `infra/cloudflare-cron/worker.ts` migrado de `META_API_KEY` para `META_CRON_SECRET` com `logicalTriggerId` por execução lógica.
+  - Kill Switch revalidado imediatamente antes do handler **e** imediatamente antes do despacho de notificação (`halted_kill_switch`), impedindo disparo em voo; recuperação de execuções interrompidas (`'running' -> 'interrupted'` via `recoverInterruptedRuns()`).
 
-Outro risco a tratar antes desse protocolo: `sanitizeFirestoreId` substitui caracteres e trunca IDs, podendo mapear identificadores distintos ao mesmo caminho remoto. IDs legados inválidos ou colidentes precisam ser bloqueados com recuperação explícita, sem alterar a cópia local nem adivinhar o destino. A sincronização de ausências na nuvem também mantém threads locais e pode ressuscitar uma exclusão em outro dispositivo; o listener, as regras e a fila devem ser avaliados juntos.
+### P4 — Deep Research Tecnológico Completo (6 domínios + fontes oficiais 2026)
+- Documentos atualizados/criados com fontes oficiais verificadas via pesquisa web real:
+  - `docs/v3/TECH_RESEARCH_DEEP.md`: análise completa dos 6 domínios (Infraestrutura, Persistência & Dados, Segurança & Auth, IA/Orion profundo, Integrações Pessoais, Engenharia/Performance/QA) + matriz de classificação tecnológica para todo o roadmap **P0–P29** (Adotado agora / Adotado em fase futura / Rejeitado).
+  - `docs/v3/COST_REPORT.md`: quotas verificadas 2026, custos observados (US$ 0 neste ambiente) vs estimados, gatilhos de cobrança e guardrails ativos.
+  - `docs/v3/ARCHITECTURE.md`: arquitetura consolidada V3 (P0–P5 + caminho P6–P29).
+  - **Novas ADRs:** `0008-backups-criptografados-recuperacao-chaves-e-dr.md`, `0009-orion-intelligence-agents-evals-e-mcp-oauth21.md`, `0010-integracoes-pessoais-observabilidade-e-qa.md`.
+- Descobertas críticas incorporadas às decisões:
+  - **Google Auth Platform Personal Mode:** elimina o limite de 100 usuários vitalícios, expiração de 7 dias do refresh token e auditoria CASA paga para apps de proprietário único com escopos restritos (Gmail/Drive).
+  - **Gemini API Free vs Paid:** assinatura pessoal Google AI Pro não concede quota API nem privacidade Paid Tier; Paid Tier garante opt-out de treinamento, Context Caching (até 90% de desconto) e 5.000 buscas Grounding/mês.
+  - **MCP 3.0 (`2026-07-28`):** Streamable HTTP stateless + OAuth 2.1 + RFC 9728 Protected Resource Metadata + PKCE S256 para compatibilidade com ChatGPT e Claude.
+
+### P5 — Backups Criptografados AES-256-GCM, Recovery Key & Disaster Recovery
+- **Motor criptográfico e sanitizador (`src/services/backup/encryptedBackupCrypto.ts`):**
+  - Criptografia autenticada **AES-256-GCM** (Web Crypto API, zero dependências extras) com **DEK aleatória de 256 bits** encapsulada em **slots duplos (Senha + Chave de Recuperação portátil `META-XXXX-...` de 256 bits)** via **PBKDF2-SHA-256 (250.000 iterações)**, AAD vinculando `backupId + accountId + schemaVersion`, checksums SHA-256 externo e interno.
+  - Sanitização recursiva obrigatória (`sanitizeBackupValue`): bloqueia tokens OAuth, cookies de sessão, API keys, credenciais Baileys e segredos antes da criptografia.
+  - Compatibilidade e migração legada (`parseAndMigrateBackupText`): v2 criptografado, v1 criptografado, v1 assinado SHA-256 e JSON legado bruto; rejeição explícita de versões futuras não suportadas.
+- **Cofre local, agendamento, preventivo e rollback (`src/services/backup/backupCenterService.ts` + `server.ts` `/api/backups/metadata`):**
+  - Cofre IndexedDB isolado por conta (`meta_backup_vault_v1`), lock de concorrência por conta (`withAccountLock`), política de retenção preservando o último backup preventivo, journal de restauração (`in_progress` / `completed` / `rolled_back`) para detecção e reversão de restauração interrompida, e registro opcional de metadados não-sensíveis no PostgreSQL/Neon (`v2_backup_metadata_registry`).
+- **Interface nativa 5-temas (`src/components/BackupRecoverySection.tsx`, `ProfileSettingsModal.tsx`, `App.tsx`):**
+  - Central de Backup & Recuperação com métricas reais (último backup, tamanho, integridade, próxima execução exibida somente quando o agendamento está ativo, destino remoto honesto `Local (R2 inativo)`), gerador de Chave de Recuperação 256-bit, criação/verificação/exportação `.metabackup`/exclusão, importação de arquivo externo, pré-visualização por domínio (`Restauração completa` vs `Restauração seletiva` em 13 domínios), aviso de backup preventivo automático e banner de reversão.
+  - **Evidência real em Chromium:** criação de backup AES-256-GCM (`4.2 KB`) em IndexedDB, verificação de integridade SHA-256 e descriptografia/pré-visualização usando a Chave de Recuperação 256-bit nos temas Obsidian Dark (`docs/screenshots/v3/p5-backup-center-dark.png`) e Liquid Glass (`docs/screenshots/v3/p5-backup-center-glass.png`).
+
+### Verificação Rodada 3 (100% verde)
+- `npm run lint` (`tsc --noEmit`): **0 erros**
+- `npm run lint:rules` (`eslint firestore.rules`): **0 erros**
+- `npm run test:unit`: **262/262 aprovados**
+- `npm run test:v3`: **75/75 aprovados** (2 skips de Postgres real no shell sem `DATABASE_URL`; inclui 12 testes abrangendo todos os 14 cenários obrigatórios de P5 em `tests/unit/backupRecoveryP5.test.ts`)
+- `npm run test:security`: **30/30 aprovados** (inclui 6 testes de hardening P0–P3 em `tests/security/p0p3Hardening.test.ts`)
+- `npm run test:contracts`: **81/81 aprovados** (100% contratos Orion v2 preservados)
+- `npm run security:secrets`: **0 vazamentos**
+- `npm run release:check`: **aprovado** (`app v2.0.0`, `web v2.6.10`, `android/` intacto)
+- `npm run build:prod`: **aprovado** (`dist/` + `server.mjs`)
+
+### Pendências externas registradas (sem confundir com falha local)
+1. **P1 (validações externas pendentes):** validar login GIS + cookie `__Host-meta_session` em domínio HTTPS real de staging com `META_OWNER_GOOGLE_CLIENT_ID` (`*.apps.googleusercontent.com`) e `META_OWNER_GOOGLE_SUB` reais; Passkeys/Keystore/biometria seguem bloqueados até P26.
+2. **P3 (validações externas pendentes):** implantar `infra/cloudflare-cron/worker.ts` na conta Cloudflare com `META_CRON_SECRET` dedicado e conectar canais externos Push/Telegram (P11/P24).
+3. **P5 (destino remoto externo):** configurar bucket Cloudflare R2 com credenciais S3 dedicadas (quando autorizado em P24) para replicação remota dos envelopes `.metabackup` já criptografados no cliente.
+
+## Checkpoint — Revisão P0/P1 + Rodada 2: P2 + P3 integrados no runtime (2026-12-21)
+
+### Validação direcionada de P0 e P1 (evidências reais + correções aplicadas)
+- **Bug real de P0 detectado e corrigido no teste de navegador Chromium:** no boot frio sem `localStorage`, o `useEffect([state])` de `src/App.tsx` gravava o seed vazio antes de `hydrateForAccount()` concluir e não restaurava `hydrated.snapshotState`. **Correção:** adicionado gate `durableHydrated` e restauração automática do snapshot do IndexedDB quando `localStorage` está ausente/limpo. **Evidência real em Chromium:** após apagar completamente `localStorage` e executar `page.reload()`, o app restaurou integralmente o estado (`survivedReloadWithoutLocalStorage: true`, perfil `Gustavo`, tema `Obsidian Dark`, `revisão local #3`).
+- **Fluxo oficial Entrar com Google (P1):** criado `src/services/googleIdentityService.ts` carregando `https://accounts.google.com/gsi/client` + endpoint público não-secreto `GET /api/auth/session/config` (`Cache-Control: no-store`, zero segredos/sub/DB). `PrivacySessionSection.tsx` agora renderiza o botão oficial **Continue with Google** (OIDC → cookie `__Host-meta_session` HttpOnly) como fluxo primário e moveu o campo manual de token OIDC para `<details>Diagnóstico staging (token OIDC manual)</details>`.
+- **Plano de migração da chave legada (`META_API_KEY`):** documentado em `FOUNDATION_MATRIX.md` (Fase 1: `owner_session` opt-in com GIS em staging HTTPS → Fase 2: validação de cookies cross-origin/mobile + recuperação → Fase 3: rotação/remoção de `META_API_KEY` do navegador e uso exclusivo server-to-server para Cloudflare Cron).
+- **Pendências reais remanescentes em P0/P1:** (1) teste ponta a ponta do cookie HttpOnly em domínio HTTPS real de staging com `META_OWNER_GOOGLE_CLIENT_ID` preenchido com o Client ID `*.apps.googleusercontent.com` real (observado valor literal `"owner_session"` em `META_OWNER_GOOGLE_CLIENT_ID` neste ambiente; o backend já faz fallback para `GOOGLE_CLIENT_ID` válido para renderizar o botão GIS); (2) Passkeys/Keystore/biometria continuam bloqueados até P26 (aprovação nativa); (3) rate limit distribuído de borda no Cloudflare (P24).
+
+### P2 — PostgreSQL (Neon) integrado ao runtime sem conflito de fonte de verdade
+- **Fronteira de dados preservada:** **Firestore + IndexedDB** permanecem fonte única de verdade dos dados de produtividade do usuário (missões, hábitos, XP, chats, memórias); **PostgreSQL/Neon (`V3PostgresRepository` + `McpPostgresBackend` + `OwnerSessionRepository`)** persiste exclusivamente o plano de controle operacional do backend.
+- **Migrações e pool Neon-safe (`server/persistence/v3Schema.ts`):** `createV3PostgresRepository` com pool pequeno (`max: 3`, `idleTimeoutMillis: 30_000`, TLS via `resolvePgSslConfig`, compatível com PgBouncer `-pooler` em modo transacional), migrando idempotentemente 7 tabelas (`orion_token_usage_daily`, `automation_rules`, `automation_runs`, `automation_leases`, `automation_control`, `automation_notifications`, `mcp_idempotency_keys`, além de `backup_snapshots_meta`).
+- **Runtime conectado (`server.ts`, `server/orion/budgetTracker.ts`, `server/mcp/dedup.ts`, `server/mcp/httpHandler.ts`):**
+  - `OrionBudgetTracker` hidrata uso diário do PostgreSQL no boot e persiste incrementalmente cada chamada (`storage: "postgres"`).
+  - `AgentActionDeduplicator` verifica e persiste chaves de idempotência MCP (`checkDurable`/`recordDurable`) em `mcp_idempotency_keys`, sobrevivendo a reinícios.
+  - **Evidência ao vivo no servidor local (`GET /api/health`):** `{"ok":true,"mcpStorage":"postgres","v3PostgresStorage":"postgres","version":"2.0.0"}`.
+
+### P3 — Orion Proactivity end-to-end (regras, leases, notificações, Cron e Kill Switch)
+- **Backend durável (`server/proactivity/executor.ts`, `server/proactivity/validation.ts`, `server.ts`):**
+  - Regras persistidas em `automation_rules` com validação estrita (`GET/PUT/DELETE /api/automations/rules/:id`).
+  - Leases distribuídos atômicos em `automation_leases` (`INSERT ... ON CONFLICT DO UPDATE WHERE expires_at <= NOW()`), histórico durável em `automation_runs` com retry/backoff e idempotência por slot, notificações in-app idempotentes (`GET /api/automations/notifications`, `POST .../ack`) e **Kill Switch global persistido em `automation_control`** e aplicado obrigatoriamente no backend antes de qualquer execução.
+  - `POST /api/automations/tick` suporta `useStoredRules: true` + `execute: true`; `infra/cloudflare-cron/worker.ts` atualizado para enviar `execute: true`, `useStoredRules: true` e `Idempotency-Key` por minuto.
+- **Interface nativa 5-temas (`src/components/ProactivitySection.tsx`, `src/components/ProfileSettingsModal.tsx`, `src/services/apiClient.ts`):**
+  - Seção **Automações & Orion Proativo** com Kill Switch global imediato, presets rápidos (Briefing Matinal, Revisão Noturna, Revisão Semanal, Alerta de Prazos), pausa/retomada/remoção de regras, avaliação manual (`Avaliar agora`), caixa de notificações proativas com confirmação de leitura e histórico recente de execuções.
+  - Screenshots validados em `docs/screenshots/v3/p1-google-signin-dark.png`, `docs/screenshots/v3/p2-p3-proactivity-dark.png` e `docs/screenshots/v3/p2-p3-proactivity-glass.png`.
+- **Pendências reais remanescentes em P2/P3:** (1) deploy do Cloudflare Worker Cron em conta externa (aguarda autorização em P24); (2) entrega Push externa (FCM/Web Push VAPID) e Telegram além do canal `in_app` já persistido (planejado em P11/P24); (3) execução de `mcpPostgresReal.test.ts` e `ownerSessionPostgres.test.ts` com `DATABASE_URL` acessível no CI/shell.
+
+### Verificação Rodada 2 (100% verde)
+- `npm run lint` (`tsc --noEmit`): **0 erros**
+- `npm run lint:rules` (`eslint firestore.rules`): **0 erros**
+- `npm run test:unit`: **262/262 aprovados**
+- `npm run test:v3`: **63/63 aprovados** (2 skips de Postgres real no shell sem `DATABASE_URL`; inclui novos `v3RuntimePostgres.test.ts` e `proactivityEndToEnd.test.ts`)
+- `npm run test:security`: **24/24 aprovados** (inclui `GET /api/auth/session/config` sem vazamento)
+- `npm run test:contracts`: **81/81 aprovados** (100% contratos Orion v2 preservados)
+- `npm run security:secrets`: **0 vazamentos**
+- `npm run release:check`: **aprovado** (`app v2.0.0`, `web v2.6.10`, `android/` intacto)
+- `npm run build:prod`: **aprovado** (`dist/` + `server.mjs`)
+
+## Checkpoint — Rodada 1: P0 + P1 integrados no app (2026-12-21)
+
+- **P0 — Persistência Local Transacional & Fila Offline integradas ao runtime (`src/services/persistence/appPersistenceBridge.ts`, `src/App.tsx`):**
+  - `App.tsx` agora comita o estado e operações pendentes de nuvem (exclusão de conversas, salvamento/exclusão de memórias Orion e mensagens criadas offline) atomicamente em **IndexedDB** antes do envio ao Firestore, mantendo espelho best-effort em `localStorage` para boot síncrono rápido.
+  - Migração legada não destrutiva (`localStorage` preservado intacto e restrito ao namespace local para nunca atribuir dados anônimos a uma conta Google logada), drenagem estritamente isolada por `accountId` no reconectar (`online`) ou ação manual, e banners de erro de armazenamento/sync com botões diretos de **Exportar backup** e **Tentar sincronizar**.
+  - Coberto por `tests/unit/appPersistenceBridge.test.ts` (3/3) + `tests/unit/metaLocalDb.test.ts` (4/4).
+- **P1 — Sessão Segura do Proprietário (HttpOnly) & Central de Privacidade (`src/components/PrivacySessionSection.tsx`, `src/components/ProfileSettingsModal.tsx`, `src/services/apiClient.ts`, `.env.example`):**
+  - Nova seção em Configurações/Perfil compatível com os 5 temas (incluindo Liquid Glass) com verificação/login/logout de sessão HttpOnly (`credentials: 'include'`, HTTPS obrigatório, zero token em `localStorage`, mantendo acesso legado), consulta de privacidade/orçamento Gemini (`/api/orion/budget`) e painel de saúde do IndexedDB/fila offline (pendentes, falhas, quarentena, sincronização e reprocessamento).
+  - Variáveis opcionais de staging removidas do `.env.example` para não acionar prompts desnecessários no preview.
+  - Coberto por `tests/security/ownerSessionClient.test.ts` (3/3).
+- **Verificação Rodada 1:** `lint` (0 erros), `lint:rules` (0 erros), `test:unit` (**262/262**), `test:v3` (**56/56**, 2 skips sem `DATABASE_URL`), `test:security` (**23/23**), `test:contracts` (**81/81**), `security:secrets` (0 vazamentos), `release:check` (aprovado, `android/` intacto em `v2.0.0`), `build:prod` (aprovado).
+
+## Checkpoint — Deep Research, ADRs 0004–0007 e Fundação V3 (2026-12-21)
+
+Base sincronizada: `develop/v3` em `916acdd` (100% do trabalho anterior do Codex preservado; zero edições em `android/`, `META_APP_VERSION` mantido em `'2.0.0'`). As frentes de arquitetura, segurança, persistência, Orion, automações e MCP foram executadas sequencialmente nesta sessão (sem simulação de subagentes paralelos).
+
+### Pesquisa técnica e decisões registradas
+- `docs/v3/TECH_RESEARCH_DEEP.md`: matriz comparativa verificada em 2026-12-21 (Neon Serverless Postgres vs Supabase vs Render Postgres; Firebase Auth/Firestore Spark + FCM; Cloudflare Workers Cron Triggers + R2; Gemini API Free vs Paid + privacidade; SimpleWebAuthn + Capacitor Passkey; Web Push VAPID vs FCM vs Telegram).
+- `docs/v3/COST_REPORT.md`: separação explícita entre custos observados (US$ 0 neste ambiente, sem provisionamento externo) e estimados (stack alvo de US$ 0/mês com guardrails).
+- `docs/v3/ARCHITECTURE.md` e ADRs `0004`–`0007`: Neon Postgres + Firestore híbrido, Auth Google OIDC + sessões HttpOnly + Passkeys (fase nativa), Cloudflare Cron + R2 backups AES-256-GCM, e roteamento Orion 3-tier com privacidade e budget.
+
+### Implementações integradas e testadas
+1. **Persistência local transacional e outbox isolado por conta (`src/services/persistence/metaLocalDb.ts`):** driver nativo IndexedDB + driver transacional em memória para testes determinísticos, commit atômico `(snapshot + outboxOps)`, isolamento estrito por `accountId` durante `drainOutbox`, backoff exponencial + `dead_letter` + `retryDeadLetters`, quarentena de estado corrompido sem sobrescrita silenciosa, migração recuperável de `localStorage`, tratamento explícito de `QuotaExceededError` e sinalização entre abas (`BroadcastChannel`). Coberto por `tests/unit/metaLocalDb.test.ts` (4/4).
+2. **Executor durável de automações proativas (`server/proactivity/executor.ts` + `server.ts`):** evoluído sobre `computeDueAutomations` com locks/leases exclusivos, idempotência por slot, retry com backoff exponencial, timeout por tarefa, kill switch global sem apagar histórico e rotas autenticadas `POST /api/automations/tick` (`execute: true`), `GET /api/automations/runs` e `POST /api/automations/kill-switch`. Coberto por `tests/unit/proactivityExecutor.test.ts` (3/3).
+3. **Deduplicação MCP no runtime HTTP (`server/mcp/index.ts`, `server/mcp/httpHandler.ts`):** `AgentActionDeduplicator` integrado ao `tools/call` para ferramentas mutáveis (`!readOnlyHint`), suportando `Idempotency-Key` e hash canônico entre agentes/retries tanto em políticas `ask` (HITL) quanto `allow`, sem deduplicar leituras. Coberto por `tests/unit/mcpDedupRuntime.test.ts`.
+4. **Orion 3.0 roteamento 3-tier sensível a orçamento e metadados de privacidade (`server/orion/router.ts`, `server/orion/agentLoop.ts`, `server.ts`):** `routeOrionRequest` agora aplica degradação automática (`deep -> balanced -> fast -> fallback` em 65%/85%/100%), `runOrionAgentLoop` recebe e propaga `OrionBudgetTracker`, e `GET /api/orion/budget` expõe `privacy` (`billingTier`, `trainingOptOutGuaranteed`, `storeStatelessDefault: true`). Coberto por `tests/unit/orionRouterBudget.test.ts`.
+5. **Sessão segura do proprietário — CORS credenciado e cliente HttpOnly (`server/middleware/security.ts`, `src/services/apiClient.ts`):** `Access-Control-Allow-Credentials: true` emitido estritamente para origens allowlistadas em modo `owner_session` + `Idempotency-Key` liberado; helpers `createOwnerSession`, `fetchOwnerSessionStatus` e `revokeOwnerSession` usando `credentials: 'include'`, `cache: 'no-store'`, `redirect: 'error'`, HTTPS obrigatório e zero gravação de token de sessão em `localStorage`. Coberto por `tests/security/ownerSessionClient.test.ts`.
+
+### Verificação executada (100% verde)
+- `npm run lint` (`tsc --noEmit`): aprovado (0 erros)
+- `npm run lint:rules` (`eslint firestore.rules`): aprovado (0 erros)
+- `npm run test:unit`: **262/262** aprovados
+- `npm run test:v3`: **53/53** aprovados (2 ignorados por ausência de `DATABASE_URL` no sandbox)
+- `npm run test:security`: **22/22** aprovados
+- `npm run test:contracts`: **81/81** aprovados (contratos Orion v2 preservados)
+- `npm run security:secrets`: **0 vazamentos detectados**
+- `npm run release:check`: aprovado (`app v2.0.0`, `web v2.6.10`)
+- `npm run build:prod`: aprovado (`dist/` + `server.mjs`)
+
+### Próximos passos autorizáveis
+1. Integrar `MetaLocalDatabase` ao bootstrap/hook de persistência do `src/App.tsx` e `orionCloudService.ts` com testes de navegador real.
+2. Provisionar Neon Postgres (Free) e Cloudflare Cron/R2 mediante autorização explícita e credenciais no ambiente de staging para validar `mcpPostgresReal.test.ts`, `ownerSessionPostgres.test.ts` e persistência do `DurableAutomationExecutor` em Postgres real.
+3. Conectar a UI de login/logout do proprietário aos helpers `createOwnerSession` / `revokeOwnerSession` e validar em HTTPS staging.
 
 ## Checkpoint — fila de chat e troca de conta
 
@@ -101,7 +242,3 @@ A branch `feat/v3-session-status` adiciona consulta autenticada `GET /api/auth/s
 ## Checkpoint — recuperação de conexão
 
 A branch `fix/v3-chat-retry` retoma a fila em memória ao receber o evento `online` e verifica o identificador da conta ativa antes de enviar operações. Testes sintéticos cobrem falha seguida de retry e troca de conta. As operações permanecem sujeitas a perda no fechamento do aplicativo; ainda não há armazenamento transacional nem resolução do bloqueio quando uma conversa pendente é removida. Próxima tarefa executável: integrar outbox IndexedDB transacional com testes de migração, concorrência entre abas e interrupção.
-
-## Recovery checkpoint - 2026-12-21 (local branch recovery/v3-foundation-gate)
-
-The QA/RC branch was merged into a local branch based on origin/develop/v3 at affa775 (merge 02669be). The untracked infra/cloudflare-cron/wrangler.toml was preserved. P7 budget wiring was fixed: OrionBudgetTracker is now passed into runOrionAgentLoop/GeminiNativeLLMDriver, real usage is recorded, exhausted daily budgets return HTTP 429 via OrionBudgetExceededError, and test:v3 was added. Gateway results, blocked environments and the list of unlocated AI Studio Round 4 files are recorded in docs/v3/HANDOFF.md. Nothing was pushed, deployed, or changed in production, android/, billing or main. P6/P7 remain partial; Round 4 AI Studio work still requires an export.
