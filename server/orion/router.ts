@@ -5,6 +5,16 @@ import {
 } from './budgetTracker';
 import type { ActiveProposal, OrionLane, OrionToolName } from './types';
 
+import {
+  ModelProvider,
+  ProviderAdapter,
+  BaseProviderAdapter,
+  AdapterRegistry,
+  defaultAdapterRegistry,
+  type ModelMetadata,
+  type CostRecord,
+} from '../services/multiProviderAdapter';
+
 export interface OrionRouteDecision {
   lane: OrionLane;
   tier: ModelTier;
@@ -24,6 +34,70 @@ const CONFIRMATION_TURN_RE =
 
 const RESEARCH_RECOMMEND_RE =
   /\b(meu\s+github|reposit[oó]rios?\s+do\s+github|portf[oó]lio|ideias?\s+de\s+projetos?|me\s+recomenda\s+\d*\s*(?:ideias?|projetos?|op[cç][oõ]es)|sugere\s+\d*\s*projetos?|pesquisa\s+na\s+web|tend[eê]ncias)\b/i;
+
+/** Select primary model and fallbacks using the adapter registry, with hardcoded chains as fallback. */
+export function selectOrionModelWithAdapter(
+  lane: OrionLane,
+  thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH',
+  adapterRegistry: AdapterRegistry = defaultAdapterRegistry,
+): { primaryModel: string; fallbackModels: string[]; thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH' } {
+  // Try to get metadata from adapter registry first
+  const allMetadata = adapterRegistry.getAllMetadata();
+  const googleMeta = allMetadata.find((m) => m.provider === 'google');
+  const openaiMeta = allMetadata.find((m) => m.provider === 'openai');
+
+  let primaryModel: string;
+  let fallbackModels: string[];
+  let effectiveThinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+
+  // Determine thinking level based on lane and priority
+  if (lane === 'research_recommend' || lane === 'plan_schedule') {
+    effectiveThinkingLevel = thinkingLevel === 'HIGH' ? 'HIGH' : 'MEDIUM';
+  } else {
+    effectiveThinkingLevel = 'LOW';
+  }
+
+  if (googleMeta) {
+    // Use Google GenAI models as primary
+    primaryModel = googleMeta.name;
+    // Build fallbacks from available tiers
+    fallbackModels = [];
+    if (googleMeta.tier === 'fast' || googleMeta.tier === 'auto') {
+      fallbackModels.push('gemini-1.5-flash'); // fast
+    }
+    if (googleMeta.tier === 'balanced' || googleMeta.tier === 'auto') {
+      fallbackModels.push('gemini-1.5-flash'); // balanced (same model, different tier)
+    }
+    if (googleMeta.tier === 'deep') {
+      fallbackModels.push('gemini-1.5-flash'); // deep
+    }
+    if (googleMeta.tier === 'thinking') {
+      fallbackModels.push('gemini-1.5-flash'); // thinking
+    }
+    // If no specific tier mapping, use default chains
+    if (fallbackModels.length === 0) {
+      fallbackModels = [
+        'gemini-3.6-flash',
+        'gemini-3.8-flash',
+        'gemini-4-hydrogen',
+      ];
+    }
+  } else if (openaiMeta) {
+    // Use OpenAI models as primary
+    primaryModel = openaiMeta.name;
+    fallbackModels = [
+      'gpt-4o',
+      'gpt-4o-mini',
+      'gpt-3.5-turbo',
+    ];
+  } else {
+    // Fallback to hardcoded chains
+    primaryModel = ORION_FAST_MODEL_CHAIN[0];
+    fallbackModels = [...ORION_FAST_MODEL_CHAIN.slice(1), ...ORION_THINKING_MODEL_CHAIN];
+  }
+
+  return { primaryModel, fallbackModels, thinkingLevel: effectiveThinkingLevel };
+}
 
 const PLAN_SCHEDULE_RE =
   /\b(planej[ae]|replanej[ae]|reorganiz[ae]|remanej[ae]|organiza\s+minha|monta\s+minha\s+rotina|encaix[ae]\s+(?:na|minha)\s+(?:rotina|agenda|semana)|distribui\s+(?:minhas?\s+)?(?:tarefas?|miss[oõ]es)|estou\s+atrasad[oa]|cronograma|madrugada\s+de\s+c[oó]digo|blocos?\s+de\s+foco|das\s+\d{1,2}(?:h|:\d{2})?\s+[aà]s\s+\d{1,2}(?:h|:\d{2})?|at[eé]\s+(?:as\s+)?\d{1,2}(?:h|:\d{2})|pausa\s+[aà]s\s+\d{1,2}(?:h|:\d{2}))\b/i;
@@ -118,21 +192,29 @@ export function routeOrionRequest(params: {
   budgetUtilizationRatio?: number;
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
+
+  // P6: Integrate multiProviderAdapter for model selection
+  const { primaryModel, fallbackModels, thinkingLevel } = selectOrionModelWithAdapter(
+    'chat_qa', // default lane; will be overridden per branch
+    'LOW',
+    defaultAdapterRegistry,
+  );
+
   const fastModel = (
     params.fastModelEnv ||
-    process.env.ORION_FAST_MODEL ||
+    primaryModel ||
     ORION_FAST_MODEL_CHAIN[0]
   ).trim();
   const thinkingModel = (
     params.thinkingModelEnv ||
-    process.env.ORION_THINKING_MODEL ||
+    primaryModel ||
     ORION_THINKING_MODEL_CHAIN[0]
   ).trim();
 
-  const thinkingFallbacks = ORION_THINKING_MODEL_CHAIN.filter(
+  const thinkingFallbacks = fallbackModels.filter(
     (m) => m !== thinkingModel
   );
-  const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
+  const fastFallbacks = fallbackModels.filter((m) => m !== fastModel);
   const budgetCtx = {
     budgetUtilizationRatio: params.budgetUtilizationRatio,
     fastModel,
