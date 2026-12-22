@@ -4,7 +4,6 @@ import {
 } from './circuitBreaker';
 import {
   OrionBudgetExceededError,
-  resolveModelTierForThinking,
   type OrionBudgetTracker,
 } from './budgetTracker';
 import { buildOrionSystemInstruction } from './contextBuilder';
@@ -117,6 +116,7 @@ export async function runOrionAgentLoop(
   const route = routeOrionRequest({
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
+    budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatio,
   });
 
   // P7 Cost Governor: block new executions once the daily token budget is exhausted.
