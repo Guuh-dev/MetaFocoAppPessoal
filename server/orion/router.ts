@@ -26,6 +26,17 @@ import {
   TIER_ORDER,
 } from '../services/modelRegistration';
 
+import {
+  CostRecord,
+  CostProvider,
+  addCostRecord,
+  computeTotalCost,
+  computeTotalCostByProvider,
+  getCostRecords,
+  getRecordCount,
+  setCostTelemetryConfig,
+} from '../services/costTelemetry';
+
 export interface OrionRouteDecision {
   lane: OrionLane;
   tier: ModelTier;
@@ -209,6 +220,17 @@ export function routeOrionRequest(params: {
     defaultAdapterRegistry,
     defaultModelRegistry,
   );
+
+  // P6: Track cost usage for the selected model
+  const costRecord = addCostRecord({
+    provider: modelId.includes('gemini') ? 'google' : 'openai',
+    model: primaryModel,
+    promptTokens: 0, // will be updated per actual execution
+    completionTokens: 0, // will be updated per actual execution
+    costUSD: 0, // will be calculated per actual execution
+    sessionId: `orion_${Date.now()}`,
+    projectId: 'orion-runtime',
+  });
 
   const fastModel = (
     params.fastModelEnv ||
