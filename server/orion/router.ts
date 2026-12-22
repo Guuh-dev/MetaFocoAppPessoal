@@ -15,6 +15,17 @@ import {
   type CostRecord,
 } from '../services/multiProviderAdapter';
 
+import {
+  ModelRegistry,
+  defaultModelRegistry,
+  RegisteredModel,
+  type ModelTier,
+  getDefaultModel,
+  getAllModelIds,
+  isModelRegistered,
+  TIER_ORDER,
+} from '../services/modelRegistration';
+
 export interface OrionRouteDecision {
   lane: OrionLane;
   tier: ModelTier;
@@ -35,68 +46,66 @@ const CONFIRMATION_TURN_RE =
 const RESEARCH_RECOMMEND_RE =
   /\b(meu\s+github|reposit[oó]rios?\s+do\s+github|portf[oó]lio|ideias?\s+de\s+projetos?|me\s+recomenda\s+\d*\s*(?:ideias?|projetos?|op[cç][oõ]es)|sugere\s+\d*\s*projetos?|pesquisa\s+na\s+web|tend[eê]ncias)\b/i;
 
-/** Select primary model and fallbacks using the adapter registry, with hardcoded chains as fallback. */
-export function selectOrionModelWithAdapter(
+/** Select primary model and fallbacks using the model registry and adapter registry. */
+export function selectOrionModelFromRegistry(
   lane: OrionLane,
   thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH',
   adapterRegistry: AdapterRegistry = defaultAdapterRegistry,
-): { primaryModel: string; fallbackModels: string[]; thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH' } {
-  // Try to get metadata from adapter registry first
-  const allMetadata = adapterRegistry.getAllMetadata();
-  const googleMeta = allMetadata.find((m) => m.provider === 'google');
-  const openaiMeta = allMetadata.find((m) => m.provider === 'openai');
+  modelRegistry: ModelRegistry = defaultModelRegistry,
+): { primaryModel: string; fallbackModels: string[]; thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH'; modelId: string } {
+  // Get the best model for the lane's thinking level priority
+  const tierForLane = lane === 'research_recommend' || lane === 'plan_schedule'
+    ? 'thinking'
+    : 'fast';
 
-  let primaryModel: string;
-  let fallbackModels: string[];
-  let effectiveThinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
-
-  // Determine thinking level based on lane and priority
-  if (lane === 'research_recommend' || lane === 'plan_schedule') {
-    effectiveThinkingLevel = thinkingLevel === 'HIGH' ? 'HIGH' : 'MEDIUM';
-  } else {
-    effectiveThinkingLevel = 'LOW';
+  const bestModel = modelRegistry.getBestForTier(tierForLane);
+  if (!bestModel) {
+    // Fallback to default models
+    const fallback = modelRegistry.getAutoModel() || modelRegistry.getAll()[0];
+    if (!fallback) {
+      // Last resort: use hardcoded chains
+      primaryModel = ORION_FAST_MODEL_CHAIN[0];
+      fallbackModels = [...ORION_FAST_MODEL_CHAIN.slice(1), ...ORION_THINKING_MODEL_CHAIN];
+      return { primaryModel, fallbackModels, thinkingLevel: 'LOW', modelId: 'fallback-hardcoded' };
+    }
+    primaryModel = fallback.name;
+    fallbackModels = [primaryModel];
+    return { primaryModel, fallbackModels, thinkingLevel: 'LOW', modelId: fallback.id };
   }
 
-  if (googleMeta) {
-    // Use Google GenAI models as primary
-    primaryModel = googleMeta.name;
-    // Build fallbacks from available tiers
-    fallbackModels = [];
-    if (googleMeta.tier === 'fast' || googleMeta.tier === 'auto') {
-      fallbackModels.push('gemini-1.5-flash'); // fast
+  primaryModel = bestModel.name;
+  fallbackModels = [];
+
+  // Build fallbacks from lower tiers in the priority order
+  const lowerTierIndices = TIER_ORDER.slice(TIER_ORDER.indexOf(bestModel.tier + 1 || undefined));
+  for (const tier of TIER_ORDER.slice(TIER_ORDER.indexOf(bestModel.tier) + 1)) {
+    const lowerModels = modelRegistry.getByTier(tier);
+    for (const lowerModel of lowerModels) {
+      if (lowerModel.name !== primaryModel && !fallbackModels.includes(lowerModel.name)) {
+        fallbackModels.push(lowerModel.name);
+      }
+      if (fallbackModels.length >= 3) break;
     }
-    if (googleMeta.tier === 'balanced' || googleMeta.tier === 'auto') {
-      fallbackModels.push('gemini-1.5-flash'); // balanced (same model, different tier)
-    }
-    if (googleMeta.tier === 'deep') {
-      fallbackModels.push('gemini-1.5-flash'); // deep
-    }
-    if (googleMeta.tier === 'thinking') {
-      fallbackModels.push('gemini-1.5-flash'); // thinking
-    }
-    // If no specific tier mapping, use default chains
-    if (fallbackModels.length === 0) {
-      fallbackModels = [
-        'gemini-3.6-flash',
-        'gemini-3.8-flash',
-        'gemini-4-hydrogen',
-      ];
-    }
-  } else if (openaiMeta) {
-    // Use OpenAI models as primary
-    primaryModel = openaiMeta.name;
-    fallbackModels = [
-      'gpt-4o',
-      'gpt-4o-mini',
-      'gpt-3.5-turbo',
+    if (fallbackModels.length >= 3) break;
+  }
+
+  // If not enough fallbacks from registry, add hardcoded fallbacks
+  if (fallbackModels.length < 3) {
+    const hardcodedFallbacks = [
+      ...ORION_FAST_MODEL_CHAIN.slice(1),
+      ...ORION_THINKING_MODEL_CHAIN,
     ];
-  } else {
-    // Fallback to hardcoded chains
-    primaryModel = ORION_FAST_MODEL_CHAIN[0];
-    fallbackModels = [...ORION_FAST_MODEL_CHAIN.slice(1), ...ORION_THINKING_MODEL_CHAIN];
+    for (const hf of hardcodedFallbacks) {
+      if (!fallbackModels.includes(hf)) {
+        fallbackModels.push(hf);
+      }
+      if (fallbackModels.length >= 3) break;
+    }
   }
 
-  return { primaryModel, fallbackModels, thinkingLevel: effectiveThinkingLevel };
+  const effectiveThinkingLevel = thinkingLevel === 'HIGH' ? 'HIGH' : 'LOW';
+
+  return { primaryModel, fallbackModels, thinkingLevel: effectiveThinkingLevel, modelId: bestModel.id };
 }
 
 const PLAN_SCHEDULE_RE =
@@ -193,11 +202,12 @@ export function routeOrionRequest(params: {
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
 
-  // P6: Integrate multiProviderAdapter for model selection
-  const { primaryModel, fallbackModels, thinkingLevel } = selectOrionModelWithAdapter(
+  // P6/P7: Integrate multiProviderAdapter and modelRegistry for model selection
+  const { primaryModel, fallbackModels, thinkingLevel, modelId } = selectOrionModelFromRegistry(
     'chat_qa', // default lane; will be overridden per branch
     'LOW',
     defaultAdapterRegistry,
+    defaultModelRegistry,
   );
 
   const fastModel = (
