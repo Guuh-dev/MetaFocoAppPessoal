@@ -152,3 +152,7 @@ Referências abaixo são sinais encontrados por inspeção, não declarações d
 | META Dev | Implementado parcialmente | Área Code em `src/components/claude/ClaudeCodeView.tsx` e integração GitHub existente | Avaliar capacidades reais, limites de permissão e lacunas antes de ampliar |
 | META Business | Pendente | Contextos e profissões gerais no onboarding | Não há módulo de negócios completo comprovado; inventariar fluxos e regras antes de planejar |
 | META Health | Pendente | Categoria profissional `healthcare` e referências de onboarding | Não há módulo de saúde completo comprovado; definir escopo, consentimento e sensibilidade de dados antes de planejar |
+
+## Recovery note - 2026-12-21
+
+See HANDOFF.md for the recovery merge, local verification counts and the explicit list of Google AI Studio Round 4 files that were not found on disk (encryptedBackupCrypto.ts, backupCenterService.ts, BackupRecoverySection.tsx and standalone Memory Center / Model Router UI). Those capabilities remain not proven until the AI Studio export is recovered.
