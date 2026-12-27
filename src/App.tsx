@@ -3099,7 +3099,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
 
       <CommandCenterView
         open={commandCenterOpen}
-        userName={state.profile?.name || 'Gustavo'}
+        userName={state.profile?.name || 'Você'}
         onClose={() => {
           setCommandCenterOpen(false);
           if (window.location.hash.startsWith('#v3-')) {

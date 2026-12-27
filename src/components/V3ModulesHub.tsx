@@ -112,14 +112,30 @@ function formatBrl(cents: number): string {
   return `${sign}R$ ${String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${frac}`;
 }
 
+const HORIZON_LABEL: Record<ObjectiveItem['horizon'], string> = {
+  monthly: 'Mensal',
+  quarterly: 'Trimestral',
+  annual: 'Anual',
+  long_term: 'Longo prazo',
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  active: 'Ativo',
+  implemented: 'Implementado',
+  configurable: 'Configurável',
+  authenticated: 'Autenticado',
+  validated: 'Validado',
+  unavailable: 'Indisponível',
+};
+
 const TAB_META: Array<{ id: V3ModuleTab; label: string; subtitle: string; icon: React.ReactNode }> = [
-  { id: 'finance', label: 'Finanças', subtitle: 'Fluxo de caixa em centavos inteiros', icon: <Wallet size={14} /> },
-  { id: 'study', label: 'Estudos', subtitle: 'Disciplinas e repetição espaçada SM-2', icon: <GraduationCap size={14} /> },
-  { id: 'dev', label: 'Dev', subtitle: 'Projetos, stack e handoffs de IA', icon: <Code2 size={14} /> },
-  { id: 'business', label: 'Negócios', subtitle: 'MRR, ARR e pipeline comercial', icon: <Briefcase size={14} /> },
+  { id: 'finance', label: 'Finanças', subtitle: 'Patrimônio, fluxo de caixa e metas', icon: <Wallet size={14} /> },
+  { id: 'study', label: 'Estudos', subtitle: 'Disciplinas, sessões e revisões programadas', icon: <GraduationCap size={14} /> },
+  { id: 'dev', label: 'Dev', subtitle: 'Projetos, stack e continuidade com IA', icon: <Code2 size={14} /> },
+  { id: 'business', label: 'Negócios', subtitle: 'Receita recorrente, clientes e pipeline', icon: <Briefcase size={14} /> },
   { id: 'health', label: 'Saúde', subtitle: 'Sono, hidratação e treinos registrados', icon: <HeartPulse size={14} /> },
-  { id: 'objectives', label: 'Objetivos', subtitle: 'Metas determinísticas multi-horizonte', icon: <Target size={14} /> },
-  { id: 'integrations', label: 'Conectores', subtitle: 'Integration Hub & MCP 3.0', icon: <Plug size={14} /> },
+  { id: 'objectives', label: 'Objetivos', subtitle: 'Planejamento de curto e longo prazo', icon: <Target size={14} /> },
+  { id: 'integrations', label: 'Conectores', subtitle: 'Integrações e permissões', icon: <Plug size={14} /> },
 ];
 
 export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
@@ -142,16 +158,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
   const [subjects, setSubjects] = useState<StudySubjectItem[]>([]);
   const [subjectName, setSubjectName] = useState('');
-  const [cards, setCards] = useState<StudyCardItem[]>([
-    {
-      id: 'fc_seed_1',
-      front: 'Qual a diferença entre MRR e Setup Fee?',
-      back: 'MRR mede receita recorrente mensal; setup fee é cobrança única e nunca entra no MRR.',
-      repetitions: 0,
-      intervalDays: 0,
-      easeFactor: 2.5,
-    },
-  ]);
+  const [cards, setCards] = useState<StudyCardItem[]>([]);
   const [showCardBack, setShowCardBack] = useState(false);
 
   const [projects, setProjects] = useState<DevProjectItem[]>([]);
@@ -407,6 +414,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
       className="fixed inset-0 z-[75] flex flex-col overflow-hidden"
       style={{
         backgroundColor: 'var(--bg-outer)',
+        backgroundImage: 'radial-gradient(ellipse 80% 45% at 50% -10%, var(--accent-soft), transparent 70%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}
@@ -416,7 +424,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
         className="px-4 pt-4 pb-3 sm:px-8"
         style={{ borderBottom: '1px solid var(--border-subtle)' }}
       >
-        <div className="mx-auto max-w-5xl flex items-start justify-between gap-4">
+        <div className="mx-auto max-w-6xl flex items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span
@@ -479,7 +487,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
         {/* Native Animated Pill Strip */}
         <nav
           aria-label="Módulos META 3.0"
-          className="mx-auto max-w-5xl mt-4 flex items-center gap-1 overflow-x-auto pb-0.5"
+          className="mx-auto max-w-6xl mt-4 flex items-center gap-1 overflow-x-auto pb-0.5"
           style={{ scrollbarWidth: 'none' }}
         >
           {TAB_META.map((t) => {
@@ -517,7 +525,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-        <div className="mx-auto max-w-5xl">
+        <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait">
             <motion.div
               key={tab}
@@ -643,12 +651,16 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
                   <div className="p-5 space-y-3" style={surfaceStyle}>
                     <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-semibold">Revisão Espaçada (SM-2)</h2>
+                      <h2 className="text-sm font-semibold">Revisões programadas</h2>
                       <span className="text-[11px] px-2.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' }}>
-                        Rep: {cards[0]?.repetitions ?? 0} · {cards[0]?.intervalDays ?? 0}d
+                        {cards.length === 0 ? 'Nenhum card' : `${cards.length} disponível`}
                       </span>
                     </div>
-                    {cards[0] && (
+                    {cards.length === 0 ? (
+                      <p className="text-xs py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Sua fila de revisões está vazia. Adicione disciplinas e cartões para começar.
+                      </p>
+                    ) : cards[0] && (
                       <div className="space-y-3">
                         <p className="text-base leading-relaxed" style={{ fontFamily: 'var(--font-editorial)' }}>
                           {cards[0].front}
@@ -702,7 +714,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
                           <div key={p.id} className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
                             <div className="flex items-center justify-between gap-2">
                               <p className="text-sm font-semibold truncate">{p.name}</p>
-                              <span className="text-[10px] uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>{p.status}</span>
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>{STATUS_LABEL[p.status] ?? p.status}</span>
                             </div>
                             <p className="text-xs mt-1.5" style={{ color: 'var(--text-secondary)' }}>{p.stack.join(' · ')}</p>
                           </div>
@@ -841,7 +853,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
                               <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }} />
                             </div>
                             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              Horizonte: {o.horizon} · Módulo: {o.linkedModule} · Observado ({o.currentValue}/{o.targetValue})
+                              Horizonte: {HORIZON_LABEL[o.horizon]} · Vínculo: {o.linkedModule} · Observado ({o.currentValue}/{o.targetValue})
                             </p>
                           </div>
                         );
@@ -866,7 +878,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
                               color: isReady ? 'var(--pastel-sage-fg)' : 'var(--text-muted)',
                             }}
                           >
-                            {c.status}
+                            {STATUS_LABEL[c.status] ?? c.status}
                           </span>
                         </div>
                         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>

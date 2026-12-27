@@ -93,9 +93,13 @@ function readRealLocalCounts(): RealCounts {
   };
 }
 
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   open,
-  userName = 'Gustavo',
+  userName = 'Você',
   onClose,
   onOpenPalette,
   onNavigateHash,
@@ -119,7 +123,10 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     if (counts.projects === 0 && counts.objectives === 0) {
       return 'Seu Command Center está pronto. Cadastre seus primeiros objetivos ou projetos para acompanhar seu briefing em tempo real.';
     }
-    return `Você possui ${counts.projects} projeto(s) cadastrado(s), ${counts.objectives} objetivo(s) ativo(s) e ${counts.reviews} revisão(ões) disponível(is) nos seus espaços.`;
+    const projText = pluralize(counts.projects, 'projeto cadastrado', 'projetos cadastrados');
+    const objText = pluralize(counts.objectives, 'objetivo ativo', 'objetivos ativos');
+    const revText = pluralize(counts.reviews, 'revisão disponível', 'revisões disponíveis');
+    return `Você possui ${projText}, ${objText} e ${revText} nos seus espaços.`;
   }, [counts]);
 
   if (!open) return null;
@@ -165,11 +172,12 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       className="fixed inset-0 z-[80] overflow-y-auto"
       style={{
         backgroundColor: 'var(--bg-outer)',
+        backgroundImage: 'radial-gradient(ellipse 80% 45% at 50% -10%, var(--accent-soft), transparent 70%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}
     >
-      <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6 sm:py-10 space-y-6">
+      <div className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-10 space-y-6">
         {/* Header */}
         <header className="flex items-start justify-between gap-4">
           <div>
@@ -240,8 +248,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           </button>
         </motion.section>
 
-        {/* 2x2 Real KPI Grid */}
-        <section aria-label="Resumo dos espaços" className="grid grid-cols-2 gap-3.5">
+        {/* Responsive KPI Grid (2x2 mobile, 4 columns desktop) */}
+        <section aria-label="Resumo dos espaços" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           {kpis.map((k) => (
             <button
               key={k.id}

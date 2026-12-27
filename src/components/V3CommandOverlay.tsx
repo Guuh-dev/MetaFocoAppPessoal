@@ -129,7 +129,12 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
       animate={{ opacity: 1 }}
       transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: META_EASE }}
       className="fixed inset-0 z-[75] flex flex-col overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-outer)', color: 'var(--text-primary)', fontFamily: 'var(--font-interface)' }}
+      style={{
+        backgroundColor: 'var(--bg-outer)',
+        backgroundImage: 'radial-gradient(ellipse 75% 40% at 50% -10%, var(--accent-soft), transparent 70%)',
+        color: 'var(--text-primary)',
+        fontFamily: 'var(--font-interface)',
+      }}
     >
       <header className="px-4 pt-4 pb-3 sm:px-8" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
         <div className="mx-auto max-w-4xl flex items-start justify-between gap-4">
@@ -138,7 +143,7 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
               className="text-[11px] font-medium uppercase tracking-widest px-2.5 py-0.5 rounded-full inline-flex items-center gap-1"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              <Sparkles size={11} /> Rodada 10
+              <Sparkles size={11} /> Inteligência pessoal
             </span>
             <h1 className="text-2xl sm:text-3xl font-normal mt-1 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }}>
               {tab === 'discovery' ? 'Meu Universo' : tab === 'rpg' ? 'META RPG' : 'Command Center'}
@@ -255,7 +260,16 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
                       <ul className="divide-y pt-1" style={{ borderColor: 'var(--border-subtle)' }}>
                         {memories.map((m) => (
                           <li key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                            <span>{m.label} · <span style={{ color: 'var(--text-muted)' }}>{m.kind}</span></span>
+                            <span>
+                              {m.label} ·{' '}
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {m.kind === 'technical'
+                                  ? 'Conhecimento técnico'
+                                  : m.kind === 'preference'
+                                    ? 'Preferência'
+                                    : 'Fato informado'}
+                              </span>
+                            </span>
                             <button
                               type="button"
                               aria-label={`Esquecer ${m.label}`}
