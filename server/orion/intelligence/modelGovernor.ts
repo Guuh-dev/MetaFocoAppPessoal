@@ -152,9 +152,11 @@ export class IsolatedResponseCache {
     privacyLevel: OrionPrivacyLevel;
     model: string;
     prompt: string;
+    generationConfigHash?: string;
   }): string {
     const promptHash = createHash('sha256').update(params.prompt).digest('hex').slice(0, 24);
-    return `${params.accountId}::${params.projectId || 'global'}::${params.privacyLevel}::${params.model}::${promptHash}`;
+    const cfg = params.generationConfigHash || 'default';
+    return `${params.accountId}::${params.projectId || 'global'}::${params.privacyLevel}::${params.model}::${cfg}::${promptHash}`;
   }
 
   get(params: {
@@ -163,6 +165,7 @@ export class IsolatedResponseCache {
     privacyLevel: OrionPrivacyLevel;
     model: string;
     prompt: string;
+    generationConfigHash?: string;
     nowMs?: number;
   }): { value: string; model: string } | null {
     if (params.privacyLevel === 'private') return null;
@@ -183,6 +186,7 @@ export class IsolatedResponseCache {
     model: string;
     prompt: string;
     value: string;
+    generationConfigHash?: string;
     nowMs?: number;
   }): void {
     if (params.privacyLevel === 'private') return;

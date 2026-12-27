@@ -13,6 +13,8 @@ import { getActiveProposal } from './planStore';
 import { buildRenderReceipt, enforceReceiptTruthOnReply } from './receipts';
 import type { GitHubRepoRaw } from './researchAgent';
 import { routeOrionRequest } from './router';
+import { classifyOrionIntent } from './intelligence/memoryEngine';
+import { containsPromptInjection } from './intelligence/agentEngine';
 import { buildTemporalAnchor } from './timeEngine';
 import {
   executeCreateCalendarEvents,
@@ -113,11 +115,13 @@ export async function runOrionAgentLoop(
     input.activeProposal
   );
 
+  const intent = classifyOrionIntent(input.userPrompt);
   const route = routeOrionRequest({
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
     budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatio,
   });
+  void intent;
 
   // P7 Cost Governor: block new executions once the daily token budget is exhausted.
   if (input.budgetTracker) {
@@ -1194,6 +1198,13 @@ async function dispatchOrionToolCall(
     researchCtx: ResearchToolsContext;
   }
 ): Promise<Record<string, unknown>> {
+  if (containsPromptInjection(JSON.stringify(tc.args ?? ''))) {
+    return {
+      ok: false,
+      blocked: true,
+      error: 'Prompt injection pattern detected in tool arguments.',
+    };
+  }
   switch (tc.name) {
     case 'list_meta_items':
       return executeListMetaItems(tc.args, {

@@ -32,19 +32,34 @@ export function validateSafeExternalUrl(rawUrl: string): { ok: boolean; normaliz
     return { ok: false, reason: 'Credenciais embutidas na URL são bloqueadas.' };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
     host === '0.0.0.0' ||
     host === '::1' ||
-    host === '[::1]' ||
+    host === '::' ||
     host.startsWith('fc') ||
     host.startsWith('fd') ||
     host.startsWith('fe80:')
   ) {
     return { ok: false, reason: `Host interno/loopback bloqueado: ${host}` };
+  }
+
+  // Block numeric/hex/octal obfuscated IPv4 literals (e.g., 2130706433, 0x7f000001, 0177.0.0.1)
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host) || /^0\d+\./.test(host)) {
+    return { ok: false, reason: `Formato de IP numérico/ofuscado bloqueado: ${host}` };
+  }
+
+  // Block IPv4-mapped IPv6 addresses (e.g., ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (host.startsWith('::ffff:')) {
+    const mapped = host.slice(7);
+    const mappedCheck = validateSafeExternalUrl(`http://${mapped}/`);
+    if (!mappedCheck.ok) {
+      return { ok: false, reason: `IPv4-mapped IPv6 bloqueado: ${host}` };
+    }
+    return { ok: false, reason: `IPv4-mapped IPv6 bloqueado por política: ${host}` };
   }
 
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -229,11 +244,37 @@ const MIME_LIMITS: Record<string, { kind: OrionAttachmentValidation['kind']; max
   'audio/wav': { kind: 'audio', maxBytes: 12 * 1024 * 1024 },
 };
 
-/** Validate MIME type, size limit, filename sanitization, expiry TTL & untrusted wrapper. */
+/** Validate magic bytes for binary attachments to prevent MIME spoofing. */
+function validateMagicBytes(mimeType: string, bytes: Uint8Array): boolean {
+  if (bytes.length < 4) return false;
+  switch (mimeType) {
+    case 'image/png':
+      return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    case 'image/jpeg':
+      return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case 'image/webp':
+      return (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+      );
+    case 'application/pdf':
+      return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // %PDF
+    case 'audio/wav':
+      return bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46; // RIFF
+    case 'audio/mpeg':
+      return (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+    default:
+      return true;
+  }
+}
+
+/** Validate MIME type, size limit, magic bytes (when provided), filename sanitization, expiry TTL & untrusted wrapper. */
 export function validateAttachment(params: {
   fileName: string;
   mimeType: string;
   sizeBytes: number;
+  headerBytes?: Uint8Array;
   textContent?: string;
   ttlMs?: number;
   isPrivate?: boolean;
@@ -269,6 +310,21 @@ export function validateAttachment(params: {
       requiresExternalConsent: Boolean(params.isPrivate),
       error: `Tamanho inválido (${params.sizeBytes} bytes; limite ${rule.maxBytes} bytes).`,
     };
+  }
+
+  if (params.headerBytes && (rule.kind === 'image' || rule.kind === 'pdf' || rule.kind === 'audio')) {
+    if (!validateMagicBytes(normalizedMime, params.headerBytes)) {
+      return {
+        ok: false,
+        sanitizedName: baseName,
+        mimeType: normalizedMime,
+        sizeBytes: params.sizeBytes,
+        kind: rule.kind,
+        expiresAt,
+        requiresExternalConsent: Boolean(params.isPrivate),
+        error: `Assinatura binária incompatível com o MIME declarado (${normalizedMime}).`,
+      };
+    }
   }
 
   const wrappedContent = typeof params.textContent === 'string'
