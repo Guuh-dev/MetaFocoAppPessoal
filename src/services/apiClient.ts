@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 export const STORAGE_KEY = 'meta_server_connection_v1';
 export const SERVER_CONNECTION_STORAGE_KEY = STORAGE_KEY;
 
@@ -32,6 +34,45 @@ export interface ServerConnectionTestResult {
 }
 
 const CONTROL_OR_SPACE_REGEX = /[\s\u0000-\u001F\u007F]/;
+let nativeCredential: string | undefined;
+let nativeCredentialLoad: Promise<void> | null = null;
+let nativeCredentialWrite: Promise<unknown> | null = null;
+
+function nativeSecureStore() {
+  return (globalThis as unknown as { Capacitor?: { Plugins?: { MetaSecurity?: {
+    getSecret?: (options: { name: string }) => Promise<{ found: boolean; value?: string }>;
+    putSecret?: (options: { name: string; value: string }) => Promise<unknown>;
+    deleteSecret?: (options: { name: string }) => Promise<unknown>;
+  } } } }).Capacitor?.Plugins?.MetaSecurity;
+}
+
+export function hydrateNativeServerCredential(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve();
+  if (nativeCredentialWrite) return nativeCredentialWrite.then(() => undefined);
+  if (nativeCredentialLoad) return nativeCredentialLoad;
+  nativeCredentialLoad = (async () => {
+    const secureStore = nativeSecureStore();
+    if (!secureStore?.getSecret || !secureStore.putSecret) {
+      throw new Error('O armazenamento seguro nativo não está disponível nesta versão do aplicativo.');
+    }
+    const stored = await secureStore.getSecret({ name: 'server-api-key' });
+    if (stored.found && typeof stored.value === 'string') {
+      nativeCredential = stored.value;
+      return;
+    }
+    const legacy = readRawStoredConfig()?.apiKey?.trim() || '';
+    if (legacy) {
+      await secureStore.putSecret({ name: 'server-api-key', value: legacy });
+      nativeCredential = legacy;
+      const storage = getSafeStorage();
+      const previous = readRawStoredConfig();
+      storage?.setItem(STORAGE_KEY, JSON.stringify({ ...previous, apiKey: '' }));
+      return;
+    }
+    nativeCredential = '';
+  })().finally(() => { nativeCredentialLoad = null; });
+  return nativeCredentialLoad;
+}
 
 function getSafeStorage(): Storage | null {
   try {
@@ -162,7 +203,10 @@ export function getServerConnectionConfig(): ServerConnectionConfig {
   const raw = readRawStoredConfig();
   const storedBackendUrl = normalizeBackendUrl(raw?.backendUrl);
   const backendUrl = storedBackendUrl || getEnvFallbackBackendUrl();
-  const apiKey = typeof raw?.apiKey === 'string' ? raw.apiKey.trim() : '';
+  const apiKey = Capacitor.isNativePlatform() && nativeCredential !== undefined
+    ? nativeCredential
+    : (typeof raw?.apiKey === 'string' ? raw.apiKey.trim() : '');
+  if (Capacitor.isNativePlatform() && nativeCredential === undefined) void hydrateNativeServerCredential().catch(() => undefined);
   const otaChannel: OtaChannel = raw?.otaChannel === 'preview' ? 'preview' : 'production';
   const otaManifestUrl = normalizeHttpUrl(raw?.otaManifestUrl, false);
 
@@ -193,10 +237,19 @@ export function saveServerConnectionConfig(
     otaManifestUrl: normalizeHttpUrl(mergedManifestRaw, false),
   };
 
+  if (Capacitor.isNativePlatform()) {
+    const secureStore = nativeSecureStore();
+    if (!secureStore) throw new Error('Armazenamento seguro nativo indisponível; a credencial não foi gravada.');
+    nativeCredential = normalized.apiKey;
+    nativeCredentialWrite = normalized.apiKey
+      ? secureStore.putSecret?.({ name: 'server-api-key', value: normalized.apiKey }) ?? Promise.reject(new Error('Armazenamento seguro indisponível.'))
+      : secureStore.deleteSecret?.({ name: 'server-api-key' }) ?? Promise.resolve();
+  }
+
   const storage = getSafeStorage();
   if (storage) {
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      storage.setItem(STORAGE_KEY, JSON.stringify(Capacitor.isNativePlatform() ? { ...normalized, apiKey: '' } : normalized));
     } catch {
       // Ignore quota / storage errors
     }
@@ -207,6 +260,11 @@ export function saveServerConnectionConfig(
 }
 
 export function clearServerConnectionConfig(): void {
+  if (Capacitor.isNativePlatform()) {
+    nativeCredential = '';
+    const secureStore = nativeSecureStore();
+    nativeCredentialWrite = secureStore?.deleteSecret?.({ name: 'server-api-key' }) ?? Promise.resolve();
+  }
   const storage = getSafeStorage();
   if (storage) {
     try {
@@ -296,6 +354,7 @@ export async function apiFetch(
   init: RequestInit = {},
   overrideConfig?: Partial<ServerConnectionConfig>,
 ): Promise<Response> {
+  if (Capacitor.isNativePlatform()) await hydrateNativeServerCredential();
   const url = resolveApiUrl(path, overrideConfig);
   const headers = buildApiHeaders(init.headers, overrideConfig);
   const rawPath = path.trim();

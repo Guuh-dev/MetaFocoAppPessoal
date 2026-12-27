@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Check,
   Database,
   Lock,
   LogOut,
+  Fingerprint,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   renderOfficialGoogleSignInButton,
 } from '../services/googleIdentityService';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
+import { getNativeBiometricStatus, setNativeAppLockEnabled, type BiometricStatus } from '../services/nativeSecurity';
 
 export interface PrivacySessionSectionProps {
   googleConnected: boolean;
@@ -90,7 +93,13 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
   const [privacyStatus, setPrivacyStatus] = useState<OrionPrivacyBudgetStatus | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
+  const [biometricBusy, setBiometricBusy] = useState(false);
   const gisContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) void getNativeBiometricStatus().then(setBiometricStatus);
+  }, []);
 
   const exchangeGoogleIdToken = async (rawToken: string) => {
     const trimmed = rawToken.trim();
@@ -257,6 +266,35 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
       >
         Sessão Segura & Privacidade
       </p>
+
+      {Capacitor.isNativePlatform() && (
+        <div className="rounded-[18px] p-4 border space-y-3 meta-glass-surface"
+          style={{ backgroundColor: 'var(--glass-surface, var(--bg-card))', borderColor: 'var(--glass-rim-side, var(--border-subtle))' }}>
+          <div className="flex items-start gap-2.5">
+            <Fingerprint size={18} style={{ color: 'var(--accent)' }} className="shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold">Bloqueio biométrico local</p>
+              <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {biometricStatus?.available
+                  ? 'Bloqueia a tela ao sair do app e solicita autenticação ao retornar. A sessão autenticada do servidor permanece separada.'
+                  : 'Biometria forte indisponível ou sem cadastro neste dispositivo.'}
+              </p>
+            </div>
+          </div>
+          {biometricStatus?.available && (
+            <button type="button" disabled={biometricBusy} onClick={() => {
+              setBiometricBusy(true);
+              void setNativeAppLockEnabled(!biometricStatus.appLockEnabled)
+                .then(() => getNativeBiometricStatus().then(setBiometricStatus))
+                .catch(() => undefined)
+                .finally(() => setBiometricBusy(false));
+            }} className="min-h-[38px] px-3 rounded-full text-[12px] font-semibold border"
+              style={{ backgroundColor: 'var(--bg-card-soft)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}>
+              {biometricStatus.appLockEnabled ? 'Desativar bloqueio' : 'Ativar bloqueio biométrico'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Owner HttpOnly Session Card (P1) */}
       <div
