@@ -114,6 +114,23 @@ export async function executeSearchWebTavily(
     fetchImpl: ctx.fetchImpl,
   });
 
+  if (!result.available) {
+    ctx.ledger.recordToolCall({
+      toolName: 'search_web_tavily',
+      args: { ...parsed.data, cleanQuery: result.cleanQuery },
+      status: 'failed',
+      requestedCount: 1,
+      matchedCount: 0,
+      appliedCount: 0,
+      failedCount: 1,
+      resolvedIds: [],
+      failedIds: [],
+      humanSummary: 'Pesquisa indisponível: provedor de busca não configurado ou falhou.',
+      warnings: [result.unavailableReason ?? 'search_provider_failed'],
+    });
+    return { ok: false, error: result.unavailableReason ?? 'search_provider_failed', results: [] };
+  }
+
   ctx.ledger.recordWebSearch(result.cleanQuery, result.results);
   ctx.ledger.recordToolCall({
     toolName: 'search_web_tavily',

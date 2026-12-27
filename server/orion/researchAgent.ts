@@ -322,6 +322,7 @@ export async function executeCleanTavilySearch(params: {
   const fetcher = params.fetchImpl || globalThis.fetch;
 
   let rawResults: Array<{ title: string; url: string; snippet: string }> = [];
+  let unavailableReason: TavilyCleanSearchResult['unavailableReason'];
 
   if (apiKey) {
     try {
@@ -344,33 +345,14 @@ export async function executeCleanTavilySearch(params: {
           url: r.url || '',
           snippet: r.content || '',
         }));
+      } else {
+        unavailableReason = 'search_provider_failed';
       }
     } catch {
-      // Fallback to curated domain-gap inspirations below
+      unavailableReason = 'search_provider_failed';
     }
-  }
-
-  if (rawResults.length === 0) {
-    rawResults = [
-      {
-        title: 'Local-First CLI Secret & API Drift Auditor (TypeScript/Node.js)',
-        url: 'https://github.com/topics/developer-tools',
-        snippet:
-          'Ferramenta CLI e daemon local para auditar contratos de API, latência de LLM e vazamento de segredos em tempo real.',
-      },
-      {
-        title: 'LLM Cost & Circuit-Breaker Telemetry Proxy',
-        url: 'https://github.com/topics/observability',
-        snippet:
-          'Proxy leve com circuit-breaker por modelo, rastreamento de tokens/custo e replay determinístico de tool calls.',
-      },
-      {
-        title: 'CRDT Real-Time Markdown Architecture Canvas',
-        url: 'https://github.com/topics/local-first',
-        snippet:
-          ' Quadro arquitetural colaborativo local-first com sincronização WebSocket e exportação direta para diagramas.',
-      },
-    ];
+  } else {
+    unavailableReason = 'search_provider_not_configured';
   }
 
   // Filter out any item that collides with an existing repo in the user's GitHub portfolio
@@ -380,6 +362,8 @@ export async function executeCleanTavilySearch(params: {
   });
 
   return {
+    available: Boolean(apiKey) && !unavailableReason,
+    ...(unavailableReason ? { unavailableReason } : {}),
     cleanQuery,
     excludedWorkTools,
     excludedExistingRepos: params.portfolio?.existingProjectNames || [],
