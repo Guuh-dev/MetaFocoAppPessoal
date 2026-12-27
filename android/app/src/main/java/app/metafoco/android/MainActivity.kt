@@ -15,6 +15,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(MetaNativePlugin::class.java)
         registerPlugin(MetaOtaPlugin::class.java)
         registerPlugin(MetaSecurityPlugin::class.java)
+        registerPlugin(MetaHealthConnectPlugin::class.java)
         super.onCreate(savedInstanceState)
         if (getSharedPreferences("meta_app_lock", Context.MODE_PRIVATE).getBoolean("enabled", false)) {
             getSharedPreferences("meta_app_lock", Context.MODE_PRIVATE).edit().putBoolean("requireUnlock", true).commit()

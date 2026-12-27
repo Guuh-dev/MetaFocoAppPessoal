@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ActivityRing, AnimatedProgressBar } from '../DesignSystem';
+import { healthConnectNative, type HealthConnectSummary } from '../../services/healthConnectNative';
 import {
   deleteHealthWorkout,
   formatApiError,
@@ -60,6 +61,11 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [healthConnectAvailability, setHealthConnectAvailability] = useState<'checking' | 'available' | 'provider_update_required' | 'unavailable'>('checking');
+  const [healthConnectPermissions, setHealthConnectPermissions] = useState({ steps: false, exercise: false, sleep: false });
+  const [healthConnectSummary, setHealthConnectSummary] = useState<HealthConnectSummary | null>(null);
+  const [healthConnectBusy, setHealthConnectBusy] = useState(false);
+  const [healthConnectError, setHealthConnectError] = useState<string | null>(null);
 
   const [dashboard, setDashboard] = useState<HealthDashboardResponse | null>(null);
 
@@ -102,6 +108,64 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  const refreshHealthConnect = useCallback(async () => {
+    if (!healthConnectNative.isAndroid()) {
+      setHealthConnectAvailability('unavailable');
+      return;
+    }
+    try {
+      const availability = await healthConnectNative.availability();
+      setHealthConnectAvailability(availability.status);
+      if (availability.available) {
+        const permissions = await healthConnectNative.permissions();
+        setHealthConnectPermissions({ steps: permissions.steps, exercise: permissions.exercise, sleep: permissions.sleep });
+      }
+    } catch {
+      setHealthConnectAvailability('unavailable');
+    }
+  }, []);
+
+  useEffect(() => { void refreshHealthConnect(); }, [refreshHealthConnect]);
+
+  const connectHealthConnect = async () => {
+    setHealthConnectBusy(true);
+    setHealthConnectError(null);
+    try {
+      await healthConnectNative.requestPermissions(['steps', 'exercise', 'sleep']);
+      await refreshHealthConnect();
+    } catch (connectError) {
+      setHealthConnectError(connectError instanceof Error ? connectError.message : 'Não foi possível solicitar as permissões.');
+    } finally {
+      setHealthConnectBusy(false);
+    }
+  };
+
+  const syncHealthConnect = async () => {
+    setHealthConnectBusy(true);
+    setHealthConnectError(null);
+    try {
+      setHealthConnectSummary(await healthConnectNative.readSummary());
+    } catch (syncError) {
+      setHealthConnectError(syncError instanceof Error ? syncError.message : 'Não foi possível consultar os dados de saúde.');
+    } finally {
+      setHealthConnectBusy(false);
+    }
+  };
+
+  const revokeHealthConnect = async () => {
+    setHealthConnectBusy(true);
+    setHealthConnectError(null);
+    try {
+      await healthConnectNative.revokePermissions();
+      setHealthConnectPermissions({ steps: false, exercise: false, sleep: false });
+      setHealthConnectSummary(null);
+    } catch (revokeError) {
+      setHealthConnectError(revokeError instanceof Error ? revokeError.message : 'Não foi possível revogar as permissões.');
+    } finally {
+      setHealthConnectBusy(false);
+    }
+  };
 
   const analytics = dashboard?.analytics;
   const goals = analytics?.goals ?? {
@@ -749,7 +813,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 </p>
               </div>
 
-              {/* Honest Health Connect Status (zero internal phase labels) */}
+              {/* Native Health Connect; readings remain on-device until a user-controlled import flow exists. */}
               <div className="meta-glass-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span
@@ -761,16 +825,45 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   <div>
                     <h2 className="text-sm font-semibold">Health Connect</h2>
                     <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                      A sincronização automática com o Health Connect ainda não está disponível neste dispositivo. Todos os registros exibidos aqui são inseridos manualmente por você, sem nenhum dado simulado.
+                      {healthConnectAvailability === 'available'
+                        ? `Permissões: passos ${healthConnectPermissions.steps ? 'permitidos' : 'desligados'}, atividade ${healthConnectPermissions.exercise ? 'permitida' : 'desligada'}, sono ${healthConnectPermissions.sleep ? 'permitido' : 'desligado'}. A leitura fica no aparelho e não é enviada a provedores de IA.`
+                        : healthConnectAvailability === 'provider_update_required'
+                          ? 'Atualize ou instale o Health Connect no Android para conectar os dados.'
+                          : healthConnectNative.isAndroid()
+                            ? 'Health Connect está indisponível nesta versão ou dispositivo.'
+                            : 'Disponível somente no aplicativo Android; nenhum dado de saúde é simulado nesta interface.'}
                     </p>
+                    {healthConnectSummary && (
+                      <p className="text-xs mt-2 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        Última leitura {new Date(healthConnectSummary.syncedAt).toLocaleString('pt-BR')} ·
+                        {healthConnectSummary.steps === null ? ' passos sem permissão' : ` ${healthConnectSummary.steps} passos`} ·
+                        {healthConnectSummary.exerciseSessions === null ? ' atividade sem permissão' : ` ${healthConnectSummary.exerciseSessions} exercícios`} ·
+                        {healthConnectSummary.sleepSessions === null ? ' sono sem permissão' : ` ${healthConnectSummary.sleepSessions} sessões de sono`}
+                      </p>
+                    )}
+                    {healthConnectSummary?.sourcePackages.length ? (
+                      <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>Origem: {healthConnectSummary.sourcePackages.join(', ')} · consultado no aparelho, ainda não importado.</p>
+                    ) : null}
+                    {healthConnectError && <p role="alert" className="text-xs mt-2" style={{ color: 'var(--pastel-rose-fg)' }}>{healthConnectError}</p>}
                   </div>
                 </div>
-                <span
-                  className="text-xs font-medium px-3 py-1 rounded-full self-start sm:self-center shrink-0"
-                  style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' }}
-                >
-                  Indisponível
-                </span>
+                <div className="flex flex-wrap gap-2 sm:justify-end">
+                  <span className="text-xs font-medium px-3 py-1 rounded-full self-center shrink-0" style={{ backgroundColor: 'var(--bg-card-soft)', color: healthConnectAvailability === 'available' ? 'var(--accent-fg)' : 'var(--text-muted)' }}>
+                    {healthConnectAvailability === 'checking' ? 'Verificando' : healthConnectAvailability === 'available' ? 'Disponível' : healthConnectAvailability === 'provider_update_required' ? 'Atualização necessária' : 'Indisponível'}
+                  </span>
+                  {healthConnectAvailability === 'available' && (
+                    <>
+                      {!healthConnectPermissions.steps || !healthConnectPermissions.exercise || !healthConnectPermissions.sleep ? (
+                        <button type="button" disabled={healthConnectBusy} onClick={() => void connectHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>Conectar</button>
+                      ) : (
+                        <button type="button" disabled={healthConnectBusy} onClick={() => void syncHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>{healthConnectBusy ? 'Consultando…' : 'Consultar 7 dias'}</button>
+                      )}
+                      {(healthConnectPermissions.steps || healthConnectPermissions.exercise || healthConnectPermissions.sleep) && (
+                        <button type="button" disabled={healthConnectBusy} onClick={() => void revokeHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}>Revogar</button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}
