@@ -213,3 +213,42 @@ test('v3 smoke: /api/health-module and /api/objectives enforce auth and persist 
   const objBody = (await objRes.json()) as { objective: { progress: { percent: number } } };
   assert.equal(objBody.objective.progress.percent, 30);
 });
+
+test('v3 smoke: Discovery, P18 RPG idempotency, and P19 Command Center enforce auth and work end-to-end', async () => {
+  assert.equal((await fetch(url('/api/orion/discovery/profile'))).status, 401);
+  assert.equal((await fetch(url('/api/rpg/profile'))).status, 401);
+  assert.equal((await fetch(url('/api/command-center/briefing'))).status, 401);
+
+  const acc = `smoke_r10_${Date.now()}`;
+  const learnRes = await fetch(url('/api/orion/discovery/learn-platform'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ platform: 'PostgreSQL' }),
+  });
+  assert.equal(learnRes.status, 503);
+
+  const xp1 = await fetch(url('/api/rpg/xp'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: acc, category: 'dev', xp: 100, idempotencyKey: `${acc}_k1`, reason: 'Teste' }),
+  });
+  assert.equal(xp1.status, 200);
+  const xp1Body = (await xp1.json()) as { awarded: boolean; profile: { totalXp: number } };
+  assert.equal(xp1Body.awarded, true);
+  assert.equal(xp1Body.profile.totalXp, 100);
+
+  const xp2 = await fetch(url('/api/rpg/xp'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: acc, category: 'dev', xp: 100, idempotencyKey: `${acc}_k1`, reason: 'Replay' }),
+  });
+  const xp2Body = (await xp2.json()) as { deduplicated: boolean; profile: { totalXp: number } };
+  assert.equal(xp2Body.deduplicated, true);
+  assert.equal(xp2Body.profile.totalXp, 100);
+
+  const briefRes = await fetch(url(`/api/command-center/briefing?accountId=${acc}`), { headers: authHeaders() });
+  assert.equal(briefRes.status, 200);
+  const briefBody = (await briefRes.json()) as { recordedFacts: { searchProviderConfigured: boolean }; commands: unknown[] };
+  assert.equal(briefBody.recordedFacts.searchProviderConfigured, false);
+  assert.ok(briefBody.commands.length >= 10);
+});
