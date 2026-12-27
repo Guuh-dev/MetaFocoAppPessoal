@@ -6,6 +6,7 @@
  */
 
 import express from 'express';
+import { AtomicJsonStore } from '../persistence/jsonFileStore';
 
 export type CurrencyCode = 'BRL' | 'USD' | 'EUR';
 export type TransactionKind = 'income' | 'expense' | 'transfer';
@@ -314,18 +315,28 @@ export function exportTransactionsCsv(transactions: ReadonlyArray<FinanceTransac
   return [header, ...rows].join('\n');
 }
 
-export function createFinanceRouter(): express.Router {
+export function createFinanceRouter(dataDir?: string): express.Router {
   const router = express.Router();
-  const accounts: FinanceAccount[] = [];
-  const transactions: FinanceTransaction[] = [];
-  const budgets: FinanceBudget[] = [];
+  const store = new AtomicJsonStore<{
+    accounts: FinanceAccount[];
+    transactions: FinanceTransaction[];
+    budgets: FinanceBudget[];
+  }>('meta-finance.json', () => ({ accounts: [], transactions: [], budgets: [] }), dataDir);
 
   router.get('/summary', (req, res) => {
     const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
     const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const state = store.read();
     res.json({
       ok: true,
-      summary: computeFinanceSummary({ accountId, accounts, transactions, budgets, month }),
+      summary: computeFinanceSummary({
+        accountId,
+        accounts: state.accounts,
+        transactions: state.transactions,
+        budgets: state.budgets,
+        month,
+      }),
+      transactions: state.transactions.filter((t) => t.accountId === accountId),
     });
   });
 
@@ -349,7 +360,7 @@ export function createFinanceRouter(): express.Router {
         isSubscription: Boolean(body.isSubscription),
         settled: body.settled !== false,
       };
-      transactions.push(tx);
+      store.update((d) => { d.transactions.push(tx); });
       return res.status(201).json({ ok: true, transaction: tx });
     } catch (err) {
       return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_transaction' });
@@ -373,7 +384,7 @@ export function createFinanceRouter(): express.Router {
   router.get('/export', (req, res) => {
     const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
     const format = req.query.format === 'csv' ? 'csv' : 'json';
-    const scoped = transactions.filter((t) => t.accountId === accountId);
+    const scoped = store.read().transactions.filter((t) => t.accountId === accountId);
     if (format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       return res.send(exportTransactionsCsv(scoped));

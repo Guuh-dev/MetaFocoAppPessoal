@@ -68,6 +68,8 @@ import { createOrionIntelligenceRouter } from './server/orion/intelligence/runti
 import { createIntegrationHubRouter } from './server/integrations/integrationHub.ts';
 import { createFinanceRouter } from './server/finance/financeEngine.ts';
 import { createStudyRouter } from './server/study/studyEngine.ts';
+import { createDevRouter } from './server/dev/devEngine.ts';
+import { createBusinessRouter } from './server/business/businessEngine.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -2391,6 +2393,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/integrations', createIntegrationHubRouter());
   app.use('/api/finance', createFinanceRouter());
   app.use('/api/study', createStudyRouter());
+  app.use('/api/dev', createDevRouter());
+  app.use('/api/business', createBusinessRouter());
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {

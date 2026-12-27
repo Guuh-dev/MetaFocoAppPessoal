@@ -11,6 +11,7 @@
  */
 
 import express from 'express';
+import { AtomicJsonStore } from '../persistence/jsonFileStore';
 
 export type GradePolicy = 'weighted_average' | 'arithmetic_average' | 'sum_points';
 
@@ -188,22 +189,67 @@ export function detectStudyConflicts(
   return conflicts;
 }
 
-export function createStudyRouter(): express.Router {
+export function createStudyRouter(dataDir?: string): express.Router {
   const router = express.Router();
-  const subjects: StudySubject[] = [];
-  const flashcards: Flashcard[] = [];
-  const sessions: StudySessionBlock[] = [];
+  const store = new AtomicJsonStore<{
+    subjects: StudySubject[];
+    flashcards: Flashcard[];
+    sessions: StudySessionBlock[];
+  }>('meta-study.json', () => ({ subjects: [], flashcards: [], sessions: [] }), dataDir);
 
   router.get('/dashboard', (req, res) => {
     const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
+    const state = store.read();
     res.json({
       ok: true,
-      subjects: subjects.filter((s) => s.accountId === accountId),
-      retention: computeRetentionStats(flashcards, accountId),
-      completedMinutes: sessions
+      subjects: state.subjects.filter((s) => s.accountId === accountId),
+      flashcards: state.flashcards.filter((f) => f.accountId === accountId),
+      retention: computeRetentionStats(state.flashcards, accountId),
+      completedMinutes: state.sessions
         .filter((s) => s.accountId === accountId && s.completed)
         .reduce((acc, s) => acc + Math.max(0, s.endMinute - s.startMinute), 0),
     });
+  });
+
+  router.post('/subjects', (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name) return res.status(400).json({ ok: false, error: 'name is required' });
+    const subject: StudySubject = {
+      id: `subj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
+      name: name.slice(0, 100),
+      course: typeof req.body?.course === 'string' ? req.body.course.slice(0, 100) : undefined,
+      term: typeof req.body?.term === 'string' ? req.body.term.slice(0, 20) : undefined,
+      gradePolicy:
+        req.body?.gradePolicy === 'arithmetic_average' || req.body?.gradePolicy === 'sum_points'
+          ? req.body.gradePolicy
+          : 'weighted_average',
+      passingGrade: Number(req.body?.passingGrade ?? 6),
+      weeklyMinutesGoal: Math.max(30, Number(req.body?.weeklyMinutesGoal ?? 180)),
+    };
+    store.update((d) => { d.subjects.push(subject); });
+    return res.status(201).json({ ok: true, subject });
+  });
+
+  router.post('/flashcards', (req, res) => {
+    const front = typeof req.body?.front === 'string' ? req.body.front.trim() : '';
+    const back = typeof req.body?.back === 'string' ? req.body.back.trim() : '';
+    if (!front || !back) return res.status(400).json({ ok: false, error: 'front and back are required' });
+    const card: Flashcard = {
+      id: `fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
+      subjectId: typeof req.body?.subjectId === 'string' ? req.body.subjectId : 'general',
+      deck: typeof req.body?.deck === 'string' ? req.body.deck.slice(0, 60) : 'Geral',
+      front: front.slice(0, 300),
+      back: back.slice(0, 500),
+      intervalDays: 0,
+      easeFactor: 2.5,
+      repetitions: 0,
+      lapses: 0,
+      nextReviewAt: new Date().toISOString(),
+    };
+    store.update((d) => { d.flashcards.push(card); });
+    return res.status(201).json({ ok: true, card });
   });
 
   router.post('/grades/average', (req, res) => {
@@ -223,13 +269,17 @@ export function createStudyRouter(): express.Router {
       return res.status(400).json({ ok: false, error: 'card and quality (0..5) are required' });
     }
     const updated = reviewFlashcardSm2(card, quality as 0 | 1 | 2 | 3 | 4 | 5);
+    store.update((d) => {
+      const idx = d.flashcards.findIndex((f) => f.id === updated.id);
+      if (idx >= 0) d.flashcards[idx] = updated;
+    });
     return res.json({ ok: true, card: updated });
   });
 
   router.post('/sessions/check-conflict', (req, res) => {
     try {
       const candidate = req.body?.candidate;
-      const existing = Array.isArray(req.body?.existing) ? req.body.existing : sessions;
+      const existing = Array.isArray(req.body?.existing) ? req.body.existing : store.read().sessions;
       const conflicts = detectStudyConflicts(candidate, existing);
       return res.json({ ok: true, hasConflict: conflicts.length > 0, conflicts });
     } catch (err) {
