@@ -14,6 +14,7 @@ import { ActivityRing, AnimatedProgressBar } from '../DesignSystem';
 import { healthConnectNative, type HealthConnectSummary } from '../../services/healthConnectNative';
 import {
   deleteHealthWorkout,
+  deleteHealthConnectImports,
   formatApiError,
   formatShortDatePt,
   getHealthDashboard,
@@ -22,6 +23,7 @@ import {
   logHealthHydration,
   logHealthSleep,
   logHealthWorkout,
+  importHealthConnectSummary,
   pluralizePt,
   updateHealthGoals,
   type WorkoutExercise,
@@ -66,6 +68,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
   const [healthConnectSummary, setHealthConnectSummary] = useState<HealthConnectSummary | null>(null);
   const [healthConnectBusy, setHealthConnectBusy] = useState(false);
   const [healthConnectError, setHealthConnectError] = useState<string | null>(null);
+  const [healthConnectImportConsent, setHealthConnectImportConsent] = useState(false);
 
   const [dashboard, setDashboard] = useState<HealthDashboardResponse | null>(null);
 
@@ -162,6 +165,37 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
       setHealthConnectSummary(null);
     } catch (revokeError) {
       setHealthConnectError(revokeError instanceof Error ? revokeError.message : 'Não foi possível revogar as permissões.');
+    } finally {
+      setHealthConnectBusy(false);
+    }
+  };
+
+  const importHealthConnect = async () => {
+    if (!healthConnectSummary || !healthConnectImportConsent) return;
+    setHealthConnectBusy(true);
+    setHealthConnectError(null);
+    try {
+      const result = await importHealthConnectSummary({ ...healthConnectSummary, consent: true });
+      setDashboard(await getHealthDashboard());
+      setFeedback(result.duplicate ? 'Importação Health Connect atualizada.' : 'Agregados Health Connect importados na sua conta META.');
+    } catch (importError) {
+      setHealthConnectError(formatApiError(importError, 'Não foi possível importar os agregados de saúde.'));
+    } finally {
+      setHealthConnectBusy(false);
+    }
+  };
+
+  const deleteImportedHealthConnect = async () => {
+    setHealthConnectBusy(true);
+    setHealthConnectError(null);
+    try {
+      await deleteHealthConnectImports();
+      setDashboard(await getHealthDashboard());
+      setHealthConnectSummary(null);
+      setHealthConnectImportConsent(false);
+      setFeedback('Agregados importados foram apagados da sua conta META.');
+    } catch (deleteError) {
+      setHealthConnectError(formatApiError(deleteError, 'Não foi possível apagar os agregados importados.'));
     } finally {
       setHealthConnectBusy(false);
     }
@@ -826,7 +860,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     <h2 className="text-sm font-semibold">Health Connect</h2>
                     <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                       {healthConnectAvailability === 'available'
-                        ? `Permissões: passos ${healthConnectPermissions.steps ? 'permitidos' : 'desligados'}, atividade ${healthConnectPermissions.exercise ? 'permitida' : 'desligada'}, sono ${healthConnectPermissions.sleep ? 'permitido' : 'desligado'}. A leitura fica no aparelho e não é enviada a provedores de IA.`
+                        ? `Permissões: passos ${healthConnectPermissions.steps ? 'permitidos' : 'desligados'}, atividade ${healthConnectPermissions.exercise ? 'permitida' : 'desligada'}, sono ${healthConnectPermissions.sleep ? 'permitido' : 'desligado'}. Consultar fica no aparelho. Importar envia somente agregados de 7 dias ao backend META da sua conta; não há envio automático a provedores de IA.`
                         : healthConnectAvailability === 'provider_update_required'
                           ? 'Atualize ou instale o Health Connect no Android para conectar os dados.'
                           : healthConnectNative.isAndroid()
@@ -842,8 +876,19 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       </p>
                     )}
                     {healthConnectSummary?.sourcePackages.length ? (
-                      <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>Origem: {healthConnectSummary.sourcePackages.join(', ')} · consultado no aparelho, ainda não importado.</p>
+                      <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>Origem: {healthConnectSummary.sourcePackages.join(', ')}</p>
                     ) : null}
+                    {(dashboard?.healthConnectImports?.length ?? 0) > 0 && (
+                      <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                        {dashboard?.healthConnectImports.length} agregado(s) de 7 dias salvos · mais recente {new Date(dashboard?.healthConnectImports[0].importedAt ?? '').toLocaleString('pt-BR')}.
+                      </p>
+                    )}
+                    {healthConnectSummary && (
+                      <label className="mt-2 flex items-start gap-2 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        <input type="checkbox" checked={healthConnectImportConsent} onChange={(event) => setHealthConnectImportConsent(event.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
+                        Autorizo guardar estes agregados no backend META associado à minha conta. Posso apagá-los depois.
+                      </label>
+                    )}
                     {healthConnectError && <p role="alert" className="text-xs mt-2" style={{ color: 'var(--pastel-rose-fg)' }}>{healthConnectError}</p>}
                   </div>
                 </div>
@@ -861,7 +906,15 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       {(healthConnectPermissions.steps || healthConnectPermissions.exercise || healthConnectPermissions.sleep) && (
                         <button type="button" disabled={healthConnectBusy} onClick={() => void revokeHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}>Revogar</button>
                       )}
+                      {healthConnectSummary && (
+                        <button type="button" disabled={healthConnectBusy || !healthConnectImportConsent} onClick={() => void importHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full disabled:opacity-50" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}>
+                          {healthConnectBusy ? 'Salvando…' : 'Importar ao META'}
+                        </button>
+                      )}
                     </>
+                  )}
+                  {(dashboard?.healthConnectImports?.length ?? 0) > 0 && (
+                    <button type="button" disabled={healthConnectBusy} onClick={() => void deleteImportedHealthConnect()} className="text-xs font-medium px-3 py-2 rounded-full disabled:opacity-50" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}>Apagar importados</button>
                   )}
                 </div>
               </div>

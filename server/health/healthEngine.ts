@@ -2,7 +2,7 @@
  * P16 — META Health Engine (wellness & fitness tracking — NOT medical diagnosis).
  * All health records are treated as private sensitive data and isolated by accountId.
  * Zero invented physiological metrics; returns null when insufficient records exist.
- * Native Android Health Connect integration remains scoped to P26 (android/ untouched).
+ * Native Health Connect imports store only consented 7-day aggregates, scoped by account.
  */
 
 import express from 'express';
@@ -46,6 +46,21 @@ export interface WorkoutSession {
   recoveryRating?: 1 | 2 | 3 | 4 | 5;
 }
 
+export interface HealthConnectImport {
+  id: string;
+  accountId: string;
+  windowStart: string;
+  windowEnd: string;
+  importedAt: string;
+  steps: number | null;
+  exerciseSessions: number | null;
+  exerciseMinutes: number | null;
+  sleepSessions: number | null;
+  sleepMinutes: number | null;
+  sourcePackages: string[];
+  source: 'health_connect';
+}
+
 export interface HealthGoals {
   dailySleepMinutes: number;
   dailyHydrationMl: number;
@@ -56,6 +71,7 @@ export interface HealthStoreState {
   sleepLogs: SleepLog[];
   hydrationLogs: HydrationLog[];
   workouts: WorkoutSession[];
+  healthConnectImports?: HealthConnectImport[];
   goalsByAccount: Record<string, HealthGoals>;
 }
 
@@ -129,13 +145,109 @@ export function createHealthRouter(options?: DomainRouterInput): express.Router 
     const accountId = acct.accountId;
     try {
       const state = await accessor.load(accountId);
+      const healthConnectImports = (state.healthConnectImports ?? []).filter((entry) => entry.accountId === accountId);
       return res.json({
         ok: true,
         analytics: computeHealthAnalytics(state, accountId),
         sleepLogs: state.sleepLogs.filter((s) => s.accountId === accountId),
         hydrationLogs: state.hydrationLogs.filter((h) => h.accountId === accountId),
         workouts: state.workouts.filter((w) => w.accountId === accountId),
+        healthConnectImports,
       });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.post('/health-connect/import', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    if (req.body?.consent !== true) {
+      return res.status(400).json({ ok: false, error: 'Consentimento explícito é obrigatório para importar os dados agregados.' });
+    }
+
+    const windowStart = typeof req.body?.windowStart === 'string' ? req.body.windowStart : '';
+    const windowEnd = typeof req.body?.windowEnd === 'string' ? req.body.windowEnd : '';
+    const startMs = Date.parse(windowStart);
+    const endMs = Date.parse(windowEnd);
+    const nowMs = Date.now();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs ||
+      endMs > nowMs + 5 * 60_000 || startMs < endMs - 8 * 24 * 60 * 60_000) {
+      return res.status(400).json({ ok: false, error: 'Período de importação Health Connect inválido.' });
+    }
+
+    const countFields = ['steps', 'exerciseSessions', 'exerciseMinutes', 'sleepSessions', 'sleepMinutes'] as const;
+    const values: Pick<HealthConnectImport, typeof countFields[number]> = {
+      steps: null,
+      exerciseSessions: null,
+      exerciseMinutes: null,
+      sleepSessions: null,
+      sleepMinutes: null,
+    };
+    for (const field of countFields) {
+      const value = req.body?.[field];
+      if (value === null) continue;
+      if (!Number.isSafeInteger(value) || value < 0 || value > 10_000_000) {
+        return res.status(400).json({ ok: false, error: `Valor Health Connect inválido: ${field}.` });
+      }
+      values[field] = value;
+    }
+    if (countFields.every((field) => values[field] === null)) {
+      return res.status(400).json({ ok: false, error: 'Nenhum agregado Health Connect autorizado para importar.' });
+    }
+
+    const rawSources = req.body?.sourcePackages;
+    if (!Array.isArray(rawSources) || rawSources.length > 20 || rawSources.some((source: unknown) =>
+      typeof source !== 'string' || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(source) || source.length > 255)) {
+      return res.status(400).json({ ok: false, error: 'Origens Health Connect inválidas.' });
+    }
+
+    const accountId = acct.accountId;
+    const normalizedWindowEnd = new Date(endMs).toISOString();
+    const dayKey = normalizedWindowEnd.slice(0, 10);
+    const id = `hc7d_${dayKey}`;
+    const record: HealthConnectImport = {
+      id,
+      accountId,
+      windowStart: new Date(startMs).toISOString(),
+      windowEnd: normalizedWindowEnd,
+      importedAt: new Date().toISOString(),
+      ...values,
+      sourcePackages: [...new Set(rawSources as string[])].sort(),
+      source: 'health_connect',
+    };
+
+    try {
+      const { result } = await accessor.mutate(accountId, (draft) => {
+        draft.healthConnectImports ??= [];
+        const index = draft.healthConnectImports.findIndex((entry) => entry.id === id && entry.accountId === accountId);
+        if (index >= 0) {
+          draft.healthConnectImports[index] = record;
+          return true;
+        }
+        draft.healthConnectImports.push(record);
+        return false;
+      });
+      return res.status(result ? 200 : 201).json({ ok: true, duplicate: result, record });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/health-connect/imports', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (draft) => {
+        const current = draft.healthConnectImports ?? [];
+        const before = current.length;
+        draft.healthConnectImports = current.filter((entry) => entry.accountId !== accountId);
+        return before - draft.healthConnectImports.length;
+      });
+      return res.json({ ok: true, deleted });
     } catch (err) {
       const mapped = mapDomainRouteError(err);
       return res.status(mapped.status).json(mapped.body);

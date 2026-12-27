@@ -837,6 +837,21 @@ export interface WorkoutSession {
   recoveryRating?: 1 | 2 | 3 | 4 | 5;
 }
 
+export interface HealthConnectImport {
+  id: string;
+  accountId: string;
+  windowStart: string;
+  windowEnd: string;
+  importedAt: string;
+  steps: number | null;
+  exerciseSessions: number | null;
+  exerciseMinutes: number | null;
+  sleepSessions: number | null;
+  sleepMinutes: number | null;
+  sourcePackages: string[];
+  source: 'health_connect';
+}
+
 export interface HealthGoals {
   dailySleepMinutes: number;
   dailyHydrationMl: number;
@@ -860,6 +875,7 @@ export interface HealthDashboardResponse {
   sleepLogs: SleepLog[];
   hydrationLogs: HydrationLog[];
   workouts: WorkoutSession[];
+  healthConnectImports: HealthConnectImport[];
 }
 
 export async function getHealthDashboard(): Promise<HealthDashboardResponse> {
@@ -893,6 +909,24 @@ export async function logHealthWorkout(payload: {
 
 export async function deleteHealthWorkout(id: string): Promise<{ ok: boolean }> {
   return v3Request(`/api/health-module/workouts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function importHealthConnectSummary(payload: {
+  consent: true;
+  windowStart: string;
+  windowEnd: string;
+  steps: number | null;
+  exerciseSessions: number | null;
+  exerciseMinutes: number | null;
+  sleepSessions: number | null;
+  sleepMinutes: number | null;
+  sourcePackages: string[];
+}): Promise<{ ok: boolean; duplicate: boolean; record: HealthConnectImport }> {
+  return v3Request('/api/health-module/health-connect/import', { method: 'POST', body: payload });
+}
+
+export async function deleteHealthConnectImports(): Promise<{ ok: boolean; deleted: number }> {
+  return v3Request('/api/health-module/health-connect/imports', { method: 'DELETE' });
 }
 
 export async function updateHealthGoals(
