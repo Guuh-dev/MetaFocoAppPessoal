@@ -10,7 +10,12 @@
   - `bec6ebc` — `docs(v3): record Checkpoint A gate verification and blockers`
   - `a1b87cc` — `docs(v3): update HANDOFF and CHECKPOINT_A for P6-P9 local completion`
   - `9545206` — `docs(v3): record PostgreSQL 16 validation and P10-P11 status in HANDOFF`
-  - + commits desta rodada (P12 `server/finance/financeEngine.ts` + `/api/finance`, P13 `server/study/studyEngine.ts` + `/api/study`, suíte `financeAndStudyP12P13.test.ts` e smoke HTTP real `v3_endpoints_smoke.test.ts`).
+  - `af4e8cd` — `docs(v3): record P12-P13 completion and smoke test results in HANDOFF`
+  - + commits Rodada 8: Full-Stack DoD em `AGENTS.md`, `AtomicJsonStore` persistente em disco para P12–P15, P14 `server/dev/devEngine.ts` (`/api/dev`), P15 `server/business/businessEngine.ts` (`/api/business`), UI interativa `src/components/V3ModulesHub.tsx` integrada em `src/App.tsx`, suíte `devAndBusinessP14P15.test.ts`, smoke HTTP 6/6, Visual QA real em Chromium (`1440x900` e `390x844`) e `docs/v3/VISUAL_QA.md`.
+- **P14 Dev & P15 Business + Full-Stack UI (Rodada 8):**
+  - **P14 Dev:** projetos, stack, tasks/bugs/débito técnico, AI Development Workspace com handoff exportável, analytics/heatmap honestos e status GitHub honesto (`unavailable` sem token válido).
+  - **P15 Business:** CRM pipeline, produtos/serviços, MRR/ARR excluindo setup fees, isolamento estrito BRL/USD (conversão apenas com taxa/data/origem explícitas), métricas honestas (`null` sem amostra) e preview idempotente Business → Finance.
+  - **UI `V3ModulesHub.tsx`:** 5 abas (`Finance`, `Study`, `Dev`, `Business`, `Integrações`), preservando os 5 temas do META, validada em Chromium desktop `1440x900` e mobile `390x844` (persistência pós-reload, zero overflow horizontal, zero erros de console).
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.
