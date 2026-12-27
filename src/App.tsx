@@ -163,6 +163,12 @@ const V3ModulesHub = lazy(() =>
 const V3CommandOverlay = lazy(() =>
   import('./components/V3CommandOverlay').then((m) => ({ default: m.V3CommandOverlay })),
 );
+const CommandCenterView = lazy(() =>
+  import('./components/CommandCenterView').then((m) => ({ default: m.CommandCenterView })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
 const OnboardingFlow = lazy(() =>
   import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
 );
@@ -418,23 +424,40 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('finance');
   const [v3OverlayOpen, setV3OverlayOpen] = useState(false);
   const [v3OverlayTab, setV3OverlayTab] = useState<'discovery' | 'rpg' | 'command'>('discovery');
+  const [commandCenterOpen, setCommandCenterOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  // Global Ctrl+K / Cmd+K shortcut for Command Palette
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
 
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.toLowerCase();
-      if (hash === '#v3-discovery') {
+      if (hash === '#v3-command') {
+        setV3HubOpen(false);
+        setV3OverlayOpen(false);
+        setCommandCenterOpen(true);
+      } else if (hash === '#v3-discovery') {
+        setCommandCenterOpen(false);
         setV3HubOpen(false);
         setV3OverlayTab('discovery');
         setV3OverlayOpen(true);
       } else if (hash === '#v3-rpg') {
+        setCommandCenterOpen(false);
         setV3HubOpen(false);
         setV3OverlayTab('rpg');
         setV3OverlayOpen(true);
-      } else if (hash === '#v3-command') {
-        setV3HubOpen(false);
-        setV3OverlayTab('command');
-        setV3OverlayOpen(true);
       } else if (hash === '#v3-hub' || hash === '#v3-finance') {
+        setCommandCenterOpen(false);
         setV3OverlayOpen(false);
         setV3HubTab('finance');
         setV3HubOpen(true);
@@ -3070,6 +3093,40 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           setV3OverlayOpen(false);
           if (window.location.hash.startsWith('#v3-')) {
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
+      />
+
+      <CommandCenterView
+        open={commandCenterOpen}
+        userName={state.profile?.name || 'Gustavo'}
+        onClose={() => {
+          setCommandCenterOpen(false);
+          if (window.location.hash.startsWith('#v3-')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
+        onOpenPalette={() => setCommandPaletteOpen(true)}
+        onNavigateHash={(hash) => {
+          window.location.hash = hash;
+        }}
+        onAskOrion={() => {
+          setCommandCenterOpen(false);
+          handleSelectTab('chat');
+        }}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectTarget={(hashTarget) => {
+          if (hashTarget === '#chat') {
+            setCommandCenterOpen(false);
+            setV3HubOpen(false);
+            setV3OverlayOpen(false);
+            handleSelectTab('chat');
+          } else {
+            window.location.hash = hashTarget;
           }
         }}
       />
