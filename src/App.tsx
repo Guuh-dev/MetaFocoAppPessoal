@@ -160,6 +160,9 @@ const McpView = lazy(() =>
 const V3ModulesHub = lazy(() =>
   import('./components/V3ModulesHub').then((m) => ({ default: m.V3ModulesHub })),
 );
+const V3CommandOverlay = lazy(() =>
+  import('./components/V3CommandOverlay').then((m) => ({ default: m.V3CommandOverlay })),
+);
 const OnboardingFlow = lazy(() =>
   import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
 );
@@ -413,11 +416,26 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [v3HubOpen, setV3HubOpen] = useState(false);
   const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('finance');
+  const [v3OverlayOpen, setV3OverlayOpen] = useState(false);
+  const [v3OverlayTab, setV3OverlayTab] = useState<'discovery' | 'rpg' | 'command'>('discovery');
 
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.toLowerCase();
-      if (hash === '#v3-hub' || hash === '#v3-finance') {
+      if (hash === '#v3-discovery') {
+        setV3HubOpen(false);
+        setV3OverlayTab('discovery');
+        setV3OverlayOpen(true);
+      } else if (hash === '#v3-rpg') {
+        setV3HubOpen(false);
+        setV3OverlayTab('rpg');
+        setV3OverlayOpen(true);
+      } else if (hash === '#v3-command') {
+        setV3HubOpen(false);
+        setV3OverlayTab('command');
+        setV3OverlayOpen(true);
+      } else if (hash === '#v3-hub' || hash === '#v3-finance') {
+        setV3OverlayOpen(false);
         setV3HubTab('finance');
         setV3HubOpen(true);
       } else if (hash === '#v3-study') {
@@ -3039,6 +3057,17 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         initialTab={v3HubTab}
         onClose={() => {
           setV3HubOpen(false);
+          if (window.location.hash.startsWith('#v3-')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
+      />
+
+      <V3CommandOverlay
+        open={v3OverlayOpen}
+        initialTab={v3OverlayTab}
+        onClose={() => {
+          setV3OverlayOpen(false);
           if (window.location.hash.startsWith('#v3-')) {
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
           }
