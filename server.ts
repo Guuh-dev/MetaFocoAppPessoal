@@ -66,6 +66,8 @@ import { buildTemporalAnchor } from './server/orion/timeEngine.ts';
 import { buildMcpCapabilitiesManifest } from './server/mcp/capabilitiesRegistry.ts';
 import { createOrionIntelligenceRouter } from './server/orion/intelligence/runtimeBridge.ts';
 import { createIntegrationHubRouter } from './server/integrations/integrationHub.ts';
+import { createFinanceRouter } from './server/finance/financeEngine.ts';
+import { createStudyRouter } from './server/study/studyEngine.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -2387,6 +2389,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/mcp', mcpSubsystem.adminRouter);
   app.use('/api/orion/intelligence', createOrionIntelligenceRouter());
   app.use('/api/integrations', createIntegrationHubRouter());
+  app.use('/api/finance', createFinanceRouter());
+  app.use('/api/study', createStudyRouter());
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
