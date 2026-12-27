@@ -33,6 +33,12 @@
   - `server/orion/discovery/discoveryEngine.ts`: inferências exigem `confirmedByUser === true` explícito.
   - `docs/v3/PERFORMANCE_REPORT.md`: lazy-loading real (`CommandPalette` `2.04 kB` gzip, `CommandCenterView` `2.76 kB` gzip, `V3ModulesHub` `7.04 kB` gzip; Vite build `617ms`).
   - Visual QA 6/6 PASS em `http://127.0.0.1:4402`. PR draft `#167` atualizado.
+- **Rodada 12 — P22 Design System + P23 UX & Accessibility + PG16 Domain Repository (P20):**
+  - Swarm worker `pg-migration`: `server/persistence/v3DomainPgRepository.ts` + `tests/unit/v3DomainPgRepository.test.ts` (**5/5 PASS em PostgreSQL 16 real, 0 skips**).
+  - `src/components/DesignSystem.tsx`: `ActivityRing` + `EditorialMetricCard` reutilizando tokens CSS e `SPRING_SNAPPY`.
+  - `CommandCenterView.tsx`: `z-[80]` eliminando transparência vazando do dialog de onboarding por baixo.
+  - Playwright + Axe real nos 5 temas: **80 screenshots reais**, **0/80 overflow**, **0 violações Axe** em `obsidian`, `claude`, `sage`, `glass` e **1 violação real `color-contrast` em `terracotta`** (2 nodes) registrada honestamente.
+  - Galeria HTML navegável em `artifacts/qa/round-12/index.html`.
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.

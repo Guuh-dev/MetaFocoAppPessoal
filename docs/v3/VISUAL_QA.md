@@ -52,3 +52,16 @@
   2. Separate Command Palette (`Ctrl+K` / button) with `"Ações rápidas"` and `"Workspaces"`, instant filter (`"Fin"` → `"Finanças"`), `Escape` close.
   3. Mobile `390x844`: 0/100 elements overflowing horizontally, 0 console/page errors.
 - **Host-verified screenshot:** `browser_evidence/8e6a813e-cbd5-4f86-afb4-4015f29cbb2d/final_step_6.png`
+
+## Round 12 — The Visual Update (5-Theme Matrix + Real Axe WCAG 2.1 AA Audit)
+- **Date:** 2026-12-26
+- **Tooling:** Isolated `playwright-core` + `@axe-core/playwright` using system Chromium (`http://127.0.0.1:4403`).
+- **Screenshots captured:** **80 real captures** (5 themes × 8 surfaces × desktop `1440×900` & mobile `390×844`).
+- **Horizontal overflow:** **0 / 80** captures with overflow.
+- **Axe WCAG 2.1 AA results:**
+  - `obsidian`: **0 violations**
+  - `claude` (Orion Dark): **0 violations**
+  - `sage`: **0 violations**
+  - `glass` (Liquid Glass): **0 violations**
+  - `terracotta`: **1 violation** (`color-contrast`, `serious`, 2 nodes) — tracked honestly for contrast polish.
+- **Navigable gallery:** `artifacts/qa/round-12/index.html` (`manifest.json`, `axe-report.json`).
