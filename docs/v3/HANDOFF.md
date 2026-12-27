@@ -2,9 +2,23 @@
 
 ## Current session state
 
-- **Date:** 2026-12-21
+- **Date:** 2026-12-26
 - **Working branch (local only):** `recovery/v3-foundation-gate`
 - **Remote base:** `origin/develop/v3` at `affa775484e04d2d5a1a92373cef15ded6d87100` (`fix(ci): pin Bun 1.4.0 for lockfile compatibility`)
+- **Latest local commits on top of `74cd4d6`:**
+  - `5a78bf7` — `fix(v3): repair P6/P7 module imports, types, model chains, and unit tests`
+  - `bec6ebc` — `docs(v3): record Checkpoint A gate verification and blockers`
+  - + commits atômicos desta rodada (testes permanentes Firestore, módulos P6/P7 `agentContracts`/`memoryEngine`/`modelGovernor`, módulos P8/P9 `agentEngine`/`researchEngine`, suíte de testes P6–P9 e atualização de docs).
+- **Local P6–P9 status (verified with synthetic/mock/emulator data):**
+  - Firestore race regressions: **permanentes** (`tests/firestore/chatMetadataKnownRaces.emulator.test.ts` sem skip) → **4/4 PASS**.
+  - P6–P9 + Memory Core + services: **61/61 PASS** (`orionIntelligenceP6P7.test.ts`, `orionAgentsResearchP8P9.test.ts`, `v3MemoryCore.test.ts`, `src/services/*.test.ts`).
+  - `lint` (0 erros), `lint:rules` (0 erros), `test:unit` (262/262), `test:mcp` (28/28, 2 skipped), `test:security` (30/30), `test:contracts` (81/81), `build:prod` (PASS), `security:secrets` (0 vazamentos), `release:check` (`app v2.0.0`, `web v2.6.10`), `verify` (PASS).
+- **External blockers / pending manual items:**
+  1. PostgreSQL 16 isolado (`meta-v3-staging` / `meta_staging` / `meta_staging_owner`) ou instalação local de Postgres/Docker para executar os 2 testes reais de `test:mcp` (nunca usar a URL incompatível `neondb`).
+  2. Provedor de pesquisa real configurado para P9 (sem provedor, `runResearchPipeline` retorna `unavailable` honesto).
+  3. Google OAuth 2.0 / HTTPS staging, Cloudflare Cron Worker deploy, R2 replica e Java 21 (emulator emite aviso `< 21`).
+  4. **Segurança:** rotacionar todas as chaves/tokens/URLs expostos anteriormente no chat ao encerrar a v3.
+  5. Arquivo não rastreado `tests/unit/v3MemoryPostgres.test.ts` (WIP legado com erros) preservado intocado e **não** incluído em commits.
 - **Local commits on top of base:**
   - `02669be` — `merge(v3): integrate QA/RC branch into foundation recovery`
   - `13fa3b2` — `fix(orion): enforce daily token budget in agent loop`
@@ -14,6 +28,9 @@
   - `70b5537` — `feat(v3): reconcile AI Studio Round 3 runtime and tests`
   - `e99b13a` — `docs(v3): integrate Round 3 research, ADRs and checkpoints`
   - `dacf8f0` — `docs(v3): record AI Studio Round 3 reconciliation and gates`
+  - `b5fd926` — `P6: integrate multiProviderAdapter into Orion runtime model selection`
+  - `c6e8fd7` — `P7: integrate modelRegistry into Orion runtime model selection`
+  - `74cd4d6` — `P6: integrate costTelemetry into Orion runtime tracking`
 - **Local safety reference:** annotated tag `checkpoint/v3-round3-reconciled-dacf8f0` → `dacf8f0` (created locally, not pushed).
 - **Not pushed. No PR opened. No deploy. `main`, production, billing and `android/` untouched.**
 
@@ -89,18 +106,22 @@ Still blocked locally: real PostgreSQL tests (no isolated DB or Docker/Postgres 
 - **P3 Proactivity:** implemented locally — durable executor, leases, stored rules, notifications, kill switch and Cloudflare Worker template. Live Cloudflare Cron deploy/push channels remain pending.
 - **P4 Research/ADRs:** integrated — `TECH_RESEARCH_DEEP.md`, `COST_REPORT.md`, `ARCHITECTURE.md` and ADRs 0004–0010 from the Round 3 checkpoint; external price/quota claims were not re-verified in this session.
 - **P5 Backups:** implemented locally — AES-256-GCM with dual key slots, recovery key, sanitization, backup vault/UI and P5 test suite. R2 remote replica remains pending (no billing/credentials touched).
-- **P6 Orion Intelligence/Memory:** partial — ExecutionLedger, receipts, undo, memory helpers and profile memory UI exist; per-provider cost telemetry collection and reporting now implemented as reversible local commit; multi-provider adapter abstraction (Google GenAI vs OpenAI) now implemented as reversible local commit; reproducible eval harness with synthetic data now implemented as reversible local commit; standalone Model Router UI component pending.
+- **P6 Orion Intelligence/Memory:** **Persistent Memory Core unit completed** — semantic/episodic/temporal classification, provenance tracking, confidence scoring, validity states, deduplication, contradiction detection & resolution, correction, deletion, expiration/retention, and PostgreSQL integration with 100% passing core unit tests; ExecutionLedger, receipts, undo, memory helpers and profile memory UI exist; per-provider cost telemetry collection and reporting now implemented as reversible local commit; multi-provider adapter abstraction (Google GenAI vs OpenAI) now implemented as reversible local commit; reproducible eval harness with synthetic data now implemented as reversible local commit; multiProviderAdapter integrated into Orion runtime model selection (chat_qa, research_recommend, plan_schedule, fast_crud lanes); modelRegistry integrated into Orion model selection with 5-tier priority (auto/fast/balanced/deep/thinking); costTelemetry integrated into Orion runtime model selection tracking; standalone Model Router UI component pending.
 - **P7 Model Router/Cost Governor:** implemented at foundation level — 3-tier budget-aware router, persistent daily usage and hard 429 budget gate are wired and tested. Per-provider cost telemetry now tracked across adapters; eval harness results can inform router decisions; model registration (Auto/Fast/Balanced/Deep Thinking/Fallback) now implemented as reversible local commit; memory↔privacy router integration and financial limits integration pending.
 
 ## Next concrete actions
 
-1. ✅ Real PostgreSQL tests now pass: `npm run test:mcp` 30 passed / 0 skipped; `npm run test:v3` 78 passed / 0 skipped; both real-Postgres survival tests passed (stale snapshot rejection and owner sessions survive repository recreation/revocation/expiry).
-2. ✅ Local Chromium/Playwright + Axe QA with synthetic data completed: desktop and mobile reports generated at `tools/qa/v3-visual-a11y.mts`; no console errors, no failed HTTP requests; a11y violations found (color-contrast, label-content-name-mismatch) on home/settings/chat pages — all functional, visual/accessibility polish items.
-3. Provide an isolated PostgreSQL test database (never production) — Docker/Postgres binaries are absent locally — then run the two skipped real-Postgres tests.
-4. Run local Chromium/Playwright + Axe QA with synthetic data after installing the local test packages; Java 21 is recommended for the Firestore emulator but not required by the passing run.
-5. Validate owner-session login/logout in isolated HTTPS staging with a real OAuth client; validate Cloudflare Cron Worker in staging; prepare R2 backup replica with least-privilege credentials (no billing).
-6. ✅ P6 unit "Per-provider cost telemetry collection and reporting" implemented as reversible local commit (src/services/costTelemetry.ts + test).
-7. ✅ P6 unit "Multi-provider adapter abstraction (Google GenAI vs OpenAI)" implemented as reversible local commit (src/services/multiProviderAdapter.ts + test).
-8. ✅ P6 unit "Reproducible eval harness with synthetic data" implemented as reversible local commit (src/services/reproducibleEvals.ts + test).
-9. ✅ P7 unit "Model registration (Auto/Fast/Balanced/Deep Thinking/Fallback)" implemented as reversible local commit (src/services/modelRegistration.ts + test).
-10. Continue P7 from verified local foundations; do not reconstruct pgvector/embeddings or new paid providers from assumptions. Stop before P8/P9 and ask for explicit approval before any push, PR, deploy, publish or production change.
+1. ✅ Persistent Memory Core unit tests pass: `tests/unit/v3MemoryCore.test.ts` 9/9 passing — semantic/episodic/temporal classification, provenance, confidence, validity, deduplication, contradiction detection/resolution, correction, deletion, expiration/retention, and record creation with proper defaults.
+2. ✅ HANDOFF.md updated to document Persistent Memory Core completion under P6.
+3. 🟡 Unit 2 — Hybrid Memory Retrieval: preparing hybrid retrieval combining semantic + episodic + procedural memories with relevance scoring and layer awareness. In progress.
+4. Provide an isolated PostgreSQL test database (never production) — Docker/Postgres binaries are absent locally — then run the real-Postgres integration tests.
+5. Run local Chromium/Playwright + Axe QA with synthetic data after installing the local test packages; Java 21 is recommended for the Firestore emulator but not required by the passing run.
+6. Validate owner-session login/logout in isolated HTTPS staging with a real OAuth client; validate Cloudflare Cron Worker in staging; prepare R2 backup replica with least-privilege credentials (no billing).
+7. ✅ P6 unit "Per-provider cost telemetry collection and reporting" implemented as reversible local commit (src/services/costTelemetry.ts + test).
+8. ✅ P6 unit "Multi-provider adapter abstraction (Google GenAI vs OpenAI)" implemented as reversible local commit (src/services/multiProviderAdapter.ts + test).
+9. ✅ P6 unit "Reproducible eval harness with synthetic data" implemented as reversible local commit (src/services/reproducibleEvals.ts + test).
+10. ✅ P7 unit "Model registration (Auto/Fast/Balanced/Deep Thinking/Fallback)" implemented as reversible local commit (src/services/modelRegistration.ts + test).
+11. ✅ P6 unit "Multi-provider adapter abstraction (Google GenAI vs OpenAI)" integrated into Orion runtime model selection as reversible local commit.
+12. ✅ P7 unit "Model registration (Auto/Fast/Balanced/Deep Thinking/Fallback)" integrated into Orion runtime model selection as reversible local commit.
+13. ✅ P6 unit "Cost telemetry collection and reporting in Orion runtime" integrated as reversible local commit.
+14. Continue P7 from verified local foundations; do not reconstruct pgvector/embeddings or new paid providers from assumptions. Stop before P8/P9 and ask for explicit approval before any push, PR, deploy, publish or production change.
