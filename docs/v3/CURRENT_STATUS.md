@@ -1,5 +1,12 @@
 # META 3.0 — Estado atual
 
+## Atualização de continuidade P26/P27 (2026-12-27, branch `recovery/v3-foundation-gate`)
+
+- **P26 — Parcial:** incluído `MetaSecurityPlugin`: Android Keystore AES-GCM para API key, migração de credencial do `localStorage`, bloqueio local opcional com `BiometricPrompt` ao sair/retornar; HealthWorkspace recebe estados nativos honestos. `assembleDebug` passou com `applicationId=app.metafoco.android.v3debug`, `versionName=2.0.0`. Ainda sem device ou emulador. Health Connect 1.1.0 requer `minSdk 26` e o META usa 24; integração permanece bloqueada, sem elevar SDK nem aplicar override inseguro. Notificações/deep links existem; validação Android runtime pendente.
+- **P27 — Parcial:** OTA agora usa envelope ES256 (ECDSA P-256/SHA-256), chave pública pinada no APK, chave privada de QA/staging local em `~/.meta-vault`, versão/compatibilidade, janela temporal, hash e tamanho; sequência monotônica contra replay/downgrade e rollback assinado restrito ao bundle anterior. Bundle preview assinado, verificado e rollback foram executados localmente; não houve publicação. Cold boot PWA offline no Chrome preservou IndexedDB e outbox sintéticos isolados; endpoint `/api/` não foi armazenado no Cache Storage.
+- **Perf:** lazy loading de Orion/Chat baixou o chunk inicial de 649,42 kB (165,64 kB gzip) para 370,80 kB (102,95 kB gzip). `vendor-firebase` segue 579,88 kB (173,86 kB gzip). Em uma captura Chrome headless offline, FCP=624 ms, `DOMContentLoaded`=225 ms, wall-clock=3,07 s; é uma amostra local, sem conclusão de FPS ou desempenho Android.
+- **QA:** evidências atuais em `artifacts/qa/round-p26-p27/`, ZIP `artifacts/qa/round-p26-p27-qa.zip`. P26/P27 não estão completos nem constituem RC; instalação PWA real, runtime Android, Health Connect, interrupção de update e auditoria P28 seguem pendentes.
+
 ## Roadmap Oficial Consolidado (P0–P29 · 15 Rodadas de 2 em 2)
 
 - **Rodada 1:** P0 (Persistência transacional IndexedDB + outbox) — **Validado** · P1 (Segurança, sessão HttpOnly, Google Sign-In, privacidade) — **Implementado com validações externas pendentes** (staging HTTPS com Client ID OAuth real + Passkeys/Keystore em P26).
@@ -15,7 +22,7 @@
 - **Rodada 11:** P20 (Refatoração profunda & modularização) + P21 (Performance extrema, profiling e bundles).
 - **Rodada 12:** P22 (Mini reforma visual completa nos 5 temas) + P23 (Acessibilidade, responsividade e regressão visual).
 - **Rodada 13:** P24 (Infraestrutura, staging, CI/CD e DevOps) + P25 (Observabilidade, alertas e controle de custos).
-- **Rodada 14:** P26 (Android nativo — build debug isolado validado; biometria, Keystore, Health Connect e QA em emulador/dispositivo pendentes) + P27 (PWA offline validado em Chromium; ciclo de atualização verificado parcialmente; OTA assinada ainda pendente).
+- **Rodada 14:** P26 (Android debug isolado, Keystore/API key cifrada e app lock implementados; build validado; Health Connect/runtime ainda pendentes) + P27 (PWA cold boot/offline e cache de API testados; OTA ES256 verificada em artefato local; instalação e teste nativo de rollback pendentes).
 - **Rodada 15:** P28 (QA completo, auditoria independente e benchmarks finais) + P29 (Release Candidate, migrações, rollback e plano de 14 dias de uso real).
 
 ## Checkpoint — Rodada 3: Revisão complementar P0–P3 + P4 Deep Research + P5 Backups Criptografados & DR (2026-12-21)

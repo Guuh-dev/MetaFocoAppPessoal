@@ -10,7 +10,7 @@
 - **HEAD local de entrada (antes das mudanças P26/P27):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`)
 - **HEAD remoto (`origin/recovery/v3-foundation-gate`):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`) — os sete commits preservados foram publicados após autenticação oficial pelo Git Credential Manager.
 - **PR Draft:** `#167` → `develop/v3` (`https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/167`), linked to Issue `#168` for remaining P26/P27 acceptance criteria.
-- **Invariantes preservadas:** `main`, produção (`metafocoapppessoal.onrender.com`), `android/`, OTA, APK, billing e `META_APP_VERSION = '2.0.0'` **intocados** (`META_WEB_VERSION = '2.6.10'`).
+- **Invariantes preservadas neste checkpoint:** `main`, produção (`metafocoapppessoal.onrender.com`), publicação OTA/APK e billing intocados; `META_APP_VERSION = '2.0.0'` (`META_WEB_VERSION = '2.6.10'`). Alterações Android locais autorizadas ficaram na branch V3 e no applicationId `.v3debug`.
 
 ### Commits preservados no branch recovery (em ordem)
 1. `b74ecfe` — `feat(v3): connect all 9 domain routers to PostgreSQL 16 unified bridge`
@@ -86,11 +86,20 @@
 
 ## 5. Limitações Conhecidas & Pendências Externas
 
+### Continuidade P26/P27 — atualização após `d00350fe`
+
+- **OTA (implementação local):** envelope assinado ES256 (ECDSA P-256/SHA-256), payload canônico em base64url e raiz pública pinada em `OtaManifestVerifier` no APK. O plugin Android verifica assinatura, janela de validade, canal, schema, versão nativa, tamanho e SHA-256; rejeita replay/downgrade e só aceita rollback assinado para o bundle anterior confiável. Swap preserva e restaura o bundle funcional diante de falha. Chave privada local de QA/staging em `~/.meta-vault/meta-ota-p256-staging.pem`, ACL limitada ao usuário e fora do checkout. Um bundle preview local, um segundo bundle, rollback assinado e verificação pública passaram; **nada publicado**. Rotação da raiz exige APK nativo novo.
+- **Android:** plugin `MetaSecurity` implementa AES-GCM com Android Keystore para a API key do backend, migração lazy do `localStorage`, bloqueio local opcional via `BiometricPrompt` (bloqueia ao sair e autentica no retorno) e estados de biometria. `MetaSecurity` está registrado no app; `minSdk 24` foi preservado. Build debug passou, `versionName=2.0.0`, suffix `.v3debug`. Não instalável/validável neste host: não há ADB device nem binário/emulador Android instalado.
+- **Health Connect:** bloqueado por compatibilidade: `androidx.health.connect:connect-client:1.1.0` declara `minSdk 26`; não aumentamos o mínimo 24 nem usamos `tools:overrideLibrary`. A UI permanece honesta e não importa dados.
+- **PWA:** cold boot offline no Chrome com perfil persistente; Service Worker controlando, dois snapshots IndexedDB sintéticos e duas entradas de outbox sobreviveram a fechar/reabrir o Chrome; contas ficaram separadas por `accountId`. Uma resposta sintética de `/api/` não entrou no Cache Storage. O prompt/instalação real do Chrome e interrupção física durante troca do SW ainda não foram demonstrados.
+- **Performance:** lazy loading de `ChatView`/Orion reduziu o chunk inicial `index` de 649,42 kB (gzip 165,64) para 370,80 kB (gzip 102,95), sem mexer em tema ou estrutura. `ChatView` agora é 289,02 kB (gzip 66,93) e carrega ao abrir Orion. `vendor-firebase` permanece 579,88 kB (gzip 173,86); sem divisão adicional especulativa. FCP offline medido uma vez em 624 ms; wall clock até DOMContentLoaded+300 ms foi 3,07 s, em Chrome headless nesta máquina, não é benchmark de Android.
+- **QA atual:** `artifacts/qa/round-p26-p27/`, pacote `artifacts/qa/round-p26-p27-qa.zip`; capturas online/offline persistentes em 390×844, JSON e script. Há perfil sintético apenas; sem dados pessoais.
+
 - **PR #167:** aberto, draft, base `develop/v3`, vinculado à Issue `#168`; a CI e o check de segurança estavam verdes em `cd38fe7`. Nenhum merge executado.
-- **P26 (parcial):** JDK 21 e Android SDK 36 instalados fora do checkout em `C:\Users\Gusta\.gemini\antigravity\scratch\meta-v3-local-toolchain`; `assembleDebug` passou. O APK tem applicationId `app.metafoco.android.v3debug`, `versionCode=2` e `versionName=2.0.0`. Não instalado em dispositivo; não há emulador disponível. Keystore, biometria, Health Connect e notificações reais continuam pendentes. O scanner agora permite apenas a chave Firebase client configurada nos assets Android gerados; regressão negativa para outra chave passou.
-- **P27 (parcial):** build PWA gerou manifest e Service Worker com 50 entradas (~2,30 MiB). Chrome real em viewport 390×844 confirmou controle pelo SW, atualização do precache entre duas builds, disponibilidade do bundle atualizado após reload offline e preservação de um sentinel de `localStorage`, sem erros JS. Evidências sintéticas: `artifacts/qa/round-p26-p27/`. O prompt de instalação nativo do Chrome não foi validado.
-- **Risco OTA High:** o manifesto atual valida SHA-256 do ZIP, mas não tem assinatura assimétrica nem verificação por chave pública confiável. SHA-256 detecta corrupção, não autenticidade. OTA não foi publicada; assinatura e rollback precisam de implementação e testes antes de qualquer release.
-- **Build web:** `npm run build:prod` passou; Vite reportou aviso para chunk `index` de 648,31 kB antes de gzip. Registrar para profiling P28.
+- **P26 (parcial):** build e plugins locais passaram; sem device/emulator, runtime nativo continua não validado. Keystore, bloqueio biométrico e cofre de API key implementados, mas sem prova de execução no aparelho. Health Connect segue bloqueado por `minSdk 26` da dependência oficial; app permanece `minSdk 24`. Notificações existentes não tiveram fluxo nativo revalidado.
+- **P27 (parcial):** manifest, cache versionado do Workbox, cold boot offline, IndexedDB/outbox sintéticos, isolamento por conta e ausência de cache de resposta `/api/` testados em Chrome real. Assinatura OTA implementada e verificada localmente; sem publicação. Instalação PWA e interrupção durante troca de SW não comprovadas.
+- **Risco OTA:** a falta de assinatura foi corrigida no código local; falta validar assinatura e recovery no dispositivo/emulador e finalizar a política de rotação/backup da raiz antes de tratar OTA como liberável.
+- **Build web:** `npm run build:prod` passou. Chunk inicial caiu de 649,42 para 370,80 kB; `vendor-firebase` segue 579,88 kB (173,86 kB gzip), portanto o warning de chunk continua.
 - **Figma MCP:** autenticado como plano `starter` com assento `View` (somente leitura).
 - **Video WebM:** `ffmpeg` não está instalado localmente; QA da Rodada 13.7 usou sequência real de frames de animação.
 - **Configurações externas pendentes (staging gratuito):** Neon `meta-v3-staging` (`meta_staging`), Render `meta-v3-staging`, Google OAuth staging, Cloudflare Cron Worker, R2 replica, provedor de pesquisa pública (`TAVILY_API_KEY`) e Health Connect (P26).
@@ -99,8 +108,8 @@
 
 ## 6. Próximas Rodadas
 
-1. **Concluir P26:** integrar e validar biometria/Keystore, Health Connect, notificações, recuperação e UX Android em emulador/dispositivo; testar isolamento do pacote debug já compilado.
-2. **Concluir P27:** validar instalação e atualização entre bundles em Chromium, implementar assinatura OTA verificável com chave pública e comprovar rollback sem tocar em `ota-production`.
+1. **Validar P26 em runtime:** obter emulador/telefone de QA sem instalar no aparelho pessoal; exercitar Keystore, biometria, API key, intents/back, notificações e interrupção. Health Connect exige decidir compatibilidade para `minSdk 24` sem forçar a dependência `minSdk 26`.
+2. **Fechar P27:** confirmar instalação PWA em janela de Chrome com UI, lifecycle de update interrompido/retomado e verificação OTA no Android; manter canal preview isolado.
 3. **P28 Auditoria Independente + P29 Release Candidate:**
    - Revisão independente de segurança, privacidade, acessibilidade, persistência PG staging e rollback.
    - Confirmar rotação/revogação de **todas** as credenciais temporárias antes do merge/promoção final da V3.
