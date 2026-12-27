@@ -22,3 +22,11 @@
 - For META 3.0, consult `docs/v3/ROADMAP.md`, `ARCHITECTURE.md`, `PROGRESS.md`, `DECISIONS.md`, `AUDIT.md`, and `TESTING.md` as a compact entry point. Update the authoritative source linked by each document when evidence or status changes. Avoid duplicating long reports.
 
 For V3, the owner's explicit instruction to consolidate into `develop/v3` overrides the default PR-to-main flow above. Main, production, APK and OTA publication remain subject to the owner's explicit approval.
+
+## Full-Stack Definition of Done & Mandatory Visual QA Protocol (META 3.0+)
+
+No feature is considered complete with only an engine, endpoint, registry, TypeScript contract, unit tests, or green build. When applicable, every feature must deliver:
+1. Functional backend + real persistence (surviving reload/restart, isolated by `accountId`) + auth/authorization.
+2. Usable frontend integrated with the backend (error handling, empty/loading states, responsive desktop `1440x900` & mobile `390x844`, accessible, preserving the 5 themes).
+3. Automated tests (unit + HTTP/integration) + real local execution in Chromium with before/after or `NEW FEATURE` screenshots (never AI-generated mockups) and interaction evidence stored under `artifacts/qa/round-XX/` (not committed in bulk to production).
+4. Honest status classification separating engine, backend, frontend, persistence, local E2E, visual evidence, and external integrations.
