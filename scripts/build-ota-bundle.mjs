@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import { signOtaPayload, verifyOtaEnvelope } from './ota-manifest-signing.mjs';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_HISTORY = 10;
@@ -28,6 +30,10 @@ const outDir = path.resolve(opt('--out-dir', 'ota-output'));
 const message = String(opt('--message', 'META web update')).replace(/[\r\n]+/g, ' ').slice(0, 200);
 const repo = opt('--repo', process.env.GITHUB_REPOSITORY || 'Guuh-dev/MetaFocoAppPessoal');
 const previousPath = opt('--previous-manifest');
+const signingKeyPath = process.env.META_OTA_SIGNING_KEY_FILE;
+if (!signingKeyPath || !fs.existsSync(signingKeyPath)) {
+  fail('META_OTA_SIGNING_KEY_FILE deve apontar para uma chave privada ES256 protegida fora do repositório');
+}
 if (!fs.existsSync(dist) || !fs.existsSync(path.join(dist, 'index.html'))) {
   fail(`${dist}/index.html ausente (rode npm run build)`);
 }
@@ -85,11 +91,11 @@ function createZipArchive(stagingDir, targetZipPath) {
     '            rel = os.path.relpath(full, src).replace(os.sep, "/")',
     '            zf.write(full, rel)',
   ].join('\n');
-  execFileSync('python3', ['-c', pyCode, stagingDir, targetZipPath]);
+  execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', pyCode, stagingDir, targetZipPath]);
 }
 
 fs.mkdirSync(outDir, { recursive: true });
-const staging = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'meta-ota-'));
+const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-ota-'));
 copyDir(dist, staging);
 
 const tempZipPath = path.join(outDir, 'staging-bundle.zip');
@@ -117,9 +123,13 @@ fs.renameSync(tempZipPath, zipPath);
 let previous = null;
 if (previousPath && fs.existsSync(previousPath)) {
   try {
-    previous = JSON.parse(fs.readFileSync(previousPath, 'utf8'));
+    const priorEnvelope = JSON.parse(fs.readFileSync(previousPath, 'utf8'));
+    const publicKeyPath = process.env.META_OTA_VERIFY_KEY_FILE;
+    if (!publicKeyPath || !fs.existsSync(publicKeyPath)) fail('META_OTA_VERIFY_KEY_FILE é obrigatório para consumir manifesto anterior');
+    previous = verifyOtaEnvelope(priorEnvelope.signing, fs.readFileSync(publicKeyPath, 'utf8'));
+    if (!previous) fail('manifesto anterior não possui assinatura confiável');
   } catch {
-    previous = null;
+    fail('não foi possível verificar o manifesto anterior');
   }
 }
 const history = [];
@@ -132,6 +142,8 @@ if (previous && previous.bundleId) {
     sha256: previous.sha256,
     sizeBytes: previous.sizeBytes,
     publishedAt: previous.publishedAt,
+    appVersion: previous.appVersion,
+    minNativeVersion: previous.minNativeVersion,
   });
   for (const h of previous.history || []) {
     if (h && h.bundleId && !history.some((x) => x.bundleId === h.bundleId)) {
@@ -156,8 +168,15 @@ const manifest = {
   publishedAt: new Date().toISOString(),
   previousBundleId: previous?.bundleId ?? null,
   history: history.slice(0, MAX_HISTORY),
+  sequence: Math.max(1, Number(previous?.sequence || 0) + 1),
+  issuedAt: Date.now(),
+  expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  rollbackOf: null,
 };
-fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+const signedManifest = {
+  signing: signOtaPayload(manifest, fs.readFileSync(signingKeyPath, 'utf8')),
+};
+fs.writeFileSync(manifestPath, `${JSON.stringify(signedManifest, null, 2)}\n`);
 
 if (process.env.GITHUB_OUTPUT) {
   fs.appendFileSync(

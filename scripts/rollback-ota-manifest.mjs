@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { signOtaPayload, verifyOtaEnvelope } from './ota-manifest-signing.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -25,7 +26,14 @@ const target = opt('--target');
 const verifyFile = opt('--verify-file');
 const customMessage = opt('--message');
 
-const current = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const envelope = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const verifyKeyPath = process.env.META_OTA_VERIFY_KEY_FILE;
+const signingKeyPath = process.env.META_OTA_SIGNING_KEY_FILE;
+if (!verifyKeyPath || !fs.existsSync(verifyKeyPath) || !signingKeyPath || !fs.existsSync(signingKeyPath)) {
+  fail('META_OTA_VERIFY_KEY_FILE e META_OTA_SIGNING_KEY_FILE protegidas são obrigatórias');
+}
+const current = verifyOtaEnvelope(envelope.signing, fs.readFileSync(verifyKeyPath, 'utf8'));
+if (!current) fail('manifesto atual sem assinatura confiável');
 const history = Array.isArray(current.history) ? current.history : [];
 const useImmediatePrevious = !target || target === 'previous';
 const candidate = useImmediatePrevious
@@ -63,6 +71,12 @@ const rolledBack = {
     : `Rollback para ${candidate.bundleId}`,
   publishedAt,
   previousBundleId: current.bundleId,
+  appVersion: candidate.appVersion || current.appVersion,
+  minNativeVersion: candidate.minNativeVersion || current.minNativeVersion,
+  sequence: Number(current.sequence) + 1,
+  issuedAt: Date.now(),
+  expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  rollbackOf: current.bundleId,
   history: [
     {
       bundleId: current.bundleId,
@@ -76,7 +90,7 @@ const rolledBack = {
     ...remaining,
   ].slice(0, 10),
 };
-fs.writeFileSync(outManifest, `${JSON.stringify(rolledBack, null, 2)}\n`);
+fs.writeFileSync(outManifest, `${JSON.stringify({ signing: signOtaPayload(rolledBack, fs.readFileSync(signingKeyPath, 'utf8')) }, null, 2)}\n`);
 
 const auditPayload = {
   channel: current.channel,

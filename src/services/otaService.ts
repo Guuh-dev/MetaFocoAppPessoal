@@ -19,6 +19,11 @@ export interface OtaManifest {
   publishedAt?: string;
   previousBundleId?: string | null;
   history?: Array<Record<string, unknown>>;
+  sequence: number;
+  issuedAt: number;
+  expiresAt: number;
+  rollbackOf?: string | null;
+  signing: { algorithm: 'ES256'; keyId: string; payload: string; signature: string };
 }
 
 export interface OtaLocalState {
@@ -124,7 +129,21 @@ export function validateOtaManifest(
   currentNativeVersion: string = META_APP_VERSION,
 ): OtaManifest | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const manifest = input as Partial<OtaManifest>;
+  const envelope = input as Partial<OtaManifest>;
+  const signing = envelope.signing;
+  if (
+    !signing || signing.algorithm !== 'ES256' || signing.keyId !== 'meta-ota-p256-v1' ||
+    typeof signing.payload !== 'string' || typeof signing.signature !== 'string' ||
+    !/^[A-Za-z0-9_-]+$/.test(signing.payload) || !/^[A-Za-z0-9_-]+$/.test(signing.signature)
+  ) return null;
+  let manifest: Partial<OtaManifest>;
+  try {
+    const normalized = signing.payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    manifest = JSON.parse(atob(padded)) as Partial<OtaManifest>;
+  } catch {
+    return null;
+  }
   if (manifest.schemaVersion !== 1) return null;
   if (manifest.channel !== 'production' && manifest.channel !== 'preview') return null;
   if (typeof manifest.appVersion !== 'string' || !parseSemverTuple(manifest.appVersion)) return null;
@@ -153,6 +172,13 @@ export function validateOtaManifest(
   if (typeof manifest.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(manifest.sha256)) {
     return null;
   }
+  if (!Number.isSafeInteger(manifest.sequence) || (manifest.sequence as number) <= 0) return null;
+  if (!Number.isSafeInteger(manifest.issuedAt) || !Number.isSafeInteger(manifest.expiresAt)) return null;
+  const now = Date.now();
+  if ((manifest.issuedAt as number) < now - 7 * 24 * 60 * 60 * 1000 || (manifest.issuedAt as number) > now + 5 * 60 * 1000) return null;
+  if ((manifest.expiresAt as number) <= now || (manifest.expiresAt as number) <= (manifest.issuedAt as number)) return null;
+  if (manifest.sizeBytes !== undefined && (!Number.isSafeInteger(manifest.sizeBytes) || manifest.sizeBytes <= 0 || manifest.sizeBytes > 25 * 1024 * 1024)) return null;
+  if (manifest.rollbackOf !== undefined && manifest.rollbackOf !== null && (typeof manifest.rollbackOf !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(manifest.rollbackOf))) return null;
   if (manifest.history !== undefined) {
     if (!Array.isArray(manifest.history) || manifest.history.length > 10) {
       return null;
@@ -161,6 +187,7 @@ export function validateOtaManifest(
   return {
     ...manifest,
     sha256: manifest.sha256.toLowerCase(),
+    signing,
   } as OtaManifest;
 }
 
