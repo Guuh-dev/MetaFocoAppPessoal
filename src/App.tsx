@@ -126,7 +126,6 @@ import {
 } from './services/orionCloudService';
 import { BottomNav } from './components/BottomNav';
 import { HomeView } from './components/HomeView';
-import { ChatView } from './components/ChatView';
 import { MissionModal } from './components/MissionModal';
 import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
@@ -143,6 +142,9 @@ import { AttributeModal, HabitModal, RewardModal } from './components/EntityModa
 
 const ProfileSettingsModal = lazy(() =>
   import('./components/ProfileSettingsModal').then((m) => ({ default: m.ProfileSettingsModal })),
+);
+const ChatView = lazy(() =>
+  import('./components/ChatView').then((m) => ({ default: m.ChatView })),
 );
 
 const RpgShopView = lazy(() =>
@@ -2803,6 +2805,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                   transition={tabMotionProps.transition}
                 >
                   {activeTab === 'chat' ? (
+                    <Suspense fallback={<div className="min-h-[45vh] flex items-center justify-center text-sm" style={{ color: 'var(--text-secondary)' }} role="status">Abrindo Orion…</div>}>
                     <ChatView
                       state={state}
                       todayStr={todayStr}
@@ -2872,6 +2875,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                       }
                       pendingMcpApprovals={pendingMcpApprovals}
                     />
+                    </Suspense>
                   ) : (
                     <Suspense fallback={null}>
                       <McpView
