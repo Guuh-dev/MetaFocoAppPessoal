@@ -7,6 +7,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.io.FileOutputStream
 
 @CapacitorPlugin(name = "MetaOta")
 class MetaOtaPlugin : Plugin() {
@@ -17,6 +18,16 @@ class MetaOtaPlugin : Plugin() {
     private fun nativeVersion(): String = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.0.0"
     } catch (_: Exception) { "2.0.0" }
+
+    private fun writeTransaction(dir: File, value: JSONObject) {
+        val temp = File(dir, "transaction.tmp")
+        val journal = File(dir, "transaction.json")
+        FileOutputStream(temp).use { stream ->
+            stream.write(value.toString().toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+        }
+        if (!temp.renameTo(journal)) throw java.io.IOException("Não foi possível registrar transação OTA.")
+    }
 
     @PluginMethod
     fun getStatus(call: PluginCall) {
@@ -77,28 +88,55 @@ class MetaOtaPlugin : Plugin() {
         val dir = otaDir()
         val active = File(dir, "active")
         val backup = File(dir, "backup")
+        val journal = File(dir, "transaction.json")
+        if (journal.exists()) {
+            call.reject("Há uma transação OTA anterior que precisa de recuperação.")
+            return
+        }
         if (!backup.exists()) {
             call.reject("Não existe versão OTA anterior para rollback.")
             return
         }
         val failed = File(dir, "failed")
+        try {
+            writeTransaction(dir, JSONObject().put("type", "rollback")
+                .put("targetBundleId", prefs().getString("previousBundleId", "native"))
+                .put("previousActiveBundleId", prefs().getString("activeBundleId", "native"))
+                .put("sequence", prefs().getLong("highestSequence", 0)))
+        } catch (error: Exception) {
+            call.reject("Não foi possível preparar o rollback seguro: ${error.message}")
+            return
+        }
         failed.deleteRecursively()
         if (active.exists() && !active.renameTo(failed)) {
+            journal.delete()
             call.reject("Não foi possível preservar o bundle ativo para rollback.")
             return
         }
         if (!backup.renameTo(active)) {
             if (failed.exists()) failed.renameTo(active)
+            journal.delete()
             call.reject("Não foi possível restaurar o bundle OTA anterior.")
             return
         }
         val state = prefs()
         val priorBundle = state.getString("previousBundleId", "native") ?: "native"
         val priorVersion = state.getString("previousWebVersion", null)
-        state.edit().putInt("pendingBoots", 0).putBoolean("confirmed", true)
+        val committed = state.edit().putInt("pendingBoots", 0).putBoolean("confirmed", true)
             .putString("activeBundleId", priorBundle).putString("activeWebVersion", priorVersion)
             .remove("previousBundleId").remove("previousWebVersion").commit()
+        if (!committed) {
+            if (active.exists() && !active.renameTo(backup)) {
+                call.reject("Rollback não registrado; o bundle de rollback permanece ativo para recuperação.")
+                return
+            }
+            if (failed.exists()) failed.renameTo(active)
+            journal.delete()
+            call.reject("Não foi possível registrar o rollback; bundle ativo restaurado.")
+            return
+        }
         failed.deleteRecursively()
+        journal.delete()
         activity?.runOnUiThread {
             bridge.setServerBasePath("${active.absolutePath}/")
         }
@@ -205,11 +243,18 @@ class MetaOtaPlugin : Plugin() {
 
                     val active = File(dir, "active")
                     val backup = File(dir, "backup")
-                    backup.deleteRecursively()
+                    val journal = File(dir, "transaction.json")
+                    if (journal.exists()) throw SecurityException("Há uma transação OTA anterior que precisa de recuperação.")
                     val hadActive = active.exists()
+                    backup.deleteRecursively()
+                    writeTransaction(dir, JSONObject().put("type", "install")
+                        .put("targetBundleId", bundleId).put("sequence", sequence).put("hadActive", hadActive)
+                        .put("previousBundleId", activeBundleId)
+                        .put("previousWebVersion", state.getString("activeWebVersion", null)))
                     if (hadActive && !active.renameTo(backup)) throw java.io.IOException("Não foi possível preservar o bundle OTA funcional.")
                     if (!staging.renameTo(active)) {
                         if (hadActive && backup.exists()) backup.renameTo(active)
+                        journal.delete()
                         throw java.io.IOException("Não foi possível ativar o novo bundle; o bundle anterior foi preservado.")
                     }
                     zip.delete()
@@ -225,8 +270,10 @@ class MetaOtaPlugin : Plugin() {
                         .commit()) {
                         active.deleteRecursively()
                         if (backup.exists()) backup.renameTo(active)
+                        journal.delete()
                         throw java.io.IOException("Não foi possível registrar estado OTA; bundle anterior restaurado.")
                     }
+                    journal.delete()
 
                     activity?.runOnUiThread {
                         bridge.setServerBasePath("${active.absolutePath}/")
