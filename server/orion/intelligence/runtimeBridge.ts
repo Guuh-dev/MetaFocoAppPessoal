@@ -4,6 +4,7 @@
  */
 
 import express from 'express';
+import { resolveAuthenticatedAccountId } from '../../auth/requestAccount';
 import type { OrionMemoryEntry } from './agentContracts';
 import { buildEngineeredContext, classifyOrionIntent } from './memoryEngine';
 import {
@@ -38,8 +39,10 @@ export function createOrionIntelligenceRouter(
 
   // POST /api/orion/intelligence/classify — intent + privacy + safe context preview
   router.post('/classify', (req, res) => {
+    const account = resolveAuthenticatedAccountId(req);
+    if (!account.ok) return res.status(403).json({ ok: false, error: account.error });
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner';
+    const accountId = account.accountId;
     const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId : undefined;
     const memories = Array.isArray(req.body?.memories) ? (req.body.memories as OrionMemoryEntry[]) : [];
     const billingTier = req.body?.billingTier === 'paid' ? 'paid' : 'free';
@@ -83,9 +86,11 @@ export function createOrionIntelligenceRouter(
 
   // POST /api/orion/intelligence/research — honest Research / Deep Research pipeline
   router.post('/research', async (req, res) => {
+    const account = resolveAuthenticatedAccountId(req);
+    if (!account.ok) return res.status(403).json({ ok: false, error: account.error });
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     const mode = req.body?.mode === 'deep_research' ? 'deep_research' : 'research';
-    const scope = typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner';
+    const scope = account.accountId;
 
     if (!query) {
       return res.status(400).json({ ok: false, error: 'query is required' });

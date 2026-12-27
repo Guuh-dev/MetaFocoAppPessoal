@@ -164,6 +164,9 @@ export function createOwnerSessionMiddleware(options: {
         res.status(200).json({ ok: true });
         return;
       }
+      (req as Request & { ownerSession?: { sub?: string } }).ownerSession = {
+        sub: session.ownerSubject,
+      };
       next();
     })().catch(() => {
       if (!res.headersSent) res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
