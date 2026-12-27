@@ -94,3 +94,12 @@
   - **0 / 90 horizontal overflow**, **0 console errors**, **0 page errors**, **0 unexpected failed API calls**.
   - **0 Axe WCAG 2.1 AA violations** across ALL 5 themes (`obsidian`, `claude`, `sage`, `terracotta`, `glass`) on `#v3-spaces`, `#v3-command`, and `#v3-finance` (after fixing `role="tablist"` in `WorkspaceShell.tsx`).
 - **Archive:** `artifacts/qa/round-13.6-visual-qa.zip` (`7.55 MB`).
+
+## Round 13.7 — The Polish Pass (Before/After + 5 Themes + Motion Frames + 360px/390px)
+- **Date:** 2026-12-27
+- **Highlights:** Liquid Glass atmospheric depth + specular rim highlights (`.meta-space-canvas`, `.meta-glass-card`, `.meta-glass-pill`, `.meta-glass-sidebar`, opaque base `#050811`, zero onboarding bleed), Objectives `8/10 → 80%`, Business honest margin (*"Custos não informados"*), mobile header eliminating `Meu Un...` truncation on `360px` and `390px`, interactive SVG chart tooltip + `role="group"`, Dev 84-day heatmap labels/legend, tactile Study flashcards, Health Activity Rings + quick hydration, and guided Orion Discovery mini-chat.
+- **Verified matrix (`http://127.0.0.1:4406`, live PG16):**
+  - **100 real screenshots** (10 surfaces × 5 themes × Desktop `1440×900` & Mobile `390×844`) + **10 before/after pairs** + **5 motion frames** + **`discovery-360.png`**.
+  - **0 / 100 horizontal overflow**, **0 console errors**, **0 page errors**, **0 unexpected failed API calls**.
+  - **0 / 35 Axe WCAG 2.1 AA violations** across ALL 5 themes (`obsidian`, `claude`, `sage`, `terracotta`, `glass`) on `#v3-spaces`, `#v3-command`, `#v3-finance`, `#v3-objectives`, `#v3-business`, `#v3-discovery`, and `#v3-rpg`.
+- **Archive:** `artifacts/qa/round-13.7-polish-qa.zip` (`19.2 MB`).
