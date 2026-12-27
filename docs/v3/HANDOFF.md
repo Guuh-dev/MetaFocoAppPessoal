@@ -20,6 +20,12 @@
   - **P16 Health (`server/health/healthEngine.ts`, `/api/health-module`):** sono, hidratação, treinos/volume/recuperação com médias honestas (`null` sem dados), `Health Connect` honestamente `unavailable` (reservado para P26, `android/` intocado).
   - **P17 Objectives (`server/objectives/objectivesEngine.ts`, `/api/objectives`):** horizontes `annual|quarterly|monthly|long_term`, progresso determinístico (`quantity|percent|finance_cents|time_minutes|frequency|checklist|milestones|manual`), status `blocked`, links cross-module e persistência via `AtomicJsonStore`.
   - **Visual QA Round 9 (6/6 PASS em `http://127.0.0.1:4400`):** desktop `1440x900` e mobile `390x844`, zero erros de console/página, zero overflow horizontal no documento, persistência pós-reload confirmada.
+- **Rodada 10 — Orion Discovery + P18 RPG + P19 Command Center + Module Registry:**
+  - **Orion Discovery (`server/orion/discovery/discoveryEngine.ts`, `/api/orion/discovery`):** evolução transversal de P6–P11 (áreas de interesse, normalização/dedup de entidades, Knowledge Library com 7 tipos, Personal Context Graph em arestas versionadas, pesquisa pública honesta `unavailable`, forget/export).
+  - **P18 RPG (`server/rpg/rpgEngine.ts`, `/api/rpg`):** ledger idempotente de XP, skills por módulo, `gamificationEnabled` toggle, zero penalidade por descanso/sono.
+  - **P19 Command Center (`server/commandCenter/commandCenterEngine.ts`, `/api/command-center`):** briefing separando `recordedFacts` de `aiRecommendations` + Command Palette de 10 atalhos.
+  - **Module Registry (`src/constants/moduleRegistry.ts`):** preparação incremental de workspaces para P20/P21.
+  - **UI `src/components/V3CommandOverlay.tsx`:** `#v3-discovery`, `#v3-rpg`, `#v3-command` com design nativo (`Newsreader`, pills animadas `SPRING_SNAPPY`, 5 temas). Visual QA 5/5 PASS em `http://127.0.0.1:4401`.
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.
