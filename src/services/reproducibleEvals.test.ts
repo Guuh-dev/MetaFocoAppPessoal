@@ -21,9 +21,10 @@ test('reproducible evals: run evals with Google GenAI adapter', async () => {
     temperature: 0.7,
   };
 
-  const result = runReproducibleEvals(params);
+  const result = await runReproducibleEvals(params);
 
-  assert.ok(result instanceof EvalHarnessResult);
+  assert.equal(typeof result, 'object');
+  assert.ok(Array.isArray(result.results));
   assert.strictEqual(result.provider, 'google');
   assert.strictEqual(result.model, 'gemini-1.5-flash');
   assert.strictEqual(result.totalPrompts, 2);
@@ -43,7 +44,7 @@ test('reproducible evals: all prompts pass with no failures', async () => {
     temperature: 0.7,
   };
 
-  const result = runReproducibleEvals(params);
+  const result = await runReproducibleEvals(params);
 
   assert.strictEqual(result.failedPrompts, 0, `Expected 0 failures but got ${result.failedPrompts}: ${result.results.map(r => r.error).filter(Boolean).join(', ')}`);
   assert.strictEqual(result.allPassed, true);
@@ -66,7 +67,7 @@ test('reproducible evals: eval result has all required fields', async () => {
     temperature: 0.7,
   };
 
-  const result = runReproducibleEvals(params);
+  const result = await runReproducibleEvals(params);
 
   const evalResult: EvalResult = result.results[0];
   assert.ok(evalResult.provider);
@@ -96,7 +97,7 @@ test('reproducible evals: cost estimation is positive and reasonable', async () 
     temperature: 0.7,
   };
 
-  const result = runReproducibleEvals(params);
+  const result = await runReproducibleEvals(params);
 
   for (const r of result.results) {
     assert.ok(r.costUSD > 0, `Cost should be positive: ${r.costUSD}`);
@@ -114,7 +115,7 @@ test('reproducible evals: latency is measurable and non-negative', async () => {
     temperature: 0.7,
   };
 
-  const result = runReproducibleEvals(params);
+  const result = await runReproducibleEvals(params);
 
   for (const r of result.results) {
     assert.ok(r.latencyMs >= 0, `Latency should be non-negative: ${r.latencyMs}`);

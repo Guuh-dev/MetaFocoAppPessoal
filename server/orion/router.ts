@@ -6,36 +6,14 @@ import {
 import type { ActiveProposal, OrionLane, OrionToolName } from './types';
 
 import {
-  ModelProvider,
-  ProviderAdapter,
-  BaseProviderAdapter,
-  AdapterRegistry,
+  type AdapterRegistry,
   defaultAdapterRegistry,
-  type ModelMetadata,
-  type CostRecord,
-} from '../services/multiProviderAdapter';
-
+} from '../../src/services/multiProviderAdapter';
 import {
-  ModelRegistry,
+  type ModelRegistry,
   defaultModelRegistry,
-  RegisteredModel,
-  type ModelTier,
-  getDefaultModel,
-  getAllModelIds,
-  isModelRegistered,
   TIER_ORDER,
-} from '../services/modelRegistration';
-
-import {
-  CostRecord,
-  CostProvider,
-  addCostRecord,
-  computeTotalCost,
-  computeTotalCostByProvider,
-  getCostRecords,
-  getRecordCount,
-  setCostTelemetryConfig,
-} from '../services/costTelemetry';
+} from '../../src/services/modelRegistration';
 
 export interface OrionRouteDecision {
   lane: OrionLane;
@@ -61,20 +39,20 @@ const RESEARCH_RECOMMEND_RE =
 export function selectOrionModelFromRegistry(
   lane: OrionLane,
   thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH',
-  adapterRegistry: AdapterRegistry = defaultAdapterRegistry,
+  _adapterRegistry: AdapterRegistry = defaultAdapterRegistry,
   modelRegistry: ModelRegistry = defaultModelRegistry,
 ): { primaryModel: string; fallbackModels: string[]; thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH'; modelId: string } {
-  // Get the best model for the lane's thinking level priority
   const tierForLane = lane === 'research_recommend' || lane === 'plan_schedule'
     ? 'thinking'
     : 'fast';
 
+  let primaryModel: string;
+  let fallbackModels: string[] = [];
+
   const bestModel = modelRegistry.getBestForTier(tierForLane);
   if (!bestModel) {
-    // Fallback to default models
     const fallback = modelRegistry.getAutoModel() || modelRegistry.getAll()[0];
     if (!fallback) {
-      // Last resort: use hardcoded chains
       primaryModel = ORION_FAST_MODEL_CHAIN[0];
       fallbackModels = [...ORION_FAST_MODEL_CHAIN.slice(1), ...ORION_THINKING_MODEL_CHAIN];
       return { primaryModel, fallbackModels, thinkingLevel: 'LOW', modelId: 'fallback-hardcoded' };
@@ -85,10 +63,7 @@ export function selectOrionModelFromRegistry(
   }
 
   primaryModel = bestModel.name;
-  fallbackModels = [];
 
-  // Build fallbacks from lower tiers in the priority order
-  const lowerTierIndices = TIER_ORDER.slice(TIER_ORDER.indexOf(bestModel.tier + 1 || undefined));
   for (const tier of TIER_ORDER.slice(TIER_ORDER.indexOf(bestModel.tier) + 1)) {
     const lowerModels = modelRegistry.getByTier(tier);
     for (const lowerModel of lowerModels) {
@@ -100,7 +75,6 @@ export function selectOrionModelFromRegistry(
     if (fallbackModels.length >= 3) break;
   }
 
-  // If not enough fallbacks from registry, add hardcoded fallbacks
   if (fallbackModels.length < 3) {
     const hardcodedFallbacks = [
       ...ORION_FAST_MODEL_CHAIN.slice(1),
@@ -213,40 +187,10 @@ export function routeOrionRequest(params: {
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
 
-  // P6/P7: Integrate multiProviderAdapter and modelRegistry for model selection
-  const { primaryModel, fallbackModels, thinkingLevel, modelId } = selectOrionModelFromRegistry(
-    'chat_qa', // default lane; will be overridden per branch
-    'LOW',
-    defaultAdapterRegistry,
-    defaultModelRegistry,
-  );
-
-  // P6: Track cost usage for the selected model
-  const costRecord = addCostRecord({
-    provider: modelId.includes('gemini') ? 'google' : 'openai',
-    model: primaryModel,
-    promptTokens: 0, // will be updated per actual execution
-    completionTokens: 0, // will be updated per actual execution
-    costUSD: 0, // will be calculated per actual execution
-    sessionId: `orion_${Date.now()}`,
-    projectId: 'orion-runtime',
-  });
-
-  const fastModel = (
-    params.fastModelEnv ||
-    primaryModel ||
-    ORION_FAST_MODEL_CHAIN[0]
-  ).trim();
-  const thinkingModel = (
-    params.thinkingModelEnv ||
-    primaryModel ||
-    ORION_THINKING_MODEL_CHAIN[0]
-  ).trim();
-
-  const thinkingFallbacks = fallbackModels.filter(
-    (m) => m !== thinkingModel
-  );
-  const fastFallbacks = fallbackModels.filter((m) => m !== fastModel);
+  const fastModel = (params.fastModelEnv || ORION_FAST_MODEL_CHAIN[0]).trim();
+  const thinkingModel = (params.thinkingModelEnv || ORION_THINKING_MODEL_CHAIN[0]).trim();
+  const thinkingFallbacks = ORION_THINKING_MODEL_CHAIN.filter((m) => m !== thinkingModel);
+  const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
   const budgetCtx = {
     budgetUtilizationRatio: params.budgetUtilizationRatio,
     fastModel,

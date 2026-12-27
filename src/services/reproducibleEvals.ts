@@ -6,7 +6,12 @@
  * META_APP_VERSION remains 2.0.0.
  */
 
-import { ModelProvider, ModelMetadata, ProviderAdapter, BaseProviderAdapter } from './multiProviderAdapter';
+import {
+  GoogleGenAIAdapter,
+  OpenAIAdapter,
+  type ModelProvider,
+  type ProviderAdapter,
+} from './multiProviderAdapter';
 
 /** Evaluation result for a single model/provider on a single prompt. */
 export interface EvalResult {
@@ -53,7 +58,7 @@ export interface EvalHarnessResult {
  * Runs a reproducible eval harness on a given provider/model combination
  * using synthetic data. All prompts and responses are synthetic/local-only.
  */
-export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
+export async function runReproducibleEvals(params: EvalParams): Promise<EvalHarnessResult> {
   const { adapter, model, prompts, maxTokens = 512, temperature = 0.7 } = params;
 
   const results: EvalResult[] = [];
@@ -64,9 +69,10 @@ export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
 
   for (const prompt of prompts) {
     const startTime = Date.now();
+    const fallbackPromptTokens = prompt.trim() ? prompt.trim().split(/\s+/g).length : 0;
 
     try {
-      const generateResult = adapter.generate({
+      const generateResult = await adapter.generate({
         model,
         prompt,
         maxTokens,
@@ -76,10 +82,13 @@ export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
       const latencyMs = Date.now() - startTime;
       totalLatencyMs += latencyMs;
 
-      // Compute cost using the adapter's estimateCost method
+      const promptTokens = generateResult.usage?.promptTokens ?? fallbackPromptTokens;
+      const completionTokens = generateResult.usage?.completionTokens ?? fallbackPromptTokens;
+      const totalTokens = generateResult.usage?.totalTokens ?? promptTokens + completionTokens;
+
       const costUSD = adapter.estimateCost({
-        promptTokens: prompt.split(/\s+/g).length,
-        completionTokens: generateResult.tokens?.totalTokens ?? prompt.split(/\s+/g).length,
+        promptTokens,
+        completionTokens,
         model,
       });
 
@@ -91,18 +100,18 @@ export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
         prompt,
         response: generateResult.text,
         latencyMs,
-        tokens: generateResult.tokens ?? {
-          promptTokens: prompt.split(/\s+/g).length,
-          completionTokens: (generateResult.tokens?.totalTokens ?? 0) - prompt.split(/\s+/g).length,
-          totalTokens: generateResult.tokens?.totalTokens ?? prompt.split(/\s+/g).length,
+        tokens: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
         },
-        costUSD: Math.round(costUSD * 10000) / 10000, // round to 4 decimal places
+        costUSD: Number(costUSD.toFixed(8)),
         success: true,
       };
 
       results.push(result);
       successfulPrompts += 1;
-    } catch (error: any) {
+    } catch (error: unknown) {
       const latencyMs = Date.now() - startTime;
       totalLatencyMs += latencyMs;
 
@@ -113,13 +122,13 @@ export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
         response: '',
         latencyMs,
         tokens: {
-          promptTokens: prompt.split(/\s+/g).length,
+          promptTokens: fallbackPromptTokens,
           completionTokens: 0,
-          totalTokens: prompt.split(/\s+/g).length,
+          totalTokens: fallbackPromptTokens,
         },
         costUSD: 0,
         success: false,
-        error: error.message || 'Unknown error',
+        error: error instanceof Error ? error.message : 'Unknown error',
       };
 
       results.push(result);
@@ -139,7 +148,7 @@ export function runReproducibleEvals(params: EvalParams): EvalHarnessResult {
     successfulPrompts,
     failedPrompts,
     averageLatencyMs: Math.round(averageLatencyMs * 100) / 100, // round to 2 decimal places
-    averageCostUSD: Math.round(averageCostUSD * 10000) / 10000, // round to 4 decimal places
+    averageCostUSD: Number(averageCostUSD.toFixed(8)),
     results,
     allPassed,
   };
@@ -191,10 +200,10 @@ export const getPromptsByCategory = (category: keyof typeof SYNTHETIC_EVAL_PROMP
 /** Default eval params using the default adapter registry. */
 export function defaultEvalParams(model?: string): EvalParams {
   const provider = model && model.startsWith('gemini') ? 'google' : 'openai';
-  const adapter = provider === 'google' ? new (await import('./multiProviderAdapter')).GoogleGenAIAdapter() : new (await import('./multiProviderAdapter')).OpenAIAdapter();
+  const adapter = provider === 'google' ? new GoogleGenAIAdapter() : new OpenAIAdapter();
   return {
     adapter,
-    model: model || (provider === 'google' ? 'gemini-1.5-flash' : 'gpt-4o'),
+    model: model || (provider === 'google' ? 'gemini-3.6-flash' : 'gpt-4o-mini'),
     prompts: getAllSyntheticPrompts(),
     maxTokens: 512,
     temperature: 0.7,

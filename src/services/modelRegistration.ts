@@ -1,11 +1,20 @@
-/** 
+/**
  * Model Registration: Auto/Fast/Balanced/Deep Thinking/Fallback model registration for META 3.0.
  * Provides a persistent registry of available model providers and their capabilities.
  * All models are local-only definitions; no real API keys or external services are required.
  * META_APP_VERSION remains 2.0.0.
  */
 
-import type { ModelProvider, ModelTier, ModelMetadata, ProviderAdapter } from './multiProviderAdapter';
+import {
+  GoogleGenAIAdapter,
+  OpenAIAdapter,
+  type ModelMetadata,
+  type ModelProvider,
+  type ProviderAdapter,
+} from './multiProviderAdapter';
+
+/** Model tier definitions */
+export type ModelTier = 'auto' | 'fast' | 'balanced' | 'deep' | 'thinking';
 
 /** Model registration entry */
 export interface RegisteredModel {
@@ -21,24 +30,22 @@ export interface RegisteredModel {
   requiresAuth: boolean;
 }
 
-/** Model tier definitions */
-export type ModelTier = 'auto' | 'fast' | 'balanced' | 'deep' | 'thinking';
-
 /** All available model tiers in priority order */
 export const TIER_ORDER: ModelTier[] = ['auto', 'fast', 'balanced', 'deep', 'thinking'];
 
 /** Model registry: stores all registered models */
-class ModelRegistry {
+export class ModelRegistry {
   private models: Map<string, RegisteredModel> = new Map();
+  private seq = 0;
 
   /** Register a model with its adapter and metadata */
   register(model: Omit<RegisteredModel, 'id'>): string {
-    const id = `${model.provider}-${model.name.replace(/\s+/g, '-').toLower()}-${Date.now()}`;
+    const id = `${model.provider}-${model.name.replace(/\s+/g, '-').toLowerCase()}-${model.tier}-${this.seq++}`;
     const registered: RegisteredModel = {
-      id,
       ...model,
-      isFallback: model.tier === 'auto',
-      requiresAuth: false, // local-only, no real auth required
+      id,
+      isFallback: model.isFallback || model.tier === 'auto',
+      requiresAuth: model.requiresAuth ?? false,
     };
     this.models.set(id, registered);
     return id;
@@ -56,12 +63,12 @@ class ModelRegistry {
 
   /** Get models by provider */
   getByProvider(provider: ModelProvider): RegisteredModel[] {
-    return Array.from(this.models.values()).filter(m => m.provider === provider);
+    return Array.from(this.models.values()).filter((m) => m.provider === provider);
   }
 
   /** Get models by tier */
   getByTier(tier: ModelTier): RegisteredModel[] {
-    return Array.from(this.models.values()).filter(m => m.tier === tier);
+    return Array.from(this.models.values()).filter((m) => m.tier === tier);
   }
 
   /** Get the best available model for a given tier priority */
@@ -70,9 +77,8 @@ class ModelRegistry {
     if (candidates.length > 0) {
       return candidates[0];
     }
-    // Fall back to next lower tier
     const lowerTierIndex = TIER_ORDER.indexOf(tier);
-    if (lowerTierIndex < TIER_ORDER.length - 1) {
+    if (lowerTierIndex >= 0 && lowerTierIndex < TIER_ORDER.length - 1) {
       return this.getBestForTier(TIER_ORDER[lowerTierIndex + 1]);
     }
     return undefined;
@@ -80,7 +86,7 @@ class ModelRegistry {
 
   /** Get the auto-selected model (prefers fast, falls back gracefully) */
   getAutoModel(): RegisteredModel | undefined {
-    return this.getBestForTier('fast') || this.getBestForTier('balanced');
+    return this.getBestForTier('auto') || this.getBestForTier('fast') || this.getBestForTier('balanced');
   }
 
   /** Get count of registered models */
@@ -97,116 +103,111 @@ class ModelRegistry {
 /** Default model registry instance with all core models pre-registered */
 export const defaultModelRegistry: ModelRegistry = (() => {
   const registry = new ModelRegistry();
+  const googleAdapter = new GoogleGenAIAdapter();
+  const openAIAdapter = new OpenAIAdapter();
 
-  // Auto tier - smart selection
   registry.register({
     provider: 'google',
-    name: 'gemini-1.5-flash',
+    name: 'gemini-3.6-flash',
     tier: 'auto',
     metadata: {
       provider: 'google',
-      name: 'gemini-1.5-flash',
+      name: 'gemini-3.6-flash',
       tier: 'fast',
       costPerPromptToken: 0.0001,
       costPerCompletionToken: 0.0002,
       contextWindow: 1_000_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).GoogleGenAIAdapter(),
+    adapter: googleAdapter,
     isFallback: true,
     requiresAuth: false,
   });
 
-  // Fast tier
   registry.register({
     provider: 'google',
-    name: 'gemini-1.5-flash',
+    name: 'gemini-3.6-flash',
     tier: 'fast',
     metadata: {
       provider: 'google',
-      name: 'gemini-1.5-flash',
+      name: 'gemini-3.6-flash',
       tier: 'fast',
       costPerPromptToken: 0.0001,
       costPerCompletionToken: 0.0002,
       contextWindow: 1_000_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).GoogleGenAIAdapter(),
+    adapter: googleAdapter,
     isFallback: false,
     requiresAuth: false,
   });
 
-  // Balanced tier
   registry.register({
     provider: 'google',
-    name: 'gemini-1.5-flash',
+    name: 'gemini-3.8-flash',
     tier: 'balanced',
     metadata: {
       provider: 'google',
-      name: 'gemini-1.5-flash',
+      name: 'gemini-3.8-flash',
       tier: 'balanced',
-      costPerPromptToken: 0.0001,
-      costPerCompletionToken: 0.0002,
+      costPerPromptToken: 0.00015,
+      costPerCompletionToken: 0.0003,
       contextWindow: 1_000_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).GoogleGenAIAdapter(),
+    adapter: googleAdapter,
     isFallback: false,
     requiresAuth: false,
   });
 
-  // Deep Thinking tier
   registry.register({
     provider: 'google',
-    name: 'gemini-1.5-flash',
+    name: 'gemini-4-hydrogen',
     tier: 'deep',
     metadata: {
       provider: 'google',
-      name: 'gemini-1.5-flash',
+      name: 'gemini-4-hydrogen',
       tier: 'deep',
       costPerPromptToken: 0.0002,
       costPerCompletionToken: 0.0004,
       contextWindow: 1_000_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).GoogleGenAIAdapter(),
+    adapter: googleAdapter,
     isFallback: false,
     requiresAuth: false,
   });
 
-  // Thinking tier (special)
   registry.register({
     provider: 'google',
-    name: 'gemini-1.5-flash',
+    name: 'gemini-4-hydrogen',
     tier: 'thinking',
     metadata: {
       provider: 'google',
-      name: 'gemini-1.5-flash',
+      name: 'gemini-4-hydrogen',
       tier: 'thinking',
       costPerPromptToken: 0.0003,
       costPerCompletionToken: 0.0006,
       contextWindow: 1_000_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).GoogleGenAIAdapter(),
+    adapter: googleAdapter,
     isFallback: false,
     requiresAuth: false,
   });
 
-  // OpenAI Fast
   registry.register({
     provider: 'openai',
-    name: 'gpt-4o',
+    name: 'gpt-4o-mini',
     tier: 'fast',
     metadata: {
       provider: 'openai',
-      name: 'gpt-4o',
+      name: 'gpt-4o-mini',
       tier: 'fast',
       costPerPromptToken: 0.001,
       costPerCompletionToken: 0.002,
       contextWindow: 128_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).OpenAIAdapter(),
+    adapter: openAIAdapter,
     isFallback: false,
     requiresAuth: false,
   });
 
-  // OpenAI Balanced
   registry.register({
     provider: 'openai',
     name: 'gpt-4o',
@@ -219,7 +220,7 @@ export const defaultModelRegistry: ModelRegistry = (() => {
       costPerCompletionToken: 0.002,
       contextWindow: 128_000,
     },
-    adapter: new (await import('./multiProviderAdapter')).OpenAIAdapter(),
+    adapter: openAIAdapter,
     isFallback: false,
     requiresAuth: false,
   });
@@ -234,7 +235,7 @@ export function getDefaultModel(): RegisteredModel {
 
 /** Get all registered model IDs */
 export function getAllModelIds(): string[] {
-  return defaultModelRegistry.getAll().map(m => m.id);
+  return defaultModelRegistry.getAll().map((m) => m.id);
 }
 
 /** Check if a model is registered */

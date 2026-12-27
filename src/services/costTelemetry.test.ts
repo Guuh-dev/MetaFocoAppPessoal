@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CostProvider,
@@ -13,6 +13,10 @@ import {
   getRecordCount,
   clearCostRecords,
 } from './costTelemetry';
+
+beforeEach(() => {
+  clearCostRecords();
+});
 
 test('cost telemetry: default config has expected providers and values', () => {
   assert.strictEqual(typeof DEFAULT_COST_CONFIG.promptCostPer1K.google, 'number');

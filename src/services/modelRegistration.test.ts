@@ -1,1 +1,158 @@
-import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport {\n  RegisteredModel,\n  ModelTier,\n  ModelProvider,\n  ModelMetadata,\n  TIER_ORDER,\n  defaultModelRegistry,\n  getDefaultModel,\n  getAllModelIds,\n  isModelRegistered,\n} from './modelRegistration';\n\ntest('model registration: default registry has all tiers pre-registered', () => {\n  const count = defaultModelRegistry.getCount();\n  assert.ok(count >= 5, `Expected at least 5 models, got ${count}`);\n});\n\ntest('model registration: all tiers are defined in TIER_ORDER', () => {\n  assert.strictEqual(TIER_ORDER.length, 5);\n  assert.strictEqual(TIER_ORDER[0], 'auto');\n  assert.strictEqual(TIER_ORDER[1], 'fast');\n  assert.strictEqual(TIER_ORDER[2], 'balanced');\n  assert.strictEqual(TIER_ORDER[3], 'deep');\n  assert.strictEqual(TIER_ORDER[4], 'thinking');\n});\n\ntest('model registration: getDefaultModel returns a registered model', () => {\n  const defaultModel = getDefaultModel();\n  assert.ok(defaultModel !== undefined);\n  assert.ok(defaultModel!.isFallback, 'Default model should be fallback');\n});\n\ntest('model registration: getAllModelIds returns registered IDs', () => {\n  const ids = getAllModelIds();\n  assert.ok(ids.length >= 5);\n  assert.ok(ids.some(id => id.includes('google')));\n  assert.ok(ids.some(id => id.includes('openai')));\n});\n\ntest('model registration: isModelRegistered checks correct model', () => {\n  assert.strictEqual(isModelRegistered('google-gemini-1.5-flash-auto-0'), true);\n  assert.strictEqual(isModelRegistered('nonexistent-model'), false);\n});\n\ntest('model registration: getByProvider returns Google models', () => {\n  const googleModels = defaultModelRegistry.getByProvider('google');\n  assert.ok(googleModels.length > 0);\n  googleModels.forEach(m => assert.strictEqual(m.provider, 'google'));\n});\n\ntest('model registration: getByProvider returns OpenAI models', () => {\n  const openaiModels = defaultModelRegistry.getByProvider('openai');\n  assert.ok(openaiModels.length > 0);\n  openaiModels.forEach(m => assert.strictEqual(m.provider, 'openai'));\n});\n\ntest('model registration: getByTier returns models of specific tier', () => {\n  const fastModels = defaultModelRegistry.getByTier('fast');\n  assert.ok(fastModels.length > 0);\n  fastModels.forEach(m => assert.strictEqual(m.tier, 'fast'));\n});\n\ntest('model registration: getBestForTier returns best model for tier', () => {\n  const bestFast = defaultModelRegistry.getBestForTier('fast');\n  assert.ok(bestFast !== undefined);\n  assert.strictEqual(bestFast?.tier, 'fast');\n});\n\ntest('model registration: getAutoModel returns auto-selected model', () => {\n  const autoModel = defaultModelRegistry.getAutoModel();\n  assert.ok(autoModel !== undefined);\n  assert.ok(autoModel?.tier === 'auto' || autoModel?.tier === 'fast' || autoModel?.tier === 'balanced');\n});\n\ntest('model registration: model metadata has required fields', () => {\n  const models = defaultModelRegistry.getAll();\n  models.forEach(m => {\n    assert.ok(m.metadata.provider);\n    assert.ok(m.metadata.name);\n    assert.ok(m.metadata.tier);\n    assert.ok(m.metadata.costPerPromptToken > 0);\n    assert.ok(m.metadata.costPerCompletionToken > 0);\n    assert.ok(m.metadata.contextWindow > 0;\n  });\n});\n\ntest('model registration: all models have adapters', () => {\n  const models = defaultModelRegistry.getAll();\n  models.forEach(m => {\n    assert.ok(m.adapter !== undefined, `Model ${m.id} should have an adapter`);\n    assert.ok(typeof m.adapter.getMetadata === 'function', `Adapter for ${m.id} should have getMetadata`);\n  });\n});\n\ntest('model registry: can register new model dynamically', () => {\n  const registry = new (await import('./modelRegistry')).ModelRegistry();\n  const initialCount = registry.getCount();\n  const newId = registry.register({\n    provider: 'anthropic',\n    name: 'claude-3-opus',\n    tier: 'balanced',\n    metadata: {\n      provider: 'anthropic' as const,\n      name: 'claude-3-opus',\n      tier: 'balanced' as const,\n      costPerPromptToken: 0.001,\n      costPerCompletionToken: 0.002,\n      contextWindow: 200_000,\n    },\n    adapter: {} as any,\n    isFallback: false,\n    requiresAuth: false,\n  });\n  assert.strictEqual(registry.getCount(), initialCount + 1);\n  assert.ok(registry.get(newId) !== undefined);\n});\n\ntest('model registry: clear removes all registrations', () => {\n  const registry = new (await import('./modelRegistry')).ModelRegistry();\n  registry.register({\n    provider: 'google',\n    name: 'gemini-1.5-flash',\n    tier: 'fast',\n    metadata: {\n      provider: 'google' as const,\n      name: 'gemini-1.5-flash',\n      tier: 'fast' as const,\n      costPerPromptToken: 0.0001,\n      costPerCompletionToken: 0.0002,\n      contextWindow: 1_000_000,\n    },\n    adapter: {} as any,\n    isFallback: false,\n    requiresAuth: false,\n  });\n  assert.strictEqual(registry.getCount(), 1);\n  registry.clear();\n  assert.strictEqual(registry.getCount(), 0);\n});\n\ntest('model registration: tier priority order is respected', () => {\n  const fastModel = defaultModelRegistry.getBestForTier('fast');\n  const balancedModel = defaultModelRegistry.getBestForTier('balanced');\n  const deepModel = defaultModelRegistry.getBestForTier('deep');\n\n  assert.ok(fastModel !== undefined);\n  assert.ok(balancedModel !== undefined);\n  assert.ok(deepModel !== undefined);\n  // fast should be preferred over balanced when both available\n  assert.strictEqual(fastModel?.tier, 'fast');\n  assert.strictEqual(balancedModel?.tier, 'balanced');\n  assert.strictEqual(deepModel?.tier, 'deep');\n});
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ModelRegistry,
+  TIER_ORDER,
+  defaultModelRegistry,
+  getDefaultModel,
+  getAllModelIds,
+  isModelRegistered,
+} from './modelRegistration';
+
+test('model registration: default registry has all tiers pre-registered', () => {
+  const count = defaultModelRegistry.getCount();
+  assert.ok(count >= 5, `Expected at least 5 models, got ${count}`);
+});
+
+test('model registration: all tiers are defined in TIER_ORDER', () => {
+  assert.strictEqual(TIER_ORDER.length, 5);
+  assert.strictEqual(TIER_ORDER[0], 'auto');
+  assert.strictEqual(TIER_ORDER[1], 'fast');
+  assert.strictEqual(TIER_ORDER[2], 'balanced');
+  assert.strictEqual(TIER_ORDER[3], 'deep');
+  assert.strictEqual(TIER_ORDER[4], 'thinking');
+});
+
+test('model registration: getDefaultModel returns a registered model', () => {
+  const defaultModel = getDefaultModel();
+  assert.ok(defaultModel !== undefined);
+  assert.ok(defaultModel.isFallback, 'Default model should be fallback');
+});
+
+test('model registration: getAllModelIds returns registered IDs', () => {
+  const ids = getAllModelIds();
+  assert.ok(ids.length >= 5);
+  assert.ok(ids.some((id) => id.includes('google')));
+  assert.ok(ids.some((id) => id.includes('openai')));
+});
+
+test('model registration: isModelRegistered checks correct model', () => {
+  const firstId = getAllModelIds()[0];
+  assert.ok(firstId);
+  assert.strictEqual(isModelRegistered(firstId), true);
+  assert.strictEqual(isModelRegistered('nonexistent-model'), false);
+});
+
+test('model registration: getByProvider returns Google models', () => {
+  const googleModels = defaultModelRegistry.getByProvider('google');
+  assert.ok(googleModels.length > 0);
+  googleModels.forEach((m) => assert.strictEqual(m.provider, 'google'));
+});
+
+test('model registration: getByProvider returns OpenAI models', () => {
+  const openaiModels = defaultModelRegistry.getByProvider('openai');
+  assert.ok(openaiModels.length > 0);
+  openaiModels.forEach((m) => assert.strictEqual(m.provider, 'openai'));
+});
+
+test('model registration: getByTier returns models of specific tier', () => {
+  const fastModels = defaultModelRegistry.getByTier('fast');
+  assert.ok(fastModels.length > 0);
+  fastModels.forEach((m) => assert.strictEqual(m.tier, 'fast'));
+});
+
+test('model registration: getBestForTier returns best model for tier', () => {
+  const bestFast = defaultModelRegistry.getBestForTier('fast');
+  assert.ok(bestFast !== undefined);
+  assert.strictEqual(bestFast?.tier, 'fast');
+});
+
+test('model registration: getAutoModel returns auto-selected model', () => {
+  const autoModel = defaultModelRegistry.getAutoModel();
+  assert.ok(autoModel !== undefined);
+  assert.ok(
+    autoModel?.tier === 'auto' || autoModel?.tier === 'fast' || autoModel?.tier === 'balanced',
+  );
+});
+
+test('model registration: model metadata has required fields', () => {
+  const models = defaultModelRegistry.getAll();
+  models.forEach((m) => {
+    assert.ok(m.metadata.provider);
+    assert.ok(m.metadata.name);
+    assert.ok(m.metadata.tier);
+    assert.ok(m.metadata.costPerPromptToken > 0);
+    assert.ok(m.metadata.costPerCompletionToken > 0);
+    assert.ok(m.metadata.contextWindow > 0);
+  });
+});
+
+test('model registration: all models have adapters', () => {
+  const models = defaultModelRegistry.getAll();
+  models.forEach((m) => {
+    assert.ok(m.adapter !== undefined, `Model ${m.id} should have an adapter`);
+    assert.ok(
+      typeof m.adapter.getMetadata === 'function',
+      `Adapter for ${m.id} should have getMetadata`,
+    );
+  });
+});
+
+test('model registry: can register new model dynamically', () => {
+  const registry = new ModelRegistry();
+  const initialCount = registry.getCount();
+  const newId = registry.register({
+    provider: 'openai',
+    name: 'gpt-4o-mini',
+    tier: 'balanced',
+    metadata: {
+      provider: 'openai',
+      name: 'gpt-4o-mini',
+      tier: 'balanced',
+      costPerPromptToken: 0.001,
+      costPerCompletionToken: 0.002,
+      contextWindow: 128_000,
+    },
+    adapter: { getMetadata: () => ({}) } as never,
+    isFallback: false,
+    requiresAuth: false,
+  });
+  assert.strictEqual(registry.getCount(), initialCount + 1);
+  assert.ok(registry.get(newId) !== undefined);
+});
+
+test('model registry: clear removes all registrations', () => {
+  const registry = new ModelRegistry();
+  registry.register({
+    provider: 'google',
+    name: 'gemini-3.6-flash',
+    tier: 'fast',
+    metadata: {
+      provider: 'google',
+      name: 'gemini-3.6-flash',
+      tier: 'fast',
+      costPerPromptToken: 0.0001,
+      costPerCompletionToken: 0.0002,
+      contextWindow: 1_000_000,
+    },
+    adapter: { getMetadata: () => ({}) } as never,
+    isFallback: false,
+    requiresAuth: false,
+  });
+  assert.strictEqual(registry.getCount(), 1);
+  registry.clear();
+  assert.strictEqual(registry.getCount(), 0);
+});
+
+test('model registration: tier priority order is respected', () => {
+  const fastModel = defaultModelRegistry.getBestForTier('fast');
+  const balancedModel = defaultModelRegistry.getBestForTier('balanced');
+  const deepModel = defaultModelRegistry.getBestForTier('deep');
+
+  assert.ok(fastModel !== undefined);
+  assert.ok(balancedModel !== undefined);
+  assert.ok(deepModel !== undefined);
+  assert.strictEqual(fastModel?.tier, 'fast');
+  assert.strictEqual(balancedModel?.tier, 'balanced');
+  assert.strictEqual(deepModel?.tier, 'deep');
+});

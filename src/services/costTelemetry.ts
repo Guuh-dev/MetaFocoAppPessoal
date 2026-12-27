@@ -63,7 +63,12 @@ export function getCostRecords(): ReadonlyArray<CostRecord> {
 }
 
 /** Add a new cost record (appends; oldest is dropped if over maxRecords). */
-export function addCostRecord(record: Omit<CostRecord, 'timestamp' | 'sessionId' | 'projectId'>): CostRecord {
+export function addCostRecord(
+  record: Omit<CostRecord, 'timestamp' | 'sessionId' | 'projectId'> & {
+    sessionId?: string;
+    projectId?: string;
+  },
+): CostRecord {
   const now = new Date().toISOString();
   const fullRecord: CostRecord = {
     ...record,

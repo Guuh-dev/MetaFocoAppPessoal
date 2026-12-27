@@ -59,6 +59,18 @@ export abstract class BaseProviderAdapter implements ProviderAdapter {
 
   abstract validateModel(model: string): boolean;
 
+  abstract generate(params: {
+    model: string;
+    prompt: string;
+    maxTokens?: number;
+    temperature?: number;
+    systemPrompt?: string;
+  }): Promise<{
+    text: string;
+    usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+    model?: string;
+  }>;
+
   estimateCost({ promptTokens, completionTokens, model }: {
     promptTokens: number;
     completionTokens: number;
@@ -196,7 +208,7 @@ export class AdapterRegistry {
     text: string;
     usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
     model?: string;
-  }> | null {
+  } | null> {
     const adapter = this.get(provider);
     if (!adapter) return null;
     return adapter.generate(params);
