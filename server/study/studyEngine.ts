@@ -11,7 +11,13 @@
  */
 
 import express from 'express';
-import { AtomicJsonStore } from '../persistence/jsonFileStore';
+import { resolveAuthenticatedAccountId } from '../auth/requestAccount';
+import {
+  createDomainStateAccessor,
+  mapDomainRouteError,
+  normalizeDomainRouterOptions,
+  type DomainRouterInput,
+} from '../persistence/v3UnifiedApiBridge';
 
 export type GradePolicy = 'weighted_average' | 'arithmetic_average' | 'sum_points';
 
@@ -189,37 +195,57 @@ export function detectStudyConflicts(
   return conflicts;
 }
 
-export function createStudyRouter(dataDir?: string): express.Router {
-  const router = express.Router();
-  const store = new AtomicJsonStore<{
-    subjects: StudySubject[];
-    flashcards: Flashcard[];
-    sessions: StudySessionBlock[];
-  }>('meta-study.json', () => ({ subjects: [], flashcards: [], sessions: [] }), dataDir);
+export interface StudyStoreState {
+  subjects: StudySubject[];
+  flashcards: Flashcard[];
+  sessions: StudySessionBlock[];
+}
 
-  router.get('/dashboard', (req, res) => {
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
-    const state = store.read();
-    res.json({
-      ok: true,
-      subjects: state.subjects.filter((s) => s.accountId === accountId),
-      flashcards: state.flashcards.filter((f) => f.accountId === accountId),
-      retention: computeRetentionStats(state.flashcards, accountId),
-      completedMinutes: state.sessions
-        .filter((s) => s.accountId === accountId && s.completed)
-        .reduce((acc, s) => acc + Math.max(0, s.endMinute - s.startMinute), 0),
-    });
+export function createStudyRouter(options?: DomainRouterInput): express.Router {
+  const router = express.Router();
+  const opts = normalizeDomainRouterOptions(options);
+  const accessor = createDomainStateAccessor<StudyStoreState>(
+    'study',
+    'meta-study.json',
+    () => ({ subjects: [], flashcards: [], sessions: [] }),
+    opts,
+  );
+
+  router.get('/dashboard', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const state = await accessor.load(accountId);
+      return res.json({
+        ok: true,
+        subjects: state.subjects.filter((s) => s.accountId === accountId),
+        flashcards: state.flashcards.filter((f) => f.accountId === accountId),
+        sessions: state.sessions.filter((s) => s.accountId === accountId),
+        retention: computeRetentionStats(state.flashcards, accountId),
+        completedMinutes: state.sessions
+          .filter((s) => s.accountId === accountId && s.completed)
+          .reduce((acc, s) => acc + Math.max(0, s.endMinute - s.startMinute), 0),
+      });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/subjects', (req, res) => {
+  router.post('/subjects', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name) return res.status(400).json({ ok: false, error: 'name is required' });
     const subject: StudySubject = {
       id: `subj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
+      accountId,
       name: name.slice(0, 100),
       course: typeof req.body?.course === 'string' ? req.body.course.slice(0, 100) : undefined,
       term: typeof req.body?.term === 'string' ? req.body.term.slice(0, 20) : undefined,
+      teacher: typeof req.body?.teacher === 'string' ? req.body.teacher.slice(0, 80) : undefined,
       gradePolicy:
         req.body?.gradePolicy === 'arithmetic_average' || req.body?.gradePolicy === 'sum_points'
           ? req.body.gradePolicy
@@ -227,18 +253,50 @@ export function createStudyRouter(dataDir?: string): express.Router {
       passingGrade: Number(req.body?.passingGrade ?? 6),
       weeklyMinutesGoal: Math.max(30, Number(req.body?.weeklyMinutesGoal ?? 180)),
     };
-    store.update((d) => { d.subjects.push(subject); });
-    return res.status(201).json({ ok: true, subject });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.subjects.push(subject);
+      });
+      return res.status(201).json({ ok: true, subject });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/flashcards', (req, res) => {
+  router.delete('/subjects/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.subjects.length;
+        d.subjects = d.subjects.filter((s) => !(s.id === req.params.id && s.accountId === accountId));
+        return d.subjects.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'subject_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.post('/flashcards', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const front = typeof req.body?.front === 'string' ? req.body.front.trim() : '';
     const back = typeof req.body?.back === 'string' ? req.body.back.trim() : '';
     if (!front || !back) return res.status(400).json({ ok: false, error: 'front and back are required' });
+    const nextReviewCandidate =
+      typeof req.body?.nextReviewAt === 'string' && Number.isFinite(Date.parse(req.body.nextReviewAt))
+        ? new Date(Date.parse(req.body.nextReviewAt)).toISOString()
+        : new Date().toISOString();
     const card: Flashcard = {
       id: `fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-      subjectId: typeof req.body?.subjectId === 'string' ? req.body.subjectId : 'general',
+      accountId,
+      subjectId: typeof req.body?.subjectId === 'string' && req.body.subjectId.trim() ? req.body.subjectId.trim() : 'general',
       deck: typeof req.body?.deck === 'string' ? req.body.deck.slice(0, 60) : 'Geral',
       front: front.slice(0, 300),
       back: back.slice(0, 500),
@@ -246,44 +304,160 @@ export function createStudyRouter(dataDir?: string): express.Router {
       easeFactor: 2.5,
       repetitions: 0,
       lapses: 0,
-      nextReviewAt: new Date().toISOString(),
+      nextReviewAt: nextReviewCandidate,
     };
-    store.update((d) => { d.flashcards.push(card); });
-    return res.status(201).json({ ok: true, card });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.flashcards.push(card);
+      });
+      return res.status(201).json({ ok: true, card });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/flashcards/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.flashcards.length;
+        d.flashcards = d.flashcards.filter((f) => !(f.id === req.params.id && f.accountId === accountId));
+        return d.flashcards.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'flashcard_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
   router.post('/grades/average', (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
     const entries = Array.isArray(req.body?.entries) ? (req.body.entries as GradeEntry[]) : [];
     const policy: GradePolicy =
       req.body?.policy === 'arithmetic_average' || req.body?.policy === 'sum_points'
         ? req.body.policy
         : 'weighted_average';
     const passingGrade = Number(req.body?.passingGrade ?? 6);
-    res.json({ ok: true, result: computeSubjectGrade(entries, policy, passingGrade) });
+    return res.json({ ok: true, result: computeSubjectGrade(entries, policy, passingGrade) });
   });
 
-  router.post('/flashcards/review', (req, res) => {
-    const card = req.body?.card as Flashcard | undefined;
+  router.post('/flashcards/review', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    const rawCard = req.body?.card as Flashcard | undefined;
+    const cardId = typeof req.body?.cardId === 'string' ? req.body.cardId.trim() : rawCard?.id;
     const quality = Number(req.body?.quality);
-    if (!card || !Number.isFinite(quality)) {
-      return res.status(400).json({ ok: false, error: 'card and quality (0..5) are required' });
+    if ((!cardId && !rawCard) || !Number.isFinite(quality) || quality < 0 || quality > 5) {
+      return res.status(400).json({ ok: false, error: 'card (or cardId) and quality (0..5) are required' });
     }
-    const updated = reviewFlashcardSm2(card, quality as 0 | 1 | 2 | 3 | 4 | 5);
-    store.update((d) => {
-      const idx = d.flashcards.findIndex((f) => f.id === updated.id);
-      if (idx >= 0) d.flashcards[idx] = updated;
-    });
-    return res.json({ ok: true, card: updated });
+    try {
+      const { result: updated } = await accessor.mutate(accountId, (d) => {
+        if (cardId) {
+          const idx = d.flashcards.findIndex((f) => f.id === cardId && f.accountId === accountId);
+          if (idx >= 0) {
+            const next = reviewFlashcardSm2(d.flashcards[idx], quality as 0 | 1 | 2 | 3 | 4 | 5);
+            d.flashcards[idx] = next;
+            return next;
+          }
+        }
+        if (rawCard) {
+          if (rawCard.accountId && rawCard.accountId !== accountId) {
+            return null;
+          }
+          return reviewFlashcardSm2({ ...rawCard, accountId }, quality as 0 | 1 | 2 | 3 | 4 | 5);
+        }
+        return null;
+      });
+      if (!updated) return res.status(404).json({ ok: false, error: 'flashcard_not_found' });
+      return res.json({ ok: true, card: updated });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/sessions/check-conflict', (req, res) => {
+  router.post('/sessions', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    const subjectId =
+      typeof req.body?.subjectId === 'string' && req.body.subjectId.trim()
+        ? req.body.subjectId.trim()
+        : 'general';
+    const date =
+      typeof req.body?.date === 'string' && req.body.date.trim()
+        ? req.body.date.trim()
+        : new Date().toISOString().slice(0, 10);
+    let startMinute = Number(req.body?.startMinute);
+    let endMinute = Number(req.body?.endMinute);
+    if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute)) {
+      const duration = Math.round(Number(req.body?.durationMinutes));
+      if (Number.isFinite(duration) && duration > 0 && duration <= 1440) {
+        startMinute = 0;
+        endMinute = Math.min(1439, duration);
+      } else {
+        return res.status(400).json({ ok: false, error: 'startMinute and endMinute (or durationMinutes) are required' });
+      }
+    }
+    startMinute = Math.round(startMinute);
+    endMinute = Math.round(endMinute);
+    if (startMinute < 0 || startMinute > 1439 || endMinute <= startMinute || endMinute > 1440) {
+      return res.status(400).json({ ok: false, error: 'Horário inválido: endMinute deve ser posterior a startMinute (0..1440).' });
+    }
+    const session: StudySessionBlock = {
+      id: `sts_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      accountId,
+      subjectId,
+      date,
+      startMinute,
+      endMinute,
+      pomodoroFocusMin: Number.isFinite(Number(req.body?.pomodoroFocusMin))
+        ? Math.max(1, Math.round(Number(req.body.pomodoroFocusMin)))
+        : undefined,
+      pomodoroBreakMin: Number.isFinite(Number(req.body?.pomodoroBreakMin))
+        ? Math.max(1, Math.round(Number(req.body.pomodoroBreakMin)))
+        : undefined,
+      completed: typeof req.body?.completed === 'boolean' ? req.body.completed : true,
+      focusRating: [1, 2, 3, 4, 5].includes(req.body?.focusRating) ? req.body.focusRating : undefined,
+    };
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.sessions.push(session);
+      });
+      return res.status(201).json({ ok: true, session });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.post('/sessions/check-conflict', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     try {
       const candidate = req.body?.candidate;
-      const existing = Array.isArray(req.body?.existing) ? req.body.existing : store.read().sessions;
+      if (!candidate || typeof candidate !== 'object') {
+        return res.status(400).json({ ok: false, error: 'candidate schedule block is required' });
+      }
+      const existing = Array.isArray(req.body?.existing)
+        ? req.body.existing
+        : (await accessor.load(accountId)).sessions.filter((s) => s.accountId === accountId);
       const conflicts = detectStudyConflicts(candidate, existing);
       return res.json({ ok: true, hasConflict: conflicts.length > 0, conflicts });
     } catch (err) {
-      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_schedule' });
+      if (err instanceof Error && err.message.includes('Horário final')) {
+        return res.status(400).json({ ok: false, error: err.message });
+      }
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
     }
   });
 

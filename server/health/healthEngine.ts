@@ -6,7 +6,13 @@
  */
 
 import express from 'express';
-import { AtomicJsonStore } from '../persistence/jsonFileStore';
+import { resolveAuthenticatedAccountId } from '../auth/requestAccount';
+import {
+  createDomainStateAccessor,
+  mapDomainRouteError,
+  normalizeDomainRouterOptions,
+  type DomainRouterInput,
+} from '../persistence/v3UnifiedApiBridge';
 
 export interface SleepLog {
   id: string;
@@ -107,62 +113,94 @@ export function computeHealthAnalytics(state: HealthStoreState, accountId: strin
   };
 }
 
-export function createHealthRouter(dataDir?: string): express.Router {
+export function createHealthRouter(options?: DomainRouterInput): express.Router {
   const router = express.Router();
-  const store = new AtomicJsonStore<HealthStoreState>(
+  const opts = normalizeDomainRouterOptions(options);
+  const accessor = createDomainStateAccessor<HealthStoreState>(
+    'health',
     'meta-health.json',
     () => ({ sleepLogs: [], hydrationLogs: [], workouts: [], goalsByAccount: {} }),
-    dataDir,
+    opts,
   );
 
-  router.get('/dashboard', (req, res) => {
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
-    const state = store.read();
-    res.json({
-      ok: true,
-      analytics: computeHealthAnalytics(state, accountId),
-      sleepLogs: state.sleepLogs.filter((s) => s.accountId === accountId),
-      hydrationLogs: state.hydrationLogs.filter((h) => h.accountId === accountId),
-      workouts: state.workouts.filter((w) => w.accountId === accountId),
-    });
+  router.get('/dashboard', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const state = await accessor.load(accountId);
+      return res.json({
+        ok: true,
+        analytics: computeHealthAnalytics(state, accountId),
+        sleepLogs: state.sleepLogs.filter((s) => s.accountId === accountId),
+        hydrationLogs: state.hydrationLogs.filter((h) => h.accountId === accountId),
+        workouts: state.workouts.filter((w) => w.accountId === accountId),
+      });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/sleep', (req, res) => {
+  router.post('/sleep', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const durationMinutes = Math.round(Number(req.body?.durationMinutes));
     if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 1440) {
       return res.status(400).json({ ok: false, error: 'durationMinutes deve estar entre 1 e 1440.' });
     }
     const log: SleepLog = {
       id: `slp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-      date: typeof req.body?.date === 'string' ? req.body.date : new Date().toISOString().slice(0, 10),
+      accountId,
+      date: typeof req.body?.date === 'string' && req.body.date.trim() ? req.body.date.trim() : new Date().toISOString().slice(0, 10),
       durationMinutes,
       quality: [1, 2, 3, 4, 5].includes(req.body?.quality) ? req.body.quality : undefined,
     };
-    store.update((d) => { d.sleepLogs.push(log); });
-    return res.status(201).json({ ok: true, log });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.sleepLogs.push(log);
+      });
+      return res.status(201).json({ ok: true, log });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/hydration', (req, res) => {
+  router.post('/hydration', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const amountMl = Math.round(Number(req.body?.amountMl));
     if (!Number.isFinite(amountMl) || amountMl <= 0 || amountMl > 10000) {
       return res.status(400).json({ ok: false, error: 'amountMl deve estar entre 1 e 10000.' });
     }
     const log: HydrationLog = {
       id: `hyd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-      date: typeof req.body?.date === 'string' ? req.body.date : new Date().toISOString().slice(0, 10),
+      accountId,
+      date: typeof req.body?.date === 'string' && req.body.date.trim() ? req.body.date.trim() : new Date().toISOString().slice(0, 10),
       amountMl,
     };
-    store.update((d) => { d.hydrationLogs.push(log); });
-    return res.status(201).json({ ok: true, log });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.hydrationLogs.push(log);
+      });
+      return res.status(201).json({ ok: true, log });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/workouts', (req, res) => {
+  router.post('/workouts', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     const durationMinutes = Math.round(Number(req.body?.durationMinutes ?? 45));
-    if (!title || durationMinutes <= 0) {
-      return res.status(400).json({ ok: false, error: 'title e durationMinutes são obrigatórios.' });
+    if (!title || !Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 720) {
+      return res.status(400).json({ ok: false, error: 'title e durationMinutes válidos são obrigatórios.' });
     }
     const exercises: WorkoutExercise[] = Array.isArray(req.body?.exercises)
       ? req.body.exercises.slice(0, 30).map((ex: Partial<WorkoutExercise>) => ({
@@ -174,15 +212,88 @@ export function createHealthRouter(dataDir?: string): express.Router {
       : [];
     const session: WorkoutSession = {
       id: `wrk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-      date: typeof req.body?.date === 'string' ? req.body.date : new Date().toISOString().slice(0, 10),
+      accountId,
+      date: typeof req.body?.date === 'string' && req.body.date.trim() ? req.body.date.trim() : new Date().toISOString().slice(0, 10),
       title: title.slice(0, 100),
       durationMinutes,
       exercises,
       recoveryRating: [1, 2, 3, 4, 5].includes(req.body?.recoveryRating) ? req.body.recoveryRating : undefined,
     };
-    store.update((d) => { d.workouts.push(session); });
-    return res.status(201).json({ ok: true, workout: session });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.workouts.push(session);
+      });
+      return res.status(201).json({ ok: true, workout: session });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/workouts/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.workouts.length;
+        d.workouts = d.workouts.filter((w) => !(w.id === req.params.id && w.accountId === accountId));
+        return d.workouts.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'workout_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.put('/goals', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    const dailySleepRaw = req.body?.dailySleepMinutes;
+    const dailyHydrationRaw = req.body?.dailyHydrationMl;
+    const weeklyWorkoutsRaw = req.body?.weeklyWorkouts;
+
+    if (dailySleepRaw !== undefined) {
+      const n = Math.round(Number(dailySleepRaw));
+      if (!Number.isFinite(n) || n < 60 || n > 1440) {
+        return res.status(400).json({ ok: false, error: 'dailySleepMinutes deve estar entre 60 e 1440.' });
+      }
+    }
+    if (dailyHydrationRaw !== undefined) {
+      const n = Math.round(Number(dailyHydrationRaw));
+      if (!Number.isFinite(n) || n < 250 || n > 10000) {
+        return res.status(400).json({ ok: false, error: 'dailyHydrationMl deve estar entre 250 e 10000.' });
+      }
+    }
+    if (weeklyWorkoutsRaw !== undefined) {
+      const n = Math.round(Number(weeklyWorkoutsRaw));
+      if (!Number.isFinite(n) || n < 0 || n > 21) {
+        return res.status(400).json({ ok: false, error: 'weeklyWorkouts deve estar entre 0 e 21.' });
+      }
+    }
+
+    try {
+      const { result: goals } = await accessor.mutate(accountId, (d) => {
+        const current = d.goalsByAccount[accountId] ?? { ...DEFAULT_GOALS };
+        const updated: HealthGoals = {
+          dailySleepMinutes:
+            dailySleepRaw !== undefined ? Math.round(Number(dailySleepRaw)) : current.dailySleepMinutes,
+          dailyHydrationMl:
+            dailyHydrationRaw !== undefined ? Math.round(Number(dailyHydrationRaw)) : current.dailyHydrationMl,
+          weeklyWorkouts:
+            weeklyWorkoutsRaw !== undefined ? Math.round(Number(weeklyWorkoutsRaw)) : current.weeklyWorkouts,
+        };
+        d.goalsByAccount[accountId] = updated;
+        return updated;
+      });
+      return res.json({ ok: true, goals });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
   return router;

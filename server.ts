@@ -75,6 +75,7 @@ import { createObjectivesRouter } from './server/objectives/objectivesEngine.ts'
 import { createDiscoveryRouter } from './server/orion/discovery/discoveryEngine.ts';
 import { createRpgRouter } from './server/rpg/rpgEngine.ts';
 import { createCommandCenterRouter } from './server/commandCenter/commandCenterEngine.ts';
+import { V3UnifiedApiBridge } from './server/persistence/v3UnifiedApiBridge.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -1773,6 +1774,35 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
   }
 
+  let v3UnifiedBridge: V3UnifiedApiBridge | null = null;
+  const hasV3UnifiedPgConfig = Boolean(
+    options.v3PgPool ||
+    (options.v3DatabaseUrl && options.v3DatabaseUrl.trim()) ||
+    (env.DATABASE_URL && env.DATABASE_URL.trim()),
+  );
+  if (hasV3UnifiedPgConfig) {
+    let candidateBridge: V3UnifiedApiBridge | null = null;
+    try {
+      candidateBridge = V3UnifiedApiBridge.fromEnv({
+        pool: options.v3PgPool,
+        connectionString: options.v3DatabaseUrl,
+        env,
+      });
+      await candidateBridge.migrate();
+      v3UnifiedBridge = candidateBridge;
+      v3StorageMode = 'postgres';
+    } catch (err) {
+      if (candidateBridge) {
+        await candidateBridge.close().catch(() => {});
+      }
+      console.error(
+        formatStructuredLog('error', 'v3_unified_bridge_init_failed', {
+          error: err instanceof Error ? err.message : 'unknown_error',
+        }),
+      );
+    }
+  }
+
   const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
       ok: true,
@@ -2388,6 +2418,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     if (v3Repo) {
       await v3Repo.close();
     }
+    if (v3UnifiedBridge) {
+      await v3UnifiedBridge.close();
+    }
   };
   app.use('/mcp', mcpSubsystem.mcpRouter);
   app.get('/api/mcp/capabilities', (_req, res) => {
@@ -2396,15 +2429,16 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/mcp', mcpSubsystem.adminRouter);
   app.use('/api/orion/intelligence', createOrionIntelligenceRouter());
   app.use('/api/integrations', createIntegrationHubRouter());
-  app.use('/api/finance', createFinanceRouter());
-  app.use('/api/study', createStudyRouter());
-  app.use('/api/dev', createDevRouter());
-  app.use('/api/business', createBusinessRouter());
-  app.use('/api/health-module', createHealthRouter());
-  app.use('/api/objectives', createObjectivesRouter());
-  app.use('/api/orion/discovery', createDiscoveryRouter());
-  app.use('/api/rpg', createRpgRouter());
-  app.use('/api/command-center', createCommandCenterRouter());
+  const v3DomainRouterOptions = { bridge: v3UnifiedBridge, env };
+  app.use('/api/finance', createFinanceRouter(v3DomainRouterOptions));
+  app.use('/api/study', createStudyRouter(v3DomainRouterOptions));
+  app.use('/api/dev', createDevRouter(v3DomainRouterOptions));
+  app.use('/api/business', createBusinessRouter(v3DomainRouterOptions));
+  app.use('/api/health-module', createHealthRouter(v3DomainRouterOptions));
+  app.use('/api/objectives', createObjectivesRouter(v3DomainRouterOptions));
+  app.use('/api/orion/discovery', createDiscoveryRouter(v3DomainRouterOptions));
+  app.use('/api/rpg', createRpgRouter(v3DomainRouterOptions));
+  app.use('/api/command-center', createCommandCenterRouter(v3DomainRouterOptions));
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {

@@ -9,7 +9,10 @@ const API_KEY = 'v3-smoke-key';
 let serverHandle: EphemeralServerHandle | null = null;
 
 before(async () => {
-  serverHandle = await startEphemeralServer({ apiKey: API_KEY });
+  serverHandle = await startEphemeralServer({
+    apiKey: API_KEY,
+    mode: process.env.DATABASE_URL ? 'production' : 'dev',
+  });
 });
 
 after(async () => {

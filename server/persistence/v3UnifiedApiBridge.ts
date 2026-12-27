@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import type { PgPoolLike } from '../mcp/pgBackend';
+import { AtomicJsonStore } from './jsonFileStore';
 import {
   DomainRevisionConflictError,
   V3DomainPgRepository,
@@ -320,6 +321,174 @@ export class V3UnifiedApiBridge {
       records: params.records,
     });
   }
+}
+
+export interface DomainStateAccessorOptions {
+  bridge?: V3UnifiedApiBridge | null;
+  dataDir?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export type DomainRouterOptions = DomainStateAccessorOptions;
+export type DomainRouterInput = string | DomainRouterOptions | undefined;
+
+export function normalizeDomainRouterOptions(input?: DomainRouterInput): DomainRouterOptions {
+  if (typeof input === 'string') {
+    return { dataDir: input };
+  }
+  return input ?? {};
+}
+
+export interface DomainStateAccessor<T> {
+  load(accountId: string): Promise<T>;
+  mutate<R>(accountId: string, fn: (draft: T) => R): Promise<{ state: T; result: R }>;
+  mode: 'postgres' | 'file';
+}
+
+function cloneState<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function mergeWithDefaults<T>(defaults: T, loaded: unknown): T {
+  if (
+    defaults &&
+    typeof defaults === 'object' &&
+    !Array.isArray(defaults) &&
+    loaded &&
+    typeof loaded === 'object' &&
+    !Array.isArray(loaded)
+  ) {
+    return {
+      ...(defaults as Record<string, unknown>),
+      ...(loaded as Record<string, unknown>),
+    } as T;
+  }
+  return loaded === undefined || loaded === null ? defaults : (loaded as T);
+}
+
+/**
+ * Unified domain state accessor used by all v3 domain routers and Command Center.
+ * - Uses PostgreSQL via `V3UnifiedApiBridge` with optimistic `expectedRevision` whenever `bridge` is provided.
+ * - Fails closed with `ProductionPersistenceRequiredError` on load/mutate when `bridge` is absent and `NODE_ENV === 'production'`.
+ * - Falls back to `AtomicJsonStore` ONLY in non-production dev/test environments without PostgreSQL.
+ */
+export function createDomainStateAccessor<T>(
+  domain: V3UnifiedDomain,
+  fileName: string,
+  defaultState: () => T,
+  options?: DomainStateAccessorOptions,
+): DomainStateAccessor<T> {
+  const validatedDomain = assertValidUnifiedDomain(domain);
+  const bridge = options?.bridge ?? null;
+  const mode: 'postgres' | 'file' = bridge ? 'postgres' : 'file';
+
+  const assertNonProductionFileAllowed = (): void => {
+    const effectiveEnv = options?.env ?? process.env;
+    if ((effectiveEnv.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
+      throw new ProductionPersistenceRequiredError();
+    }
+  };
+
+  return {
+    mode,
+    async load(accountId: string): Promise<T> {
+      const safeAccountId = assertStrictAccountId(accountId);
+      if (bridge) {
+        const snapshot = await bridge.getDomainSnapshot<T>({
+          accountId: safeAccountId,
+          domain: validatedDomain,
+        });
+        if (!snapshot) {
+          return defaultState();
+        }
+        return mergeWithDefaults(defaultState(), cloneState(snapshot.payload));
+      }
+
+      assertNonProductionFileAllowed();
+      const store = new AtomicJsonStore<T>(fileName, defaultState, options?.dataDir);
+      return mergeWithDefaults(defaultState(), cloneState(store.read()));
+    },
+
+    async mutate<R>(accountId: string, fn: (draft: T) => R): Promise<{ state: T; result: R }> {
+      const safeAccountId = assertStrictAccountId(accountId);
+      if (bridge) {
+        const maxAttempts = 5;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          const existing = await bridge.getDomainSnapshot<T>({
+            accountId: safeAccountId,
+            domain: validatedDomain,
+          });
+          const expectedRevision = existing ? existing.revision : 0;
+          const draft = existing
+            ? mergeWithDefaults(defaultState(), cloneState(existing.payload))
+            : defaultState();
+          const result = fn(draft);
+          try {
+            await bridge.saveDomainSnapshot<T>({
+              accountId: safeAccountId,
+              domain: validatedDomain,
+              state: draft,
+              expectedRevision,
+            });
+            return { state: cloneState(draft), result };
+          } catch (err) {
+            if (err instanceof DomainRevisionConflictError && attempt < maxAttempts - 1) {
+              continue;
+            }
+            throw err;
+          }
+        }
+        throw new DomainRevisionConflictError({
+          accountId: safeAccountId,
+          domain: validatedDomain,
+          recordId: DEFAULT_SNAPSHOT_RECORD_ID,
+          expectedRevision: -1,
+          actualRevision: null,
+        });
+      }
+
+      assertNonProductionFileAllowed();
+      const store = new AtomicJsonStore<T>(fileName, defaultState, options?.dataDir);
+      let result!: R;
+      const state = store.update((rawDraft) => {
+        const merged = mergeWithDefaults(defaultState(), rawDraft);
+        if (
+          merged &&
+          typeof merged === 'object' &&
+          !Array.isArray(merged) &&
+          rawDraft &&
+          typeof rawDraft === 'object' &&
+          !Array.isArray(rawDraft)
+        ) {
+          Object.assign(rawDraft as Record<string, unknown>, merged as Record<string, unknown>);
+        }
+        result = fn(rawDraft);
+      });
+      return { state: cloneState(state), result };
+    },
+  };
+}
+
+export function mapDomainRouteError(err: unknown): {
+  status: number;
+  body: { ok: false; error: string; code?: string };
+} {
+  if (err instanceof ProductionPersistenceRequiredError) {
+    return {
+      status: 503,
+      body: { ok: false, code: err.code, error: err.message },
+    };
+  }
+  if (err instanceof DomainRevisionConflictError) {
+    return {
+      status: 409,
+      body: { ok: false, code: err.code, error: err.message },
+    };
+  }
+  return {
+    status: 500,
+    body: { ok: false, error: err instanceof Error ? err.message : 'internal_error' },
+  };
 }
 
 export default V3UnifiedApiBridge;

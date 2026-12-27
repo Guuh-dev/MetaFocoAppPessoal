@@ -7,7 +7,13 @@
  */
 
 import express from 'express';
-import { AtomicJsonStore } from '../persistence/jsonFileStore';
+import { resolveAuthenticatedAccountId } from '../auth/requestAccount';
+import {
+  createDomainStateAccessor,
+  mapDomainRouteError,
+  normalizeDomainRouterOptions,
+  type DomainRouterInput,
+} from '../persistence/v3UnifiedApiBridge';
 
 export type ObjectiveHorizon = 'annual' | 'quarterly' | 'monthly' | 'long_term';
 export type ObjectiveMetricKind =
@@ -83,76 +89,190 @@ function computeRawPercent(obj: MetaObjective): number {
   return Math.max(0, Math.min(100, Math.round((obj.currentValue / obj.targetValue) * 100)));
 }
 
-export function createObjectivesRouter(dataDir?: string): express.Router {
+const VALID_HORIZONS: ReadonlyArray<ObjectiveHorizon> = ['annual', 'quarterly', 'monthly', 'long_term'];
+const VALID_METRIC_KINDS: ReadonlyArray<ObjectiveMetricKind> = [
+  'quantity',
+  'percent',
+  'finance_cents',
+  'time_minutes',
+  'frequency',
+  'checklist',
+  'milestones',
+  'manual',
+];
+const VALID_LINKED_MODULES: ReadonlyArray<LinkedModuleRef> = [
+  'finance',
+  'study',
+  'dev',
+  'business',
+  'health',
+  'calendar',
+  'rpg',
+  'none',
+];
+
+function sanitizeMilestones(raw: unknown): ObjectiveMilestone[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 20).map((m: Partial<ObjectiveMilestone>, i: number) => ({
+    id: typeof m?.id === 'string' && m.id.trim() ? m.id.trim() : `ms_${i + 1}`,
+    title: String(m?.title ?? 'Etapa').slice(0, 80),
+    done: Boolean(m?.done),
+  }));
+}
+
+export function createObjectivesRouter(options?: DomainRouterInput): express.Router {
   const router = express.Router();
-  const store = new AtomicJsonStore<ObjectivesStoreState>(
+  const opts = normalizeDomainRouterOptions(options);
+  const accessor = createDomainStateAccessor<ObjectivesStoreState>(
+    'objectives',
     'meta-objectives.json',
     () => ({ objectives: [] }),
-    dataDir,
+    opts,
   );
 
-  router.get('/', (req, res) => {
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
-    const items = store
-      .read()
-      .objectives.filter((o) => o.accountId === accountId)
-      .map((o) => ({ ...o, progress: computeObjectiveProgress(o) }));
-    res.json({ ok: true, objectives: items });
+  router.get('/', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const state = await accessor.load(accountId);
+      const items = state.objectives
+        .filter((o) => o.accountId === accountId)
+        .map((o) => ({ ...o, progress: computeObjectiveProgress(o) }));
+      return res.json({ ok: true, objectives: items });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.post('/', (req, res) => {
+  router.post('/', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     if (!title) return res.status(400).json({ ok: false, error: 'title is required' });
     const obj: MetaObjective = {
       id: `obj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
+      accountId,
       title: title.slice(0, 120),
       category: typeof req.body?.category === 'string' ? req.body.category.slice(0, 40) : 'Geral',
-      horizon: (['annual', 'quarterly', 'monthly', 'long_term'].includes(req.body?.horizon)
-        ? req.body.horizon
-        : 'quarterly') as ObjectiveHorizon,
+      horizon: VALID_HORIZONS.includes(req.body?.horizon) ? req.body.horizon : 'quarterly',
       priority: req.body?.priority === 'high' || req.body?.priority === 'low' ? req.body.priority : 'medium',
-      metricKind: (['quantity', 'percent', 'finance_cents', 'time_minutes', 'frequency', 'checklist', 'milestones', 'manual'].includes(req.body?.metricKind)
-        ? req.body.metricKind
-        : 'percent') as ObjectiveMetricKind,
+      metricKind: VALID_METRIC_KINDS.includes(req.body?.metricKind) ? req.body.metricKind : 'percent',
       targetValue: Math.max(0, Number(req.body?.targetValue ?? 100)),
       currentValue: Math.max(0, Number(req.body?.currentValue ?? 0)),
       targetDate: typeof req.body?.targetDate === 'string' ? req.body.targetDate : undefined,
-      linkedModule: (['finance', 'study', 'dev', 'business', 'health', 'calendar', 'rpg', 'none'].includes(req.body?.linkedModule)
-        ? req.body.linkedModule
-        : 'none') as LinkedModuleRef,
+      linkedModule: VALID_LINKED_MODULES.includes(req.body?.linkedModule) ? req.body.linkedModule : 'none',
       linkedRefId: typeof req.body?.linkedRefId === 'string' ? req.body.linkedRefId : undefined,
       rewardLabel: typeof req.body?.rewardLabel === 'string' ? req.body.rewardLabel.slice(0, 80) : undefined,
-      milestones: Array.isArray(req.body?.milestones)
-        ? req.body.milestones.slice(0, 20).map((m: Partial<ObjectiveMilestone>, i: number) => ({
-            id: m.id || `ms_${i + 1}`,
-            title: String(m.title ?? 'Etapa').slice(0, 80),
-            done: Boolean(m.done),
-          }))
-        : [],
+      milestones: sanitizeMilestones(req.body?.milestones),
+      blockedReason: typeof req.body?.blockedReason === 'string' && req.body.blockedReason.trim()
+        ? req.body.blockedReason.trim().slice(0, 160)
+        : undefined,
       updatedAt: new Date().toISOString(),
     };
-    store.update((d) => { d.objectives.push(obj); });
-    return res.status(201).json({ ok: true, objective: { ...obj, progress: computeObjectiveProgress(obj) } });
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.objectives.push(obj);
+      });
+      return res.status(201).json({ ok: true, objective: { ...obj, progress: computeObjectiveProgress(obj) } });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
-  router.patch('/:id/progress', (req, res) => {
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner';
-    let updated: MetaObjective | undefined;
-    store.update((d) => {
-      const target = d.objectives.find((o) => o.id === req.params.id && o.accountId === accountId);
-      if (!target) return;
-      if (typeof req.body?.currentValue === 'number' && Number.isFinite(req.body.currentValue)) {
-        target.currentValue = Math.max(0, req.body.currentValue);
-      }
-      if (Array.isArray(req.body?.milestones)) {
-        target.milestones = req.body.milestones;
-      }
-      target.updatedAt = new Date().toISOString();
-      updated = target;
-    });
-    if (!updated) return res.status(404).json({ ok: false, error: 'objective_not_found' });
-    return res.json({ ok: true, objective: { ...updated, progress: computeObjectiveProgress(updated) } });
+  router.patch('/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: updated } = await accessor.mutate(accountId, (d) => {
+        const target = d.objectives.find((o) => o.id === req.params.id && o.accountId === accountId);
+        if (!target) return null;
+        if (typeof req.body?.title === 'string' && req.body.title.trim()) target.title = req.body.title.trim().slice(0, 120);
+        if (typeof req.body?.category === 'string') target.category = req.body.category.slice(0, 40);
+        if (VALID_HORIZONS.includes(req.body?.horizon)) target.horizon = req.body.horizon;
+        if (req.body?.priority === 'high' || req.body?.priority === 'medium' || req.body?.priority === 'low') {
+          target.priority = req.body.priority;
+        }
+        if (VALID_METRIC_KINDS.includes(req.body?.metricKind)) target.metricKind = req.body.metricKind;
+        if (typeof req.body?.targetValue === 'number' && Number.isFinite(req.body.targetValue)) {
+          target.targetValue = Math.max(0, req.body.targetValue);
+        }
+        if (typeof req.body?.currentValue === 'number' && Number.isFinite(req.body.currentValue)) {
+          target.currentValue = Math.max(0, req.body.currentValue);
+        }
+        if (typeof req.body?.targetDate === 'string') target.targetDate = req.body.targetDate;
+        if (VALID_LINKED_MODULES.includes(req.body?.linkedModule)) target.linkedModule = req.body.linkedModule;
+        if (typeof req.body?.linkedRefId === 'string') target.linkedRefId = req.body.linkedRefId;
+        if (typeof req.body?.rewardLabel === 'string') target.rewardLabel = req.body.rewardLabel.slice(0, 80);
+        if (Array.isArray(req.body?.milestones)) target.milestones = sanitizeMilestones(req.body.milestones);
+        if (req.body?.blockedReason !== undefined) {
+          target.blockedReason =
+            typeof req.body.blockedReason === 'string' && req.body.blockedReason.trim()
+              ? req.body.blockedReason.trim().slice(0, 160)
+              : undefined;
+        }
+        target.updatedAt = new Date().toISOString();
+        return { ...target };
+      });
+      if (!updated) return res.status(404).json({ ok: false, error: 'objective_not_found' });
+      return res.json({ ok: true, objective: { ...updated, progress: computeObjectiveProgress(updated) } });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.patch('/:id/progress', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: updated } = await accessor.mutate(accountId, (d) => {
+        const target = d.objectives.find((o) => o.id === req.params.id && o.accountId === accountId);
+        if (!target) return null;
+        if (typeof req.body?.currentValue === 'number' && Number.isFinite(req.body.currentValue)) {
+          target.currentValue = Math.max(0, req.body.currentValue);
+        }
+        if (Array.isArray(req.body?.milestones)) {
+          target.milestones = sanitizeMilestones(req.body.milestones);
+        }
+        if (req.body?.blockedReason !== undefined) {
+          target.blockedReason =
+            typeof req.body.blockedReason === 'string' && req.body.blockedReason.trim()
+              ? req.body.blockedReason.trim().slice(0, 160)
+              : undefined;
+        }
+        target.updatedAt = new Date().toISOString();
+        return { ...target };
+      });
+      if (!updated) return res.status(404).json({ ok: false, error: 'objective_not_found' });
+      return res.json({ ok: true, objective: { ...updated, progress: computeObjectiveProgress(updated) } });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.objectives.length;
+        d.objectives = d.objectives.filter((o) => !(o.id === req.params.id && o.accountId === accountId));
+        return d.objectives.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'objective_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
   });
 
   return router;

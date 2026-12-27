@@ -10,8 +10,14 @@
  */
 
 import express from 'express';
+import { resolveAuthenticatedAccountId } from '../auth/requestAccount';
 import { assertSafeCents, type CurrencyCode } from '../finance/financeEngine';
-import { AtomicJsonStore } from '../persistence/jsonFileStore';
+import {
+  createDomainStateAccessor,
+  mapDomainRouteError,
+  normalizeDomainRouterOptions,
+  type DomainRouterInput,
+} from '../persistence/v3UnifiedApiBridge';
 
 export type CrmStage = 'lead' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
 export type BusinessModelKind = 'one_time' | 'recurring' | 'saas' | 'white_label' | 'agency_resale';
@@ -157,111 +163,330 @@ export function convertCentsWithRate(amountCents: number, spec: ExchangeRateSpec
   return Math.round(amountCents * spec.rate);
 }
 
-export function createBusinessRouter(dataDir?: string): express.Router {
+const VALID_CRM_STAGES: ReadonlyArray<CrmStage> = [
+  'lead',
+  'qualified',
+  'proposal',
+  'negotiation',
+  'won',
+  'lost',
+];
+const VALID_REVENUE_STATUSES: ReadonlyArray<RevenueStatus> = [
+  'contracted',
+  'invoiced',
+  'received',
+  'forecast',
+  'simulated',
+];
+
+export function createBusinessRouter(options?: DomainRouterInput): express.Router {
   const router = express.Router();
-  const store = new AtomicJsonStore<BusinessStoreState>(
+  const opts = normalizeDomainRouterOptions(options);
+  const accessor = createDomainStateAccessor<BusinessStoreState>(
+    'business',
     'meta-business.json',
     () => ({ leads: [], offers: [], subscriptions: [], syncedFinanceKeys: [] }),
-    dataDir,
+    opts,
   );
 
-  router.get('/dashboard', (req, res) => {
-    const accountId = typeof req.query.accountId === 'string' ? req.query.accountId : 'owner';
-    const currency: CurrencyCode = req.query.currency === 'USD' ? 'USD' : 'BRL';
-    const state = store.read();
-    res.json({
-      ok: true,
-      metrics: computeBusinessMetrics({
-        accountId,
-        leads: state.leads,
-        subscriptions: state.subscriptions,
-        currency,
-      }),
-      leads: state.leads.filter((l) => l.accountId === accountId),
-      offers: state.offers.filter((o) => o.accountId === accountId),
-      subscriptions: state.subscriptions.filter((s) => s.accountId === accountId),
-    });
-  });
-
-  router.post('/leads', (req, res) => {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    if (!name) return res.status(400).json({ ok: false, error: 'name is required' });
+  router.get('/dashboard', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    const currency: CurrencyCode = req.query.currency === 'USD' ? 'USD' : req.query.currency === 'EUR' ? 'EUR' : 'BRL';
     try {
-      const now = new Date().toISOString();
-      const lead: BusinessLead = {
-        id: `lead_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-        name: name.slice(0, 100),
-        company: typeof req.body?.company === 'string' ? req.body.company.slice(0, 100) : undefined,
-        segment: typeof req.body?.segment === 'string' ? req.body.segment.slice(0, 80) : undefined,
-        origin: typeof req.body?.origin === 'string' ? req.body.origin.slice(0, 80) : undefined,
-        stage: (['lead', 'qualified', 'proposal', 'negotiation', 'won', 'lost'].includes(req.body?.stage) ? req.body.stage : 'lead') as CrmStage,
-        priority: req.body?.priority === 'high' || req.body?.priority === 'low' ? req.body.priority : 'medium',
-        estimatedValueCents: assertSafeCents(Number(req.body?.estimatedValueCents ?? 0)),
-        currency: req.body?.currency === 'USD' ? 'USD' : 'BRL',
-        nextAction: typeof req.body?.nextAction === 'string' ? req.body.nextAction.slice(0, 160) : undefined,
-        linkedDevProjectId: typeof req.body?.linkedDevProjectId === 'string' ? req.body.linkedDevProjectId : undefined,
-        createdAt: now,
-        updatedAt: now,
-      };
-      store.update((d) => { d.leads.push(lead); });
-      return res.status(201).json({ ok: true, lead });
+      const state = await accessor.load(accountId);
+      return res.json({
+        ok: true,
+        metrics: computeBusinessMetrics({
+          accountId,
+          leads: state.leads,
+          subscriptions: state.subscriptions,
+          currency,
+        }),
+        leads: state.leads.filter((l) => l.accountId === accountId),
+        offers: state.offers.filter((o) => o.accountId === accountId),
+        subscriptions: state.subscriptions.filter((s) => s.accountId === accountId),
+      });
     } catch (err) {
-      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_lead' });
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
     }
   });
 
-  router.post('/subscriptions', (req, res) => {
+  router.post('/leads', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name) return res.status(400).json({ ok: false, error: 'name is required' });
+    let estimatedValueCents: number;
     try {
-      const sub: BusinessSubscription = {
-        id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        accountId: typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner',
-        clientId: typeof req.body?.clientId === 'string' ? req.body.clientId : 'cli_default',
-        offerId: typeof req.body?.offerId === 'string' ? req.body.offerId : 'off_default',
-        currency: req.body?.currency === 'USD' ? 'USD' : 'BRL',
-        monthlyCents: assertSafeCents(Number(req.body?.monthlyCents ?? 0), 'monthlyCents'),
-        setupFeeCents: assertSafeCents(Number(req.body?.setupFeeCents ?? 0), 'setupFeeCents'),
-        status: req.body?.status === 'churned' || req.body?.status === 'paused' ? req.body.status : 'active',
-        revenueStatus: (['contracted', 'invoiced', 'received', 'forecast', 'simulated'].includes(req.body?.revenueStatus)
-          ? req.body.revenueStatus
-          : 'contracted') as RevenueStatus,
-        mrrMovement: req.body?.mrrMovement ?? 'new',
-        operatingCostCents: assertSafeCents(Number(req.body?.operatingCostCents ?? 0), 'operatingCostCents'),
-      };
-      store.update((d) => { d.subscriptions.push(sub); });
-      return res.status(201).json({ ok: true, subscription: sub });
+      estimatedValueCents = assertSafeCents(Number(req.body?.estimatedValueCents ?? 0), 'estimatedValueCents');
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_lead' });
+    }
+    const now = new Date().toISOString();
+    const lead: BusinessLead = {
+      id: `lead_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      accountId,
+      name: name.slice(0, 100),
+      company: typeof req.body?.company === 'string' ? req.body.company.slice(0, 100) : undefined,
+      segment: typeof req.body?.segment === 'string' ? req.body.segment.slice(0, 80) : undefined,
+      origin: typeof req.body?.origin === 'string' ? req.body.origin.slice(0, 80) : undefined,
+      stage: VALID_CRM_STAGES.includes(req.body?.stage) ? req.body.stage : 'lead',
+      priority: req.body?.priority === 'high' || req.body?.priority === 'low' ? req.body.priority : 'medium',
+      estimatedValueCents,
+      currency: req.body?.currency === 'USD' ? 'USD' : req.body?.currency === 'EUR' ? 'EUR' : 'BRL',
+      nextAction: typeof req.body?.nextAction === 'string' ? req.body.nextAction.slice(0, 160) : undefined,
+      lossReason: typeof req.body?.lossReason === 'string' ? req.body.lossReason.slice(0, 160) : undefined,
+      linkedDevProjectId: typeof req.body?.linkedDevProjectId === 'string' ? req.body.linkedDevProjectId : undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.leads.push(lead);
+      });
+      return res.status(201).json({ ok: true, lead });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.patch('/leads/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    let validatedValue: number | undefined;
+    if (req.body?.estimatedValueCents !== undefined) {
+      try {
+        validatedValue = assertSafeCents(Number(req.body.estimatedValueCents), 'estimatedValueCents');
+      } catch (err) {
+        return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_lead' });
+      }
+    }
+    try {
+      const { result: updated } = await accessor.mutate(accountId, (d) => {
+        const target = d.leads.find((l) => l.id === req.params.id && l.accountId === accountId);
+        if (!target) return null;
+        if (typeof req.body?.name === 'string' && req.body.name.trim()) target.name = req.body.name.trim().slice(0, 100);
+        if (typeof req.body?.company === 'string') target.company = req.body.company.slice(0, 100);
+        if (typeof req.body?.segment === 'string') target.segment = req.body.segment.slice(0, 80);
+        if (typeof req.body?.origin === 'string') target.origin = req.body.origin.slice(0, 80);
+        if (VALID_CRM_STAGES.includes(req.body?.stage)) target.stage = req.body.stage;
+        if (req.body?.priority === 'high' || req.body?.priority === 'medium' || req.body?.priority === 'low') {
+          target.priority = req.body.priority;
+        }
+        if (validatedValue !== undefined) target.estimatedValueCents = validatedValue;
+        if (req.body?.currency === 'BRL' || req.body?.currency === 'USD' || req.body?.currency === 'EUR') {
+          target.currency = req.body.currency;
+        }
+        if (typeof req.body?.nextAction === 'string') target.nextAction = req.body.nextAction.slice(0, 160);
+        if (typeof req.body?.lossReason === 'string') target.lossReason = req.body.lossReason.slice(0, 160);
+        if (typeof req.body?.linkedDevProjectId === 'string') target.linkedDevProjectId = req.body.linkedDevProjectId;
+        target.updatedAt = new Date().toISOString();
+        return { ...target };
+      });
+      if (!updated) return res.status(404).json({ ok: false, error: 'lead_not_found' });
+      return res.json({ ok: true, lead: updated });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/leads/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.leads.length;
+        d.leads = d.leads.filter((l) => !(l.id === req.params.id && l.accountId === accountId));
+        return d.leads.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'lead_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.post('/subscriptions', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    let monthlyCents: number;
+    let setupFeeCents: number;
+    let operatingCostCents: number;
+    try {
+      monthlyCents = assertSafeCents(Number(req.body?.monthlyCents ?? 0), 'monthlyCents');
+      setupFeeCents = assertSafeCents(Number(req.body?.setupFeeCents ?? 0), 'setupFeeCents');
+      operatingCostCents = assertSafeCents(Number(req.body?.operatingCostCents ?? 0), 'operatingCostCents');
     } catch (err) {
       return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_subscription' });
+    }
+    const sub: BusinessSubscription = {
+      id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      accountId,
+      clientId: typeof req.body?.clientId === 'string' && req.body.clientId.trim() ? req.body.clientId.trim() : 'cli_default',
+      offerId: typeof req.body?.offerId === 'string' && req.body.offerId.trim() ? req.body.offerId.trim() : 'off_default',
+      currency: req.body?.currency === 'USD' ? 'USD' : req.body?.currency === 'EUR' ? 'EUR' : 'BRL',
+      monthlyCents,
+      setupFeeCents,
+      status: req.body?.status === 'churned' || req.body?.status === 'paused' ? req.body.status : 'active',
+      revenueStatus: VALID_REVENUE_STATUSES.includes(req.body?.revenueStatus)
+        ? req.body.revenueStatus
+        : 'contracted',
+      mrrMovement: req.body?.mrrMovement ?? 'new',
+      operatingCostCents,
+    };
+    try {
+      await accessor.mutate(accountId, (d) => {
+        d.subscriptions.push(sub);
+      });
+      return res.status(201).json({ ok: true, subscription: sub });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.patch('/subscriptions/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    let monthlyCents: number | undefined;
+    let setupFeeCents: number | undefined;
+    let operatingCostCents: number | undefined;
+    let deltaCents: number | undefined;
+    try {
+      if (req.body?.monthlyCents !== undefined) monthlyCents = assertSafeCents(Number(req.body.monthlyCents), 'monthlyCents');
+      if (req.body?.setupFeeCents !== undefined) setupFeeCents = assertSafeCents(Number(req.body.setupFeeCents), 'setupFeeCents');
+      if (req.body?.operatingCostCents !== undefined) operatingCostCents = assertSafeCents(Number(req.body.operatingCostCents), 'operatingCostCents');
+      if (req.body?.deltaCents !== undefined) deltaCents = assertSafeCents(Number(req.body.deltaCents), 'deltaCents');
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'invalid_subscription' });
+    }
+    try {
+      const { result: updated } = await accessor.mutate(accountId, (d) => {
+        const target = d.subscriptions.find((s) => s.id === req.params.id && s.accountId === accountId);
+        if (!target) return null;
+        if (typeof req.body?.clientId === 'string' && req.body.clientId.trim()) target.clientId = req.body.clientId.trim();
+        if (typeof req.body?.offerId === 'string' && req.body.offerId.trim()) target.offerId = req.body.offerId.trim();
+        if (req.body?.currency === 'BRL' || req.body?.currency === 'USD' || req.body?.currency === 'EUR') {
+          target.currency = req.body.currency;
+        }
+        if (monthlyCents !== undefined) target.monthlyCents = monthlyCents;
+        if (setupFeeCents !== undefined) target.setupFeeCents = setupFeeCents;
+        if (operatingCostCents !== undefined) target.operatingCostCents = operatingCostCents;
+        if (deltaCents !== undefined) target.deltaCents = deltaCents;
+        if (req.body?.status === 'active' || req.body?.status === 'churned' || req.body?.status === 'paused') {
+          target.status = req.body.status;
+        }
+        if (VALID_REVENUE_STATUSES.includes(req.body?.revenueStatus)) {
+          target.revenueStatus = req.body.revenueStatus;
+        }
+        if (['new', 'expansion', 'contraction', 'churned', 'retained'].includes(req.body?.mrrMovement)) {
+          target.mrrMovement = req.body.mrrMovement;
+        }
+        return { ...target };
+      });
+      if (!updated) return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+      return res.json({ ok: true, subscription: updated });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  router.delete('/subscriptions/:id', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
+    try {
+      const { result: deleted } = await accessor.mutate(accountId, (d) => {
+        const before = d.subscriptions.length;
+        d.subscriptions = d.subscriptions.filter((s) => !(s.id === req.params.id && s.accountId === accountId));
+        return d.subscriptions.length < before;
+      });
+      if (!deleted) return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+      return res.json({ ok: true, deletedId: req.params.id });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
     }
   });
 
   // Idempotent preview/handoff of a received subscription payment to Finance (requires explicit user approval)
-  router.post('/subscriptions/:id/sync-finance-preview', (req, res) => {
-    const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId : 'owner';
+  router.post('/subscriptions/:id/sync-finance-preview', async (req, res) => {
+    const acct = resolveAuthenticatedAccountId(req);
+    if (!acct.ok) return res.status(403).json({ ok: false, error: acct.error });
+    const accountId = acct.accountId;
     const month = typeof req.body?.month === 'string' ? req.body.month : new Date().toISOString().slice(0, 7);
-    const state = store.read();
-    const sub = state.subscriptions.find((s) => s.id === req.params.id && s.accountId === accountId);
-    if (!sub) return res.status(404).json({ ok: false, error: 'subscription_not_found' });
-    const idempotencyKey = `${accountId}::${sub.id}::${month}`;
-    const alreadySynced = state.syncedFinanceKeys.includes(idempotencyKey);
-    if (!alreadySynced && req.body?.confirm === true) {
-      store.update((d) => { d.syncedFinanceKeys.push(idempotencyKey); });
+    const confirm = req.body?.confirm === true;
+    try {
+      const outcome = confirm
+        ? (
+            await accessor.mutate(accountId, (d) => {
+              const sub = d.subscriptions.find((s) => s.id === req.params.id && s.accountId === accountId);
+              if (!sub) return null;
+              const idempotencyKey = `${accountId}::${sub.id}::${month}`;
+              const alreadySynced = d.syncedFinanceKeys.includes(idempotencyKey);
+              if (!alreadySynced) {
+                d.syncedFinanceKeys.push(idempotencyKey);
+              }
+              return { sub: { ...sub }, idempotencyKey, alreadySynced };
+            })
+          ).result
+        : (() => null)();
+
+      if (confirm) {
+        if (!outcome) return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+        return res.json({
+          ok: true,
+          idempotencyKey: outcome.idempotencyKey,
+          alreadySynced: outcome.alreadySynced,
+          requiresApproval: false,
+          proposedFinanceEntry: {
+            accountId,
+            kind: 'income',
+            nature: outcome.sub.revenueStatus === 'received' ? 'real' : 'forecast',
+            amountCents: outcome.sub.monthlyCents,
+            currency: outcome.sub.currency,
+            sourceTag: 'recurring_revenue',
+            description: `MRR ${outcome.sub.clientId} (${month})`,
+          },
+        });
+      }
+
+      const state = await accessor.load(accountId);
+      const sub = state.subscriptions.find((s) => s.id === req.params.id && s.accountId === accountId);
+      if (!sub) return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+      const idempotencyKey = `${accountId}::${sub.id}::${month}`;
+      const alreadySynced = state.syncedFinanceKeys.includes(idempotencyKey);
+      return res.json({
+        ok: true,
+        idempotencyKey,
+        alreadySynced,
+        requiresApproval: true,
+        proposedFinanceEntry: {
+          accountId,
+          kind: 'income',
+          nature: sub.revenueStatus === 'received' ? 'real' : 'forecast',
+          amountCents: sub.monthlyCents,
+          currency: sub.currency,
+          sourceTag: 'recurring_revenue',
+          description: `MRR ${sub.clientId} (${month})`,
+        },
+      });
+    } catch (err) {
+      const mapped = mapDomainRouteError(err);
+      return res.status(mapped.status).json(mapped.body);
     }
-    return res.json({
-      ok: true,
-      idempotencyKey,
-      alreadySynced,
-      requiresApproval: req.body?.confirm !== true,
-      proposedFinanceEntry: {
-        accountId,
-        kind: 'income',
-        nature: sub.revenueStatus === 'received' ? 'real' : 'forecast',
-        amountCents: sub.monthlyCents,
-        currency: sub.currency,
-        sourceTag: 'recurring_revenue',
-        description: `MRR ${sub.clientId} (${month})`,
-      },
-    });
   });
 
   return router;
