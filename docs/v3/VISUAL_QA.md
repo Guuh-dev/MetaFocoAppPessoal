@@ -65,3 +65,10 @@
   - `glass` (Liquid Glass): **0 violations**
   - `terracotta`: **1 violation** (`color-contrast`, `serious`, 2 nodes) — tracked honestly for contrast polish.
 - **Navigable gallery:** `artifacts/qa/round-12/index.html` (`manifest.json`, `axe-report.json`).
+
+## Round 13 — Critical Liquid Glass & Terracotta Fixes (0 Axe Violations Across All 5 Themes)
+- **Date:** 2026-12-26
+- **Root cause fixed (Liquid Glass):** `[data-theme="glass"]` sets `--bg-app: transparent`; overlays (`CommandCenterView`, `V3ModulesHub`, `V3CommandOverlay`) now use opaque `--bg-outer` base layers with higher z-index (`z-[75]` / `z-[80]`), eliminating 100% of onboarding text bleed-through.
+- **Root cause fixed (Terracotta contrast):** `--accent` / `--nav-dock-pill` tightened from `#B84A2C` to `#9A391E` for WCAG AA+ contrast against white labels.
+- **Verified matrix (`http://127.0.0.1:4404`):** **80 real screenshots**, **0 / 80 horizontal overflow**, **0 Axe violations across ALL 5 themes (`obsidian`, `claude`, `sage`, `terracotta`, `glass`)**.
+- **Navigable gallery:** `artifacts/qa/round-13/index.html`.

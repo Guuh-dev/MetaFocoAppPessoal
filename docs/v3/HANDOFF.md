@@ -39,6 +39,11 @@
   - `CommandCenterView.tsx`: `z-[80]` eliminando transparência vazando do dialog de onboarding por baixo.
   - Playwright + Axe real nos 5 temas: **80 screenshots reais**, **0/80 overflow**, **0 violações Axe** em `obsidian`, `claude`, `sage`, `glass` e **1 violação real `color-contrast` em `terracotta`** (2 nodes) registrada honestamente.
   - Galeria HTML navegável em `artifacts/qa/round-12/index.html`.
+- **Rodada 13 — P24 Infraestrutura/R2 + P25 Observabilidade + Correções Críticas Visuais:**
+  - **Liquid Glass corrigido na causa raiz:** overlays usam `--bg-outer` opaco (`#050811`) em vez de `--bg-app: transparent`, eliminando vazamento de texto do onboarding.
+  - **Terracotta contraste corrigido:** `--accent` / `--nav-dock-pill` ajustado para `#9A391E` → **0 violações Axe WCAG 2.1 AA em TODOS os 5 temas (`obsidian`, `claude`, `sage`, `terracotta`, `glass`)**, **80 screenshots**, **0/80 overflow**.
+  - Swarm `obs-p25`: `server/observability/observabilityEngine.ts` + `tests/unit/observabilityP25.test.ts` (**5/5 PASS**).
+  - Swarm `infra-p24`: `server/infrastructure/r2BackupAdapter.ts` + `tests/unit/r2BackupAdapterP24.test.ts` (**6/6 PASS**) + docs `INFRASTRUCTURE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `DISASTER_RECOVERY.md`.
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.
