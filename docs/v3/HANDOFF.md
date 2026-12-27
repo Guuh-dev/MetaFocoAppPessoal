@@ -8,7 +8,7 @@
 - **Orion/P28:** ToolExecutionEngine conectado ao endpoint read-only de contexto com scope e filtro por conta; pipeline existente conectado com consentimento, custo/limite, cancelamento e provider server-side opcional. Sem provider retorna 503 honesto; mocks são identificados nos testes. Observability integrado ao middleware/API e Orion. Tavily sem provider/falha não fabrica mais referências.
 - **Gates:** lint/rules, unit 262/262, contracts 81/81, security 32/32, MCP 33 pass/2 skip (testes reais de PostgreSQL sem URL/serviço), Firestore Emulator 4/4, build:prod, release-check, secrets scan 0, Android build + 19 JVM. PWA terminal assertion falha; sem visual matrix/Android físico/PostgreSQL real nesta rodada.
 - **Performance:** entry 370.57 kB (102.86 gzip), Firebase 579.88 kB (173.86 gzip). Não refatorado; métrica anterior de FCP/DCL é amostra única e não comprova FPS.
-- **Externo:** staging e providers sem credenciais/sessões de staging disponíveis. Sem deploy, OTA, billing, produção ou instalação no aparelho. PR #167 permanece draft e sem merge. Commits novos serão locais até validação e autenticação oficial.
+- **Externo:** staging e providers sem credenciais/sessões de staging disponíveis. Sem deploy, OTA, billing, produção ou instalação no aparelho. Commits `6fa3e81`, `29ba759`, `532762c`, `e8befb9` publicados; PR #167 draft/no merge. CI #321 queued e Security #296 in progress na consulta.
 
 ### Registro histórico P27 recovery + início P28
 
