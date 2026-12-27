@@ -19,3 +19,17 @@
   5. **Integration Hub (P11):** Confirmed all 9 connectors rendered with honest non-connected statuses.
   6. **Mobile `390x844`:** Zero document-level horizontal overflow (`width: 390`), zero JS console/page errors.
 - **Host-verified screenshot artifact:** `browser_evidence/de247747-4809-412f-aa14-f0940e7cee60/final_step_24.png`
+
+## Round 9 Visual Harmonization + P16 Health + P17 Objectives
+- **Date:** 2026-12-26
+- **Branch:** `recovery/v3-foundation-gate`
+- **Local URL:** `http://127.0.0.1:4400/#v3-finance` (fresh origin avoiding stale SW cache)
+- **Key improvements:** Native editorial font (`--font-editorial` / `Newsreader`), animated `layoutId="v3-active-pill"` strip (`SPRING_SNAPPY`, reduced-motion safe), semantic theme tokens (`--pastel-*`, `--bg-hero`, `--accent-fg`) compatible with all 5 themes, contextual modal sheet (`+ Novo`, `formCount = 0` on dashboard), and new P16/P17 tabs.
+- **Verified flows (6/6 PASS):**
+  1. Finanças: editorial header, 7 pill tabs, modal sheet submission (`R$ 2.800,00`).
+  2. Saúde (P16): hydration `+ 250 ml` × 2 = `500 ml`, sleep `—`, honest non-medical disclaimer.
+  3. Objetivos (P17): created `"Concluir META 3.0"` `6/10` → `60%` observed progress, persisted across reload.
+  4. Mobile `390x844`: zero document horizontal overflow, zero console/page errors.
+- **Host-verified BEFORE/AFTER artifacts:**
+  - Before (Round 8): `browser_evidence/de247747-4809-412f-aa14-f0940e7cee60/final_step_24.png`
+  - After (Round 9): `browser_evidence/cb314e2d-e5fa-403e-8205-a5bdd6eca992/final_step_26.png`
