@@ -2,8 +2,8 @@
 
 ## Current session state
 
-- **Date:** 2026-12-26
-- **Working branch (local only):** `recovery/v3-foundation-gate`
+- **Date:** 2026-12-27
+- **Working branch (PR Draft #167 → `develop/v3`):** `recovery/v3-foundation-gate`
 - **Remote base:** `origin/develop/v3` at `affa775484e04d2d5a1a92373cef15ded6d87100` (`fix(ci): pin Bun 1.4.0 for lockfile compatibility`)
 - **Latest local commits on top of `74cd4d6`:**
   - `5a78bf7` — `fix(v3): repair P6/P7 module imports, types, model chains, and unit tests`
@@ -49,6 +49,17 @@
   - Swarm `pg-bridge`: `server/persistence/v3UnifiedApiBridge.ts` + `tests/unit/v3UnifiedApiBridge.test.ts` (**4/4 PASS em PostgreSQL 16 real**, cobrindo os 8 domínios e fail-closed em produção sem `DATABASE_URL`).
   - Localização PT-BR completa, pluralização natural, remoção de `RODADA 10`/flashcard demo/nome hardcoded, aproveitamento desktop (`max-w-4xl`/`max-w-6xl`) e profundidade sutil no Liquid Glass.
   - Playwright + Axe (`http://127.0.0.1:4405`): **80 screenshots**, **0/80 overflow**, **0 violações Axe nos 5 temas**, ZIP `round-13.5-visual-qa.zip` (`7.41 MB`).
+- **Rodada 13.6 — Integration Lockdown & META Spaces (Full-Stack PG16 + Workspaces Independentes):**
+  - **Unidade A (Swarm `pg-routers`):** todos os 9 roteadores (`finance`, `study`, `dev`, `business`, `health`, `objectives`, `rpg`, `discovery`, `command-center`) conectados efetivamente ao `V3UnifiedApiBridge` (`V3DomainPgRepository` / PostgreSQL 16) via `createDomainStateAccessor`, com `resolveAuthenticatedAccountId`, CRUD completo, fail-closed em produção sem PostgreSQL e `server.ts` inicializando/migrando o bridge no boot.
+  - **Unidade B (Swarm `spaces-ui` + integração `App.tsx` / `CommandCenterView.tsx` / `V3CommandOverlay.tsx`):**
+    - `src/services/v3ApiClient.ts`: cliente HTTP autenticado único para todos os 9 domínios (zero `localStorage` como fonte de verdade, zero API key hardcoded).
+    - **META Spaces independentes:** `SpacesLauncher.tsx` (*"SEU UNIVERSO / Espaços"*), `WorkspaceShell.tsx` (sidebar recolhível de favoritos no desktop + barra nativa mobile com voltar, pills com `role="tablist"` e `BottomSheetModal`), `FinanceWorkspace.tsx`, `StudyWorkspace.tsx`, `DevWorkspace.tsx`, `BusinessWorkspace.tsx`, `HealthWorkspace.tsx`, `ObjectivesWorkspace.tsx`, `OrionDiscoveryView.tsx`.
+    - `CommandCenterView.tsx`: conectado a `GET /api/command-center/briefing` (fonte `postgresql_v3_bridge`), saudação corrigida (`"Bom dia."` sem `"Você"` quando o nome está ausente).
+    - `V3CommandOverlay.tsx` (`#v3-rpg`): conectado a `/api/rpg/*`; montagem condicional de `V3ModulesHub`/`V3CommandOverlay` garantindo zero gravação em `meta_v3_hub_local_v2`.
+  - **Prova real Full-Stack E2E em PostgreSQL 16 (`tests/e2e/v3_pg16_full_integration.test.ts` + Playwright live):**
+    - `v3_pg16_full_integration.test.ts` + `v3_endpoints_smoke.test.ts`: **10/10 PASS** em PostgreSQL 16 real (CRUD nos 9 roteadores, restart, isolamento entre contas, bloqueio 403 anti-spoofing, fail-closed sem PG em produção).
+    - Playwright live (`http://127.0.0.1:4406` contra PG16): **13/13 checks PASS** (criação de lançamento via UI → HTTP 201 → leitura em 2º contexto isolado → edição HTTP 200 → restart completo de `server.mjs` → durabilidade em 3º contexto → Command Center lendo PG16 → isolamento entre contas → zero `meta_v3_hub_local_v2`).
+    - Visual QA + Axe WCAG 2.1 AA: **90/90 screenshots** (9 superfícies × 5 temas × desktop/mobile), **0 overflow**, **0 erros de console/página/API**, **0 violações Axe nos 5 temas** (`#v3-spaces`, `#v3-command`, `#v3-finance`), ZIP `round-13.6-visual-qa.zip` (`7.55 MB`).
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.

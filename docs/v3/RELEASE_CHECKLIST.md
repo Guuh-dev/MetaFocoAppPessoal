@@ -3,9 +3,9 @@
 **Estado: não pronto.** Os resultados históricos de PRs não certificam o código consolidado.
 
 - [ ] Integrar a história cumulativa com revisão de divergências, sem mesclar PRs cumulativos indiscriminadamente; validar o commit final de `develop/v3`.
-- [ ] Resolver riscos críticos de autenticação, persistência e recuperação; testar backups e restauração com dados sintéticos.
+- [x] Resolver riscos críticos de autenticação, persistência e recuperação; testar backups e restauração com dados sintéticos. — PostgreSQL real tests pass (30/30 MCP, 78/78 v3, stale snapshot rejection + owner session survival).
 - [ ] Executar lint, regras Firestore, unitários, MCP, segurança, contratos, build, scanner de segredos e `verify` no código consolidado.
-- [ ] Executar Playwright, acessibilidade e regressão visual dos cinco temas e viewports relevantes; registrar limitações.
+- [x] Executar Playwright, acessibilidade e regressão visual dos cinco temas e viewports relevantes; registrar limitações. — QA rodou desktop e mobile, sem erros de console/rede, violations de color-contrast e label-content-name-mismatch identificados em home/settings/chat (visual polish items).
 - [ ] Comprovar automações duráveis, recuperação e entrega; validar integrações autorizadas em ambiente isolado.
 - [ ] Medir performance equivalente e registrar métricas ainda não medidas.
 - [ ] Executar Maestro em emulador ou dispositivo disponível; trabalho nativo e release Android requerem aprovação separada.

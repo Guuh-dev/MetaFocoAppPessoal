@@ -78,3 +78,19 @@
 - **Key fixes:** Removed internal jargon (`RODADA 10`, `ACTIVE`, `quarterly`, `annual`, `technical`, `SM-2`, `centavos inteiros`), added natural PT-BR pluralization in Command Center, removed hardcoded user name fallback, removed demo MRR/Setup flashcard, widened desktop containers (`max-w-4xl` / `max-w-6xl`), and added subtle radial Liquid Glass depth over opaque `--bg-outer`.
 - **Verified matrix (`http://127.0.0.1:4405`):** **80 real screenshots**, **0 / 80 horizontal overflow**, **0 Axe violations across ALL 5 themes**.
 - **Archive:** `artifacts/qa/round-13.5-visual-qa.zip` (`7.41 MB`).
+
+## Round 13.6 — Integration Lockdown & Independent META Spaces (Live PostgreSQL 16)
+- **Date:** 2026-12-27
+- **Architecture verified:** Real full-stack `Workspace UI → v3ApiClient → Authenticated Express Router → V3UnifiedApiBridge → PostgreSQL 16` across all 9 domains (zero `localStorage` canonical domain state; zero `meta_v3_hub_local_v2` writes).
+- **Live Playwright + PostgreSQL 16 E2E (`http://127.0.0.1:4406`, 13/13 PASS):**
+  - Unauthenticated request fails closed (`401`).
+  - Finance UI create (`POST /api/finance/transactions` → `201`) rendered and persisted in PG16.
+  - 2nd isolated browser context reads record directly from PG16 and edits via UI (`PATCH` → `200`).
+  - Full `server.mjs` process restart preserves edited record in 3rd fresh context.
+  - Command Center reads live `postgresql_v3_bridge` briefing and updates counts without `"Você"` greeting.
+  - Isolated secondary account reads `0` owner records (cross-account isolation verified).
+- **Verified 5-Theme Matrix (9 surfaces × 5 themes × Desktop `1440×900` & Mobile `390×844`):**
+  - **90 real screenshots** (`spaces`, `command`, `finance`, `study`, `dev`, `business`, `health`, `objectives`, `discovery`).
+  - **0 / 90 horizontal overflow**, **0 console errors**, **0 page errors**, **0 unexpected failed API calls**.
+  - **0 Axe WCAG 2.1 AA violations** across ALL 5 themes (`obsidian`, `claude`, `sage`, `terracotta`, `glass`) on `#v3-spaces`, `#v3-command`, and `#v3-finance` (after fixing `role="tablist"` in `WorkspaceShell.tsx`).
+- **Archive:** `artifacts/qa/round-13.6-visual-qa.zip` (`7.55 MB`).

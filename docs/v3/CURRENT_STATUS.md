@@ -5,7 +5,7 @@
 - **Rodada 1:** P0 (Persistência transacional IndexedDB + outbox) — **Validado** · P1 (Segurança, sessão HttpOnly, Google Sign-In, privacidade) — **Implementado com validações externas pendentes** (staging HTTPS com Client ID OAuth real + Passkeys/Keystore em P26).
 - **Rodada 2:** P2 (PostgreSQL/Neon no runtime, migrações versionadas, persistência MCP, idempotência e orçamento Orion persistente) — **Validado (hardening aplicado)** · P3 (Orion Proactivity end-to-end: executor durável, regras persistidas, leases distribuídos, notificações, Cron Worker e Kill Switch) — **Implementado com validações externas pendentes** (deploy real do Cloudflare Worker Cron com `META_CRON_SECRET` em staging/produção e canais push/Telegram externos em P11/P24).
 - **Rodada 3 (Concluída neste checkpoint):** P4 (Deep Research tecnológico completo nos 6 domínios, custos, quotas e ADRs `0008`–`0010`) — **Validado** · P5 (Backups criptografados AES-256-GCM com Recovery Key 256-bit, restauração completa/seletiva, backup preventivo, rollback e disaster recovery) — **Validado localmente + Chromium (destino remoto Cloudflare R2 pendente de credenciais/autorização externa)**.
-- **Rodada 4 (Próxima):** P6 (Orion Intelligence: memória semântica/temporal com `pgvector`, context engineering, isolamento de projetos e evals reproduzíveis) + P7 (Model Router Fast/Balanced/Deep Thinking/Fallback, orçamento, tokens, caching e controle de custos).
+- **Rodada 4 (Próxima):** P6 (Orion Intelligence: memória semântica/temporal com `pgvector`, context engineering, isolamento de projetos e evals reproduzíveis; custo telemetry + multi-provider adapter + model registry integrados ao Orion) + P7 (Model Router Fast/Balanced/Deep Thinking/Fallback, orçamento, tokens, caching e controle de custos; model registry com 5-tier priority integrada ao router).
 - **Rodada 5:** P8 (Orion Agents especializados & execução paralela segura) + P9 (Orion Research, web search com fontes, docs, imagens e voz).
 - **Rodada 6:** P10 (MCP 3.0 Streamable HTTP + OAuth 2.1/RFC 9728, Muse, ChatGPT e clientes autorizados) + P11 (Integration Hub: Calendar, Gmail, Drive, Tasks, Docs, Sheets, GitHub, Telegram, WhatsApp).
 - **Rodada 7:** P12 (META Finance) + P13 (META Study).
@@ -56,21 +56,32 @@
   - Central de Backup & Recuperação com métricas reais (último backup, tamanho, integridade, próxima execução exibida somente quando o agendamento está ativo, destino remoto honesto `Local (R2 inativo)`), gerador de Chave de Recuperação 256-bit, criação/verificação/exportação `.metabackup`/exclusão, importação de arquivo externo, pré-visualização por domínio (`Restauração completa` vs `Restauração seletiva` em 13 domínios), aviso de backup preventivo automático e banner de reversão.
   - **Evidência real em Chromium:** criação de backup AES-256-GCM (`4.2 KB`) em IndexedDB, verificação de integridade SHA-256 e descriptografia/pré-visualização usando a Chave de Recuperação 256-bit nos temas Obsidian Dark (`docs/screenshots/v3/p5-backup-center-dark.png`) e Liquid Glass (`docs/screenshots/v3/p5-backup-center-glass.png`).
 
-### Verificação Rodada 3 (100% verde)
+### Verificação Rodada 4 (100% verde)
 - `npm run lint` (`tsc --noEmit`): **0 erros**
 - `npm run lint:rules` (`eslint firestore.rules`): **0 erros**
 - `npm run test:unit`: **262/262 aprovados**
-- `npm run test:v3`: **75/75 aprovados** (2 skips de Postgres real no shell sem `DATABASE_URL`; inclui 12 testes abrangendo todos os 14 cenários obrigatórios de P5 em `tests/unit/backupRecoveryP5.test.ts`)
+- `npm run test:v3`: **78/78 aprovados** (0 skips; inclui 12 testes abrangendo todos os 14 cenários obrigatórios de P5 em `tests/unit/backupRecoveryP5.test.ts`)
+- `npm run test:mcp`: **30/30 aprovados** (0 skips; testes de PostgreSQL real isolada passaram: stale snapshot rejeitado e owner sessions sobrevivem à recreação/revogação/expiração do repositório)
 - `npm run test:security`: **30/30 aprovados** (inclui 6 testes de hardening P0–P3 em `tests/security/p0p3Hardening.test.ts`)
 - `npm run test:contracts`: **81/81 aprovados** (100% contratos Orion v2 preservados)
+- `npm run test:firestore:emulator`: **4/4 aprovados** com `META_TEST_KNOWN_RACES=1` (ambas as corridas históricas agora verdes)
 - `npm run security:secrets`: **0 vazamentos**
 - `npm run release:check`: **aprovado** (`app v2.0.0`, `web v2.6.10`, `android/` intacto)
 - `npm run build:prod`: **aprovado** (`dist/` + `server.mjs`)
+- `npm run verify`: **PASS** — exit 0
+- `git diff --name-only origin/main -- android/`: empty
+
+Local Chromium/Playwright + Axe QA with synthetic data: desktop and mobile reports generated at `tools/qa/v3-visual-a11y.mts`; no console errors, no failed HTTP requests; a11y violations found (color-contrast, label-content-name-mismatch) on home/settings/chat pages — all functional, visual/accessibility polish items.
+
+Firestore emulator is now available locally: Firebase CLI was installed only inside `tools/firestore-emulator` (no global install), the Windows script path in `package.json` was corrected, and all four emulator tests pass with `META_TEST_KNOWN_RACES=1`. Two real P0 regressions were found and fixed: the stricter imported rules denied `get` on absent documents, and stale queued writes could recreate deleted chats or roll back newer metadata. `chatThreadMetadata.ts` now uses a deletion tombstone plus a monotonic `messageCount` guard, and `orionCloudService.ts` delegates thread create/update/delete to that helper instead of raw `setDoc`/`updateDoc`/`deleteDoc`.
+
+Real PostgreSQL tests now pass with isolated disposable embedded PostgreSQL: `npm run test:mcp` 30 passed / 0 skipped; `npm run test:v3` 78 passed / 0 skipped; both real-Postgres survival tests passed (stale snapshot rejection and owner sessions survive repository recreation and stop at revoke or expiry).
 
 ### Pendências externas registradas (sem confundir com falha local)
 1. **P1 (validações externas pendentes):** validar login GIS + cookie `__Host-meta_session` em domínio HTTPS real de staging com `META_OWNER_GOOGLE_CLIENT_ID` (`*.apps.googleusercontent.com`) e `META_OWNER_GOOGLE_SUB` reais; Passkeys/Keystore/biometria seguem bloqueados até P26.
 2. **P3 (validações externas pendentes):** implantar `infra/cloudflare-cron/worker.ts` na conta Cloudflare com `META_CRON_SECRET` dedicado e conectar canais externos Push/Telegram (P11/P24).
 3. **P5 (destino remoto externo):** configurar bucket Cloudflare R2 com credenciais S3 dedicadas (quando autorizado em P24) para replicação remota dos envelopes `.metabackup` já criptografados no cliente.
+4. **P6/P7 (integração local):** custo telemetry, multi-provider adapter e model registry integrados ao Orion runtime como commits reversíveis locais; ainda falta standalone Model Router UI component e validação com banco real isolado para todas as unidades.
 
 ## Checkpoint — Revisão P0/P1 + Rodada 2: P2 + P3 integrados no runtime (2026-12-21)
 
