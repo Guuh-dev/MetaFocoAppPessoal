@@ -94,11 +94,12 @@ test('v3 smoke: /api/orion/intelligence endpoints enforce injection, SSRF, hones
 });
 
 test('v3 smoke: /api/finance and /api/study endpoints work end-to-end', async () => {
+  const acc = `smoke_fin_${Date.now()}`;
   const txRes = await fetch(url('/api/finance/transactions'), {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({
-      accountId: 'smoke_acc',
+      accountId: acc,
       kind: 'income',
       amountCents: 250000,
       description: 'Projeto web',
@@ -107,7 +108,7 @@ test('v3 smoke: /api/finance and /api/study endpoints work end-to-end', async ()
   });
   assert.equal(txRes.status, 201);
 
-  const sumRes = await fetch(url('/api/finance/summary?accountId=smoke_acc'), { headers: authHeaders() });
+  const sumRes = await fetch(url(`/api/finance/summary?accountId=${acc}`), { headers: authHeaders() });
   assert.equal(sumRes.status, 200);
   const sumBody = (await sumRes.json()) as { summary: { realCashFlow: { incomeCents: number } } };
   assert.equal(sumBody.summary.realCashFlow.incomeCents, 250000);
@@ -182,4 +183,33 @@ test('v3 smoke: /api/dev and /api/business work end-to-end with MRR & idempotent
   });
   const p2 = (await preview2.json()) as { alreadySynced: boolean };
   assert.equal(p2.alreadySynced, true);
+});
+
+test('v3 smoke: /api/health-module and /api/objectives enforce auth and persist cleanly', async () => {
+  assert.equal((await fetch(url('/api/health-module/dashboard'))).status, 401);
+  assert.equal((await fetch(url('/api/objectives'))).status, 401);
+
+  const hydRes = await fetch(url('/api/health-module/hydration'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: 'smoke_acc', amountMl: 500 }),
+  });
+  assert.equal(hydRes.status, 201);
+
+  const objRes = await fetch(url('/api/objectives'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({
+      accountId: 'smoke_acc',
+      title: 'Meta Trimestral',
+      horizon: 'quarterly',
+      metricKind: 'quantity',
+      currentValue: 3,
+      targetValue: 10,
+      linkedModule: 'study',
+    }),
+  });
+  assert.equal(objRes.status, 201);
+  const objBody = (await objRes.json()) as { objective: { progress: { percent: number } } };
+  assert.equal(objBody.objective.progress.percent, 30);
 });
