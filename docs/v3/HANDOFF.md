@@ -9,7 +9,12 @@
   - `5a78bf7` — `fix(v3): repair P6/P7 module imports, types, model chains, and unit tests`
   - `bec6ebc` — `docs(v3): record Checkpoint A gate verification and blockers`
   - `a1b87cc` — `docs(v3): update HANDOFF and CHECKPOINT_A for P6-P9 local completion`
-  - + commits desta rodada (integração runtime P6–P9 em `agentLoop.ts` + `runtimeBridge.ts`, hardening SSRF/magic bytes/cache, P10 MCP 3.0 `capabilitiesRegistry.ts`, P11 Integration Hub `integrationHub.ts`, rotas reais em `server.ts`, suíte `mcp3AndIntegrationHubP10P11.test.ts` e atualização de docs).
+  - `9545206` — `docs(v3): record PostgreSQL 16 validation and P10-P11 status in HANDOFF`
+  - + commits desta rodada (P12 `server/finance/financeEngine.ts` + `/api/finance`, P13 `server/study/studyEngine.ts` + `/api/study`, suíte `financeAndStudyP12P13.test.ts` e smoke HTTP real `v3_endpoints_smoke.test.ts`).
+- **P12 Finance & P13 Study (locais):**
+  - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
+  - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.
+  - Smoke HTTP real (`tests/e2e/v3_endpoints_smoke.test.ts`): **5/5 PASS** comprovando `401` fail-closed sem auth e funcionamento autenticado de `/api/mcp/capabilities`, `/api/integrations`, `/api/orion/intelligence/*`, `/api/finance/*` e `/api/study/*`.
 - **PostgreSQL 16 local isolado:** validado com `embedded-postgres@16.16.0-beta.19` em `C:\Users\Gusta\.gemini\antigravity\scratch\meta-pg16` (`127.0.0.1:54399/meta_mcp_test`, zero admin/UAC, zero custo) → `npm run test:mcp` **30/30 PASS, 0 skipped** (rejeição de snapshot stale + persistência/revogação/expiração de sessões owner em Postgres 16 real).
 - **P10 MCP 3.0 & P11 Integration Hub (locais):**
   - P10: `server/mcp/capabilitiesRegistry.ts` exposto em `GET /api/mcp/capabilities` (manifesto canônico de segurança, ferramentas, recursos e compatibilidade honesta para Muse, ChatGPT, Claude e generic MCP).
