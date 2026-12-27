@@ -86,7 +86,7 @@
 
 ## 5. Limitações Conhecidas & Pendências Externas
 
-- **PR #167:** aberto, draft, head `fb5f61c`, base `develop/v3`; checks CI e segurança verdes no head publicado. Nenhum merge executado.
+- **PR #167:** aberto, draft, base `develop/v3`, vinculado à Issue `#168`; a CI e o check de segurança estavam verdes em `cd38fe7`. Nenhum merge executado.
 - **P26 (parcial):** JDK 21 e Android SDK 36 instalados fora do checkout em `C:\Users\Gusta\.gemini\antigravity\scratch\meta-v3-local-toolchain`; `assembleDebug` passou. O APK tem applicationId `app.metafoco.android.v3debug`, `versionCode=2` e `versionName=2.0.0`. Não instalado em dispositivo; não há emulador disponível. Keystore, biometria, Health Connect e notificações reais continuam pendentes. O scanner agora permite apenas a chave Firebase client configurada nos assets Android gerados; regressão negativa para outra chave passou.
 - **P27 (parcial):** build PWA gerou manifest e Service Worker com 50 entradas (~2,30 MiB). Chrome real em viewport 390×844 confirmou controle pelo SW, atualização do precache entre duas builds, disponibilidade do bundle atualizado após reload offline e preservação de um sentinel de `localStorage`, sem erros JS. Evidências sintéticas: `artifacts/qa/round-p26-p27/`. O prompt de instalação nativo do Chrome não foi validado.
 - **Risco OTA High:** o manifesto atual valida SHA-256 do ZIP, mas não tem assinatura assimétrica nem verificação por chave pública confiável. SHA-256 detecta corrupção, não autenticidade. OTA não foi publicada; assinatura e rollback precisam de implementação e testes antes de qualquer release.
