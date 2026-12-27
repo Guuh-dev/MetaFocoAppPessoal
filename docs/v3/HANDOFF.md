@@ -8,6 +8,19 @@
 - P28 inicial: correção High vincula `ownerSession.sub` à conta autenticada e bloqueia divergência em Finance e Orion (403); segurança 32/32 e lint passaram. Removido o probe Firestore disparado no import, mas fluxos de Auth/Firestore ainda podem comunicar externamente. Orion pipeline, ToolExecutionEngine e observability engine não têm callsite de runtime identificado; Research sem provider retorna indisponibilidade honesta. Detalhes em `CURRENT_STATUS.md`.
 - Android: Galaxy A16 não conectado/autorizado; nenhum APK instalado. Para retomar, conectar USB, habilitar Depuração USB e autorizar ADB. Identificador debug `app.metafoco.android.v3debug`; minSdk 24. Emulator bloqueado por virtualização ausente/imagem inexistente; build fresco também precisa JDK 21 (host tem JDK 17). Não alterar BIOS/Windows.
 - Health Connect oficial requer `minSdk 26`; serviço fica disponível a partir do API 28. Elevar o mínimo exclui Android 7/API 24–25. Decisão técnica do proprietário: aceitar minSdk 26 para a integração oficial ou manter 24 e adiar Health Connect. Não usar override de manifest.
+- Retomada ADB segura (não executar instalação sem autorização):
+  ```powershell
+  $adb = "$env:USERPROFILE\.gemini\antigravity\scratch\meta-v3-local-toolchain\android-sdk\platform-tools\adb.exe"
+  & $adb devices -l
+  & $adb reverse tcp:3000 tcp:3000
+  # apenas após autorização explícita para instalar o build debug isolado:
+  # & $adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
+  # & $adb shell monkey -p app.metafoco.android.v3debug 1
+  # & $adb logcat -s AndroidRuntime Capacitor/Console
+  # & $adb reverse --remove tcp:3000
+  ```
+  Usar somente backend local sintético em porta 3000; `adb reverse` expõe esse backend apenas ao aparelho conectado e não muda o APK de produção. Validar com dataset sintético: Keystore/biometria registrada, haptics, notificações, deep link, back/teclado/safe areas, foreground/background, encerramento forçado/reabertura, offline/reconexão e OTA assinada/rollback. Não enviar saúde pessoal a serviço externo.
+- Ambiente host: `npm run android:build:debug` gerou bundle web, mas o wrapper npm no Windows tentou chamar `./gradlew`; execução direta de `gradlew.bat assembleDebug` não passou por falta de SDK path configurado no primeiro comando e depois por JDK 21 ausente (host tem JDK 17). O APK debug já existente é anterior a esta tentativa; não foi instalado.
 - Não commitado nem enviado nesta etapa; PR #167 segue draft, sem merge.
 
 > [!IMPORTANT]
