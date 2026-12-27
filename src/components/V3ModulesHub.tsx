@@ -1,18 +1,35 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Briefcase,
   Code2,
-  GraduationCap,
-  Layers,
-  Plug,
-  Wallet,
-  X,
   Download,
+  Droplets,
+  Dumbbell,
+  GraduationCap,
+  HeartPulse,
+  Moon,
+  Plug,
   Plus,
   RefreshCw,
+  Target,
+  Wallet,
+  X,
 } from 'lucide-react';
+import {
+  META_EASE,
+  ORION_SHEET_TRANSITION,
+  SPRING_SNAPPY,
+} from './MotionPrimitives';
 
-export type V3ModuleTab = 'finance' | 'study' | 'dev' | 'business' | 'integrations';
+export type V3ModuleTab =
+  | 'finance'
+  | 'study'
+  | 'dev'
+  | 'business'
+  | 'health'
+  | 'objectives'
+  | 'integrations';
 
 interface V3ModulesHubProps {
   open: boolean;
@@ -32,7 +49,6 @@ interface FinanceTxItem {
 interface StudySubjectItem {
   id: string;
   name: string;
-  gradePolicy: 'weighted_average' | 'arithmetic_average' | 'sum_points';
   passingGrade: number;
 }
 
@@ -53,15 +69,6 @@ interface DevProjectItem {
   status: string;
 }
 
-interface BusinessLeadItem {
-  id: string;
-  name: string;
-  company?: string;
-  stage: string;
-  estimatedValueCents: number;
-  currency: 'BRL' | 'USD';
-}
-
 interface BusinessSubItem {
   id: string;
   clientId: string;
@@ -69,6 +76,22 @@ interface BusinessSubItem {
   setupFeeCents: number;
   currency: 'BRL' | 'USD';
   status: string;
+}
+
+interface HealthWorkoutItem {
+  id: string;
+  title: string;
+  durationMinutes: number;
+  date: string;
+}
+
+interface ObjectiveItem {
+  id: string;
+  title: string;
+  horizon: 'annual' | 'quarterly' | 'monthly' | 'long_term';
+  linkedModule: string;
+  currentValue: number;
+  targetValue: number;
 }
 
 interface IntegrationItem {
@@ -79,7 +102,7 @@ interface IntegrationItem {
   platformNote: string;
 }
 
-const STORAGE_KEY = 'meta_v3_hub_local_v1';
+const STORAGE_KEY = 'meta_v3_hub_local_v2';
 
 function formatBrl(cents: number): string {
   const sign = cents < 0 ? '-' : '';
@@ -89,30 +112,41 @@ function formatBrl(cents: number): string {
   return `${sign}R$ ${String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${frac}`;
 }
 
+const TAB_META: Array<{ id: V3ModuleTab; label: string; subtitle: string; icon: React.ReactNode }> = [
+  { id: 'finance', label: 'Finanças', subtitle: 'Fluxo de caixa em centavos inteiros', icon: <Wallet size={14} /> },
+  { id: 'study', label: 'Estudos', subtitle: 'Disciplinas e repetição espaçada SM-2', icon: <GraduationCap size={14} /> },
+  { id: 'dev', label: 'Dev', subtitle: 'Projetos, stack e handoffs de IA', icon: <Code2 size={14} /> },
+  { id: 'business', label: 'Negócios', subtitle: 'MRR, ARR e pipeline comercial', icon: <Briefcase size={14} /> },
+  { id: 'health', label: 'Saúde', subtitle: 'Sono, hidratação e treinos registrados', icon: <HeartPulse size={14} /> },
+  { id: 'objectives', label: 'Objetivos', subtitle: 'Metas determinísticas multi-horizonte', icon: <Target size={14} /> },
+  { id: 'integrations', label: 'Conectores', subtitle: 'Integration Hub & MCP 3.0', icon: <Plug size={14} /> },
+];
+
 export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
   open,
   initialTab = 'finance',
   onClose,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [tab, setTab] = useState<V3ModuleTab>(initialTab);
-  const [syncNotice, setSyncNotice] = useState<string>('Modo local persistido (conectado ao backend quando autenticado).');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [syncBadge, setSyncBadge] = useState<'local' | 'synced'>('local');
 
-  // Finance state
+  // Module states
   const [txs, setTxs] = useState<FinanceTxItem[]>([]);
   const [txDesc, setTxDesc] = useState('');
   const [txAmount, setTxAmount] = useState('');
   const [txKind, setTxKind] = useState<'income' | 'expense' | 'transfer'>('income');
   const [txCat, setTxCat] = useState('Projetos');
-  const [txError, setTxError] = useState('');
+  const [formError, setFormError] = useState('');
 
-  // Study state
   const [subjects, setSubjects] = useState<StudySubjectItem[]>([]);
   const [subjectName, setSubjectName] = useState('');
   const [cards, setCards] = useState<StudyCardItem[]>([
     {
       id: 'fc_seed_1',
       front: 'Qual a diferença entre MRR e Setup Fee?',
-      back: 'MRR mede receita recorrente mensal; setup fee é cobrança única e não entra no MRR.',
+      back: 'MRR mede receita recorrente mensal; setup fee é cobrança única e nunca entra no MRR.',
       repetitions: 0,
       intervalDays: 0,
       easeFactor: 2.5,
@@ -120,22 +154,28 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
   ]);
   const [showCardBack, setShowCardBack] = useState(false);
 
-  // Dev state
   const [projects, setProjects] = useState<DevProjectItem[]>([]);
   const [projName, setProjName] = useState('');
   const [projStack, setProjStack] = useState('React, TypeScript, PostgreSQL');
 
-  // Business state
-  const [leads, setLeads] = useState<BusinessLeadItem[]>([]);
-  const [leadName, setLeadName] = useState('');
-  const [leadCompany, setLeadCompany] = useState('');
-  const [leadValue, setLeadValue] = useState('');
   const [subs, setSubs] = useState<BusinessSubItem[]>([]);
   const [subClient, setSubClient] = useState('');
   const [subMonthly, setSubMonthly] = useState('');
   const [subSetup, setSubSetup] = useState('');
 
-  // Integrations state
+  const [hydrationMl, setHydrationMl] = useState(0);
+  const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
+  const [sleepHoursInput, setSleepHoursInput] = useState('7.5');
+  const [workouts, setWorkouts] = useState<HealthWorkoutItem[]>([]);
+  const [workoutTitle, setWorkoutTitle] = useState('');
+
+  const [objectives, setObjectives] = useState<ObjectiveItem[]>([]);
+  const [objTitle, setObjTitle] = useState('');
+  const [objTarget, setObjTarget] = useState('100');
+  const [objCurrent, setObjCurrent] = useState('0');
+  const [objHorizon, setObjHorizon] = useState<ObjectiveItem['horizon']>('quarterly');
+  const [objModule, setObjModule] = useState('finance');
+
   const [connectors, setConnectors] = useState<IntegrationItem[]>([
     { id: 'google_calendar', name: 'Google Calendar', status: 'implemented', configured: false, platformNote: 'Preserva fluxo HITL. Aguarda OAuth HTTPS staging.' },
     { id: 'gmail', name: 'Gmail', status: 'unavailable', configured: false, platformNote: 'Envio real bloqueado sem OAuth staging.' },
@@ -150,23 +190,27 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
   useEffect(() => {
     setTab(initialTab);
+    setSheetOpen(false);
+    setFormError('');
   }, [initialTab]);
 
   // Hydrate persisted local state
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.txs)) setTxs(parsed.txs);
-        if (Array.isArray(parsed.subjects)) setSubjects(parsed.subjects);
-        if (Array.isArray(parsed.cards) && parsed.cards.length > 0) setCards(parsed.cards);
-        if (Array.isArray(parsed.projects)) setProjects(parsed.projects);
-        if (Array.isArray(parsed.leads)) setLeads(parsed.leads);
-        if (Array.isArray(parsed.subs)) setSubs(parsed.subs);
-      }
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (Array.isArray(p.txs)) setTxs(p.txs);
+      if (Array.isArray(p.subjects)) setSubjects(p.subjects);
+      if (Array.isArray(p.cards) && p.cards.length > 0) setCards(p.cards);
+      if (Array.isArray(p.projects)) setProjects(p.projects);
+      if (Array.isArray(p.subs)) setSubs(p.subs);
+      if (typeof p.hydrationMl === 'number') setHydrationMl(p.hydrationMl);
+      if (typeof p.sleepMinutes === 'number') setSleepMinutes(p.sleepMinutes);
+      if (Array.isArray(p.workouts)) setWorkouts(p.workouts);
+      if (Array.isArray(p.objectives)) setObjectives(p.objectives);
     } catch {
-      // ignore corrupt local cache
+      // ignore corrupt cache
     }
   }, []);
 
@@ -174,42 +218,30 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ txs, subjects, cards, projects, leads, subs }),
+        JSON.stringify({ txs, subjects, cards, projects, subs, hydrationMl, sleepMinutes, workouts, objectives }),
       );
     } catch {
-      // ignore storage quota errors
+      // ignore quota error
     }
-  }, [txs, subjects, cards, projects, leads, subs]);
+  }, [txs, subjects, cards, projects, subs, hydrationMl, sleepMinutes, workouts, objectives]);
 
-  // Try syncing live state from authenticated backend (fail-closed honest fallback)
-  const syncFromBackend = async () => {
+  const trySyncBackend = async () => {
     try {
-      const [finRes, intRes] = await Promise.all([
-        fetch('/api/finance/summary', { credentials: 'include' }),
-        fetch('/api/integrations', { credentials: 'include' }),
-      ]);
-      if (finRes.ok) {
-        const finData = await finRes.json();
-        if (Array.isArray(finData.transactions) && finData.transactions.length > 0) {
-          setTxs(finData.transactions);
-        }
-        setSyncNotice('Conectado ao backend META 3.0 autenticado.');
-      } else if (finRes.status === 401) {
-        setSyncNotice('Backend protegido (401 sem sessão). Operando com persistência local isolada.');
-      }
-      if (intRes.ok) {
-        const intData = await intRes.json();
-        if (Array.isArray(intData.connectors)) setConnectors(intData.connectors);
+      const res = await fetch('/api/integrations', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.connectors)) setConnectors(data.connectors);
+        setSyncBadge('synced');
+      } else {
+        setSyncBadge('local');
       }
     } catch {
-      setSyncNotice('Backend indisponível neste momento. Dados preservados localmente.');
+      setSyncBadge('local');
     }
   };
 
   useEffect(() => {
-    if (open) {
-      void syncFromBackend();
-    }
+    if (open) void trySyncBackend();
   }, [open]);
 
   const financeTotals = useMemo(() => {
@@ -229,59 +261,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
     return { mrr, arr: mrr * 12, setup };
   }, [subs]);
 
-  const handleAddTx = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setTxError('');
-    const parsed = Number(txAmount.replace(',', '.'));
-    if (!txDesc.trim() || !Number.isFinite(parsed) || parsed <= 0) {
-      setTxError('Informe descrição e valor positivo.');
-      return;
-    }
-    const amountCents = Math.round(parsed * 100);
-    const localTx: FinanceTxItem = {
-      id: `tx_${Date.now()}`,
-      kind: txKind,
-      amountCents,
-      description: txDesc.trim(),
-      category: txCat.trim() || 'Geral',
-      date: new Date().toISOString().slice(0, 10),
-    };
-    setTxs((prev) => [localTx, ...prev]);
-    setTxDesc('');
-    setTxAmount('');
-    try {
-      await fetch('/api/finance/transactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(localTx),
-      });
-    } catch {
-      // local state already persisted
-    }
-  };
-
-  const handleExportCsv = () => {
-    const header = 'id,date,kind,category,description,amountCents';
-    const rows = txs.map((t) => `${t.id},${t.date},${t.kind},"${t.category}","${t.description}",${t.amountCents}`);
-    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'meta-finance-export.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleAddSubject = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!subjectName.trim()) return;
-    setSubjects((prev) => [
-      { id: `subj_${Date.now()}`, name: subjectName.trim(), gradePolicy: 'weighted_average', passingGrade: 6 },
-      ...prev,
-    ]);
-    setSubjectName('');
-  };
+  const activeMeta = TAB_META.find((t) => t.id === tab) ?? TAB_META[0];
 
   const handleReviewCard = (cardId: string, quality: 1 | 4 | 5) => {
     setCards((prev) =>
@@ -296,409 +276,726 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
     setShowCardBack(false);
   };
 
-  const handleAddProject = (e: React.FormEvent) => {
+  const handleModalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!projName.trim()) return;
-    setProjects((prev) => [
-      {
-        id: `devp_${Date.now()}`,
-        name: projName.trim(),
-        stack: projStack.split(',').map((s) => s.trim()).filter(Boolean),
-        status: 'active',
-      },
-      ...prev,
-    ]);
-    setProjName('');
-  };
+    setFormError('');
 
-  const handleAddLead = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!leadName.trim()) return;
-    const val = Math.max(0, Math.round((Number(leadValue.replace(',', '.')) || 0) * 100));
-    setLeads((prev) => [
-      {
-        id: `lead_${Date.now()}`,
-        name: leadName.trim(),
-        company: leadCompany.trim() || undefined,
-        stage: 'qualified',
-        estimatedValueCents: val,
-        currency: 'BRL',
-      },
-      ...prev,
-    ]);
-    setLeadName('');
-    setLeadCompany('');
-    setLeadValue('');
-  };
+    if (tab === 'finance') {
+      const val = Number(txAmount.replace(',', '.'));
+      if (!txDesc.trim() || !Number.isFinite(val) || val <= 0) {
+        setFormError('Informe descrição e valor positivo.');
+        return;
+      }
+      setTxs((prev) => [
+        {
+          id: `tx_${Date.now()}`,
+          kind: txKind,
+          amountCents: Math.round(val * 100),
+          description: txDesc.trim(),
+          category: txCat.trim() || 'Geral',
+          date: new Date().toISOString().slice(0, 10),
+        },
+        ...prev,
+      ]);
+      setTxDesc('');
+      setTxAmount('');
+    } else if (tab === 'study') {
+      if (!subjectName.trim()) {
+        setFormError('Informe o nome da disciplina.');
+        return;
+      }
+      setSubjects((prev) => [{ id: `subj_${Date.now()}`, name: subjectName.trim(), passingGrade: 6 }, ...prev]);
+      setSubjectName('');
+    } else if (tab === 'dev') {
+      if (!projName.trim()) {
+        setFormError('Informe o nome do projeto.');
+        return;
+      }
+      setProjects((prev) => [
+        {
+          id: `devp_${Date.now()}`,
+          name: projName.trim(),
+          stack: projStack.split(',').map((s) => s.trim()).filter(Boolean),
+          status: 'active',
+        },
+        ...prev,
+      ]);
+      setProjName('');
+    } else if (tab === 'business') {
+      if (!subClient.trim()) {
+        setFormError('Informe o nome do cliente.');
+        return;
+      }
+      setSubs((prev) => [
+        {
+          id: `sub_${Date.now()}`,
+          clientId: subClient.trim(),
+          monthlyCents: Math.max(0, Math.round((Number(subMonthly.replace(',', '.')) || 0) * 100)),
+          setupFeeCents: Math.max(0, Math.round((Number(subSetup.replace(',', '.')) || 0) * 100)),
+          currency: 'BRL',
+          status: 'active',
+        },
+        ...prev,
+      ]);
+      setSubClient('');
+      setSubMonthly('');
+      setSubSetup('');
+    } else if (tab === 'health') {
+      if (workoutTitle.trim()) {
+        setWorkouts((prev) => [
+          { id: `wrk_${Date.now()}`, title: workoutTitle.trim(), durationMinutes: 45, date: new Date().toISOString().slice(0, 10) },
+          ...prev,
+        ]);
+        setWorkoutTitle('');
+      }
+      const hrs = Number(sleepHoursInput.replace(',', '.'));
+      if (Number.isFinite(hrs) && hrs > 0 && hrs <= 24) {
+        setSleepMinutes(Math.round(hrs * 60));
+      }
+    } else if (tab === 'objectives') {
+      if (!objTitle.trim()) {
+        setFormError('Informe o título do objetivo.');
+        return;
+      }
+      setObjectives((prev) => [
+        {
+          id: `obj_${Date.now()}`,
+          title: objTitle.trim(),
+          horizon: objHorizon,
+          linkedModule: objModule,
+          currentValue: Math.max(0, Number(objCurrent) || 0),
+          targetValue: Math.max(1, Number(objTarget) || 100),
+        },
+        ...prev,
+      ]);
+      setObjTitle('');
+      setObjCurrent('0');
+      setObjTarget('100');
+    }
 
-  const handleAddSub = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!subClient.trim()) return;
-    const monthlyCents = Math.max(0, Math.round((Number(subMonthly.replace(',', '.')) || 0) * 100));
-    const setupFeeCents = Math.max(0, Math.round((Number(subSetup.replace(',', '.')) || 0) * 100));
-    setSubs((prev) => [
-      {
-        id: `sub_${Date.now()}`,
-        clientId: subClient.trim(),
-        monthlyCents,
-        setupFeeCents,
-        currency: 'BRL',
-        status: 'active',
-      },
-      ...prev,
-    ]);
-    setSubClient('');
-    setSubMonthly('');
-    setSubSetup('');
+    setSheetOpen(false);
   };
 
   if (!open) return null;
 
-  const tabs: Array<{ id: V3ModuleTab; label: string; icon: React.ReactNode }> = [
-    { id: 'finance', label: 'Finance', icon: <Wallet size={15} /> },
-    { id: 'study', label: 'Study', icon: <GraduationCap size={15} /> },
-    { id: 'dev', label: 'Dev', icon: <Code2 size={15} /> },
-    { id: 'business', label: 'Business', icon: <Briefcase size={15} /> },
-    { id: 'integrations', label: 'Integrações', icon: <Plug size={15} /> },
-  ];
-
-  const cardStyle: React.CSSProperties = {
+  const surfaceStyle: React.CSSProperties = {
     backgroundColor: 'var(--bg-card)',
     border: '1px solid var(--border-subtle)',
-    borderRadius: '14px',
+    borderRadius: '20px',
+    boxShadow: '0 2px 12px rgba(0, 0, 0, 0.04)',
   };
 
-  const inputStyle: React.CSSProperties = {
-    backgroundColor: 'var(--bg-app)',
-    border: '1px solid var(--border-subtle)',
+  const softInputStyle: React.CSSProperties = {
+    backgroundColor: 'var(--bg-card-soft)',
+    border: '1px solid var(--border-strong)',
     color: 'var(--text-primary)',
-    borderRadius: '10px',
-    padding: '8px 12px',
-    fontSize: '13px',
+    borderRadius: '12px',
+    padding: '10px 14px',
+    fontSize: '14px',
     width: '100%',
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="Central META 3.0"
       data-testid="v3-modules-hub"
+      initial={prefersReducedMotion ? undefined : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: META_EASE }}
       className="fixed inset-0 z-50 flex flex-col overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
+      style={{
+        backgroundColor: 'var(--bg-app)',
+        color: 'var(--text-primary)',
+        fontFamily: 'var(--font-interface)',
+      }}
     >
-      {/* Header */}
+      {/* Editorial Top Bar */}
       <header
-        className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6"
+        className="px-4 pt-4 pb-3 sm:px-8"
         style={{ borderBottom: '1px solid var(--border-subtle)' }}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Layers size={18} style={{ color: 'var(--accent)' }} />
+        <div className="mx-auto max-w-5xl flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="text-base font-semibold tracking-tight truncate">Central META 3.0</h1>
-            <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-              {syncNotice}
+            <div className="flex items-center gap-2">
+              <span
+                className="text-[11px] font-medium uppercase tracking-widest px-2.5 py-0.5 rounded-full"
+                style={{
+                  backgroundColor: syncBadge === 'synced' ? 'var(--pastel-sage-bg)' : 'var(--bg-card-soft)',
+                  color: syncBadge === 'synced' ? 'var(--pastel-sage-fg)' : 'var(--text-muted)',
+                }}
+              >
+                {syncBadge === 'synced' ? 'Sincronizado' : 'Local persistido'}
+              </span>
+            </div>
+            <h1
+              className="text-2xl sm:text-3xl font-normal tracking-tight mt-1 truncate"
+              style={{ fontFamily: 'var(--font-editorial)' }}
+            >
+              {activeMeta.label}
+            </h1>
+            <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+              {activeMeta.subtitle}
             </p>
           </div>
+          <div className="flex items-center gap-2 shrink-0 pt-1">
+            {tab !== 'integrations' && (
+              <button
+                type="button"
+                data-testid="v3-open-sheet"
+                onClick={() => { setFormError(''); setSheetOpen(true); }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <Plus size={14} />
+                <span className="hidden sm:inline">Novo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void trySyncBackend()}
+              aria-label="Sincronizar"
+              className="p-2 rounded-full transition-opacity hover:opacity-80"
+              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+            >
+              <RefreshCw size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              className="p-2 rounded-full transition-opacity hover:opacity-80"
+              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-primary)' }}
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void syncFromBackend()}
-            aria-label="Sincronizar"
-            className="p-2 rounded-lg transition-opacity hover:opacity-80"
-            style={{ border: '1px solid var(--border-subtle)' }}
-          >
-            <RefreshCw size={15} />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar Central META 3.0"
-            className="p-2 rounded-lg transition-opacity hover:opacity-80"
-            style={{ border: '1px solid var(--border-subtle)' }}
-          >
-            <X size={16} />
-          </button>
-        </div>
+
+        {/* Native Animated Pill Strip */}
+        <nav
+          aria-label="Módulos META 3.0"
+          className="mx-auto max-w-5xl mt-4 flex items-center gap-1 overflow-x-auto pb-0.5"
+          style={{ scrollbarWidth: 'none' }}
+        >
+          {TAB_META.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`v3-tab-${t.id}`}
+                onClick={() => { setTab(t.id); setSheetOpen(false); }}
+                className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0"
+                style={{
+                  color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="v3-active-pill"
+                    transition={prefersReducedMotion ? { duration: 0.08 } : SPRING_SNAPPY}
+                    className="absolute inset-0 rounded-full"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-1.5">
+                  {t.icon}
+                  {t.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      {/* Navigation Tabs */}
-      <nav
-        aria-label="Módulos META 3.0"
-        className="flex gap-1.5 overflow-x-auto px-4 py-2.5 sm:px-6"
-        style={{ borderBottom: '1px solid var(--border-subtle)' }}
-      >
-        {tabs.map((t) => {
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`v3-tab-${t.id}`}
-              onClick={() => setTab(t.id)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors"
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <div className="mx-auto max-w-5xl">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={tab}
+              initial={prefersReducedMotion ? undefined : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: META_EASE }}
+              className="space-y-5"
+            >
+              {tab === 'finance' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="p-5" style={surfaceStyle}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>Receitas (Real)</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }} data-testid="finance-income">
+                        {formatBrl(financeTotals.income)}
+                      </p>
+                    </div>
+                    <div className="p-5" style={surfaceStyle}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--pastel-rose-fg)' }}>Despesas (Real)</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }} data-testid="finance-expense">
+                        {formatBrl(financeTotals.expense)}
+                      </p>
+                    </div>
+                    <div className="p-5" style={{ ...surfaceStyle, backgroundColor: 'var(--bg-hero)' }}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>Saldo Consolidado</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }} data-testid="finance-net">
+                        {formatBrl(financeTotals.net)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-5 space-y-3" style={surfaceStyle}>
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold">Lançamentos recentes</h2>
+                      {txs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const csv = [
+                              'id,date,kind,category,description,amountCents',
+                              ...txs.map((t) => `${t.id},${t.date},${t.kind},"${t.category}","${t.description}",${t.amountCents}`),
+                            ].join('\n');
+                            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = 'meta-finance.csv';
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full"
+                          style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
+                        >
+                          <Download size={12} /> CSV
+                        </button>
+                      )}
+                    </div>
+                    {txs.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Nenhum lançamento registrado ainda.</p>
+                        <button
+                          type="button"
+                          onClick={() => setSheetOpen(true)}
+                          className="mt-3 text-xs font-medium px-4 py-2 rounded-full"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          Registrar primeiro lançamento
+                        </button>
+                      </div>
+                    ) : (
+                      <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                        {txs.map((t) => (
+                          <li key={t.id} className="py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">{t.description}</p>
+                              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                                {t.category} · {t.kind === 'transfer' ? 'Transferência interna' : t.kind === 'income' ? 'Receita' : 'Despesa'} · {t.date}
+                              </p>
+                            </div>
+                            <span
+                              className="text-sm font-semibold shrink-0"
+                              style={{
+                                color: t.kind === 'income'
+                                  ? 'var(--pastel-sage-fg)'
+                                  : t.kind === 'expense'
+                                    ? 'var(--pastel-rose-fg)'
+                                    : 'var(--text-secondary)',
+                              }}
+                            >
+                              {formatBrl(t.amountCents)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === 'study' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-5 space-y-3" style={surfaceStyle}>
+                    <h2 className="text-sm font-semibold">Disciplinas ativas ({subjects.length})</h2>
+                    {subjects.length === 0 ? (
+                      <p className="text-xs py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Toque em &ldquo;+ Novo&rdquo; para adicionar sua primeira disciplina.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {subjects.map((s) => (
+                          <span
+                            key={s.id}
+                            className="text-xs px-3 py-1.5 rounded-full font-medium"
+                            style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }}
+                          >
+                            {s.name} · média ≥ {s.passingGrade}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-5 space-y-3" style={surfaceStyle}>
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-semibold">Revisão Espaçada (SM-2)</h2>
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' }}>
+                        Rep: {cards[0]?.repetitions ?? 0} · {cards[0]?.intervalDays ?? 0}d
+                      </span>
+                    </div>
+                    {cards[0] && (
+                      <div className="space-y-3">
+                        <p className="text-base leading-relaxed" style={{ fontFamily: 'var(--font-editorial)' }}>
+                          {cards[0].front}
+                        </p>
+                        {showCardBack ? (
+                          <p className="text-xs p-3.5 rounded-xl leading-relaxed" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}>
+                            {cards[0].back}
+                          </p>
+                        ) : (
+                          <button type="button" onClick={() => setShowCardBack(true)} className="text-xs font-medium underline" style={{ color: 'var(--accent)' }}>
+                            Mostrar resposta
+                          </button>
+                        )}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button type="button" onClick={() => handleReviewCard(cards[0].id, 1)} className="px-3.5 py-1.5 rounded-full text-xs font-medium" style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}>Errei</button>
+                          <button type="button" onClick={() => handleReviewCard(cards[0].id, 4)} className="px-3.5 py-1.5 rounded-full text-xs font-medium" style={{ backgroundColor: 'var(--pastel-slate-bg)', color: 'var(--pastel-slate-fg)' }}>Bom</button>
+                          <button type="button" onClick={() => handleReviewCard(cards[0].id, 5)} className="px-3.5 py-1.5 rounded-full text-xs font-medium" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>Fácil (5)</button>
+                        </div>
+                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Repetições: {cards[0].repetitions} · Próximo intervalo: {cards[0].intervalDays}d · Ease: {cards[0].easeFactor}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'dev' && (
+                <>
+                  <div className="p-5 flex items-center justify-between gap-3" style={surfaceStyle}>
+                    <div>
+                      <h2 className="text-sm font-semibold">Sincronização GitHub</h2>
+                      <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        Token não autenticado neste ambiente. Nenhuma atividade ou commit é simulado.
+                      </p>
+                    </div>
+                    <span className="text-xs px-3 py-1 rounded-full shrink-0 font-medium" style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}>
+                      Indisponível
+                    </span>
+                  </div>
+
+                  <div className="p-5 space-y-3" style={surfaceStyle}>
+                    <h2 className="text-sm font-semibold">Projetos cadastrados ({projects.length})</h2>
+                    {projects.length === 0 ? (
+                      <p className="text-xs py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Nenhum projeto cadastrado ainda. Use &ldquo;+ Novo&rdquo; para criar.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {projects.map((p) => (
+                          <div key={p.id} className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-sm font-semibold truncate">{p.name}</p>
+                              <span className="text-[10px] uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>{p.status}</span>
+                            </div>
+                            <p className="text-xs mt-1.5" style={{ color: 'var(--text-secondary)' }}>{p.stack.join(' · ')}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === 'business' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="p-5" style={{ ...surfaceStyle, backgroundColor: 'var(--bg-hero)' }}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>MRR (BRL · sem setup fee)</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }} data-testid="business-mrr">
+                        {formatBrl(businessMrr.mrr)}
+                      </p>
+                    </div>
+                    <div className="p-5" style={surfaceStyle}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>ARR (BRL)</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {formatBrl(businessMrr.arr)}
+                      </p>
+                    </div>
+                    <div className="p-5" style={surfaceStyle}>
+                      <span className="text-xs font-medium" style={{ color: 'var(--pastel-amber-fg)' }}>Setup Fees (único)</span>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {formatBrl(businessMrr.setup)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-5 space-y-3" style={surfaceStyle}>
+                    <h2 className="text-sm font-semibold">Assinaturas recorrentes ({subs.length})</h2>
+                    {subs.length === 0 ? (
+                      <p className="text-xs py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Nenhuma assinatura registrada ainda. Toque em &ldquo;+ Novo&rdquo;.
+                      </p>
+                    ) : (
+                      <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                        {subs.map((s) => (
+                          <li key={s.id} className="py-3 flex items-center justify-between gap-3 text-sm">
+                            <span className="font-medium">{s.clientId}</span>
+                            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                              MRR {formatBrl(s.monthlyCents)} · Setup {formatBrl(s.setupFeeCents)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === 'health' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="p-5" style={surfaceStyle}>
+                      <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--pastel-slate-fg)' }}>
+                        <Droplets size={14} /> Hidratação hoje
+                      </div>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }} data-testid="health-hydration">
+                        {hydrationMl} ml
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setHydrationMl((v) => v + 250)}
+                        className="mt-3 text-xs font-medium px-3 py-1.5 rounded-full"
+                        style={{ backgroundColor: 'var(--pastel-slate-bg)', color: 'var(--pastel-slate-fg)' }}
+                      >
+                        + 250 ml
+                      </button>
+                    </div>
+                    <div className="p-5" style={surfaceStyle}>
+                      <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--pastel-lavender-fg)' }}>
+                        <Moon size={14} /> Sono registrado
+                      </div>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {sleepMinutes !== null ? `${(sleepMinutes / 60).toFixed(1)} h` : '—'}
+                      </p>
+                    </div>
+                    <div className="p-5" style={surfaceStyle}>
+                      <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>
+                        <Dumbbell size={14} /> Treinos registrados
+                      </div>
+                      <p className="text-2xl mt-2 tracking-tight" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {workouts.length}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-5" style={surfaceStyle}>
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      Bem-estar pessoal (não é diagnóstico médico). Health Connect nativo permanece reservado para P26.
+                    </p>
+                    {workouts.length > 0 && (
+                      <ul className="mt-3 space-y-2 text-sm">
+                        {workouts.map((w) => (
+                          <li key={w.id} className="flex justify-between">
+                            <span>{w.title}</span>
+                            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{w.durationMinutes} min · {w.date}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === 'objectives' && (
+                <div className="p-5 space-y-4" style={surfaceStyle}>
+                  <h2 className="text-sm font-semibold">Objetivos ativos ({objectives.length})</h2>
+                  {objectives.length === 0 ? (
+                    <div className="py-8 text-center">
+                      <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Nenhum objetivo cadastrado ainda.</p>
+                      <button
+                        type="button"
+                        onClick={() => setSheetOpen(true)}
+                        className="mt-3 text-xs font-medium px-4 py-2 rounded-full"
+                        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      >
+                        Criar primeiro objetivo
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {objectives.map((o) => {
+                        const pct = Math.max(0, Math.min(100, Math.round((o.currentValue / o.targetValue) * 100)));
+                        return (
+                          <div key={o.id} className="p-4 rounded-2xl space-y-2" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold">{o.title}</span>
+                              <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>{pct}%</span>
+                            </div>
+                            <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
+                              <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }} />
+                            </div>
+                            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              Horizonte: {o.horizon} · Módulo: {o.linkedModule} · Observado ({o.currentValue}/{o.targetValue})
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {tab === 'integrations' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {connectors.map((c) => {
+                    const isReady = c.status === 'implemented' || c.status === 'configurable';
+                    return (
+                      <div key={c.id} className="p-4 space-y-2" style={surfaceStyle}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{c.name}</span>
+                          <span
+                            className="text-[11px] px-2.5 py-0.5 rounded-full font-medium"
+                            style={{
+                              backgroundColor: isReady ? 'var(--pastel-sage-bg)' : 'var(--bg-card-soft)',
+                              color: isReady ? 'var(--pastel-sage-fg)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {c.status}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                          {c.platformNote}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </main>
+
+      {/* Contextual Bottom Sheet / Modal for Creation (keeps dashboard clean!) */}
+      <AnimatePresence>
+        {sheetOpen && (
+          <motion.div
+            initial={prefersReducedMotion ? undefined : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.45)' }}
+            onClick={() => setSheetOpen(false)}
+          >
+            <motion.form
+              onSubmit={handleModalSubmit}
+              onClick={(e) => e.stopPropagation()}
+              initial={prefersReducedMotion ? undefined : { opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: 20 }}
+              transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_TRANSITION}
+              className="w-full sm:max-w-md p-6 rounded-t-3xl sm:rounded-3xl space-y-4"
               style={{
-                backgroundColor: active ? 'var(--accent)' : 'transparent',
-                color: active ? '#ffffff' : 'var(--text-secondary)',
-                border: active ? '1px solid transparent' : '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-card)',
+                border: '1px solid var(--border-strong)',
               }}
             >
-              {t.icon}
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Content */}
-      <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-        <div className="mx-auto max-w-5xl space-y-5">
-          {tab === 'finance' && (
-            <section aria-label="META Finance" className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Receitas (Real)</p>
-                  <p className="text-xl font-semibold mt-1" data-testid="finance-income">{formatBrl(financeTotals.income)}</p>
-                </div>
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Despesas (Real)</p>
-                  <p className="text-xl font-semibold mt-1" data-testid="finance-expense">{formatBrl(financeTotals.expense)}</p>
-                </div>
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Saldo Consolidado</p>
-                  <p className="text-xl font-semibold mt-1" data-testid="finance-net">{formatBrl(financeTotals.net)}</p>
-                </div>
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg" style={{ fontFamily: 'var(--font-editorial)' }}>
+                  Novo registro — {activeMeta.label}
+                </h3>
+                <button type="button" onClick={() => setSheetOpen(false)} aria-label="Fechar formulário">
+                  <X size={18} />
+                </button>
               </div>
 
-              <form onSubmit={handleAddTx} className="p-4 space-y-3" style={cardStyle}>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">Novo lançamento (centavos inteiros)</h2>
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg"
-                    style={{ border: '1px solid var(--border-subtle)' }}
-                  >
-                    <Download size={13} /> Exportar CSV
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                  <select aria-label="Tipo" value={txKind} onChange={(e) => setTxKind(e.target.value as 'income' | 'expense' | 'transfer')} style={inputStyle}>
+              {tab === 'finance' && (
+                <div className="space-y-3">
+                  <select aria-label="Tipo" value={txKind} onChange={(e) => setTxKind(e.target.value as 'income' | 'expense' | 'transfer')} style={softInputStyle}>
                     <option value="income">Receita</option>
                     <option value="expense">Despesa</option>
                     <option value="transfer">Transferência interna</option>
                   </select>
-                  <input aria-label="Descrição" placeholder="Descrição" value={txDesc} onChange={(e) => setTxDesc(e.target.value)} style={inputStyle} />
-                  <input aria-label="Valor em reais" placeholder="Valor (ex: 150,00)" value={txAmount} onChange={(e) => setTxAmount(e.target.value)} style={inputStyle} />
-                  <input aria-label="Categoria" placeholder="Categoria" value={txCat} onChange={(e) => setTxCat(e.target.value)} style={inputStyle} />
+                  <input aria-label="Descrição" placeholder="Descrição" value={txDesc} onChange={(e) => setTxDesc(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Valor em reais" placeholder="Valor (ex: 1500,00)" value={txAmount} onChange={(e) => setTxAmount(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Categoria" placeholder="Categoria" value={txCat} onChange={(e) => setTxCat(e.target.value)} style={softInputStyle} />
                 </div>
-                {txError && <p className="text-xs text-red-400">{txError}</p>}
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium text-white"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <Plus size={14} /> Registrar lançamento
-                </button>
-              </form>
+              )}
 
-              <div className="p-4 space-y-2" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Histórico recente</h2>
-                {txs.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Nenhum lançamento registrado ainda.</p>
-                ) : (
-                  <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {txs.map((t) => (
-                      <li key={t.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-medium truncate">{t.description}</p>
-                          <p style={{ color: 'var(--text-muted)' }}>{t.category} · {t.kind} · {t.date}</p>
-                        </div>
-                        <span className="font-semibold shrink-0">{formatBrl(t.amountCents)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          )}
+              {tab === 'study' && (
+                <input aria-label="Nome da disciplina" placeholder="Ex: Inteligência Artificial" value={subjectName} onChange={(e) => setSubjectName(e.target.value)} style={softInputStyle} />
+              )}
 
-          {tab === 'study' && (
-            <section aria-label="META Study" className="space-y-4">
-              <form onSubmit={handleAddSubject} className="p-4 space-y-3" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Disciplinas (horários e médias configuráveis)</h2>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input aria-label="Nome da disciplina" placeholder="Ex: Inteligência Artificial / Estruturas de Dados" value={subjectName} onChange={(e) => setSubjectName(e.target.value)} style={inputStyle} />
-                  <button type="submit" className="px-4 py-2 rounded-lg text-xs font-medium text-white shrink-0" style={{ backgroundColor: 'var(--accent)' }}>
-                    Adicionar disciplina
-                  </button>
+              {tab === 'dev' && (
+                <div className="space-y-3">
+                  <input aria-label="Nome do projeto" placeholder="Nome do projeto" value={projName} onChange={(e) => setProjName(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Stack tecnológica" placeholder="Stack (vírgula)" value={projStack} onChange={(e) => setProjStack(e.target.value)} style={softInputStyle} />
                 </div>
-                {subjects.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Nenhuma disciplina cadastrada ainda.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {subjects.map((s) => (
-                      <span key={s.id} className="text-xs px-2.5 py-1 rounded-full" style={{ border: '1px solid var(--border-subtle)' }}>
-                        {s.name} · média ≥ {s.passingGrade}
-                      </span>
-                    ))}
+              )}
+
+              {tab === 'business' && (
+                <div className="space-y-3">
+                  <input aria-label="Cliente" placeholder="Nome do cliente" value={subClient} onChange={(e) => setSubClient(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Mensalidade" placeholder="Mensalidade MRR (R$)" value={subMonthly} onChange={(e) => setSubMonthly(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Setup fee" placeholder="Setup fee único (R$)" value={subSetup} onChange={(e) => setSubSetup(e.target.value)} style={softInputStyle} />
+                </div>
+              )}
+
+              {tab === 'health' && (
+                <div className="space-y-3">
+                  <input aria-label="Treino" placeholder="Título do treino (opcional)" value={workoutTitle} onChange={(e) => setWorkoutTitle(e.target.value)} style={softInputStyle} />
+                  <input aria-label="Horas de sono" placeholder="Horas de sono (ex: 7.5)" value={sleepHoursInput} onChange={(e) => setSleepHoursInput(e.target.value)} style={softInputStyle} />
+                </div>
+              )}
+
+              {tab === 'objectives' && (
+                <div className="space-y-3">
+                  <input aria-label="Título do objetivo" placeholder="Título do objetivo" value={objTitle} onChange={(e) => setObjTitle(e.target.value)} style={softInputStyle} />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <select aria-label="Horizonte" value={objHorizon} onChange={(e) => setObjHorizon(e.target.value as ObjectiveItem['horizon'])} style={softInputStyle}>
+                      <option value="monthly">Mensal</option>
+                      <option value="quarterly">Trimestral</option>
+                      <option value="annual">Anual</option>
+                      <option value="long_term">Longo prazo</option>
+                    </select>
+                    <select aria-label="Módulo" value={objModule} onChange={(e) => setObjModule(e.target.value)} style={softInputStyle}>
+                      <option value="finance">Finance</option>
+                      <option value="study">Study</option>
+                      <option value="dev">Dev</option>
+                      <option value="business">Business</option>
+                      <option value="health">Health</option>
+                    </select>
                   </div>
-                )}
-              </form>
-
-              <div className="p-4 space-y-3" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Revisão Espaçada (SM-2 Determinístico)</h2>
-                {cards[0] && (
-                  <div className="space-y-3">
-                    <p className="text-sm font-medium">{cards[0].front}</p>
-                    {showCardBack ? (
-                      <p className="text-xs p-3 rounded-lg" style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-secondary)' }}>
-                        {cards[0].back}
-                      </p>
-                    ) : (
-                      <button type="button" onClick={() => setShowCardBack(true)} className="text-xs underline">
-                        Mostrar resposta
-                      </button>
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" onClick={() => handleReviewCard(cards[0].id, 1)} className="px-3 py-1.5 rounded-lg text-xs" style={{ border: '1px solid var(--border-subtle)' }}>Errei (1)</button>
-                      <button type="button" onClick={() => handleReviewCard(cards[0].id, 4)} className="px-3 py-1.5 rounded-lg text-xs" style={{ border: '1px solid var(--border-subtle)' }}>Bom (4)</button>
-                      <button type="button" onClick={() => handleReviewCard(cards[0].id, 5)} className="px-3 py-1.5 rounded-lg text-xs text-white" style={{ backgroundColor: 'var(--accent)' }}>Fácil (5)</button>
-                    </div>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                      Repetições: {cards[0].repetitions} · Próximo intervalo: {cards[0].intervalDays}d · Ease: {cards[0].easeFactor}
-                    </p>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input aria-label="Progresso atual" placeholder="Atual" value={objCurrent} onChange={(e) => setObjCurrent(e.target.value)} style={softInputStyle} />
+                    <input aria-label="Meta" placeholder="Meta" value={objTarget} onChange={(e) => setObjTarget(e.target.value)} style={softInputStyle} />
                   </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {tab === 'dev' && (
-            <section aria-label="META Dev" className="space-y-4">
-              <div className="p-4 flex items-center justify-between gap-3" style={cardStyle}>
-                <div>
-                  <h2 className="text-sm font-semibold">Status GitHub</h2>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Indisponível (token não autenticado). Nenhuma atividade ou commit é simulado.
-                  </p>
                 </div>
-                <span className="text-xs px-2.5 py-1 rounded-full" style={{ border: '1px solid var(--border-subtle)' }}>
-                  Indisponível
-                </span>
-              </div>
+              )}
 
-              <form onSubmit={handleAddProject} className="p-4 space-y-3" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Projetos de Software & AI Workspace</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <input aria-label="Nome do projeto" placeholder="Nome do projeto" value={projName} onChange={(e) => setProjName(e.target.value)} style={inputStyle} />
-                  <input aria-label="Stack tecnológica" placeholder="Stack (separada por vírgula)" value={projStack} onChange={(e) => setProjStack(e.target.value)} style={inputStyle} />
-                </div>
-                <button type="submit" className="px-3.5 py-2 rounded-lg text-xs font-medium text-white" style={{ backgroundColor: 'var(--accent)' }}>
-                  Criar projeto
-                </button>
-              </form>
+              {formError && (
+                <p className="text-xs" style={{ color: 'var(--pastel-rose-fg)' }}>{formError}</p>
+              )}
 
-              <div className="p-4 space-y-2" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Projetos cadastrados ({projects.length})</h2>
-                {projects.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Nenhum projeto cadastrado ainda.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {projects.map((p) => (
-                      <li key={p.id} className="p-3 rounded-lg flex items-center justify-between gap-2 text-xs" style={{ backgroundColor: 'var(--bg-app)' }}>
-                        <div>
-                          <p className="font-medium">{p.name}</p>
-                          <p style={{ color: 'var(--text-muted)' }}>{p.stack.join(' · ')}</p>
-                        </div>
-                        <span className="uppercase text-[10px] px-2 py-0.5 rounded" style={{ border: '1px solid var(--border-subtle)' }}>{p.status}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          )}
-
-          {tab === 'business' && (
-            <section aria-label="META Business" className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>MRR (BRL · sem setup fee)</p>
-                  <p className="text-xl font-semibold mt-1" data-testid="business-mrr">{formatBrl(businessMrr.mrr)}</p>
-                </div>
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>ARR (BRL)</p>
-                  <p className="text-xl font-semibold mt-1">{formatBrl(businessMrr.arr)}</p>
-                </div>
-                <div className="p-4" style={cardStyle}>
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Setup Fees (não recorrente)</p>
-                  <p className="text-xl font-semibold mt-1">{formatBrl(businessMrr.setup)}</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <form onSubmit={handleAddLead} className="p-4 space-y-2.5" style={cardStyle}>
-                  <h2 className="text-sm font-semibold">CRM Pessoal — Novo Lead</h2>
-                  <input aria-label="Nome do lead" placeholder="Nome do contato" value={leadName} onChange={(e) => setLeadName(e.target.value)} style={inputStyle} />
-                  <input aria-label="Empresa" placeholder="Empresa (opcional)" value={leadCompany} onChange={(e) => setLeadCompany(e.target.value)} style={inputStyle} />
-                  <input aria-label="Valor estimado" placeholder="Valor estimado em R$" value={leadValue} onChange={(e) => setLeadValue(e.target.value)} style={inputStyle} />
-                  <button type="submit" className="px-3.5 py-2 rounded-lg text-xs font-medium text-white" style={{ backgroundColor: 'var(--accent)' }}>
-                    Adicionar lead
-                  </button>
-                  {leads.length > 0 && (
-                    <ul className="pt-2 space-y-1.5 text-xs">
-                      {leads.map((l) => (
-                        <li key={l.id} className="flex justify-between">
-                          <span>{l.name}{l.company ? ` (${l.company})` : ''}</span>
-                          <span>{formatBrl(l.estimatedValueCents)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </form>
-
-                <form onSubmit={handleAddSub} className="p-4 space-y-2.5" style={cardStyle}>
-                  <h2 className="text-sm font-semibold">Receita Recorrente — Nova Assinatura</h2>
-                  <input aria-label="Cliente" placeholder="Cliente" value={subClient} onChange={(e) => setSubClient(e.target.value)} style={inputStyle} />
-                  <input aria-label="Mensalidade" placeholder="Mensalidade MRR (R$)" value={subMonthly} onChange={(e) => setSubMonthly(e.target.value)} style={inputStyle} />
-                  <input aria-label="Setup fee" placeholder="Setup fee único (R$, opcional)" value={subSetup} onChange={(e) => setSubSetup(e.target.value)} style={inputStyle} />
-                  <button type="submit" className="px-3.5 py-2 rounded-lg text-xs font-medium text-white" style={{ backgroundColor: 'var(--accent)' }}>
-                    Adicionar assinatura
-                  </button>
-                </form>
-              </div>
-            </section>
-          )}
-
-          {tab === 'integrations' && (
-            <section aria-label="Integration Hub e MCP 3.0" className="space-y-3">
-              <div className="p-4" style={cardStyle}>
-                <h2 className="text-sm font-semibold">Integration Hub (9 conectores)</h2>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                  Estados reais e honestos — nenhum conector sem credencial válida é exibido como conectado.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {connectors.map((c) => (
-                  <div key={c.id} className="p-3.5 space-y-1.5" style={cardStyle}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium">{c.name}</span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full" style={{ border: '1px solid var(--border-subtle)' }}>
-                        {c.status}
-                      </span>
-                    </div>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{c.platformNote}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      </main>
-    </div>
+              <button
+                type="submit"
+                data-testid="v3-sheet-submit"
+                className="w-full py-2.5 rounded-full text-sm font-medium transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                Salvar registro
+              </button>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 };

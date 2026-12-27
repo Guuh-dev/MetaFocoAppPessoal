@@ -412,7 +412,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   }
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [v3HubOpen, setV3HubOpen] = useState(false);
-  const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'integrations'>('finance');
+  const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('finance');
 
   useEffect(() => {
     const syncHash = () => {
@@ -428,6 +428,12 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         setV3HubOpen(true);
       } else if (hash === '#v3-business') {
         setV3HubTab('business');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-health') {
+        setV3HubTab('health');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-objectives') {
+        setV3HubTab('objectives');
         setV3HubOpen(true);
       } else if (hash === '#v3-integrations') {
         setV3HubTab('integrations');
