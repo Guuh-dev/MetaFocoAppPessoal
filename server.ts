@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import { isIP } from 'node:net';
 import { formatStructuredLog } from './server/observability/structuredLogger.ts';
+import { createObservabilityEngine } from './server/observability/observabilityEngine.ts';
 import { createOwnerSessionMiddleware, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
 import express from 'express';
 import fs from 'fs';
@@ -1692,6 +1693,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const app = express();
+  const observabilityEngine = createObservabilityEngine({ env: env.NODE_ENV ?? 'development' });
+  app.locals.observabilityEngine = observabilityEngine;
   // Trust forwarding headers only from explicitly named proxy IPs.
   if (env.META_AUTH_MODE === 'owner_session' && env.META_OWNER_TRUST_PROXY_IPS) {
     const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
@@ -1718,6 +1721,20 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
         : '';
     const requestId = incomingId || crypto.randomUUID();
     res.setHeader('X-Request-Id', requestId);
+    res.once('finish', () => {
+      const durationMs = Number(process.hrtime.bigint() - startedNs) / 1_000_000;
+      observabilityEngine.recordHttpRequest({ statusCode: res.statusCode, durationMs });
+      if (res.statusCode >= 500) {
+        observabilityEngine.captureError({
+          error: new Error(`HTTP ${res.statusCode}`),
+          module: 'http',
+          operation: req.method,
+          errorCode: `HTTP_${res.statusCode}`,
+          requestId,
+          severity: 'error',
+        });
+      }
+    });
     const origWriteHead = res.writeHead.bind(res);
     res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
       if (!res.headersSent) {
@@ -1734,6 +1751,10 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api', env.META_AUTH_MODE === 'owner_session'
     ? createOwnerSessionMiddleware({ env, store: options.ownerSessionStore, verify: options.verifyOwnerIdentity })
     : createApiAuthMiddleware({ env }));
+  app.get('/api/system-health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ok: true, report: observabilityEngine.buildDiagnosticReport(undefined, 30) });
+  });
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
   let v3StorageMode: 'postgres' | 'memory' = 'memory';
@@ -2427,7 +2448,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ ok: true, ...buildMcpCapabilitiesManifest() });
   });
   app.use('/api/mcp', mcpSubsystem.adminRouter);
-  app.use('/api/orion/intelligence', createOrionIntelligenceRouter());
+  app.use('/api/orion/intelligence', createOrionIntelligenceRouter({ observability: observabilityEngine }));
   app.use('/api/integrations', createIntegrationHubRouter());
   const v3DomainRouterOptions = { bridge: v3UnifiedBridge, env };
   app.use('/api/finance', createFinanceRouter(v3DomainRouterOptions));
