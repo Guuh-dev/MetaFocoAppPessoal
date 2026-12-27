@@ -157,6 +157,9 @@ const InsightsView = lazy(() =>
 const McpView = lazy(() =>
   import('./components/McpView').then((m) => ({ default: m.McpView })),
 );
+const V3ModulesHub = lazy(() =>
+  import('./components/V3ModulesHub').then((m) => ({ default: m.V3ModulesHub })),
+);
 const OnboardingFlow = lazy(() =>
   import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
 );
@@ -408,6 +411,33 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     });
   }
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [v3HubOpen, setV3HubOpen] = useState(false);
+  const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'integrations'>('finance');
+
+  useEffect(() => {
+    const syncHash = () => {
+      const hash = window.location.hash.toLowerCase();
+      if (hash === '#v3-hub' || hash === '#v3-finance') {
+        setV3HubTab('finance');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-study') {
+        setV3HubTab('study');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-dev') {
+        setV3HubTab('dev');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-business') {
+        setV3HubTab('business');
+        setV3HubOpen(true);
+      } else if (hash === '#v3-integrations') {
+        setV3HubTab('integrations');
+        setV3HubOpen(true);
+      }
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [tabDirection, setTabDirection] = useState<TabDirection>(0);
@@ -2996,6 +3026,17 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           setWhatsappConnectedLabel(status.name || status.phoneNumber || 'Ativo')
         }
         onDisconnected={() => setWhatsappConnectedLabel(null)}
+      />
+
+      <V3ModulesHub
+        open={v3HubOpen}
+        initialTab={v3HubTab}
+        onClose={() => {
+          setV3HubOpen(false);
+          if (window.location.hash.startsWith('#v3-')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
       />
       </Suspense>
 
