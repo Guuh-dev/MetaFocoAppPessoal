@@ -72,6 +72,9 @@ import { createDevRouter } from './server/dev/devEngine.ts';
 import { createBusinessRouter } from './server/business/businessEngine.ts';
 import { createHealthRouter } from './server/health/healthEngine.ts';
 import { createObjectivesRouter } from './server/objectives/objectivesEngine.ts';
+import { createDiscoveryRouter } from './server/orion/discovery/discoveryEngine.ts';
+import { createRpgRouter } from './server/rpg/rpgEngine.ts';
+import { createCommandCenterRouter } from './server/commandCenter/commandCenterEngine.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -2399,6 +2402,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/business', createBusinessRouter());
   app.use('/api/health-module', createHealthRouter());
   app.use('/api/objectives', createObjectivesRouter());
+  app.use('/api/orion/discovery', createDiscoveryRouter());
+  app.use('/api/rpg', createRpgRouter());
+  app.use('/api/command-center', createCommandCenterRouter());
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
