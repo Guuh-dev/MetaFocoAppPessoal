@@ -8,7 +8,13 @@
 - **Latest local commits on top of `74cd4d6`:**
   - `5a78bf7` — `fix(v3): repair P6/P7 module imports, types, model chains, and unit tests`
   - `bec6ebc` — `docs(v3): record Checkpoint A gate verification and blockers`
-  - + commits atômicos desta rodada (testes permanentes Firestore, módulos P6/P7 `agentContracts`/`memoryEngine`/`modelGovernor`, módulos P8/P9 `agentEngine`/`researchEngine`, suíte de testes P6–P9 e atualização de docs).
+  - `a1b87cc` — `docs(v3): update HANDOFF and CHECKPOINT_A for P6-P9 local completion`
+  - + commits desta rodada (integração runtime P6–P9 em `agentLoop.ts` + `runtimeBridge.ts`, hardening SSRF/magic bytes/cache, P10 MCP 3.0 `capabilitiesRegistry.ts`, P11 Integration Hub `integrationHub.ts`, rotas reais em `server.ts`, suíte `mcp3AndIntegrationHubP10P11.test.ts` e atualização de docs).
+- **PostgreSQL 16 local isolado:** validado com `embedded-postgres@16.16.0-beta.19` em `C:\Users\Gusta\.gemini\antigravity\scratch\meta-pg16` (`127.0.0.1:54399/meta_mcp_test`, zero admin/UAC, zero custo) → `npm run test:mcp` **30/30 PASS, 0 skipped** (rejeição de snapshot stale + persistência/revogação/expiração de sessões owner em Postgres 16 real).
+- **P10 MCP 3.0 & P11 Integration Hub (locais):**
+  - P10: `server/mcp/capabilitiesRegistry.ts` exposto em `GET /api/mcp/capabilities` (manifesto canônico de segurança, ferramentas, recursos e compatibilidade honesta para Muse, ChatGPT, Claude e generic MCP).
+  - P11: `server/integrations/integrationHub.ts` exposto em `/api/integrations` (9 conectores: Google Calendar HITL, Gmail, Drive, Tasks, GitHub, Telegram, WhatsApp, Health Connect e Home Assistant; status honestos `implemented|configurable|authenticated|validated|unavailable`, referências apenas por nome de env var, webhook idempotente, revogação e auditoria sanitizada).
+  - P6–P9 integrados ao runtime: `agentLoop.ts` usa `classifyOrionIntent` e `containsPromptInjection`; `server.ts` monta `/api/orion/intelligence/*`; `researchEngine.ts` bloqueia bypasses SSRF numéricos/hex/octais/IPv4-mapped IPv6 e valida magic bytes binários; `modelGovernor.ts` suporta `generationConfigHash` na chave de cache.
 - **Local P6–P9 status (verified with synthetic/mock/emulator data):**
   - Firestore race regressions: **permanentes** (`tests/firestore/chatMetadataKnownRaces.emulator.test.ts` sem skip) → **4/4 PASS**.
   - P6–P9 + Memory Core + services: **61/61 PASS** (`orionIntelligenceP6P7.test.ts`, `orionAgentsResearchP8P9.test.ts`, `v3MemoryCore.test.ts`, `src/services/*.test.ts`).
