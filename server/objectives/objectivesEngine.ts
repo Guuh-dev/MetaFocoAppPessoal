@@ -83,6 +83,10 @@ function computeRawPercent(obj: MetaObjective): number {
     return Math.min(100, Math.round((done / obj.milestones.length) * 100));
   }
   if (obj.metricKind === 'percent') {
+    // Safeguard for legacy records saved with default 'percent' when a non-100 target was provided (e.g. 8 / 10 -> 80%)
+    if (Number.isFinite(obj.targetValue) && obj.targetValue > 0 && obj.targetValue !== 100) {
+      return Math.max(0, Math.min(100, Math.round((obj.currentValue / obj.targetValue) * 100)));
+    }
     return Math.max(0, Math.min(100, Math.round(obj.currentValue)));
   }
   if (!Number.isFinite(obj.targetValue) || obj.targetValue <= 0) return 0;
@@ -152,6 +156,17 @@ export function createObjectivesRouter(options?: DomainRouterInput): express.Rou
     const accountId = acct.accountId;
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     if (!title) return res.status(400).json({ ok: false, error: 'title is required' });
+    const parsedTarget = Number(req.body?.targetValue ?? 100);
+    const targetValue = Number.isFinite(parsedTarget) ? Math.max(0, parsedTarget) : 100;
+    const parsedCurrent = Number(req.body?.currentValue ?? 0);
+    const currentValue = Number.isFinite(parsedCurrent) ? Math.max(0, parsedCurrent) : 0;
+    const hasExplicitMetricKind = VALID_METRIC_KINDS.includes(req.body?.metricKind);
+    const inferredMetricKind: ObjectiveMetricKind = hasExplicitMetricKind
+      ? req.body.metricKind
+      : targetValue > 0 && targetValue !== 100
+        ? 'quantity'
+        : 'percent';
+
     const obj: MetaObjective = {
       id: `obj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       accountId,
@@ -159,9 +174,9 @@ export function createObjectivesRouter(options?: DomainRouterInput): express.Rou
       category: typeof req.body?.category === 'string' ? req.body.category.slice(0, 40) : 'Geral',
       horizon: VALID_HORIZONS.includes(req.body?.horizon) ? req.body.horizon : 'quarterly',
       priority: req.body?.priority === 'high' || req.body?.priority === 'low' ? req.body.priority : 'medium',
-      metricKind: VALID_METRIC_KINDS.includes(req.body?.metricKind) ? req.body.metricKind : 'percent',
-      targetValue: Math.max(0, Number(req.body?.targetValue ?? 100)),
-      currentValue: Math.max(0, Number(req.body?.currentValue ?? 0)),
+      metricKind: inferredMetricKind,
+      targetValue,
+      currentValue,
       targetDate: typeof req.body?.targetDate === 'string' ? req.body.targetDate : undefined,
       linkedModule: VALID_LINKED_MODULES.includes(req.body?.linkedModule) ? req.body.linkedModule : 'none',
       linkedRefId: typeof req.body?.linkedRefId === 'string' ? req.body.linkedRefId : undefined,

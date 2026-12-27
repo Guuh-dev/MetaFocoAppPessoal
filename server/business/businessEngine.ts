@@ -126,7 +126,11 @@ export function computeBusinessMetrics(params: {
   const churnRate = totalBaseForChurn > 0 ? Number((churnedSubs.length / totalBaseForChurn).toFixed(4)) : null;
 
   const grossProfitCents = mrrCents - operatingCostCents;
-  const grossMarginRatio = mrrCents > 0 ? Number((grossProfitCents / mrrCents).toFixed(4)) : null;
+  const hasRecordedOperatingCosts = activeSubs.some((s) => s.operatingCostCents > 0);
+  const grossMarginRatio =
+    mrrCents > 0 && hasRecordedOperatingCosts
+      ? Number((grossProfitCents / mrrCents).toFixed(4))
+      : null;
 
   const closedLeads = leads.filter((l) => l.stage === 'won' || l.stage === 'lost');
   const wonLeads = leads.filter((l) => l.stage === 'won');
@@ -145,10 +149,12 @@ export function computeBusinessMetrics(params: {
     netNewMrrCents,
     operatingCostCents,
     grossProfitCents,
-    grossMarginRatio, // null when mrr === 0
+    grossMarginRatio, // null when mrr === 0 or no operating costs recorded
     arpaCents,        // null when 0 active clients
     churnRate,        // null when no sample
     conversionRate,   // null when no closed leads
+    closedLeadsCount: closedLeads.length,
+    wonLeadsCount: wonLeads.length,
     activeClientCount: activeClients,
     openPipelineCount: leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length,
   };
