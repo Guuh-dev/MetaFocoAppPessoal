@@ -1,5 +1,11 @@
 # META 3.0 — Matriz de rastreabilidade da fundação
 
+## P27 recovery + P28 inicial — atualização de evidências (2026-12-27)
+
+Chrome instalado/headless registrou a falha injetada de instalação, preservou V3 e IndexedDB/outbox sintéticos após restart offline, e no retry observou `updatefound → installed → activating → controllerchange` em ambas as abas. V4 foi servido antes e depois da reconexão, mas a assertion do estado terminal `activated` falhou: P27 permanece aberto. A hipótese sustentada é que a checagem anterior de `waiting` perdia a transição automática (`registerType: autoUpdate`); a permanência observada em `activating` ainda exige diagnóstico. Não enfraquecer a assertion nem concluir ativação.
+
+P28 inicial: corrigida a vinculação da sessão proprietária à conta canônica usada por routers e Orion classify/research (IDOR de escopo); `test:security` 32/32 e lint passaram. Removida a leitura Firestore de conectividade executada no import; outros fluxos Auth/Firestore ainda geram tráfego. Pipelines Orion e observability possuem componentes sem callsites runtime identificados; Research sem provider responde indisponibilidade. Health Connect oficial requer minSdk 26; mudança do app minSdk 24 necessita decisão do owner. Detalhes/testes em `docs/v3/CURRENT_STATUS.md`.
+
 Esta matriz cobre os requisitos do pedido Foundation Completion por grupos funcionais. O estado reflete a inspeção local da branch de trabalho baseada em `feat/v3-qa-and-rc`, com alterações ainda em andamento. Resultados históricos de PR não comprovam o código consolidado; a ausência de teste indicado significa que a validação correspondente ainda não foi demonstrada. Nenhum dado pessoal ou serviço de produção foi usado. Os estados são exclusivamente os sete definidos no pedido.
 
 ## 1. Contexto e consolidação

@@ -1,5 +1,15 @@
 # META 3.0 — Final Handoff to Codex
 
+## Continuidade P27 recovery + início P28 — status em 2026-12-27
+
+- Chrome instalado/headless com perfil persistente. Falha de instalação V4 observada como `redundant`; V3 e dados sintéticos sobreviveram ao restart offline. No retry, `updatefound → installed → activating → controllerchange` foi registrado nas duas abas. O worker/asset V4 foi servido e sobreviveu ao modo offline, mas a assertion do estado terminal falhou porque `registration.active.state` foi observado como `activating`. P27 continua incompleto.
+- Diagnóstico sustentado: `registerType: 'autoUpdate'` força Workbox `skipWaiting`/`clientsClaim`; a transição pode pular rapidamente o estado observável `waiting`, e `controllerchange` chegou enquanto o novo worker ainda estava `activating`. O teste anterior aguardava `waiting` e podia perder a transição. A permanência observada em `activating` ainda não tem causa comprovada; manter a falha e não relaxar assertions.
+- O SHA-256 do worker V4 limpo, de recuperação e servido coincidiu; a variante com fault injection diferiu. `/api/` sintético não foi encontrado no Cache Storage; IndexedDB/outbox sintéticos por `qa-a` e `qa-b` permaneceram separados. Offline foi simulado em Playwright; não houve corte físico de rede nem validação de instalação pela UI.
+- P28 inicial: correção High vincula `ownerSession.sub` à conta autenticada e bloqueia divergência em Finance e Orion (403); segurança 32/32 e lint passaram. Removido o probe Firestore disparado no import, mas fluxos de Auth/Firestore ainda podem comunicar externamente. Orion pipeline, ToolExecutionEngine e observability engine não têm callsite de runtime identificado; Research sem provider retorna indisponibilidade honesta. Detalhes em `CURRENT_STATUS.md`.
+- Android: Galaxy A16 não conectado/autorizado; nenhum APK instalado. Para retomar, conectar USB, habilitar Depuração USB e autorizar ADB. Identificador debug `app.metafoco.android.v3debug`; minSdk 24. Emulator bloqueado por virtualização ausente/imagem inexistente; build fresco também precisa JDK 21 (host tem JDK 17). Não alterar BIOS/Windows.
+- Health Connect oficial requer `minSdk 26`; serviço fica disponível a partir do API 28. Elevar o mínimo exclui Android 7/API 24–25. Decisão técnica do proprietário: aceitar minSdk 26 para a integração oficial ou manter 24 e adiar Health Connect. Não usar override de manifest.
+- Não commitado nem enviado nesta etapa; PR #167 segue draft, sem merge.
+
 > [!IMPORTANT]
 > **AVISO OBRIGATÓRIO AO CODEX (SEGURANÇA):** Antes de qualquer aprovação final da V3, **lembre explicitamente o Gustavo** de revogar e rotacionar todas as credenciais temporárias/expostas anteriormente em chat (listadas por nome em `META3_CODEX_HANDOFF/ENV_INVENTORY.md`), sem imprimir seus valores.
 
