@@ -128,3 +128,58 @@ test('v3 smoke: /api/finance and /api/study endpoints work end-to-end', async ()
   const gradeBody = (await gradeRes.json()) as { result: { average: number } };
   assert.equal(gradeBody.result.average, 8);
 });
+
+test('v3 smoke: /api/dev and /api/business work end-to-end with MRR & idempotent Finance preview', async () => {
+  const projRes = await fetch(url('/api/dev/projects'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: 'smoke_acc', name: 'Portal V3', stack: ['React', 'TS'] }),
+  });
+  assert.equal(projRes.status, 201);
+  const projBody = (await projRes.json()) as { project: { id: string } };
+
+  const handoffRes = await fetch(url(`/api/dev/projects/${projBody.project.id}/handoff?accountId=smoke_acc`), {
+    headers: authHeaders(),
+  });
+  assert.equal(handoffRes.status, 200);
+
+  const subRes = await fetch(url('/api/business/subscriptions'), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({
+      accountId: 'smoke_acc',
+      clientId: 'cli_1',
+      currency: 'BRL',
+      monthlyCents: 120000,
+      setupFeeCents: 250000,
+      revenueStatus: 'received',
+    }),
+  });
+  assert.equal(subRes.status, 201);
+  const subBody = (await subRes.json()) as { subscription: { id: string } };
+
+  const dashRes = await fetch(url('/api/business/dashboard?accountId=smoke_acc&currency=BRL'), {
+    headers: authHeaders(),
+  });
+  assert.equal(dashRes.status, 200);
+  const dashBody = (await dashRes.json()) as { metrics: { mrrCents: number; nonRecurringSetupCents: number } };
+  assert.ok(dashBody.metrics.mrrCents >= 120000);
+  assert.ok(dashBody.metrics.nonRecurringSetupCents >= 250000);
+
+  const preview1 = await fetch(url(`/api/business/subscriptions/${subBody.subscription.id}/sync-finance-preview`), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: 'smoke_acc', month: '2026-12', confirm: true }),
+  });
+  assert.equal(preview1.status, 200);
+  const p1 = (await preview1.json()) as { alreadySynced: boolean };
+  assert.equal(p1.alreadySynced, false);
+
+  const preview2 = await fetch(url(`/api/business/subscriptions/${subBody.subscription.id}/sync-finance-preview`), {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ accountId: 'smoke_acc', month: '2026-12', confirm: true }),
+  });
+  const p2 = (await preview2.json()) as { alreadySynced: boolean };
+  assert.equal(p2.alreadySynced, true);
+});
