@@ -166,18 +166,23 @@ class MetaOtaPlugin : Plugin() {
             val activeBundleId = state.getString("activeBundleId", "native") ?: "native"
             val previousBundleId = state.getString("previousBundleId", null)
             val activeWebVersion = state.getString("activeWebVersion", null)
-            if (sequence <= highestSequence) {
-                call.reject("Manifesto OTA repetido ou com sequência antiga.")
-                return
-            }
-            val isAuthorizedRollback = rollbackOf == activeBundleId && bundleId == previousBundleId
-            if (rollbackOf != null && !isAuthorizedRollback) {
-                call.reject("Rollback OTA não autorizado para o bundle ativo.")
-                return
-            }
-            if (!isAuthorizedRollback && activeWebVersion != null && OtaSemver.compare(manifest.optString("appVersion"), activeWebVersion)?.let { it < 0 } != false) {
-                call.reject("Downgrade OTA bloqueado.")
-                return
+            when (OtaInstallPolicy.evaluate(
+                sequence, highestSequence, activeBundleId, previousBundleId, bundleId, rollbackOf,
+                activeWebVersion, manifest.optString("appVersion"),
+            )) {
+                OtaInstallDecision.REPLAY_OR_OLD_SEQUENCE -> {
+                    call.reject("Manifesto OTA repetido ou com sequência antiga.")
+                    return
+                }
+                OtaInstallDecision.UNAUTHORIZED_ROLLBACK -> {
+                    call.reject("Rollback OTA não autorizado para o bundle ativo.")
+                    return
+                }
+                OtaInstallDecision.DOWNGRADE -> {
+                    call.reject("Downgrade OTA bloqueado.")
+                    return
+                }
+                OtaInstallDecision.ALLOW -> Unit
             }
             if (!downloadUrl.startsWith("https://")) {
                 call.reject("O download OTA deve usar HTTPS.")
