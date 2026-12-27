@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   GraduationCap,
   HeartPulse,
+  LayoutGrid,
   Plus,
   Search,
   Sparkles,
@@ -32,9 +33,11 @@ interface PaletteEntry {
 
 const ENTRIES: readonly PaletteEntry[] = [
   { id: 'act_orion', label: 'Perguntar ao Orion', section: 'Ações rápidas', hashTarget: '#chat', icon: <Sparkles size={15} /> },
+  { id: 'act_spaces', label: 'Abrir Espaços (Seu Universo)', section: 'Ações rápidas', hashTarget: '#v3-spaces', icon: <LayoutGrid size={15} /> },
   { id: 'act_tx', label: 'Nova transação', section: 'Ações rápidas', hashTarget: '#v3-finance', icon: <Wallet size={15} /> },
   { id: 'act_study', label: 'Iniciar sessão de estudo', section: 'Ações rápidas', hashTarget: '#v3-study', icon: <GraduationCap size={15} /> },
   { id: 'act_goal', label: 'Criar objetivo', section: 'Ações rápidas', hashTarget: '#v3-objectives', icon: <Plus size={15} /> },
+  { id: 'ws_command', label: 'Command Center', section: 'Workspaces', hashTarget: '#v3-command', icon: <Sparkles size={15} /> },
   { id: 'ws_fin', label: 'Finanças', section: 'Workspaces', hashTarget: '#v3-finance', icon: <Wallet size={15} /> },
   { id: 'ws_dev', label: 'Desenvolvimento', section: 'Workspaces', hashTarget: '#v3-dev', icon: <Code2 size={15} /> },
   { id: 'ws_biz', label: 'Negócios', section: 'Workspaces', hashTarget: '#v3-business', icon: <Briefcase size={15} /> },

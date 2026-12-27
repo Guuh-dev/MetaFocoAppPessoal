@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
+  AlertCircle,
   Briefcase,
   ChevronRight,
   Code2,
   GraduationCap,
   HeartPulse,
+  LayoutGrid,
   ListChecks,
+  Loader2,
+  RefreshCw,
   Search,
   Sparkles,
   Target,
@@ -14,6 +18,12 @@ import {
   X,
 } from 'lucide-react';
 import { META_EASE, SPRING_SNAPPY } from './MotionPrimitives';
+import {
+  formatApiError,
+  getCommandCenterBriefing,
+  pluralizePt,
+  type CommandCenterBriefing,
+} from '../services/v3ApiClient';
 
 interface CommandCenterViewProps {
   open: boolean;
@@ -31,53 +41,119 @@ function getGreeting(): string {
   return 'Boa noite';
 }
 
-interface RealCounts {
-  priorities: number;
-  objectives: number;
-  projects: number;
-  reviews: number;
-  nextActions: Array<{ id: string; title: string; subtitle: string; hash: string; icon: React.ReactNode }>;
+function resolveDisplayName(raw?: string): string {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) return '';
+  if (cleaned.toLowerCase() === 'você' || cleaned.toLowerCase() === 'voce') return '';
+  return cleaned;
 }
 
-function readRealLocalCounts(): RealCounts {
-  let objectives = 0;
-  let projects = 0;
-  let reviews = 0;
-  let priorities = 0;
-  let txCount = 0;
-
-  try {
-    const hubRaw = window.localStorage.getItem('meta_v3_hub_local_v2');
-    if (hubRaw) {
-      const h = JSON.parse(hubRaw);
-      if (Array.isArray(h.objectives)) {
-        objectives = h.objectives.length;
-        priorities += h.objectives.filter((o: { currentValue?: number; targetValue?: number }) => (o.currentValue ?? 0) < (o.targetValue ?? 100)).length;
-      }
-      if (Array.isArray(h.projects)) projects = h.projects.length;
-      if (Array.isArray(h.cards)) reviews = h.cards.length;
-      if (Array.isArray(h.txs)) txCount = h.txs.length;
-    }
-  } catch {
-    // ignore corrupt cache
+function getActionIcon(hashTarget: string): React.ReactNode {
+  switch (hashTarget) {
+    case '#v3-dev':
+      return <Code2 size={15} />;
+    case '#v3-finance':
+      return <Wallet size={15} />;
+    case '#v3-study':
+      return <GraduationCap size={15} />;
+    case '#v3-business':
+      return <Briefcase size={15} />;
+    case '#v3-health':
+      return <HeartPulse size={15} />;
+    case '#v3-objectives':
+    default:
+      return <Target size={15} />;
   }
+}
 
-  return {
-    priorities,
-    objectives,
-    projects,
-    reviews,
-    nextActions: [
+export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
+  open,
+  userName = '',
+  onClose,
+  onOpenPalette,
+  onNavigateHash,
+  onAskOrion,
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const [orionInput, setOrionInput] = useState('');
+  const [briefing, setBriefing] = useState<CommandCenterBriefing | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const loadBriefing = useCallback(async () => {
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      const data = await getCommandCenterBriefing();
+      setBriefing(data);
+    } catch (err) {
+      setErrorMessage(formatApiError(err, 'Não foi possível carregar o Command Center agora.'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      void loadBriefing();
+    }
+  }, [open, loadBriefing]);
+
+  const displayName = resolveDisplayName(userName);
+  const greetingLine = displayName ? `${getGreeting()}, ${displayName}.` : `${getGreeting()}.`;
+
+  const counts = useMemo(() => {
+    const facts = briefing?.recordedFacts;
+    return {
+      priorities: facts?.prioritiesCount ?? 0,
+      objectives: facts?.activeObjectivesCount ?? 0,
+      projects: facts?.activeProjectsCount ?? 0,
+      reviews: facts?.pendingReviewsCount ?? 0,
+    };
+  }, [briefing]);
+
+  const briefingText = useMemo(() => {
+    if (loading && !briefing) {
+      return 'Sincronizando seus espaços com o banco de dados...';
+    }
+    if (errorMessage && !briefing) {
+      return 'Conecte sua sessão autenticada para consultar seus espaços e prioridades em tempo real.';
+    }
+    if (
+      counts.projects === 0 &&
+      counts.objectives === 0 &&
+      counts.reviews === 0 &&
+      counts.priorities === 0
+    ) {
+      return 'Seu Command Center está conectado. Cadastre seus primeiros objetivos, lançamentos ou projetos nos espaços para acompanhar seu briefing em tempo real.';
+    }
+    const projText = pluralizePt(counts.projects, 'projeto ativo', 'projetos ativos');
+    const objText = pluralizePt(counts.objectives, 'objetivo ativo', 'objetivos ativos');
+    const revText = pluralizePt(counts.reviews, 'revisão pendente', 'revisões pendentes');
+    return `Você possui ${projText}, ${objText} e ${revText} registrados nos seus espaços.`;
+  }, [loading, briefing, errorMessage, counts]);
+
+  const nextActions = useMemo(() => {
+    if (briefing?.nextActions && briefing.nextActions.length > 0) {
+      return briefing.nextActions.map((act) => ({
+        id: act.id,
+        title: act.title,
+        subtitle: act.subtitle,
+        hash: act.hashTarget,
+        icon: getActionIcon(act.hashTarget),
+      }));
+    }
+    return [
       {
-        id: 'na_dev',
-        title: projects > 0 ? 'Continuar projetos ativos' : 'Criar primeiro projeto',
-        subtitle: 'Dev · Espaço técnico',
-        hash: '#v3-dev',
-        icon: <Code2 size={15} />,
+        id: 'na_spaces',
+        title: 'Explorar seus espaços',
+        subtitle: 'Finanças, Estudos, Dev, Negócios, Saúde e Objetivos',
+        hash: '#v3-spaces',
+        icon: <LayoutGrid size={15} />,
       },
       {
         id: 'na_fin',
-        title: txCount > 0 ? 'Revisar planejamento mensal' : 'Registrar primeiro lançamento',
+        title: 'Revisar planejamento mensal',
         subtitle: 'Finanças · Planejamento',
         hash: '#v3-finance',
         icon: <Wallet size={15} />,
@@ -89,45 +165,8 @@ function readRealLocalCounts(): RealCounts {
         hash: '#v3-objectives',
         icon: <Target size={15} />,
       },
-    ],
-  };
-}
-
-function pluralize(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
-}
-
-export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
-  open,
-  userName = 'Você',
-  onClose,
-  onOpenPalette,
-  onNavigateHash,
-  onAskOrion,
-}) => {
-  const prefersReducedMotion = useReducedMotion();
-  const [orionInput, setOrionInput] = useState('');
-  const [counts, setCounts] = useState<RealCounts>(() => ({
-    priorities: 0,
-    objectives: 0,
-    projects: 0,
-    reviews: 0,
-    nextActions: [],
-  }));
-
-  useEffect(() => {
-    if (open) setCounts(readRealLocalCounts());
-  }, [open]);
-
-  const briefingText = useMemo(() => {
-    if (counts.projects === 0 && counts.objectives === 0) {
-      return 'Seu Command Center está pronto. Cadastre seus primeiros objetivos ou projetos para acompanhar seu briefing em tempo real.';
-    }
-    const projText = pluralize(counts.projects, 'projeto cadastrado', 'projetos cadastrados');
-    const objText = pluralize(counts.objectives, 'objetivo ativo', 'objetivos ativos');
-    const revText = pluralize(counts.reviews, 'revisão disponível', 'revisões disponíveis');
-    return `Você possui ${projText}, ${objText} e ${revText} nos seus espaços.`;
-  }, [counts]);
+    ];
+  }, [briefing]);
 
   if (!open) return null;
 
@@ -145,6 +184,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   ];
 
   const quickSpaces = [
+    { id: 'qs_all', label: 'Todos os espaços', hash: '#v3-spaces', icon: <LayoutGrid size={13} /> },
     { id: 'qs_fin', label: 'Finanças', hash: '#v3-finance', icon: <Wallet size={13} /> },
     { id: 'qs_stu', label: 'Estudos', hash: '#v3-study', icon: <GraduationCap size={13} /> },
     { id: 'qs_dev', label: 'Dev', hash: '#v3-dev', icon: <Code2 size={13} /> },
@@ -177,7 +217,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         fontFamily: 'var(--font-interface)',
       }}
     >
-      <div className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-10 space-y-6">
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10 space-y-6">
         {/* Header */}
         <header className="flex items-start justify-between gap-4">
           <div>
@@ -188,13 +228,23 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               className="text-3xl sm:text-4xl font-normal tracking-tight mt-1"
               style={{ fontFamily: 'var(--font-editorial)' }}
             >
-              {getGreeting()}, {userName}.
+              {greetingLine}
             </h1>
             <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
               Seu universo, em uma única visão.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 pt-1">
+            <button
+              type="button"
+              onClick={() => void loadBriefing()}
+              disabled={loading}
+              aria-label="Atualizar briefing"
+              className="p-2 rounded-full transition-opacity hover:opacity-85 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+            >
+              {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+            </button>
             <button
               type="button"
               data-testid="open-command-palette-btn"
@@ -218,34 +268,69 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           </div>
         </header>
 
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 px-4 py-3 rounded-2xl text-xs"
+            style={{
+              backgroundColor: 'var(--pastel-rose-bg)',
+              color: 'var(--pastel-rose-fg)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-relaxed">{errorMessage}</span>
+          </div>
+        )}
+
         {/* Briefing Orion Card */}
         <motion.section
           aria-label="Briefing Orion"
           initial={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={prefersReducedMotion ? { duration: 0.08 } : SPRING_SNAPPY}
-          className="p-5 space-y-2"
+          className="p-5 space-y-2.5"
           style={{
             ...surface,
             backgroundColor: 'var(--bg-hero)',
             borderColor: 'var(--border-strong)',
           }}
         >
-          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
-            <Sparkles size={14} />
-            <span>Briefing Orion</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+              <Sparkles size={14} />
+              <span>Briefing Orion</span>
+            </div>
+            {briefing?.source && (
+              <span
+                className="text-[10px] px-2.5 py-0.5 rounded-full font-medium"
+                style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' }}
+              >
+                {briefing.source === 'postgresql_v3_bridge' ? 'Sincronizado' : 'Persistência local'}
+              </span>
+            )}
           </div>
           <p className="text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
             {briefingText}
           </p>
-          <button
-            type="button"
-            onClick={() => onNavigateHash('#v3-discovery')}
-            className="text-xs font-medium pt-1 underline-offset-2 hover:underline"
-            style={{ color: 'var(--accent)' }}
-          >
-            Gerenciar Meu Universo
-          </button>
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <button
+              type="button"
+              onClick={() => onNavigateHash('#v3-spaces')}
+              className="text-xs font-medium underline-offset-2 hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Abrir Espaços
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateHash('#v3-discovery')}
+              className="text-xs font-medium underline-offset-2 hover:underline"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Gerenciar Meu Universo
+            </button>
+          </div>
         </motion.section>
 
         {/* Responsive KPI Grid (2x2 mobile, 4 columns desktop) */}
@@ -254,6 +339,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             <button
               key={k.id}
               type="button"
+              data-testid={k.id}
               onClick={() => onNavigateHash(k.hash)}
               className="p-5 text-left transition-transform active:scale-[0.98]"
               style={surface}
@@ -281,8 +367,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               onClick={() => onNavigateHash(s.hash)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-opacity hover:opacity-85"
               style={{
-                backgroundColor: 'var(--bg-card)',
-                color: 'var(--text-secondary)',
+                backgroundColor: s.id === 'qs_all' ? 'var(--accent-soft)' : 'var(--bg-card)',
+                color: s.id === 'qs_all' ? 'var(--accent)' : 'var(--text-secondary)',
                 border: '1px solid var(--border-subtle)',
               }}
             >
@@ -299,7 +385,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Hoje</span>
           </div>
           <div className="space-y-2">
-            {counts.nextActions.map((act) => (
+            {nextActions.map((act) => (
               <button
                 key={act.id}
                 type="button"

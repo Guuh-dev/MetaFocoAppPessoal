@@ -169,6 +169,34 @@ const CommandCenterView = lazy(() =>
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
+const SpacesLauncher = lazy(() =>
+  import('./components/spaces/SpacesLauncher').then((m) => ({ default: m.SpacesLauncher })),
+);
+const FinanceWorkspace = lazy(() =>
+  import('./components/spaces/FinanceWorkspace').then((m) => ({ default: m.FinanceWorkspace })),
+);
+const StudyWorkspace = lazy(() =>
+  import('./components/spaces/StudyWorkspace').then((m) => ({ default: m.StudyWorkspace })),
+);
+const DevWorkspace = lazy(() =>
+  import('./components/spaces/DevWorkspace').then((m) => ({ default: m.DevWorkspace })),
+);
+const BusinessWorkspace = lazy(() =>
+  import('./components/spaces/BusinessWorkspace').then((m) => ({ default: m.BusinessWorkspace })),
+);
+const HealthWorkspace = lazy(() =>
+  import('./components/spaces/HealthWorkspace').then((m) => ({ default: m.HealthWorkspace })),
+);
+const ObjectivesWorkspace = lazy(() =>
+  import('./components/spaces/ObjectivesWorkspace').then((m) => ({ default: m.ObjectivesWorkspace })),
+);
+const OrionDiscoveryView = lazy(() =>
+  import('./components/spaces/OrionDiscoveryView').then((m) => ({ default: m.OrionDiscoveryView })),
+);
+import {
+  DEFAULT_FAVORITE_SPACES,
+  type SpaceId,
+} from './components/spaces/WorkspaceShell';
 const OnboardingFlow = lazy(() =>
   import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow })),
 );
@@ -421,11 +449,57 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   }
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [v3HubOpen, setV3HubOpen] = useState(false);
-  const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('finance');
+  const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('integrations');
   const [v3OverlayOpen, setV3OverlayOpen] = useState(false);
-  const [v3OverlayTab, setV3OverlayTab] = useState<'discovery' | 'rpg' | 'command'>('discovery');
+  const [v3OverlayTab, setV3OverlayTab] = useState<'discovery' | 'rpg' | 'command'>('rpg');
   const [commandCenterOpen, setCommandCenterOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [spacesLauncherOpen, setSpacesLauncherOpen] = useState(false);
+  const [activeSpace, setActiveSpace] = useState<SpaceId | null>(null);
+  const [favoriteSpaces, setFavoriteSpaces] = useState<SpaceId[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('meta_favorite_spaces_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed as SpaceId[];
+        }
+      }
+    } catch {
+      // ignore invalid UI preference
+    }
+    return DEFAULT_FAVORITE_SPACES;
+  });
+
+  const handleToggleFavoriteSpace = useCallback((space: SpaceId) => {
+    setFavoriteSpaces((prev) => {
+      const next = prev.includes(space) ? prev.filter((id) => id !== space) : [...prev, space];
+      try {
+        window.localStorage.setItem('meta_favorite_spaces_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const clearV3Hash = useCallback(() => {
+    if (window.location.hash.startsWith('#v3-')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, []);
+
+  const closeAllV3Surfaces = useCallback(() => {
+    setCommandCenterOpen(false);
+    setSpacesLauncherOpen(false);
+    setActiveSpace(null);
+    setV3HubOpen(false);
+    setV3OverlayOpen(false);
+  }, []);
+
+  const navigateToSpace = useCallback((space: SpaceId) => {
+    window.location.hash = `#v3-${space}`;
+  }, []);
 
   // Global Ctrl+K / Cmd+K shortcut for Command Palette
   useEffect(() => {
@@ -442,49 +516,41 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.toLowerCase();
+      const spaceMap: Record<string, SpaceId> = {
+        '#v3-finance': 'finance',
+        '#v3-study': 'study',
+        '#v3-dev': 'dev',
+        '#v3-business': 'business',
+        '#v3-health': 'health',
+        '#v3-objectives': 'objectives',
+        '#v3-discovery': 'discovery',
+      };
+
       if (hash === '#v3-command') {
-        setV3HubOpen(false);
-        setV3OverlayOpen(false);
+        closeAllV3Surfaces();
         setCommandCenterOpen(true);
-      } else if (hash === '#v3-discovery') {
-        setCommandCenterOpen(false);
-        setV3HubOpen(false);
-        setV3OverlayTab('discovery');
-        setV3OverlayOpen(true);
+      } else if (hash === '#v3-spaces' || hash === '#v3-hub') {
+        closeAllV3Surfaces();
+        setSpacesLauncherOpen(true);
+      } else if (spaceMap[hash]) {
+        closeAllV3Surfaces();
+        setActiveSpace(spaceMap[hash]);
       } else if (hash === '#v3-rpg') {
-        setCommandCenterOpen(false);
-        setV3HubOpen(false);
+        closeAllV3Surfaces();
         setV3OverlayTab('rpg');
         setV3OverlayOpen(true);
-      } else if (hash === '#v3-hub' || hash === '#v3-finance') {
-        setCommandCenterOpen(false);
-        setV3OverlayOpen(false);
-        setV3HubTab('finance');
-        setV3HubOpen(true);
-      } else if (hash === '#v3-study') {
-        setV3HubTab('study');
-        setV3HubOpen(true);
-      } else if (hash === '#v3-dev') {
-        setV3HubTab('dev');
-        setV3HubOpen(true);
-      } else if (hash === '#v3-business') {
-        setV3HubTab('business');
-        setV3HubOpen(true);
-      } else if (hash === '#v3-health') {
-        setV3HubTab('health');
-        setV3HubOpen(true);
-      } else if (hash === '#v3-objectives') {
-        setV3HubTab('objectives');
-        setV3HubOpen(true);
       } else if (hash === '#v3-integrations') {
+        closeAllV3Surfaces();
         setV3HubTab('integrations');
         setV3HubOpen(true);
+      } else if (!hash.startsWith('#v3-')) {
+        closeAllV3Surfaces();
       }
     };
     syncHash();
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
-  }, []);
+  }, [closeAllV3Surfaces]);
   const pendingShopScroll = useRef(false);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [tabDirection, setTabDirection] = useState<TabDirection>(0);
@@ -3075,43 +3141,152 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         onDisconnected={() => setWhatsappConnectedLabel(null)}
       />
 
-      <V3ModulesHub
-        open={v3HubOpen}
-        initialTab={v3HubTab}
+      <SpacesLauncher
+        open={spacesLauncherOpen}
+        favoriteSpaces={favoriteSpaces}
+        onToggleFavorite={handleToggleFavoriteSpace}
+        onSelectSpace={navigateToSpace}
         onClose={() => {
-          setV3HubOpen(false);
-          if (window.location.hash.startsWith('#v3-')) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          }
+          setSpacesLauncherOpen(false);
+          clearV3Hash();
         }}
       />
 
-      <V3CommandOverlay
-        open={v3OverlayOpen}
-        initialTab={v3OverlayTab}
-        onClose={() => {
-          setV3OverlayOpen(false);
-          if (window.location.hash.startsWith('#v3-')) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          }
-        }}
-      />
+      {activeSpace === 'finance' && (
+        <FinanceWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'study' && (
+        <StudyWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'dev' && (
+        <DevWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'business' && (
+        <BusinessWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'health' && (
+        <HealthWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'objectives' && (
+        <ObjectivesWorkspace
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+      {activeSpace === 'discovery' && (
+        <OrionDiscoveryView
+          onBack={() => {
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setActiveSpace(null);
+            clearV3Hash();
+          }}
+          onSelectSpace={navigateToSpace}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+
+      {v3HubOpen && (
+        <V3ModulesHub
+          open={v3HubOpen}
+          initialTab={v3HubTab}
+          onClose={() => {
+            setV3HubOpen(false);
+            clearV3Hash();
+          }}
+        />
+      )}
+
+      {v3OverlayOpen && (
+        <V3CommandOverlay
+          open={v3OverlayOpen}
+          initialTab={v3OverlayTab}
+          onClose={() => {
+            setV3OverlayOpen(false);
+            clearV3Hash();
+          }}
+        />
+      )}
 
       <CommandCenterView
         open={commandCenterOpen}
-        userName={state.profile?.name || 'Você'}
+        userName={state.profile?.name || ''}
         onClose={() => {
           setCommandCenterOpen(false);
-          if (window.location.hash.startsWith('#v3-')) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          }
+          clearV3Hash();
         }}
         onOpenPalette={() => setCommandPaletteOpen(true)}
         onNavigateHash={(hash) => {
           window.location.hash = hash;
         }}
         onAskOrion={() => {
-          setCommandCenterOpen(false);
+          closeAllV3Surfaces();
+          clearV3Hash();
           handleSelectTab('chat');
         }}
       />
@@ -3121,9 +3296,8 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         onClose={() => setCommandPaletteOpen(false)}
         onSelectTarget={(hashTarget) => {
           if (hashTarget === '#chat') {
-            setCommandCenterOpen(false);
-            setV3HubOpen(false);
-            setV3OverlayOpen(false);
+            closeAllV3Surfaces();
+            clearV3Hash();
             handleSelectTab('chat');
           } else {
             window.location.hash = hashTarget;
