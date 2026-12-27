@@ -1,5 +1,16 @@
 # META 3.0 — Estado atual
 
+## Final Closure — revalidação local de 2026-12-27
+
+- Git continua na `recovery/v3-foundation-gate`, HEAD de entrada `52812fe`; PR #167 Draft, base `develop/v3`, sem merge. CI #322/Security #297/Vercel passaram no `52812fe`.
+- **P27 não aprovado:** o Chrome confirmou instalação V4 completa (`waiting/installed`) após falha/restart, mas V3 continuou ativo; sem `controllerchange` e sem V4 offline. A assertion antiga tinha corrida de referência (`registration.active` capturado antes de `fetch`) e a chamada do `waitForFunction` colocava timeout no parâmetro incorreto. A instrumentação foi corrigida sem relaxar checks; o novo resultado comprovou o worker em espera. V3/outbox/IndexedDB sintéticos ficaram intactos. O resumo completo está no HANDOFF e evidência bruta em `scripts/qa/pwa-update-recovery.json`.
+- **PostgreSQL real:** 6/6 testes em PostgreSQL 16 descartável local; zero skips nesses dois arquivos. A cobertura incluiu estado MCP/restart, concorrência/conflito, persistência, isolamento e 8 domínios do bridge. `npm run test:mcp` isolado continua reportando 2 skips sem variável de banco.
+- **Android:** Gradle `assembleDebug testDebugUnitTest` aprovado com JDK 21/SDK isolados. APK debug confirmado por `aapt`: applicationId `app.metafoco.android.v3debug`, versão `2.0.0`, minSdk 26, target 36. `adb devices` vazio, nenhum install. Health Connect ainda apenas lê; importação persistente/deduplicação/exclusão não implementadas nem validadas. Android 7/API 24–25 excluídos.
+- **Gates consolidados locais:** `verify` (inclui lint + 262/262 unitários + MCP 33/2 skips + secret scan + release check), `lint:rules`, security 32/32, contracts 81/81, build:prod, Firestore Emulator 4/4 e scanner de `dist` 0 findings passaram. Build Android/JVM passou. PWA reprova retry; sem PG remoto, visual matrix atual, Android físico, backup/restore R2 ou staging.
+- **Orion:** contexto read-only via ToolExecutionEngine filtrado por conta e scope; pipeline com consentimento, budget/cancelamento e provider server-side. Sem provedor validado, 503 honesto; pesquisas Tavily sem chave/erro ficam indisponíveis, sem fontes fabricadas. Mocks só em testes identificados. Não há validação de modelo real.
+- **Performance/RC:** entry 370.57 kB gzip 102.86; `vendor-firebase` 579.88 kB gzip 173.86, warning mantido. FPS não medido. RC não aprovado; período de estabilidade de 14 dias ainda não começou.
+- **Operação externa:** sem credenciais/sessões de staging confirmadas para Neon, Render, Google OAuth, Gemini, Tavily, Cloudflare/R2 ou Firebase remoto. Nenhuma rotação/revogação pode ser confirmada externamente; conferir o checklist no HANDOFF antes de reutilização. Produção/billing/OTA/deploy intactos.
+
 ## Final Sprint — evidências atuais (2026-12-27, `recovery/v3-foundation-gate`)
 
 - **P27 permanece parcial.** A última repetição instrumentada no Chrome real/headless confirma worker V3 preservado após falha, restart e dados IndexedDB/outbox; no retry `controllerchange` aconteceu nas duas abas, V4 foi servido online/offline e a referência anterior virou `redundant`. Porém a referência atual ficou `activating` até o limite e a assertion terminal falhou. Não remover assertions nem declarar ativação concluída. Evidência bruta em `scripts/qa/pwa-update-recovery.json`; ainda não há causa raiz comprovada.

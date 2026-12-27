@@ -1,5 +1,42 @@
 # META 3.0 — Matriz de rastreabilidade da fundação
 
+## Final Closure — estado de gate observado em 2026-12-27
+
+| Fase | Estado | Evidência atual / pendência |
+| --- | --- | --- |
+| P0 | Implementada, aguardando validação | Persistência local/outbox tem testes anteriores; nova execução integral após gates não feita. |
+| P1 | Parcial | Sessão/auth e security tests locais passam; Google OAuth e ciclo externo de sessão sem staging. |
+| P2 | Concluída e validada | PG16 descartável, migrações, persistência, concorrência e isolamento; Neon remoto não validado. |
+| P3 | Parcial | Executor/Kill Switch têm testes locais; Cron e canal de notificação externo/nativo sem validação. |
+| P4 | Implementada, aguardando validação | Research/ADRs existentes; pesquisa real não disponível sem provider. |
+| P5 | Parcial | Criptografia local implementada; backup R2 e restore externo sem prova. |
+| P6 | Implementada, aguardando validação | Memory Engine e pipeline existentes; sem provider/model eval real nesta execução. |
+| P7 | Implementada, aguardando validação | Model Router/Cost Governor em runtime com limites; sem medição de custo/provider real. |
+| P8 | Implementada, aguardando validação | Agent/tool runtime com contexto read-only; fluxo de agentes reais e integrações não validados. |
+| P9 | Implementada, aguardando validação | Tavily indisponível honestamente sem credencial; busca real e revalidação DNS/redirect sem prova. |
+| P10 | Concluída e validada | MCP unitários e 6/6 casos focados em PG16 real, 0 skips nos casos reais; 2 skips apenas no comando sem URL. |
+| P11 | Parcial | Integration Hub e contratos locais; OAuth e conectores externos sem sessão staging. |
+| P12 | Implementada, aguardando validação | Finance/PG bridge implementados; fluxo de UI completo não reexecutado nesta rodada. |
+| P13 | Implementada, aguardando validação | Study implementado; E2E e matriz visual atuais pendentes. |
+| P14 | Implementada, aguardando validação | Dev implementado; integração GitHub real não configurada. |
+| P15 | Implementada, aguardando validação | Business implementado; dados integrados/fluxo visual atual pendente. |
+| P16 | Parcial | Health Connect lê agregados e controla permissões; ainda sem importação persistente/deduplicação/exclusão e sem teste físico. |
+| P17 | Implementada, aguardando validação | Objectives/rotas implementados; fluxo visual integrado atual não reexecutado. |
+| P18 | Implementada, aguardando validação | RPG existe; ciclo completo por interface/restart não revalidado agora. |
+| P19 | Implementada, aguardando validação | Command Center ligado à API; E2E atual com persistência não executado. |
+| P20 | Concluída e validada | PostgreSQL 16 validou bridge/concorrência/isolamento nos 8 domínios abrangidos pelo teste real. |
+| P21 | Parcial | Code split atual; Firebase 579.88 kB (173.86 kB gzip) acima do warning, FPS não medido. |
+| P22 | Implementada, aguardando validação | Design system mantido; revisão integrada atual não feita. |
+| P23 | Parcial | Axe histórico existe; matriz atual de todos os temas/superfícies não foi executada nesta verificação. |
+| P24 | Parcial | Build/release/secrets locais passam; staging, R2 e cron externos não configurados. |
+| P25 | Implementada, aguardando validação | ObservabilityEngine conectado a HTTP/Orion; cobertura completa de automações/backups/integrações e monitoramento externo pendente. |
+| P26 | Implementada, aguardando validação | Build/JVM aprovados; APK debug isolado, sem dispositivo ADB. Android 7 excluído; Health Connect sem import/persistência. |
+| P27 | Bloqueada | Chrome real/headless: V3/dados preservados, retry deixa V4 waiting e V3 ativo; sem controllerchange ou V4 offline. |
+| P28 | Parcial | IDOR corrigido e runtime Orion/observability ampliados; auditoria funcional, visual e externa não integral. |
+| P29 | Bloqueada | RC não aprovado por P27, Android/Health Connect, staging/backup e estabilidade de 14 dias pendentes. |
+
+Última atualização: o problema terminal de PWA foi reproduzido com o servidor Vite preview ativo. O teste tinha uma corrida ao capturar `registration.active` antes de uma operação assíncrona e um timeout passado na posição errada da API Playwright. Corrigida somente a instrumentação; o retry mostrou V4 em `waiting/installed`, com V3 ainda ativo. Evidência: `scripts/qa/pwa-update-recovery.json`. PostgreSQL 16 temporário: `mcpPostgresReal.test.ts` + `v3UnifiedApiBridge.test.ts`, 6/6 pass sem skips. Referências completas e limites em `HANDOFF.md` e `CURRENT_STATUS.md`.
+
 ## Final Sprint — status reavaliado (2026-12-27)
 
 P26 implementou Health Connect oficial (minSdk 26), wrapper Gradle Windows e APK debug isolado. Build + 19 testes JVM aprovados; Galaxy A16 não conectado e nenhum APK instalado. API 24/25 deixam de ser suportadas. Dados de Health Connect são apenas lidos em agregados e ainda não são importados/persistidos.
