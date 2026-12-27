@@ -70,6 +70,8 @@ import { createFinanceRouter } from './server/finance/financeEngine.ts';
 import { createStudyRouter } from './server/study/studyEngine.ts';
 import { createDevRouter } from './server/dev/devEngine.ts';
 import { createBusinessRouter } from './server/business/businessEngine.ts';
+import { createHealthRouter } from './server/health/healthEngine.ts';
+import { createObjectivesRouter } from './server/objectives/objectivesEngine.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -2395,6 +2397,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/study', createStudyRouter());
   app.use('/api/dev', createDevRouter());
   app.use('/api/business', createBusinessRouter());
+  app.use('/api/health-module', createHealthRouter());
+  app.use('/api/objectives', createObjectivesRouter());
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
