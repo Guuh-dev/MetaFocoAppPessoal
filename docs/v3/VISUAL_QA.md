@@ -72,3 +72,9 @@
 - **Root cause fixed (Terracotta contrast):** `--accent` / `--nav-dock-pill` tightened from `#B84A2C` to `#9A391E` for WCAG AA+ contrast against white labels.
 - **Verified matrix (`http://127.0.0.1:4404`):** **80 real screenshots**, **0 / 80 horizontal overflow**, **0 Axe violations across ALL 5 themes (`obsidian`, `claude`, `sage`, `terracotta`, `glass`)**.
 - **Navigable gallery:** `artifacts/qa/round-13/index.html`.
+
+## Round 13.5 — Experience & Integration Overhaul
+- **Date:** 2026-12-26
+- **Key fixes:** Removed internal jargon (`RODADA 10`, `ACTIVE`, `quarterly`, `annual`, `technical`, `SM-2`, `centavos inteiros`), added natural PT-BR pluralization in Command Center, removed hardcoded user name fallback, removed demo MRR/Setup flashcard, widened desktop containers (`max-w-4xl` / `max-w-6xl`), and added subtle radial Liquid Glass depth over opaque `--bg-outer`.
+- **Verified matrix (`http://127.0.0.1:4405`):** **80 real screenshots**, **0 / 80 horizontal overflow**, **0 Axe violations across ALL 5 themes**.
+- **Archive:** `artifacts/qa/round-13.5-visual-qa.zip` (`7.41 MB`).

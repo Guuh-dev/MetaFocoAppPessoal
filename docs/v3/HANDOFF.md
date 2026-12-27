@@ -44,6 +44,11 @@
   - **Terracotta contraste corrigido:** `--accent` / `--nav-dock-pill` ajustado para `#9A391E` → **0 violações Axe WCAG 2.1 AA em TODOS os 5 temas (`obsidian`, `claude`, `sage`, `terracotta`, `glass`)**, **80 screenshots**, **0/80 overflow**.
   - Swarm `obs-p25`: `server/observability/observabilityEngine.ts` + `tests/unit/observabilityP25.test.ts` (**5/5 PASS**).
   - Swarm `infra-p24`: `server/infrastructure/r2BackupAdapter.ts` + `tests/unit/r2BackupAdapterP24.test.ts` (**6/6 PASS**) + docs `INFRASTRUCTURE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `DISASTER_RECOVERY.md`.
+- **Rodada 13.5 — Experience & Integration Overhaul:**
+  - Swarm `design-research`: `docs/v3/DESIGN_RESEARCH.md` (referências reais e adaptações para os 8 domínios).
+  - Swarm `pg-bridge`: `server/persistence/v3UnifiedApiBridge.ts` + `tests/unit/v3UnifiedApiBridge.test.ts` (**4/4 PASS em PostgreSQL 16 real**, cobrindo os 8 domínios e fail-closed em produção sem `DATABASE_URL`).
+  - Localização PT-BR completa, pluralização natural, remoção de `RODADA 10`/flashcard demo/nome hardcoded, aproveitamento desktop (`max-w-4xl`/`max-w-6xl`) e profundidade sutil no Liquid Glass.
+  - Playwright + Axe (`http://127.0.0.1:4405`): **80 screenshots**, **0/80 overflow**, **0 violações Axe nos 5 temas**, ZIP `round-13.5-visual-qa.zip` (`7.41 MB`).
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.
