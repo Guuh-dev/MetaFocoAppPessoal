@@ -9,7 +9,7 @@
 - **Branch ativa:** `recovery/v3-foundation-gate`
 - **HEAD local de entrada (antes das mudanças P26/P27):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`)
 - **HEAD remoto (`origin/recovery/v3-foundation-gate`):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`) — os sete commits preservados foram publicados após autenticação oficial pelo Git Credential Manager.
-- **PR Draft:** `#167` → `develop/v3` (`https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/167`).
+- **PR Draft:** `#167` → `develop/v3` (`https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/167`), linked to Issue `#168` for remaining P26/P27 acceptance criteria.
 - **Invariantes preservadas:** `main`, produção (`metafocoapppessoal.onrender.com`), `android/`, OTA, APK, billing e `META_APP_VERSION = '2.0.0'` **intocados** (`META_WEB_VERSION = '2.6.10'`).
 
 ### Commits preservados no branch recovery (em ordem)
@@ -20,6 +20,8 @@
 5. `0818cb0` — `feat(polish): refine Liquid Glass depth, motion primitives, and specialized workspaces`
 6. `cf061ee` — `docs(v3): record Round 13.7 Polish Pass QA and 0-violation Axe results`
 7. `fb5f61c` — `docs(v3): finalize Codex handoff checkpoint after Round 13.7`
+8. `9b1461b` — `fix(security): allow configured Firebase key in Android bundle scan`
+9. `d34042a` — `fix(android): isolate V3 debug app identity`
 
 ---
 
