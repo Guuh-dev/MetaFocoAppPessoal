@@ -1,5 +1,14 @@
 # META 3.0 — Estado atual
 
+## Revalidação de fechamento — 2026-12-27
+
+- Código Health Connect está no commit `073b0baa4093cc2c928234d3075a0d3c0cd75f75`; PR #167 segue Draft, sem merge. HEAD final inclui o checkpoint de documentação desta etapa.
+- PostgreSQL 16 isolado: conjunto MCP + Unified Bridge (oito domínios) + Health Connect **9/9 aprovado, zero skips**. Health Connect agora suporta consentimento, persistência idempotente por conta/dia, exclusão e isolamento; sem validação do provider físico.
+- `verify`: 262 unitários, MCP 33 aprovados/2 skips quando não há URL PG. Lint rules, security 32/32, contracts 81/81, Firestore Emulator 4/4, build:prod, release-check e scanner de segredos (0) aprovados. Android debug build e 19 JVM passaram com JDK 21; APK isolado não instalado, ADB sem device.
+- PWA continua bloqueada: V3/dados locais preservados, retry deixa V4 waiting/installed sem ativação comprovada ou V4 offline após restart. Não afrouxar assertion.
+- QA Playwright/Chrome atual: 100 screenshots (10 superfícies, 5 temas, desktop/mobile), 35 Axe WCAG 2.1 AA sem violações, zero overflow/erros/falhas API. Galeria `artifacts/qa/final-closure-2026-12-27/index.html`; ZIP `artifacts/qa/final-closure-2026-12-27/META3-final-closure-QA-v2.zip` (~19,3 MB).
+- Limites: Firebase vendor 579,88 kB (173,86 kB gzip); sem FPS. Um teste não rastreado `tests/unit/v3MemoryPostgres.test.ts` falha 10/19 por fake pool incompatível com `MemoryRepository`; mantido sem alteração. Sem staging externo, device físico, publicação, instalação, billing ou estabilidade de 14 dias; RC não aprovado.
+
 ## Final Closure — revalidação local de 2026-12-27
 
 - Git continua na `recovery/v3-foundation-gate`, HEAD de entrada `52812fe`; PR #167 Draft, base `develop/v3`, sem merge. CI #322/Security #297/Vercel passaram no `52812fe`.

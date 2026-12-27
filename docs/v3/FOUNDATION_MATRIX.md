@@ -20,22 +20,22 @@
 | P13 | Implementada, aguardando validação | Study implementado; E2E e matriz visual atuais pendentes. |
 | P14 | Implementada, aguardando validação | Dev implementado; integração GitHub real não configurada. |
 | P15 | Implementada, aguardando validação | Business implementado; dados integrados/fluxo visual atual pendente. |
-| P16 | Parcial | Health Connect lê agregados e controla permissões; ainda sem importação persistente/deduplicação/exclusão e sem teste físico. |
+| P16 | Implementada, aguardando validação | Health Connect agrega no device e agora tem consentimento explícito, importação idempotente por conta/dia, persistência PostgreSQL 16, exclusão e revogação de permissões; 3/3 testes reais PG passaram. Teste em Galaxy A16 e dados Health Connect do device pendentes. |
 | P17 | Implementada, aguardando validação | Objectives/rotas implementados; fluxo visual integrado atual não reexecutado. |
 | P18 | Implementada, aguardando validação | RPG existe; ciclo completo por interface/restart não revalidado agora. |
 | P19 | Implementada, aguardando validação | Command Center ligado à API; E2E atual com persistência não executado. |
 | P20 | Concluída e validada | PostgreSQL 16 validou bridge/concorrência/isolamento nos 8 domínios abrangidos pelo teste real. |
 | P21 | Parcial | Code split atual; Firebase 579.88 kB (173.86 kB gzip) acima do warning, FPS não medido. |
 | P22 | Implementada, aguardando validação | Design system mantido; revisão integrada atual não feita. |
-| P23 | Parcial | Axe histórico existe; matriz atual de todos os temas/superfícies não foi executada nesta verificação. |
+| P23 | Implementada, aguardando validação | Matriz nova Playwright/Chrome: 100 screenshots, 10 superfícies/workspaces, 5 temas, desktop+mobile; 35 auditorias Axe WCAG 2.1 AA sem violações, zero overflow e erros. Sem pares antes/depois para a mudança Health Connect. |
 | P24 | Parcial | Build/release/secrets locais passam; staging, R2 e cron externos não configurados. |
 | P25 | Implementada, aguardando validação | ObservabilityEngine conectado a HTTP/Orion; cobertura completa de automações/backups/integrações e monitoramento externo pendente. |
-| P26 | Implementada, aguardando validação | Build/JVM aprovados; APK debug isolado, sem dispositivo ADB. Android 7 excluído; Health Connect sem import/persistência. |
+| P26 | Implementada, aguardando validação | Build debug isolado + 19 testes JVM aprovados; Health Connect com importação consentida persistente, deduplicação/exclusão testadas em PG16. Sem dispositivo ADB; Health Connect/native runtime seguem sem prova física. Android 7 (API 24–25) excluído. |
 | P27 | Bloqueada | Chrome real/headless: V3/dados preservados, retry deixa V4 waiting e V3 ativo; sem controllerchange ou V4 offline. |
-| P28 | Parcial | IDOR corrigido e runtime Orion/observability ampliados; auditoria funcional, visual e externa não integral. |
+| P28 | Parcial | IDOR corrigido, Orion/observability runtime conectados; matriz visual Playwright atual (100 capturas/35 Axe) executada. Auditoria funcional integral e integrações/staging externos continuam pendentes. |
 | P29 | Bloqueada | RC não aprovado por P27, Android/Health Connect, staging/backup e estabilidade de 14 dias pendentes. |
 
-Última atualização: o problema terminal de PWA foi reproduzido com o servidor Vite preview ativo. O teste tinha uma corrida ao capturar `registration.active` antes de uma operação assíncrona e um timeout passado na posição errada da API Playwright. Corrigida somente a instrumentação; o retry mostrou V4 em `waiting/installed`, com V3 ainda ativo. Evidência: `scripts/qa/pwa-update-recovery.json`. PostgreSQL 16 temporário: `mcpPostgresReal.test.ts` + `v3UnifiedApiBridge.test.ts`, 6/6 pass sem skips. Referências completas e limites em `HANDOFF.md` e `CURRENT_STATUS.md`.
+Última atualização (2026-12-27): PostgreSQL 16 descartável executou MCP + Unified Bridge + Health Connect em 9/9 testes, sem skips; Health Connect importou, persistiu através de recriação de router, deduplicou, isolou contas e excluiu registros. `verify`, security 32/32, contracts 81/81, Firestore 4/4, build e Android debug + 19 JVM passaram. Matriz visual nova: 100 capturas/35 Axe/zero violações. P27 continua bloqueada: retry mantém V4 waiting/installed e não confirma versão V4 após restart offline; evidência `artifacts/qa/final-closure-2026-12-27/pwa-update-recovery.json`. Teste isolado não rastreado `tests/unit/v3MemoryPostgres.test.ts` falha 10/19 pois reutiliza fake pool que não implementa SQL de `MemoryRepository`; não foi alterado nem considerado gate oficial.
 
 ## Final Sprint — status reavaliado (2026-12-27)
 
