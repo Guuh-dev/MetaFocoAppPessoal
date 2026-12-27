@@ -181,10 +181,11 @@ export function createDiscoveryRouter(dataDir?: string): express.Router {
       if (existing) {
         existing.label = label.slice(0, 80);
         existing.summary = summary.slice(0, 400);
-        existing.confirmedByUser = req.body?.confirmedByUser !== false;
+        existing.confirmedByUser = req.body?.confirmedByUser === true;
         existing.updatedAt = now;
         saved = existing;
       } else {
+        const explicitConsent = req.body?.confirmedByUser === true;
         saved = {
           id: `kn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           accountId,
@@ -195,7 +196,7 @@ export function createDiscoveryRouter(dataDir?: string): express.Router {
           source: typeof req.body?.source === 'string' ? req.body.source.slice(0, 80) : undefined,
           sourceUrl: typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.slice(0, 240) : undefined,
           confidence: kind === 'inference' ? 0.65 : 0.9,
-          confirmedByUser: req.body?.confirmedByUser !== false,
+          confirmedByUser: kind === 'inference' ? explicitConsent : req.body?.confirmedByUser !== false,
           freshness: kind === 'external' ? 'unverified' : 'current',
           updatedAt: now,
         };
