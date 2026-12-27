@@ -26,6 +26,13 @@
   - **P19 Command Center (`server/commandCenter/commandCenterEngine.ts`, `/api/command-center`):** briefing separando `recordedFacts` de `aiRecommendations` + Command Palette de 10 atalhos.
   - **Module Registry (`src/constants/moduleRegistry.ts`):** preparação incremental de workspaces para P20/P21.
   - **UI `src/components/V3CommandOverlay.tsx`:** `#v3-discovery`, `#v3-rpg`, `#v3-command` com design nativo (`Newsreader`, pills animadas `SPRING_SNAPPY`, 5 temas). Visual QA 5/5 PASS em `http://127.0.0.1:4401`.
+- **Rodada 11 — P20 Architecture Refactoring + P21 Performance + Command Center & Palette:**
+  - `src/components/CommandCenterView.tsx` (`#v3-command`) separado da `src/components/CommandPalette.tsx` (`Ctrl+K` / `Cmd+K`, teclado `↑↓`/`Enter`/`Esc`, highlight animado `SPRING_SNAPPY`).
+  - `server/commandCenter/commandCenterEngine.ts`: `recordedFacts` lidos diretamente dos stores persistidos (zero hardcode, zero recomendações inventadas).
+  - `server/auth/requestAccount.ts`: bloqueio de IDOR / spoofing cruzado de `accountId` quando sessão owner está ativa (`tests/unit/securityAndCommandCenterP20P21.test.ts`).
+  - `server/orion/discovery/discoveryEngine.ts`: inferências exigem `confirmedByUser === true` explícito.
+  - `docs/v3/PERFORMANCE_REPORT.md`: lazy-loading real (`CommandPalette` `2.04 kB` gzip, `CommandCenterView` `2.76 kB` gzip, `V3ModulesHub` `7.04 kB` gzip; Vite build `617ms`).
+  - Visual QA 6/6 PASS em `http://127.0.0.1:4402`. PR draft `#167` atualizado.
 - **P12 Finance & P13 Study (locais):**
   - P12 (`server/finance/financeEngine.ts`, montado em `/api/finance`): centavos inteiros (zero float drift), transferências internas sem inflar receita/despesa, parcelamentos, assinaturas recorrentes, alertas de orçamento, projeções `conservative|base|aggressive` marcadas como `simulated`, diferenciação `real|forecast|simulated`, isolamento por `accountId` e exportação CSV/JSON.
   - P13 (`server/study/studyEngine.ts`, montado em `/api/study`): horários configuráveis (sem hardcode), médias `weighted_average|arithmetic_average|sum_points`, algoritmo SM-2 determinístico, retenção honesta (`null` sem revisões) e detecção de conflitos de horário.

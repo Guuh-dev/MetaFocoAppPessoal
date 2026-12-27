@@ -43,3 +43,12 @@
   3. Command Center (P19): Command Palette lists all 10 module/workspace shortcuts.
   4. Mobile `390x844`: zero document-level horizontal overflow, zero console/page errors.
 - **Host-verified screenshot:** `browser_evidence/ba70ca45-b8d4-4dcc-a077-3a75778229cc/final_step_16.png`
+
+## Round 11 — Separate Command Center & Command Palette (`Ctrl+K`)
+- **Date:** 2026-12-26
+- **Local URL:** `http://127.0.0.1:4402/#v3-command`
+- **Verified flows (6/6 PASS):**
+  1. Editorial Command Center (`Newsreader` greeting `"Boa noite, Gustavo."`, `"Briefing Orion"`, 2×2 real KPI grid, `"Próximas ações"`, Orion input).
+  2. Separate Command Palette (`Ctrl+K` / button) with `"Ações rápidas"` and `"Workspaces"`, instant filter (`"Fin"` → `"Finanças"`), `Escape` close.
+  3. Mobile `390x844`: 0/100 elements overflowing horizontally, 0 console/page errors.
+- **Host-verified screenshot:** `browser_evidence/8e6a813e-cbd5-4f86-afb4-4015f29cbb2d/final_step_6.png`
