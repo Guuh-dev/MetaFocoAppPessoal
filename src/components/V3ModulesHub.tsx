@@ -404,9 +404,9 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
       initial={prefersReducedMotion ? undefined : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: META_EASE }}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[75] flex flex-col overflow-hidden"
       style={{
-        backgroundColor: 'var(--bg-app)',
+        backgroundColor: 'var(--bg-outer)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}

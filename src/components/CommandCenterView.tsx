@@ -164,7 +164,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: META_EASE }}
       className="fixed inset-0 z-[80] overflow-y-auto"
       style={{
-        backgroundColor: 'var(--bg-app)',
+        backgroundColor: 'var(--bg-outer)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}

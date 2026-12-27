@@ -128,8 +128,8 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
       initial={prefersReducedMotion ? undefined : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: prefersReducedMotion ? 0.08 : 0.18, ease: META_EASE }}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)', fontFamily: 'var(--font-interface)' }}
+      className="fixed inset-0 z-[75] flex flex-col overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-outer)', color: 'var(--text-primary)', fontFamily: 'var(--font-interface)' }}
     >
       <header className="px-4 pt-4 pb-3 sm:px-8" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
         <div className="mx-auto max-w-4xl flex items-start justify-between gap-4">
