@@ -11,7 +11,7 @@ import {
 if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8787') {
   throw new Error('This test requires the local Firestore emulator at 127.0.0.1:8787');
 }
-const knownRace = process.env.META_TEST_KNOWN_RACES === '1' ? test : test.skip;
+const knownRace = test;
 const metadata = { title: 'synthetic', mode: 'geral', messageCount: 1, lastMessagePreview: '' };
 
 knownRace('an older queued operation must not recreate a deleted chat', async () => {
