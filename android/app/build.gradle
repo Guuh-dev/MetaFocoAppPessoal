@@ -36,6 +36,10 @@ android {
     }
     kotlinOptions { jvmTarget = '21' }
     buildTypes {
+        debug {
+            // Keep local QA installs isolated from the owner's installed META app.
+            applicationIdSuffix ".v3debug"
+        }
         release {
             minifyEnabled false
             if (metaProp('ANDROID_KEYSTORE_PATH')) { signingConfig signingConfigs.release }

@@ -15,7 +15,7 @@
 - **Rodada 11:** P20 (Refatoração profunda & modularização) + P21 (Performance extrema, profiling e bundles).
 - **Rodada 12:** P22 (Mini reforma visual completa nos 5 temas) + P23 (Acessibilidade, responsividade e regressão visual).
 - **Rodada 13:** P24 (Infraestrutura, staging, CI/CD e DevOps) + P25 (Observabilidade, alertas e controle de custos).
-- **Rodada 14:** P26 (Android nativo, Keystore, biometria, Passkeys, widgets — bloqueado até aprovação explícita) + P27 (PWA, offline, segurança criptográfica OTA e boot recovery).
+- **Rodada 14:** P26 (Android nativo — build debug isolado validado; biometria, Keystore, Health Connect e QA em emulador/dispositivo pendentes) + P27 (PWA offline validado em Chromium; ciclo de atualização verificado parcialmente; OTA assinada ainda pendente).
 - **Rodada 15:** P28 (QA completo, auditoria independente e benchmarks finais) + P29 (Release Candidate, migrações, rollback e plano de 14 dias de uso real).
 
 ## Checkpoint — Rodada 3: Revisão complementar P0–P3 + P4 Deep Research + P5 Backups Criptografados & DR (2026-12-21)

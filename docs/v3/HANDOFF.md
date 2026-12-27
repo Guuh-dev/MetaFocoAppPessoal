@@ -7,18 +7,19 @@
 
 - **Checkout local:** `C:\Users\Gusta\.gemini\antigravity\scratch\MetaFocoAppPessoal`
 - **Branch ativa:** `recovery/v3-foundation-gate`
-- **HEAD local (antes deste update de handoff):** `cf061ee` (`cf061ee72c1e9ab5a3e4bbb20a4ad80e115657d1`)
-- **HEAD remoto (`origin/recovery/v3-foundation-gate`):** `a737279` (`a737279e6c8ec9f7912ac7e4538920e2385a3fee`) — **6 commits locais à frente** (pendente de `git push` interativo via Git Credential Manager).
+- **HEAD local de entrada (antes das mudanças P26/P27):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`)
+- **HEAD remoto (`origin/recovery/v3-foundation-gate`):** `fb5f61c` (`fb5f61c5e2e50fc949479f616cdb768bd723af66`) — os sete commits preservados foram publicados após autenticação oficial pelo Git Credential Manager.
 - **PR Draft:** `#167` → `develop/v3` (`https://github.com/Guuh-dev/MetaFocoAppPessoal/pull/167`).
 - **Invariantes preservadas:** `main`, produção (`metafocoapppessoal.onrender.com`), `android/`, OTA, APK, billing e `META_APP_VERSION = '2.0.0'` **intocados** (`META_WEB_VERSION = '2.6.10'`).
 
-### Commits locais ainda não enviados ao remoto (em ordem)
+### Commits preservados no branch recovery (em ordem)
 1. `b74ecfe` — `feat(v3): connect all 9 domain routers to PostgreSQL 16 unified bridge`
 2. `17dec0a` — `feat(spaces): add independent API-backed META Spaces and connected Command Center`
 3. `dc0cfbd` — `docs(v3): record Round 13.6 PostgreSQL integration and visual QA evidence`
 4. `7e0fe35` — `fix(v3): infer objective quantity progress and omit unproven business margin`
 5. `0818cb0` — `feat(polish): refine Liquid Glass depth, motion primitives, and specialized workspaces`
 6. `cf061ee` — `docs(v3): record Round 13.7 Polish Pass QA and 0-violation Axe results`
+7. `fb5f61c` — `docs(v3): finalize Codex handoff checkpoint after Round 13.7`
 
 ---
 
@@ -83,7 +84,11 @@
 
 ## 5. Limitações Conhecidas & Pendências Externas
 
-- **Push pendente:** `git push origin recovery/v3-foundation-gate` precisa de login interativo no Git Credential Manager deste PC.
+- **PR #167:** aberto, draft, head `fb5f61c`, base `develop/v3`; checks CI e segurança verdes no head publicado. Nenhum merge executado.
+- **P26 (parcial):** JDK 21 e Android SDK 36 instalados fora do checkout em `C:\Users\Gusta\.gemini\antigravity\scratch\meta-v3-local-toolchain`; `assembleDebug` passou. O APK tem applicationId `app.metafoco.android.v3debug`, `versionCode=2` e `versionName=2.0.0`. Não instalado em dispositivo; não há emulador disponível. Keystore, biometria, Health Connect e notificações reais continuam pendentes. O scanner agora permite apenas a chave Firebase client configurada nos assets Android gerados; regressão negativa para outra chave passou.
+- **P27 (parcial):** build PWA gerou manifest e Service Worker com 50 entradas (~2,30 MiB). Chrome real em viewport 390×844 confirmou controle pelo SW, atualização do precache entre duas builds, disponibilidade do bundle atualizado após reload offline e preservação de um sentinel de `localStorage`, sem erros JS. Evidências sintéticas: `artifacts/qa/round-p26-p27/`. O prompt de instalação nativo do Chrome não foi validado.
+- **Risco OTA High:** o manifesto atual valida SHA-256 do ZIP, mas não tem assinatura assimétrica nem verificação por chave pública confiável. SHA-256 detecta corrupção, não autenticidade. OTA não foi publicada; assinatura e rollback precisam de implementação e testes antes de qualquer release.
+- **Build web:** `npm run build:prod` passou; Vite reportou aviso para chunk `index` de 648,31 kB antes de gzip. Registrar para profiling P28.
 - **Figma MCP:** autenticado como plano `starter` com assento `View` (somente leitura).
 - **Video WebM:** `ffmpeg` não está instalado localmente; QA da Rodada 13.7 usou sequência real de frames de animação.
 - **Configurações externas pendentes (staging gratuito):** Neon `meta-v3-staging` (`meta_staging`), Render `meta-v3-staging`, Google OAuth staging, Cloudflare Cron Worker, R2 replica, provedor de pesquisa pública (`TAVILY_API_KEY`) e Health Connect (P26).
@@ -92,10 +97,9 @@
 
 ## 6. Próximas Rodadas
 
-1. **P26 Android + P27 PWA/OTA:**
-   - **Somente com aprovação explícita do Gustavo** para tocar em `android/`, OTA ou APK.
-   - Integrar Health Connect nativo, validar safe areas/teclado Android real e confirmar fluxo OTA mantendo `META_APP_VERSION = '2.0.0'`.
-2. **P28 Auditoria Independente + P29 Release Candidate:**
+1. **Concluir P26:** integrar e validar biometria/Keystore, Health Connect, notificações, recuperação e UX Android em emulador/dispositivo; testar isolamento do pacote debug já compilado.
+2. **Concluir P27:** validar instalação e atualização entre bundles em Chromium, implementar assinatura OTA verificável com chave pública e comprovar rollback sem tocar em `ota-production`.
+3. **P28 Auditoria Independente + P29 Release Candidate:**
    - Revisão independente de segurança, privacidade, acessibilidade, persistência PG staging e rollback.
    - Confirmar rotação/revogação de **todas** as credenciais temporárias antes do merge/promoção final da V3.
 
