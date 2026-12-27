@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bot,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { META_EASE, ORION_SPRING_SPATIAL } from '../MotionPrimitives';
 import {
   createDevAiSession,
   createDevProject,
@@ -38,7 +40,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -83,6 +84,8 @@ const AI_TOOL_LABELS: Record<DevAiSession['tool'], string> = {
   other: 'Outra ferramenta',
 };
 
+const SHORT_MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
 export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
   onBack,
   onClose,
@@ -90,7 +93,9 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
   favoriteSpaces,
   onToggleFavorite,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [activeTab, setActiveTab] = useState<DevTab>('overview');
+  const [activeHeatmapDate, setActiveHeatmapDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,19 +174,73 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
     return map;
   }, [projects]);
 
-  // 12-week (84-day) real heatmap grid from recorded sessions
+  // 12-week (84-day) real heatmap grid from recorded sessions and completed tasks
   const heatmapCells = useMemo(() => {
     const counts = analytics?.activityHeatmap ?? {};
-    const cells: Array<{ date: string; count: number }> = [];
+    const minutesByDate = new Map<string, number>();
+    const sessionsByDate = new Map<string, number>();
+    for (const s of aiSessions) {
+      const iso = s.date.slice(0, 10);
+      sessionsByDate.set(iso, (sessionsByDate.get(iso) ?? 0) + 1);
+      minutesByDate.set(iso, (minutesByDate.get(iso) ?? 0) + Math.max(0, s.durationMinutes));
+    }
+    const doneTasksByDate = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.status === 'done' && t.createdAt) {
+        const iso = t.createdAt.slice(0, 10);
+        doneTasksByDate.set(iso, (doneTasksByDate.get(iso) ?? 0) + 1);
+      }
+    }
+
+    const cells: Array<{
+      date: string;
+      monthLabel: string | null;
+      sessions: number;
+      minutes: number;
+      doneTasks: number;
+      score: number;
+    }> = [];
     const today = new Date();
+    let prevMonth = -1;
     for (let i = 83; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
       const iso = d.toISOString().slice(0, 10);
-      cells.push({ date: iso, count: counts[iso] ?? 0 });
+      const month = d.getMonth();
+      const monthLabel = month !== prevMonth ? SHORT_MONTHS_PT[month] : null;
+      prevMonth = month;
+      const sessions = Math.max(counts[iso] ?? 0, sessionsByDate.get(iso) ?? 0);
+      const minutes = minutesByDate.get(iso) ?? 0;
+      const doneTasks = doneTasksByDate.get(iso) ?? 0;
+      cells.push({
+        date: iso,
+        monthLabel,
+        sessions,
+        minutes,
+        doneTasks,
+        score: sessions + doneTasks,
+      });
     }
     return cells;
-  }, [analytics?.activityHeatmap]);
+  }, [analytics?.activityHeatmap, aiSessions, tasks]);
+
+  const activeHeatmapCell = useMemo(
+    () => (activeHeatmapDate ? heatmapCells.find((c) => c.date === activeHeatmapDate) ?? null : null),
+    [activeHeatmapDate, heatmapCells],
+  );
+
+  const heatmapHasAnyActivity = useMemo(
+    () => heatmapCells.some((c) => c.score > 0),
+    [heatmapCells],
+  );
+
+  const heatmapMonthHeaders = useMemo(
+    () =>
+      heatmapCells
+        .filter((c) => c.monthLabel !== null)
+        .map((c) => c.monthLabel as string),
+    [heatmapCells],
+  );
 
   const openSheet = (mode: DevSheetMode, defaultProjId?: string) => {
     setFormError(null);
@@ -369,7 +428,7 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
           type="button"
           data-testid="dev-primary-cta"
           onClick={handlePrimaryCta}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+          className="meta-glass-pill inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[36px] rounded-full text-xs font-medium transition-transform active:scale-[0.97] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
           <Plus size={14} />
@@ -640,7 +699,7 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
             <div className="space-y-5">
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="p-5" style={{ ...workspaceCardStyle, backgroundColor: 'var(--bg-hero)' }}>
+                <div className="meta-glass-card-hero p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                     Projetos ativos
                   </span>
@@ -650,12 +709,12 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {analytics?.activeProjects ?? 0}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(analytics?.totalProjects ?? 0, 'no total', 'no total')}
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>
                     Itens concluídos
                   </span>
@@ -665,12 +724,12 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {analytics?.doneTasks ?? 0}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(analytics?.resolvedBugs ?? 0, 'correção entregue', 'correções entregues')}
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--pastel-amber-fg)' }}>
                     Dívida técnica aberta
                   </span>
@@ -680,12 +739,12 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {analytics?.openTechDebt ?? 0}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(analytics?.blockedTasks ?? 0, 'item bloqueado', 'itens bloqueados')}
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--pastel-slate-fg)' }}>
                     Tempo registrado
                   </span>
@@ -695,57 +754,132 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {analytics?.totalDevMinutes ?? 0} min
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(analytics?.totalAiSessions ?? 0, 'sessão registrada', 'sessões registradas')}
                   </p>
                 </div>
               </div>
 
-              {/* Real Activity Heatmap */}
-              <section className="p-5 space-y-3" style={workspaceCardStyle}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Real Activity Heatmap — GitHub / Linear inspired */}
+              <section className="meta-glass-card p-5 space-y-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold">Mapa de atividade (últimos 84 dias)</h2>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      Cada quadrado reflete exclusivamente as sessões de desenvolvimento registradas por você.
+                      Destaque exclusivo para dias com sessões registradas ou itens concluídos.
                     </p>
                   </div>
-                  <span className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                    {pluralizePt(aiSessions.length, 'sessão no histórico', 'sessões no histórico')}
-                  </span>
+                  <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>Menos</span>
+                    <div className="flex items-center gap-1" aria-hidden="true">
+                      {[0, 0.35, 0.65, 1].map((alpha, i) => (
+                        <span
+                          key={i}
+                          className="w-2.5 h-2.5 rounded-[3px]"
+                          style={{
+                            backgroundColor: alpha === 0 ? 'var(--bg-card-soft)' : 'var(--accent)',
+                            opacity: alpha === 0 ? 1 : alpha,
+                            border: '1px solid var(--border-subtle)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <span>Mais</span>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-12 sm:grid-cols-[repeat(21,minmax(0,1fr))] gap-1.5 pt-1">
+                {/* Month strip */}
+                <div
+                  className="flex items-center justify-between text-[10px] uppercase tracking-wider px-0.5"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-hidden="true"
+                >
+                  {heatmapMonthHeaders.map((m, idx) => (
+                    <span key={`${m}-${idx}`}>{m}</span>
+                  ))}
+                </div>
+
+                <div
+                  className="grid grid-cols-12 sm:grid-cols-[repeat(21,minmax(0,1fr))] gap-1.5"
+                  onMouseLeave={() => setActiveHeatmapDate(null)}
+                >
                   {heatmapCells.map((cell) => {
                     const opacity =
-                      cell.count === 0 ? 1 : cell.count === 1 ? 0.45 : cell.count === 2 ? 0.72 : 1;
+                      cell.score === 0 ? 1 : cell.score === 1 ? 0.42 : cell.score === 2 ? 0.72 : 1;
+                    const isFocused = activeHeatmapDate === cell.date;
+                    const labelParts: string[] = [];
+                    if (cell.sessions > 0) {
+                      labelParts.push(
+                        `${pluralizePt(cell.sessions, 'sessão', 'sessões')}${cell.minutes > 0 ? ` (${cell.minutes} min)` : ''}`,
+                      );
+                    }
+                    if (cell.doneTasks > 0) {
+                      labelParts.push(pluralizePt(cell.doneTasks, 'item concluído', 'itens concluídos'));
+                    }
+                    const summaryText = labelParts.length > 0 ? labelParts.join(' · ') : 'Sem registros';
+
                     return (
-                      <div
+                      <button
                         key={cell.date}
-                        title={`${formatShortDatePt(cell.date)}: ${pluralizePt(cell.count, 'sessão', 'sessões')}`}
-                        className="aspect-square rounded-[4px]"
+                        type="button"
+                        onMouseEnter={() => setActiveHeatmapDate(cell.date)}
+                        onFocus={() => setActiveHeatmapDate(cell.date)}
+                        onBlur={() => setActiveHeatmapDate((curr) => (curr === cell.date ? null : curr))}
+                        onClick={() => setActiveHeatmapDate((curr) => (curr === cell.date ? null : cell.date))}
+                        aria-label={`${formatShortDatePt(cell.date)}: ${summaryText}`}
+                        className="aspect-square rounded-[4px] transition-transform focus:outline-none active:scale-95"
                         style={{
                           backgroundColor:
-                            cell.count > 0 ? 'var(--accent)' : 'var(--bg-card-soft)',
+                            cell.score > 0 ? 'var(--accent)' : 'var(--bg-card-soft)',
                           opacity,
-                          border: '1px solid var(--border-subtle)',
+                          border: isFocused
+                            ? '1.5px solid var(--text-primary)'
+                            : '1px solid var(--border-subtle)',
+                          transform: isFocused && !prefersReducedMotion ? 'scale(1.14)' : 'scale(1)',
                         }}
                       />
                     );
                   })}
                 </div>
-                {aiSessions.length === 0 && (
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Nenhuma sessão registrada ainda. O mapa será preenchido conforme você registrar suas sessões reais.
-                  </p>
-                )}
+
+                {/* Live hover/focus/tap tooltip readout */}
+                <div className="min-h-[30px] flex items-center justify-between gap-2 text-xs tabular-nums">
+                  {activeHeatmapCell ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="px-3 py-1.5 rounded-xl flex flex-wrap items-center gap-x-2.5 gap-y-0.5"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <span className="font-semibold">{formatShortDatePt(activeHeatmapCell.date)}</span>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {activeHeatmapCell.sessions > 0
+                          ? `${pluralizePt(activeHeatmapCell.sessions, 'sessão', 'sessões')}${activeHeatmapCell.minutes > 0 ? ` · ${activeHeatmapCell.minutes} min` : ''}`
+                          : '0 sessões'}
+                        {activeHeatmapCell.doneTasks > 0
+                          ? ` · ${pluralizePt(activeHeatmapCell.doneTasks, 'item concluído', 'itens concluídos')}`
+                          : ''}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {heatmapHasAnyActivity
+                        ? 'Passe o cursor ou toque em um dia para ver os detalhes.'
+                        : 'Nenhuma atividade registrada ainda. O mapa será preenchido conforme você registrar sessões ou concluir itens.'}
+                    </span>
+                  )}
+                  <span className="text-[11px] shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                    {pluralizePt(aiSessions.length, 'sessão', 'sessões')}
+                  </span>
+                </div>
               </section>
 
               {/* Honest GitHub Status */}
-              <section
-                className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                style={workspaceCardStyle}
-              >
+              <section className="meta-glass-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span
                     className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"
@@ -782,70 +916,120 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     onAction={() => openSheet('project')}
                   />
                 ) : (
-                  <div className={`grid gap-3 ${selectedProject ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
-                    {projects.map((p) => {
-                      const openCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
-                      const isSelected = selectedProject?.id === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedProjectId(p.id);
-                            setHandoffText(null);
-                          }}
-                          className="p-5 text-left transition-transform active:scale-[0.99] space-y-2.5"
-                          style={{
-                            ...workspaceCardStyle,
-                            borderColor: isSelected ? 'var(--accent)' : 'var(--border-subtle)',
-                          }}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-sm font-semibold truncate">{p.name}</p>
-                            <span
-                              className="text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0"
+                  <div className="meta-glass-card overflow-hidden">
+                    <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                      {projects.map((p) => {
+                        const openCount = tasks.filter((t) => t.projectId === p.id && t.status !== 'done').length;
+                        const isSelected = selectedProject?.id === p.id;
+                        return (
+                          <li key={p.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedProjectId(p.id);
+                                setHandoffText(null);
+                              }}
+                              className="w-full px-5 py-4 text-left transition-colors active:scale-[0.995] space-y-2"
                               style={{
-                                backgroundColor:
-                                  p.status === 'active'
-                                    ? 'var(--pastel-sage-bg)'
-                                    : 'var(--bg-card-soft)',
-                                color:
-                                  p.status === 'active'
-                                    ? 'var(--pastel-sage-fg)'
-                                    : 'var(--text-secondary)',
+                                backgroundColor: isSelected ? 'var(--accent-soft)' : 'transparent',
                               }}
                             >
-                              {PROJECT_STATUS_LABELS[p.status]}
-                            </span>
-                          </div>
-                          {p.description && (
-                            <p className="text-xs line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
-                              {p.description}
-                            </p>
-                          )}
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <span className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-                              {p.stack.length > 0 ? p.stack.join(' · ') : 'Sem stack informada'}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-xs shrink-0" style={{ color: 'var(--accent)' }}>
-                              {pluralizePt(openCount, 'item aberto', 'itens abertos')}
-                              <ChevronRight size={14} />
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{
+                                      backgroundColor:
+                                        p.status === 'active'
+                                          ? 'var(--pastel-sage-fg)'
+                                          : p.status === 'paused'
+                                            ? 'var(--pastel-amber-fg)'
+                                            : 'var(--text-muted)',
+                                    }}
+                                  />
+                                  <p className="text-sm font-semibold truncate">{p.name}</p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span
+                                    className="text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                                    style={{
+                                      backgroundColor:
+                                        p.status === 'active'
+                                          ? 'var(--pastel-sage-bg)'
+                                          : 'var(--bg-card-soft)',
+                                      color:
+                                        p.status === 'active'
+                                          ? 'var(--pastel-sage-fg)'
+                                          : 'var(--text-secondary)',
+                                    }}
+                                  >
+                                    {PROJECT_STATUS_LABELS[p.status]}
+                                  </span>
+                                  <ChevronRight
+                                    size={14}
+                                    style={{
+                                      color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
+                                    }}
+                                  />
+                                </div>
+                              </div>
+
+                              {p.description && (
+                                <p className="text-xs line-clamp-1 pl-[18px]" style={{ color: 'var(--text-secondary)' }}>
+                                  {p.description}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pl-[18px]">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  {p.stack.length > 0 ? (
+                                    p.stack.slice(0, 4).map((tech) => (
+                                      <span
+                                        key={tech}
+                                        className="text-[10px] font-medium px-2 py-0.5 rounded-md"
+                                        style={{
+                                          backgroundColor: 'var(--bg-card-soft)',
+                                          color: 'var(--text-secondary)',
+                                          border: '1px solid var(--border-subtle)',
+                                        }}
+                                      >
+                                        {tech}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                      Sem stack informada
+                                    </span>
+                                  )}
+                                </div>
+                                <span
+                                  className="text-[11px] tabular-nums shrink-0"
+                                  style={{ color: openCount > 0 ? 'var(--accent)' : 'var(--text-muted)' }}
+                                >
+                                  {pluralizePt(openCount, 'item aberto', 'itens abertos')}
+                                </span>
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 )}
               </div>
 
               {/* Project Detail Panel */}
-              {selectedProject && (
-                <section
-                  aria-label={`Detalhes de ${selectedProject.name}`}
-                  className="lg:col-span-7 p-5 space-y-4 self-start"
-                  style={workspaceCardStyle}
-                >
+              <AnimatePresence mode="wait">
+                {selectedProject && (
+                  <motion.section
+                    key={selectedProject.id}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4 }}
+                    transition={prefersReducedMotion ? { duration: 0.06 } : ORION_SPRING_SPATIAL}
+                    aria-label={`Detalhes de ${selectedProject.name}`}
+                    className="meta-glass-card lg:col-span-7 p-5 space-y-4 self-start"
+                  >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h2
@@ -936,27 +1120,37 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     </button>
                   </div>
 
-                  {handoffText && (
-                    <div
-                      className="p-4 rounded-2xl space-y-2"
-                      style={{ backgroundColor: 'var(--bg-card-soft)' }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">Resumo de continuidade</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyHandoff()}
-                          className="inline-flex items-center gap-1 text-xs font-medium"
-                          style={{ color: 'var(--accent)' }}
-                        >
-                          <Copy size={12} /> Copiar
-                        </button>
-                      </div>
-                      <pre className="text-xs whitespace-pre-wrap font-mono leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                        {handoffText}
-                      </pre>
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {handoffText && (
+                      <motion.div
+                        key="handoff-box"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+                        transition={{ duration: prefersReducedMotion ? 0.06 : 0.18, ease: META_EASE }}
+                        className="p-4 rounded-2xl space-y-2"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">Resumo de continuidade</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyHandoff()}
+                            className="inline-flex items-center gap-1 text-xs font-medium"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            <Copy size={12} /> Copiar
+                          </button>
+                        </div>
+                        <pre className="text-xs whitespace-pre-wrap font-mono leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                          {handoffText}
+                        </pre>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   {/* Kind Filters */}
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -1038,8 +1232,9 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       ))}
                     </ul>
                   )}
-                </section>
-              )}
+                  </motion.section>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
@@ -1055,7 +1250,7 @@ export const DevWorkspace: React.FC<SpaceWorkspaceProps> = ({
               ) : (
                 <div className="space-y-3">
                   {[...aiSessions].reverse().map((s) => (
-                    <div key={s.id} className="p-5 space-y-2" style={workspaceCardStyle}>
+                    <div key={s.id} className="meta-glass-card p-5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span

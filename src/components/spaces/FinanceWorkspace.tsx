@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -12,6 +13,8 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
+import { AnimatedProgressBar } from '../DesignSystem';
+import { META_EASE, ORION_SPRING_SPATIAL, SPRING_SNAPPY } from '../MotionPrimitives';
 import {
   createFinanceAccount,
   createFinanceBudget,
@@ -43,7 +46,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -90,6 +92,19 @@ const DEFAULT_WALLETS = [
   { id: 'reserve', name: 'Reserva' },
 ];
 
+function formatCompactCurrency(cents: number, currency: 'BRL' | 'USD' | 'EUR' = 'BRL'): string {
+  const symbol = currency === 'BRL' ? 'R$' : currency === 'USD' ? 'US$' : '€';
+  const sign = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents) / 100;
+  if (abs === 0) return `${symbol} 0`;
+  if (abs >= 1_000_000) return `${sign}${symbol} ${(abs / 1_000_000).toFixed(1).replace('.', ',')}M`;
+  if (abs >= 1_000) {
+    const k = abs / 1_000;
+    return `${sign}${symbol} ${(k >= 10 ? Math.round(k) : Number(k.toFixed(1))).toString().replace('.', ',')}k`;
+  }
+  return `${sign}${symbol} ${Math.round(abs)}`;
+}
+
 export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
   onBack,
   onClose,
@@ -97,8 +112,10 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
   favoriteSpaces,
   onToggleFavorite,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [activeTab, setActiveTab] = useState<FinanceTab>('overview');
   const [period, setPeriod] = useState<FinancePeriod>('30D');
+  const [activeChartIdx, setActiveChartIdx] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -229,6 +246,34 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
       return { ...point, cumulativeNet: runningNet };
     });
   }, [periodTransactions]);
+
+  // Real expense breakdown by category (strictly from recorded expenses — zero invented data)
+  const expenseCategoryBreakdown = useMemo(() => {
+    const realExpenses = periodTransactions.filter(
+      (t) => t.nature === 'real' && t.kind === 'expense' && t.amountCents > 0,
+    );
+    if (realExpenses.length === 0) return { totalCents: 0, items: [] as Array<{ category: string; amountCents: number; percent: number }> };
+    const byCategory = new Map<string, number>();
+    let totalCents = 0;
+    for (const tx of realExpenses) {
+      const cat = (tx.category || 'Geral').trim() || 'Geral';
+      byCategory.set(cat, (byCategory.get(cat) ?? 0) + tx.amountCents);
+      totalCents += tx.amountCents;
+    }
+    const items = Array.from(byCategory.entries())
+      .map(([category, amountCents]) => ({
+        category,
+        amountCents,
+        percent: totalCents > 0 ? Math.round((amountCents / totalCents) * 100) : 0,
+      }))
+      .sort((a, b) => b.amountCents - a.amountCents)
+      .slice(0, 6);
+    return { totalCents, items };
+  }, [periodTransactions]);
+
+  useEffect(() => {
+    setActiveChartIdx(null);
+  }, [period, chartSeries.length]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
@@ -482,7 +527,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
           type="button"
           data-testid="finance-primary-cta"
           onClick={handlePrimaryCta}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+          className="meta-glass-pill inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[36px] rounded-full text-xs font-medium transition-transform active:scale-[0.97] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
           <Plus size={14} />
@@ -846,13 +891,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
           {activeTab === 'overview' && (
             <div className="space-y-5">
               {/* Hero Net Worth + Period Pills */}
-              <section
-                className="p-6 rounded-[24px] space-y-5"
-                style={{
-                  backgroundColor: 'var(--bg-hero)',
-                  border: '1px solid var(--border-strong)',
-                }}
-              >
+              <section className="meta-glass-card-hero p-6 rounded-[24px] space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div>
                     <p
@@ -890,7 +929,9 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           key={p.id}
                           type="button"
                           onClick={() => setPeriod(p.id)}
-                          className="px-3 min-h-[34px] rounded-full text-xs font-medium transition-colors"
+                          className={`relative px-3 min-h-[34px] rounded-full text-xs font-medium transition-transform active:scale-[0.96] ${
+                            active ? 'meta-glass-pill' : ''
+                          }`}
                           style={{
                             backgroundColor: active ? 'var(--accent)' : 'transparent',
                             color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
@@ -904,7 +945,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)' }}>
+                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
                     <span className="text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>
                       Receitas no período
                     </span>
@@ -912,7 +953,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       {formatCurrencyCents(periodTotals.income, currency)}
                     </p>
                   </div>
-                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)' }}>
+                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
                     <span className="text-xs font-medium" style={{ color: 'var(--pastel-rose-fg)' }}>
                       Despesas no período
                     </span>
@@ -920,7 +961,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       {formatCurrencyCents(periodTotals.expense, currency)}
                     </p>
                   </div>
-                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)' }}>
+                  <div className="p-4 rounded-2xl" style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
                     <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                       Fluxo líquido
                     </span>
@@ -939,13 +980,13 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 </div>
               </section>
 
-              {/* Real SVG Cashflow Chart */}
-              <section className="p-5 space-y-4" style={workspaceCardStyle}>
+              {/* Real SVG Cashflow Chart — Copilot Money / Monarch inspired */}
+              <section className="meta-glass-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold">Fluxo registrado por dia</h2>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      Gráfico construído exclusivamente a partir dos seus lançamentos reais.
+                      Passe o cursor ou toque em uma coluna para inspecionar os valores reais do dia.
                     </p>
                   </div>
                   <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
@@ -957,7 +998,52 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: 'var(--pastel-rose-fg)' }} />
                       Despesas
                     </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
+                      Saldo acum.
+                    </span>
                   </div>
+                </div>
+
+                {/* Interactive tooltip readout */}
+                <div className="min-h-[42px] flex items-center">
+                  <AnimatePresence mode="wait" initial={false}>
+                    {activeChartIdx !== null && chartSeries[activeChartIdx] ? (
+                      <motion.div
+                        key={chartSeries[activeChartIdx].date}
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? undefined : { opacity: 0, y: -2 }}
+                        transition={{ duration: prefersReducedMotion ? 0.04 : 0.14, ease: META_EASE }}
+                        role="status"
+                        aria-live="polite"
+                        className="w-full px-3.5 py-2 rounded-2xl flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-card-soft)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {formatShortDatePt(chartSeries[activeChartIdx].date)}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
+                          <span style={{ color: 'var(--pastel-sage-fg)' }}>
+                            Receitas: <strong>{formatCurrencyCents(chartSeries[activeChartIdx].income, currency)}</strong>
+                          </span>
+                          <span style={{ color: 'var(--pastel-rose-fg)' }}>
+                            Despesas: <strong>{formatCurrencyCents(chartSeries[activeChartIdx].expense, currency)}</strong>
+                          </span>
+                          <span style={{ color: 'var(--accent)' }}>
+                            Saldo acum.: <strong>{formatCurrencyCents(chartSeries[activeChartIdx].cumulativeNet, currency)}</strong>
+                          </span>
+                        </div>
+                      </motion.div>
+                    ) : chartSeries.length > 0 ? (
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Exibindo {pluralizePt(chartSeries.length, 'dia com movimento', 'dias com movimento')} no período selecionado.
+                      </p>
+                    ) : null}
+                  </AnimatePresence>
                 </div>
 
                 {chartSeries.length === 0 ? (
@@ -971,106 +1057,207 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto no-scrollbar">
+                  <div
+                    className="overflow-x-auto no-scrollbar"
+                    onMouseLeave={() => setActiveChartIdx(null)}
+                  >
                     <svg
-                      viewBox="0 0 640 200"
-                      className="w-full min-w-[360px] h-[200px]"
-                      role="img"
-                      aria-label="Gráfico de receitas e despesas registradas"
+                      viewBox="0 0 640 218"
+                      className="w-full min-w-[380px] h-[218px]"
+                      role="group"
+                      aria-label="Gráfico interativo de receitas, despesas e saldo acumulado"
                     >
                       {(() => {
                         const maxVal = Math.max(
                           1,
                           ...chartSeries.flatMap((d) => [d.income, d.expense]),
                         );
-                        const padLeft = 18;
+                        const padLeft = 58;
                         const padRight = 18;
-                        const padTop = 16;
-                        const chartH = 144;
+                        const padTop = 18;
+                        const chartH = 154;
+                        const baselineY = padTop + chartH;
                         const innerW = 640 - padLeft - padRight;
                         const step = innerW / Math.max(chartSeries.length, 1);
-                        const barW = Math.min(18, Math.max(6, step * 0.28));
+                        const barW = Math.min(20, Math.max(7, step * 0.28));
 
-                        const linePoints = chartSeries
-                          .map((d, idx) => {
-                            const cx = padLeft + idx * step + step / 2;
-                            const netMax = Math.max(
-                              1,
-                              ...chartSeries.map((p) => Math.abs(p.cumulativeNet)),
-                            );
-                            const norm = 0.5 - (d.cumulativeNet / (netMax * 2.2));
-                            const cy = padTop + Math.max(0.08, Math.min(0.92, norm)) * chartH;
-                            return `${cx.toFixed(1)},${cy.toFixed(1)}`;
-                          })
+                        const netMax = Math.max(
+                          1,
+                          ...chartSeries.map((p) => Math.abs(p.cumulativeNet)),
+                        );
+                        const points = chartSeries.map((d, idx) => {
+                          const cx = padLeft + idx * step + step / 2;
+                          const norm = 0.5 - d.cumulativeNet / (netMax * 2.2);
+                          const cy = padTop + Math.max(0.08, Math.min(0.92, norm)) * chartH;
+                          return { cx, cy, data: d };
+                        });
+                        const linePathD = points
+                          .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.cx.toFixed(1)} ${pt.cy.toFixed(1)}`)
                           .join(' ');
 
                         return (
                           <>
-                            <line
-                              x1={padLeft}
-                              y1={padTop + chartH}
-                              x2={640 - padRight}
-                              y2={padTop + chartH}
-                              stroke="var(--border-strong)"
-                              strokeWidth="1"
-                            />
-                            <line
-                              x1={padLeft}
-                              y1={padTop + chartH / 2}
-                              x2={640 - padRight}
-                              y2={padTop + chartH / 2}
-                              stroke="var(--border-subtle)"
-                              strokeDasharray="3 4"
-                              strokeWidth="1"
-                            />
+                            {/* Horizontal gridlines + Y-axis monetary scale */}
+                            {[
+                              { y: padTop + 8, label: formatCompactCurrency(maxVal, currency) },
+                              { y: padTop + chartH / 2, label: formatCompactCurrency(Math.round(maxVal / 2), currency) },
+                              { y: baselineY, label: formatCompactCurrency(0, currency) },
+                            ].map((tick, tIdx) => (
+                              <g key={tIdx}>
+                                <line
+                                  x1={padLeft}
+                                  y1={tick.y}
+                                  x2={640 - padRight}
+                                  y2={tick.y}
+                                  stroke={tIdx === 2 ? 'var(--border-strong)' : 'var(--border-subtle)'}
+                                  strokeDasharray={tIdx === 2 ? undefined : '3 4'}
+                                  strokeWidth="1"
+                                />
+                                <text
+                                  x={padLeft - 8}
+                                  y={tick.y + 3.5}
+                                  textAnchor="end"
+                                  fontSize="10"
+                                  fill="var(--text-muted)"
+                                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                                >
+                                  {tick.label}
+                                </text>
+                              </g>
+                            ))}
+
+                            {/* Animated bars per date */}
                             {chartSeries.map((d, idx) => {
                               const cx = padLeft + idx * step + step / 2;
-                              const incH = (d.income / maxVal) * (chartH - 12);
-                              const expH = (d.expense / maxVal) * (chartH - 12);
+                              const incH = d.income > 0 ? Math.max(4, (d.income / maxVal) * (chartH - 10)) : 0;
+                              const expH = d.expense > 0 ? Math.max(4, (d.expense / maxVal) * (chartH - 10)) : 0;
+                              const isActive = activeChartIdx === idx;
+                              const isDimmed = activeChartIdx !== null && !isActive;
+
                               return (
-                                <g key={d.date}>
-                                  {d.income > 0 && (
+                                <g key={`${period}-${d.date}`}>
+                                  {isActive && (
                                     <rect
+                                      x={padLeft + idx * step + 2}
+                                      y={padTop}
+                                      width={Math.max(8, step - 4)}
+                                      height={chartH}
+                                      rx="8"
+                                      fill="var(--accent-soft)"
+                                      opacity="0.45"
+                                    />
+                                  )}
+
+                                  {d.income > 0 && (
+                                    <motion.rect
                                       x={cx - barW - 1.5}
-                                      y={padTop + chartH - incH}
+                                      y={baselineY - incH}
                                       width={barW}
-                                      height={Math.max(3, incH)}
+                                      height={incH}
                                       rx="4"
                                       fill="var(--pastel-sage-fg)"
-                                      opacity="0.88"
+                                      initial={prefersReducedMotion ? false : { scaleY: 0, opacity: 0.4 }}
+                                      animate={{ scaleY: 1, opacity: isDimmed ? 0.35 : 0.92 }}
+                                      transition={
+                                        prefersReducedMotion
+                                          ? { duration: 0.08 }
+                                          : { ...ORION_SPRING_SPATIAL, delay: Math.min(idx * 0.025, 0.25) }
+                                      }
+                                      style={{ transformBox: 'fill-box', transformOrigin: 'center bottom' }}
                                     />
                                   )}
+
                                   {d.expense > 0 && (
-                                    <rect
+                                    <motion.rect
                                       x={cx + 1.5}
-                                      y={padTop + chartH - expH}
+                                      y={baselineY - expH}
                                       width={barW}
-                                      height={Math.max(3, expH)}
+                                      height={expH}
                                       rx="4"
                                       fill="var(--pastel-rose-fg)"
-                                      opacity="0.88"
+                                      initial={prefersReducedMotion ? false : { scaleY: 0, opacity: 0.4 }}
+                                      animate={{ scaleY: 1, opacity: isDimmed ? 0.35 : 0.92 }}
+                                      transition={
+                                        prefersReducedMotion
+                                          ? { duration: 0.08 }
+                                          : { ...ORION_SPRING_SPATIAL, delay: Math.min(idx * 0.025 + 0.04, 0.3) }
+                                      }
+                                      style={{ transformBox: 'fill-box', transformOrigin: 'center bottom' }}
                                     />
                                   )}
+
                                   <text
                                     x={cx}
-                                    y={184}
+                                    y={baselineY + 18}
                                     textAnchor="middle"
                                     fontSize="10"
-                                    fill="var(--text-muted)"
+                                    fontWeight={isActive ? 600 : 400}
+                                    fill={isActive ? 'var(--text-primary)' : 'var(--text-muted)'}
+                                    style={{ fontVariantNumeric: 'tabular-nums' }}
                                   >
                                     {d.date.slice(8, 10)}/{d.date.slice(5, 7)}
                                   </text>
+
+                                  {/* Accessible interactive hit area */}
+                                  <rect
+                                    x={padLeft + idx * step}
+                                    y={padTop}
+                                    width={step}
+                                    height={chartH + 24}
+                                    fill="transparent"
+                                    className="cursor-pointer focus:outline-none"
+                                    tabIndex={0}
+                                    role="button"
+                                    aria-label={`${formatShortDatePt(d.date)}: Receitas ${formatCurrencyCents(d.income, currency)}, Despesas ${formatCurrencyCents(d.expense, currency)}, Saldo acumulado ${formatCurrencyCents(d.cumulativeNet, currency)}`}
+                                    onMouseEnter={() => setActiveChartIdx(idx)}
+                                    onFocus={() => setActiveChartIdx(idx)}
+                                    onBlur={() => setActiveChartIdx((curr) => (curr === idx ? null : curr))}
+                                    onClick={() => setActiveChartIdx((curr) => (curr === idx ? null : idx))}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setActiveChartIdx((curr) => (curr === idx ? null : idx));
+                                      }
+                                    }}
+                                  />
                                 </g>
                               );
                             })}
-                            {chartSeries.length > 1 && (
-                              <polyline
+
+                            {/* Animated cumulative net line */}
+                            {points.length > 1 && (
+                              <motion.path
+                                key={`line-${period}-${points.length}`}
+                                d={linePathD}
                                 fill="none"
                                 stroke="var(--accent)"
-                                strokeWidth="2"
+                                strokeWidth="2.2"
                                 strokeLinecap="round"
                                 strokeLinejoin="round"
-                                points={linePoints}
+                                pointerEvents="none"
+                                initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.3 }}
+                                animate={{ pathLength: 1, opacity: 1 }}
+                                transition={
+                                  prefersReducedMotion
+                                    ? { duration: 0.08 }
+                                    : { duration: 0.72, ease: META_EASE, delay: 0.08 }
+                                }
+                              />
+                            )}
+
+                            {/* Active dot highlight */}
+                            {activeChartIdx !== null && points[activeChartIdx] && (
+                              <motion.circle
+                                cx={points[activeChartIdx].cx}
+                                cy={points[activeChartIdx].cy}
+                                r={5}
+                                fill="var(--accent)"
+                                stroke="var(--bg-card)"
+                                strokeWidth={2}
+                                pointerEvents="none"
+                                initial={prefersReducedMotion ? false : { scale: 0.4, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
                               />
                             )}
                           </>
@@ -1081,9 +1268,50 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 )}
               </section>
 
+              {/* Real Expense Category Breakdown (only when real expenses exist) */}
+              {expenseCategoryBreakdown.items.length > 0 && (
+                <section className="meta-glass-card p-5 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold">Distribuição real por categoria</h2>
+                      <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Apenas despesas efetivadas registradas neste período.
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--pastel-rose-fg)' }}>
+                      {formatCurrencyCents(expenseCategoryBreakdown.totalCents, currency)}
+                    </span>
+                  </div>
+                  <div className="space-y-3">
+                    {expenseCategoryBreakdown.items.map((item, idx) => (
+                      <div key={item.category} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <span className="font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                            {item.category}
+                          </span>
+                          <span className="tabular-nums shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                            <strong style={{ color: 'var(--text-primary)' }}>
+                              {formatCurrencyCents(item.amountCents, currency)}
+                            </strong>{' '}
+                            · {item.percent}%
+                          </span>
+                        </div>
+                        <AnimatedProgressBar
+                          percent={item.percent}
+                          height={6}
+                          colorVar="var(--pastel-rose-fg)"
+                          delay={Math.min(idx * 0.04, 0.2)}
+                          ariaLabel={`${item.category}: ${item.percent}%`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* Wallets & Recent Quick View */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <section className="p-5 space-y-3" style={workspaceCardStyle}>
+                <section className="meta-glass-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold">Contas e carteiras</h2>
                     <button
@@ -1130,7 +1358,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   )}
                 </section>
 
-                <section className="p-5 space-y-3" style={workspaceCardStyle}>
+                <section className="meta-glass-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold">Lançamentos recentes</h2>
                     <button
@@ -1182,7 +1410,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
           {activeTab === 'transactions' && (
             <div className="space-y-4">
               {/* Search, Filters & CSV Export */}
-              <div className="p-4 space-y-3" style={workspaceCardStyle}>
+              <div className="meta-glass-card p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <div className="relative flex-1">
                     <Search
@@ -1245,7 +1473,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => openCreateSheet('transaction')}
                 />
               ) : (
-                <div className="overflow-hidden" style={workspaceCardStyle}>
+                <div className="meta-glass-card overflow-hidden">
                   <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                     {filteredTransactions.map((tx) => (
                       <li
@@ -1354,7 +1582,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           ? { bg: 'var(--pastel-amber-bg)', fg: 'var(--pastel-amber-fg)', label: 'Atenção' }
                           : { bg: 'var(--pastel-sage-bg)', fg: 'var(--pastel-sage-fg)', label: 'Dentro do limite' };
                     return (
-                      <div key={b.budgetId} className="p-5 space-y-3" style={workspaceCardStyle}>
+                      <div key={b.budgetId} className="meta-glass-card p-5 space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <h3 className="text-sm font-semibold">{b.category}</h3>
                           <span
@@ -1372,12 +1600,11 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                             Limite: {formatCurrencyCents(b.limitCents, currency)}
                           </span>
                         </div>
-                        <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${pct}%`, backgroundColor: statusColors.fg }}
-                          />
-                        </div>
+                        <AnimatedProgressBar
+                          percent={pct}
+                          colorVar={statusColors.fg}
+                          ariaLabel={`Orçamento ${b.category}`}
+                        />
                       </div>
                     );
                   })}
@@ -1404,7 +1631,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           ? Math.min(100, Math.round((g.savedCents / g.targetCents) * 100))
                           : 0;
                       return (
-                        <div key={g.id} className="p-5 space-y-3" style={workspaceCardStyle}>
+                        <div key={g.id} className="meta-glass-card p-5 space-y-3">
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold">{g.name}</h3>
@@ -1419,24 +1646,23 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                               {pct}%
                             </span>
                           </div>
-                          <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
-                            <div
-                              className="h-full rounded-full"
-                              style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
-                            />
-                          </div>
+                          <AnimatedProgressBar
+                            percent={pct}
+                            colorVar="var(--accent)"
+                            ariaLabel={`Meta ${g.name}`}
+                          />
                           <div className="flex items-center justify-between text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                             <span>Guardado: {formatCurrencyCents(g.savedCents, currency)}</span>
                             <span>Alvo: {formatCurrencyCents(g.targetCents, currency)}</span>
                           </div>
                           <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                               Aporte mensal: {formatCurrencyCents(g.monthlyContributionCents, currency)}
                             </span>
                             <button
                               type="button"
                               onClick={() => void handleSimulateGoal(g)}
-                              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full"
+                              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full transition-transform active:scale-[0.97]"
                               style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--accent)' }}
                             >
                               <Sparkles size={13} /> Simular cenário
@@ -1448,7 +1674,7 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   </div>
 
                   {/* Simulation Controls & Result */}
-                  <div className="p-5 space-y-3" style={workspaceCardStyle}>
+                  <div className="meta-glass-card p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h3 className="text-sm font-semibold">Parâmetros de simulação</h3>

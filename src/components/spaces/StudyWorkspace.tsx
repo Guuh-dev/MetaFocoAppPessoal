@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookOpen,
   Calculator,
@@ -9,7 +9,8 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { META_EASE, SPRING_SNAPPY } from '../MotionPrimitives';
+import { AnimatedProgressBar } from '../DesignSystem';
+import { META_EASE, ORION_SPRING_SPATIAL, SPRING_SNAPPY } from '../MotionPrimitives';
 import {
   calculateStudyGradeAverage,
   checkStudySessionConflict,
@@ -34,7 +35,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -67,6 +67,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
   // Review state
   const [cardFlipped, setCardFlipped] = useState(false);
   const [reviewingCardId, setReviewingCardId] = useState<string | null>(null);
+  const [lastSelectedQuality, setLastSelectedQuality] = useState<1 | 3 | 4 | 5 | null>(null);
 
   // Sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -266,20 +267,30 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
     }
   };
 
-  const handleReviewCard = async (card: StudyFlashcard, quality: 1 | 4 | 5) => {
+  const handleReviewCard = async (card: StudyFlashcard, quality: 1 | 3 | 4 | 5) => {
     setReviewingCardId(card.id);
+    setLastSelectedQuality(quality);
     setError(null);
     try {
       const res = await reviewStudyFlashcard(card, quality);
       setCardFlipped(false);
+      const label =
+        quality === 1
+          ? 'Vamos reforçar'
+          : quality === 3
+            ? 'Revisão mais próxima'
+            : quality === 4
+              ? 'Bom ritmo'
+              : 'Excelente retenção';
       setFeedback(
-        `Revisão registrada. Próxima revisão em ${pluralizePt(res.card.intervalDays, 'dia', 'dias')}.`,
+        `${label}. Próxima revisão em ${pluralizePt(res.card.intervalDays, 'dia', 'dias')}.`,
       );
       await loadDashboard();
     } catch (err) {
       setError(formatApiError(err, 'Não foi possível registrar a revisão.'));
     } finally {
       setReviewingCardId(null);
+      setLastSelectedQuality(null);
     }
   };
 
@@ -340,7 +351,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
           type="button"
           data-testid="study-primary-cta"
           onClick={handlePrimaryCta}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+          className="meta-glass-pill inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[36px] rounded-full text-xs font-medium transition-transform active:scale-[0.97] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
           <Plus size={14} />
@@ -592,7 +603,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
           {activeTab === 'today' && (
             <div className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <div className="p-5" style={{ ...workspaceCardStyle, backgroundColor: 'var(--bg-hero)' }}>
+                <div className="meta-glass-card-hero p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                       Revisões para hoje
@@ -605,12 +616,12 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {dueCards.length}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(flashcards.length, 'cartão no total', 'cartões no total')}
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                       Tempo concluído
@@ -628,7 +639,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                       Taxa de retenção
@@ -641,7 +652,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   >
                     {retentionPercent}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {(dashboard?.retention.reviewedCards ?? 0) === 0
                       ? 'Disponível após a primeira revisão'
                       : pluralizePt(
@@ -653,7 +664,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="p-6 space-y-3" style={workspaceCardStyle}>
+              <div className="meta-glass-card p-6 space-y-3">
                 <h2
                   className="text-lg font-normal tracking-tight"
                   style={{ fontFamily: 'var(--font-editorial)' }}
@@ -735,12 +746,11 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     {subjects.map((s) => (
                       <div
                         key={s.id}
-                        className="p-4 flex items-center justify-between gap-3"
-                        style={workspaceCardStyle}
+                        className="meta-glass-card p-4 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-semibold truncate">{s.name}</p>
-                          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                             {s.course ? `${s.course} · ` : ''}
                             {GRADE_POLICY_LABELS[s.gradePolicy]} · Média ≥ {s.passingGrade} · Meta{' '}
                             {s.weeklyMinutesGoal} min/sem
@@ -750,7 +760,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           type="button"
                           aria-label={`Excluir disciplina ${s.name}`}
                           onClick={() => void handleDeleteSubject(s.id)}
-                          className="inline-flex items-center justify-center w-10 h-10 rounded-full shrink-0"
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-full shrink-0 transition-transform active:scale-[0.95]"
                           style={{
                             backgroundColor: 'var(--pastel-rose-bg)',
                             color: 'var(--pastel-rose-fg)',
@@ -765,7 +775,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
               </section>
 
               {/* Grade Calculator */}
-              <section className="p-5 space-y-4 self-start" style={workspaceCardStyle}>
+              <section className="meta-glass-card p-5 space-y-4 self-start">
                 <div className="flex items-center gap-2">
                   <Calculator size={16} style={{ color: 'var(--accent)' }} />
                   <h2 className="text-sm font-semibold">Calculadora de notas</h2>
@@ -953,133 +963,208 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 />
               ) : (
                 <section className="mx-auto max-w-2xl space-y-4">
-                  <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    <span>
-                      {isReviewingDueCard
-                        ? pluralizePt(dueCards.length, 'revisão pendente', 'revisões pendentes')
-                        : 'Todas as revisões em dia — praticando cartão salvo'}
-                    </span>
-                    <span>
-                      {activeReviewCard.deck}
-                      {subjectNameMap.has(activeReviewCard.subjectId)
-                        ? ` · ${subjectNameMap.get(activeReviewCard.subjectId)}`
-                        : ''}
-                    </span>
+                  {/* Queue progress bar */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      <span>
+                        {isReviewingDueCard
+                          ? pluralizePt(dueCards.length, 'revisão pendente', 'revisões pendentes')
+                          : 'Todas as revisões em dia — praticando cartão salvo'}
+                      </span>
+                      <span className="truncate">
+                        {activeReviewCard.deck}
+                        {subjectNameMap.has(activeReviewCard.subjectId)
+                          ? ` · ${subjectNameMap.get(activeReviewCard.subjectId)}`
+                          : ''}
+                      </span>
+                    </div>
+                    {flashcards.length > 0 && (
+                      <AnimatedProgressBar
+                        percent={((flashcards.length - dueCards.length) / flashcards.length) * 100}
+                        height={5}
+                        colorVar="var(--accent)"
+                        ariaLabel="Progresso da fila de revisões"
+                      />
+                    )}
                   </div>
 
-                  <motion.div
-                    key={`${activeReviewCard.id}-${cardFlipped ? 'back' : 'front'}`}
-                    initial={prefersReducedMotion ? undefined : { opacity: 0, y: 6, scale: 0.99 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
-                    className="p-6 sm:p-8 rounded-[24px] min-h-[240px] flex flex-col justify-between gap-6"
-                    style={{
-                      backgroundColor: 'var(--bg-card)',
-                      border: '1px solid var(--border-strong)',
-                    }}
-                  >
-                    <div className="space-y-3">
-                      <span
-                        className="inline-block text-[11px] font-medium uppercase tracking-widest px-2.5 py-0.5 rounded-full"
-                        style={{
-                          backgroundColor: cardFlipped
-                            ? 'var(--pastel-sage-bg)'
-                            : 'var(--pastel-lavender-bg)',
-                          color: cardFlipped
-                            ? 'var(--pastel-sage-fg)'
-                            : 'var(--pastel-lavender-fg)',
+                  {/* Dedicated Flashcard Surface — tactile flip/reveal (transform + opacity only) */}
+                  <div style={{ perspective: '1200px' }}>
+                    <motion.div
+                      key={activeReviewCard.id}
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={prefersReducedMotion ? { duration: 0.06 } : ORION_SPRING_SPATIAL}
+                      className="meta-glass-card p-6 sm:p-8 min-h-[268px] flex flex-col justify-between gap-6"
+                    >
+                      <div
+                        role={!cardFlipped ? 'button' : undefined}
+                        tabIndex={!cardFlipped ? 0 : undefined}
+                        aria-label={!cardFlipped ? 'Toque para revelar a resposta' : undefined}
+                        onClick={() => {
+                          if (!cardFlipped) setCardFlipped(true);
                         }}
+                        onKeyDown={(e) => {
+                          if (!cardFlipped && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            setCardFlipped(true);
+                          }
+                        }}
+                        className={`space-y-4 ${!cardFlipped ? 'cursor-pointer focus:outline-none' : ''}`}
                       >
-                        {cardFlipped ? 'Resposta' : 'Pergunta'}
-                      </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={cardFlipped ? 'back-badge' : 'front-badge'}
+                              initial={prefersReducedMotion ? false : { opacity: 0, y: 3 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -3 }}
+                              transition={{ duration: prefersReducedMotion ? 0.04 : 0.14, ease: META_EASE }}
+                              className="inline-block text-[11px] font-medium uppercase tracking-widest px-2.5 py-0.5 rounded-full"
+                              style={{
+                                backgroundColor: cardFlipped
+                                  ? 'var(--pastel-sage-bg)'
+                                  : 'var(--pastel-lavender-bg)',
+                                color: cardFlipped
+                                  ? 'var(--pastel-sage-fg)'
+                                  : 'var(--pastel-lavender-fg)',
+                              }}
+                            >
+                              {cardFlipped ? 'Resposta' : 'Pergunta'}
+                            </motion.span>
+                          </AnimatePresence>
 
-                      <p
-                        className="text-xl sm:text-2xl leading-relaxed font-normal"
-                        style={{ fontFamily: 'var(--font-editorial)' }}
-                      >
-                        {activeReviewCard.front}
-                      </p>
-
-                      {cardFlipped && (
-                        <motion.div
-                          initial={prefersReducedMotion ? undefined : { opacity: 0, y: 6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.2, ease: META_EASE }}
-                          className="p-4 rounded-2xl text-sm leading-relaxed mt-3"
-                          style={{
-                            backgroundColor: 'var(--bg-card-soft)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          {activeReviewCard.back}
-                        </motion.div>
-                      )}
-                    </div>
-
-                    <div className="space-y-3">
-                      {!cardFlipped ? (
-                        <button
-                          type="button"
-                          data-testid="study-flip-card"
-                          onClick={() => setCardFlipped(true)}
-                          className="w-full min-h-[48px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 transition-opacity hover:opacity-90"
-                          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                        >
-                          <RotateCcw size={14} /> Virar cartão e ver resposta
-                        </button>
-                      ) : (
-                        <div className="grid grid-cols-3 gap-2.5">
-                          <button
-                            type="button"
-                            disabled={reviewingCardId === activeReviewCard.id}
-                            data-testid="study-rate-hard"
-                            onClick={() => void handleReviewCard(activeReviewCard, 1)}
-                            className="min-h-[48px] rounded-2xl text-xs font-semibold transition-transform active:scale-[0.98]"
-                            style={{
-                              backgroundColor: 'var(--pastel-rose-bg)',
-                              color: 'var(--pastel-rose-fg)',
-                            }}
-                          >
-                            Difícil
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingCardId === activeReviewCard.id}
-                            data-testid="study-rate-good"
-                            onClick={() => void handleReviewCard(activeReviewCard, 4)}
-                            className="min-h-[48px] rounded-2xl text-xs font-semibold transition-transform active:scale-[0.98]"
-                            style={{
-                              backgroundColor: 'var(--pastel-slate-bg)',
-                              color: 'var(--pastel-slate-fg)',
-                            }}
-                          >
-                            Bom
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingCardId === activeReviewCard.id}
-                            data-testid="study-rate-easy"
-                            onClick={() => void handleReviewCard(activeReviewCard, 5)}
-                            className="min-h-[48px] rounded-2xl text-xs font-semibold transition-transform active:scale-[0.98]"
-                            style={{
-                              backgroundColor: 'var(--pastel-sage-bg)',
-                              color: 'var(--pastel-sage-fg)',
-                            }}
-                          >
-                            Fácil
-                          </button>
+                          <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {activeReviewCard.repetitions > 0
+                              ? `${pluralizePt(activeReviewCard.intervalDays, 'dia', 'dias')} · ${pluralizePt(activeReviewCard.repetitions, 'revisão', 'revisões')}`
+                              : 'Cartão novo'}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  </motion.div>
+
+                        <p
+                          className="text-xl sm:text-2xl leading-relaxed font-normal"
+                          style={{ fontFamily: 'var(--font-editorial)' }}
+                        >
+                          {activeReviewCard.front}
+                        </p>
+
+                        <AnimatePresence initial={false}>
+                          {cardFlipped && (
+                            <motion.div
+                              key="card-answer"
+                              initial={
+                                prefersReducedMotion
+                                  ? false
+                                  : { opacity: 0, y: 8, scale: 0.985, rotateX: -8 }
+                              }
+                              animate={{ opacity: 1, y: 0, scale: 1, rotateX: 0 }}
+                              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+                              transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
+                              style={{
+                                transformOrigin: 'top center',
+                                backgroundColor: 'var(--bg-card-soft)',
+                                borderTop: '1px solid var(--border-subtle)',
+                                color: 'var(--text-primary)',
+                              }}
+                              className="p-4 rounded-2xl text-sm leading-relaxed mt-3"
+                            >
+                              {activeReviewCard.back}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {!cardFlipped ? (
+                          <button
+                            type="button"
+                            data-testid="study-flip-card"
+                            onClick={() => setCardFlipped(true)}
+                            className="meta-glass-pill w-full min-h-[48px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.985] hover:opacity-90"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                          >
+                            <RotateCcw size={14} /> Mostrar resposta
+                          </button>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              {(
+                                [
+                                  {
+                                    quality: 1 as const,
+                                    label: 'Errei',
+                                    hint: 'Reforçar logo',
+                                    testId: 'study-rate-again',
+                                    bg: 'var(--pastel-rose-bg)',
+                                    fg: 'var(--pastel-rose-fg)',
+                                  },
+                                  {
+                                    quality: 3 as const,
+                                    label: 'Difícil',
+                                    hint: 'Mais cedo',
+                                    testId: 'study-rate-hard',
+                                    bg: 'var(--pastel-amber-bg)',
+                                    fg: 'var(--pastel-amber-fg)',
+                                  },
+                                  {
+                                    quality: 4 as const,
+                                    label: 'Bom',
+                                    hint: 'Ritmo normal',
+                                    testId: 'study-rate-good',
+                                    bg: 'var(--pastel-slate-bg)',
+                                    fg: 'var(--pastel-slate-fg)',
+                                  },
+                                  {
+                                    quality: 5 as const,
+                                    label: 'Fácil',
+                                    hint: 'Intervalo maior',
+                                    testId: 'study-rate-easy',
+                                    bg: 'var(--pastel-sage-bg)',
+                                    fg: 'var(--pastel-sage-fg)',
+                                  },
+                                ] as const
+                              ).map((option) => {
+                                const isSubmittingThis =
+                                  reviewingCardId === activeReviewCard.id &&
+                                  lastSelectedQuality === option.quality;
+                                return (
+                                  <motion.button
+                                    key={option.testId}
+                                    type="button"
+                                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                                    disabled={reviewingCardId === activeReviewCard.id}
+                                    data-testid={option.testId}
+                                    onClick={() => void handleReviewCard(activeReviewCard, option.quality)}
+                                    className="min-h-[54px] px-2 py-2 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-opacity disabled:opacity-60"
+                                    style={{
+                                      backgroundColor: option.bg,
+                                      color: option.fg,
+                                      border: isSubmittingThis
+                                        ? `1.5px solid ${option.fg}`
+                                        : '1px solid transparent',
+                                    }}
+                                  >
+                                    <span className="text-xs font-semibold">
+                                      {isSubmittingThis ? 'Salvando...' : option.label}
+                                    </span>
+                                    <span className="text-[10px] opacity-80">{option.hint}</span>
+                                  </motion.button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </motion.div>
+                  </div>
                 </section>
               )}
 
               {/* Saved Flashcards Management */}
               {flashcards.length > 0 && (
-                <section className="p-5 space-y-3" style={workspaceCardStyle}>
+                <section className="meta-glass-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold">
+                    <h2 className="text-sm font-semibold tabular-nums">
                       Todos os cartões ({flashcards.length})
                     </h2>
                     <button
@@ -1099,7 +1184,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{card.front}</p>
-                          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                             {card.deck} · {pluralizePt(card.repetitions, 'revisão concluída', 'revisões concluídas')} · intervalo atual de{' '}
                             {pluralizePt(card.intervalDays, 'dia', 'dias')}
                           </p>
@@ -1108,7 +1193,7 @@ export const StudyWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           type="button"
                           aria-label={`Excluir cartão ${card.front}`}
                           onClick={() => void handleDeleteFlashcard(card.id)}
-                          className="inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0"
+                          className="inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 transition-transform active:scale-[0.95]"
                           style={{
                             backgroundColor: 'var(--pastel-rose-bg)',
                             color: 'var(--pastel-rose-fg)',

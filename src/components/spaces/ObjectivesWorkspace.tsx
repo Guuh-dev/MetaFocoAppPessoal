@@ -13,12 +13,15 @@ import {
   createObjective,
   deleteObjective,
   formatApiError,
+  formatCurrencyCents,
   formatShortDatePt,
   getObjectives,
   type LinkedModuleRef,
   type MetaObjective,
   type ObjectiveHorizon,
+  type ObjectiveMetricKind,
   type ObjectiveMilestone,
+  parseCurrencyToCents,
   pluralizePt,
   updateObjectiveProgress,
 } from '../../services/v3ApiClient';
@@ -29,7 +32,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -70,15 +72,71 @@ const STATUS_LABELS: Record<string, { label: string; bg: string; fg: string }> =
   not_started: { label: 'Não iniciado', bg: 'var(--bg-card-soft)', fg: 'var(--text-muted)' },
 };
 
+const METRIC_KIND_OPTIONS: ReadonlyArray<{ id: ObjectiveMetricKind; label: string }> = [
+  { id: 'quantity', label: 'Quantidade (ex: 8 / 10)' },
+  { id: 'percent', label: 'Percentual (%)' },
+  { id: 'finance_cents', label: 'Valor monetário (R$)' },
+  { id: 'time_minutes', label: 'Tempo (minutos)' },
+  { id: 'milestones', label: 'Marcos / Etapas' },
+];
+
 function computeLocalPercent(obj: MetaObjective): number {
   if (obj.progress) return obj.progress.percent;
   if (obj.milestones.length > 0 && (obj.metricKind === 'milestones' || obj.metricKind === 'checklist')) {
     const done = obj.milestones.filter((m) => m.done).length;
     return Math.round((done / obj.milestones.length) * 100);
   }
+  if (obj.metricKind === 'percent') {
+    if (Number.isFinite(obj.targetValue) && obj.targetValue > 0 && obj.targetValue !== 100) {
+      return Math.max(0, Math.min(100, Math.round((obj.currentValue / obj.targetValue) * 100)));
+    }
+    return Math.max(0, Math.min(100, Math.round(obj.currentValue)));
+  }
   if (obj.targetValue <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((obj.currentValue / obj.targetValue) * 100)));
 }
+
+function formatObjectiveMetric(obj: MetaObjective): string {
+  if (obj.metricKind === 'milestones' || obj.metricKind === 'checklist') {
+    const done = obj.milestones.filter((m) => m.done).length;
+    return `${done} / ${obj.milestones.length} marcos`;
+  }
+  if (obj.metricKind === 'finance_cents') {
+    return `${formatCurrencyCents(obj.currentValue, 'BRL')} / ${formatCurrencyCents(obj.targetValue, 'BRL')}`;
+  }
+  if (obj.metricKind === 'time_minutes') {
+    return `${obj.currentValue} / ${obj.targetValue} min`;
+  }
+  if (obj.metricKind === 'percent' && (!obj.targetValue || obj.targetValue === 100)) {
+    return `${Math.max(0, Math.round(obj.currentValue))}%`;
+  }
+  return `${obj.currentValue} / ${obj.targetValue}`;
+}
+
+function resolveStepDelta(obj: MetaObjective): number {
+  if (obj.metricKind === 'finance_cents') return 10000; // R$ 100
+  if (obj.metricKind === 'time_minutes') return 15;
+  if (obj.targetValue > 0 && obj.targetValue <= 20) return 1;
+  if (obj.targetValue > 20 && obj.targetValue <= 50) return 5;
+  return 10;
+}
+
+function formatStepLabel(obj: MetaObjective, delta: number): string {
+  const prefix = delta > 0 ? '+' : '';
+  if (obj.metricKind === 'finance_cents') {
+    return `${prefix}${formatCurrencyCents(delta, 'BRL')}`;
+  }
+  if (obj.metricKind === 'time_minutes') {
+    return `${prefix}${delta}m`;
+  }
+  return `${prefix}${delta}`;
+}
+
+const PRIORITY_DOT: Record<MetaObjective['priority'], string> = {
+  high: 'var(--pastel-rose-fg)',
+  medium: 'var(--pastel-amber-fg)',
+  low: 'var(--text-muted)',
+};
 
 export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
   onBack,
@@ -105,7 +163,8 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
   const [objHorizon, setObjHorizon] = useState<ObjectiveHorizon>('quarterly');
   const [objPriority, setObjPriority] = useState<'high' | 'medium' | 'low'>('medium');
   const [objModule, setObjModule] = useState<LinkedModuleRef>('none');
-  const [objTarget, setObjTarget] = useState('100');
+  const [objMetricKind, setObjMetricKind] = useState<ObjectiveMetricKind>('quantity');
+  const [objTarget, setObjTarget] = useState('10');
   const [objCurrent, setObjCurrent] = useState('0');
   const [objTargetDate, setObjTargetDate] = useState('');
   const [objMilestonesText, setObjMilestonesText] = useState('');
@@ -174,22 +233,38 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
         .filter(Boolean)
         .map((title) => ({ title, done: false }));
 
+      const isFinance = objMetricKind === 'finance_cents';
+      const parsedTarget = isFinance
+        ? (parseCurrencyToCents(objTarget) ?? 0)
+        : Math.max(1, Number(objTarget) || (objMetricKind === 'percent' ? 100 : 10));
+      const parsedCurrent = isFinance
+        ? (parseCurrencyToCents(objCurrent) ?? 0)
+        : Math.max(0, Number(objCurrent) || 0);
+
+      let resolvedMetricKind: ObjectiveMetricKind = objMetricKind;
+      if (milestones.length > 0 && objMetricKind === 'milestones') {
+        resolvedMetricKind = 'milestones';
+      } else if (objMetricKind === 'percent' && parsedTarget > 0 && parsedTarget !== 100) {
+        resolvedMetricKind = 'quantity';
+      }
+
       await createObjective({
         title: objTitle.trim(),
         category: objCategory.trim() || 'Geral',
         horizon: objHorizon,
         priority: objPriority,
         linkedModule: objModule,
-        metricKind: milestones.length > 0 ? 'milestones' : 'percent',
-        targetValue: Math.max(1, Number(objTarget) || 100),
-        currentValue: Math.max(0, Number(objCurrent) || 0),
+        metricKind: resolvedMetricKind,
+        targetValue: parsedTarget,
+        currentValue: parsedCurrent,
         targetDate: objTargetDate || undefined,
         milestones,
       });
 
       setObjTitle('');
       setObjCurrent('0');
-      setObjTarget('100');
+      setObjTarget('10');
+      setObjMetricKind('quantity');
       setObjTargetDate('');
       setObjMilestonesText('');
       setSheetOpen(false);
@@ -260,65 +335,90 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
     { id: 'milestones', label: 'Milestones', count: allMilestones.length },
   ];
 
-  const renderObjectiveCard = (obj: MetaObjective) => {
+  const renderObjectiveRow = (obj: MetaObjective, index: number) => {
     const pct = computeLocalPercent(obj);
     const statusKey = obj.progress?.status ?? (pct >= 100 ? 'completed' : pct > 0 ? 'in_progress' : 'not_started');
     const st = STATUS_LABELS[statusKey] ?? STATUS_LABELS.not_started;
     const isExpanded = expandedId === obj.id;
     const targetSpace = MODULE_TO_SPACE[obj.linkedModule];
+    const step = resolveStepDelta(obj);
+    const doneMilestones = obj.milestones.filter((m) => m.done).length;
 
     return (
-      <div key={obj.id} className="p-5 space-y-3" style={workspaceCardStyle}>
+      <article
+        key={obj.id}
+        className="px-4 py-4 sm:px-6 sm:py-5 space-y-3"
+        style={index > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
+      >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
               <span
-                className="text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: PRIORITY_DOT[obj.priority] }}
+                title={`Prioridade ${obj.priority === 'high' ? 'alta' : obj.priority === 'low' ? 'baixa' : 'média'}`}
+              />
+              <h3
+                className="text-lg sm:text-xl font-normal tracking-tight leading-snug"
+                style={{ fontFamily: 'var(--font-editorial)' }}
+              >
+                {obj.title}
+              </h3>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap text-[11px]">
+              <span
+                className="font-medium px-2 py-0.5 rounded-full"
                 style={{ backgroundColor: st.bg, color: st.fg }}
               >
                 {st.label}
               </span>
-              <span
-                className="text-[11px] font-medium px-2.5 py-0.5 rounded-full"
-                style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
-              >
+              <span style={{ color: 'var(--text-secondary)' }}>
                 {HORIZON_LABELS[obj.horizon]}
               </span>
+              {obj.targetDate && (
+                <span className="tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  · Prazo {formatShortDatePt(obj.targetDate)}
+                </span>
+              )}
               {obj.linkedModule !== 'none' && (
                 <button
                   type="button"
                   disabled={!targetSpace || !onSelectSpace}
                   onClick={() => targetSpace && onSelectSpace?.(targetSpace)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full disabled:cursor-default"
+                  className="inline-flex items-center gap-0.5 font-medium px-2 py-0.5 rounded-full disabled:cursor-default"
                   style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
                 >
                   {MODULE_LABELS[obj.linkedModule]}
                   {targetSpace && onSelectSpace && <ArrowUpRight size={11} />}
                 </button>
               )}
+              {obj.milestones.length > 0 && (
+                <span className="tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  · {doneMilestones}/{obj.milestones.length} marcos
+                </span>
+              )}
             </div>
-            <h3
-              className="text-lg font-normal tracking-tight"
-              style={{ fontFamily: 'var(--font-editorial)' }}
-            >
-              {obj.title}
-            </h3>
-            {obj.targetDate && (
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Prazo alvo: {formatShortDatePt(obj.targetDate)}
-              </p>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-sm font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
-              {pct}%
-            </span>
+            <div className="text-right pr-1">
+              <p
+                className="text-xl sm:text-2xl font-normal tabular-nums leading-none"
+                style={{ fontFamily: 'var(--font-editorial)', color: 'var(--accent)' }}
+              >
+                {pct}%
+              </p>
+              <p className="text-[11px] tabular-nums mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                {formatObjectiveMetric(obj)}
+              </p>
+            </div>
             <button
               type="button"
               aria-label={isExpanded ? 'Recolher detalhes' : 'Expandir detalhes'}
+              aria-expanded={isExpanded}
               onClick={() => setExpandedId(isExpanded ? null : obj.id)}
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center"
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors"
               style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
             >
               {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -327,19 +427,22 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
               type="button"
               aria-label={`Excluir objetivo ${obj.title}`}
               onClick={() => void handleDeleteObjective(obj.id)}
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center"
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center transition-opacity hover:opacity-80"
               style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}
             >
-              <Trash2 size={14} />
+              <Trash2 size={13} />
             </button>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
+        {/* Soft Things-3 progress bar */}
+        <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
           <div
-            className="h-full rounded-full transition-[width] duration-200"
-            style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
+            className="h-full rounded-full transition-[width] duration-300"
+            style={{
+              width: `${pct}%`,
+              backgroundColor: statusKey === 'completed' ? 'var(--pastel-sage-fg)' : 'var(--accent)',
+            }}
           />
         </div>
 
@@ -347,24 +450,24 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
         {obj.metricKind !== 'milestones' && obj.metricKind !== 'checklist' && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <span className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              Progresso observado: <strong>{obj.currentValue}</strong> / {obj.targetValue}
+              {formatObjectiveMetric(obj)}
             </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => void handleStepProgress(obj, -10)}
-                className="px-3 min-h-[34px] rounded-full text-xs font-medium"
+                onClick={() => void handleStepProgress(obj, -step)}
+                className="meta-glass-pill px-3 min-h-[32px] text-xs font-medium tabular-nums active:scale-[0.96]"
                 style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
               >
-                -10
+                {formatStepLabel(obj, -step)}
               </button>
               <button
                 type="button"
-                onClick={() => void handleStepProgress(obj, 10)}
-                className="px-3 min-h-[34px] rounded-full text-xs font-medium"
+                onClick={() => void handleStepProgress(obj, step)}
+                className="meta-glass-pill px-3 min-h-[32px] text-xs font-semibold tabular-nums active:scale-[0.96]"
                 style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
               >
-                +10
+                {formatStepLabel(obj, step)}
               </button>
             </div>
           </div>
@@ -373,31 +476,35 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
         {/* Expandable Milestones Disclosure */}
         <SmoothCollapse open={isExpanded}>
           <div
-            className="pt-3 mt-2 space-y-2.5"
+            className="pt-3.5 mt-2 space-y-2.5"
             style={{ borderTop: '1px solid var(--border-subtle)' }}
           >
-            <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              Etapas e marcos ({obj.milestones.filter((m) => m.done).length}/{obj.milestones.length})
+            <p className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              Marcos ({doneMilestones}/{obj.milestones.length})
             </p>
             {obj.milestones.length === 0 ? (
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 Nenhum marco cadastrado ainda.
               </p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="space-y-1">
                 {obj.milestones.map((ms) => (
                   <li key={ms.id}>
                     <button
                       type="button"
                       onClick={() => void handleToggleMilestone(obj, ms.id)}
-                      className="w-full flex items-center gap-2.5 text-left py-1.5 text-xs sm:text-sm"
+                      className="w-full flex items-center gap-2.5 text-left py-1.5 px-2 -mx-2 rounded-xl text-xs sm:text-sm transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03] active:scale-[0.99]"
                     >
                       {ms.done ? (
-                        <CheckCircle2 size={16} style={{ color: 'var(--pastel-sage-fg)' }} className="shrink-0" />
+                        <CheckCircle2
+                          size={17}
+                          style={{ color: 'var(--pastel-sage-fg)' }}
+                          className="shrink-0 animate-pop-check"
+                        />
                       ) : (
-                        <Circle size={16} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                        <Circle size={17} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
                       )}
-                      <span className={ms.done ? 'line-through opacity-65' : ''}>{ms.title}</span>
+                      <span className={ms.done ? 'line-through opacity-60' : ''}>{ms.title}</span>
                     </button>
                   </li>
                 ))}
@@ -417,7 +524,7 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => void handleAddMilestone(obj)}
-                className="px-4 min-h-[44px] rounded-xl text-xs font-semibold shrink-0"
+                className="meta-glass-pill px-4 min-h-[44px] text-xs font-semibold shrink-0 active:scale-[0.97]"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 Adicionar
@@ -425,7 +532,7 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
             </div>
           </div>
         </SmoothCollapse>
-      </div>
+      </article>
     );
   };
 
@@ -512,7 +619,30 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                Tipo de meta
+              </label>
+              <select
+                value={objMetricKind}
+                onChange={(e) => {
+                  const nextKind = e.target.value as ObjectiveMetricKind;
+                  setObjMetricKind(nextKind);
+                  if (nextKind === 'percent') setObjTarget('100');
+                  else if (nextKind === 'quantity' && objTarget === '100') setObjTarget('10');
+                  else if (nextKind === 'finance_cents') setObjTarget('1000,00');
+                  else if (nextKind === 'time_minutes') setObjTarget('120');
+                }}
+                style={workspaceInputStyle}
+              >
+                {METRIC_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="space-y-1.5">
               <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Prioridade
@@ -527,31 +657,38 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 <option value="low">Baixa</option>
               </select>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                Valor atual
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={objCurrent}
-                onChange={(e) => setObjCurrent(e.target.value)}
-                style={workspaceInputStyle}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                Meta final
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={objTarget}
-                onChange={(e) => setObjTarget(e.target.value)}
-                style={workspaceInputStyle}
-              />
-            </div>
           </div>
+
+          {objMetricKind !== 'milestones' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {objMetricKind === 'finance_cents' ? 'Valor atual (R$)' : 'Valor atual'}
+                </label>
+                <input
+                  type={objMetricKind === 'finance_cents' ? 'text' : 'number'}
+                  inputMode={objMetricKind === 'finance_cents' ? 'decimal' : 'numeric'}
+                  min={0}
+                  value={objCurrent}
+                  onChange={(e) => setObjCurrent(e.target.value)}
+                  style={workspaceInputStyle}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {objMetricKind === 'finance_cents' ? 'Meta final (R$)' : 'Meta final'}
+                </label>
+                <input
+                  type={objMetricKind === 'finance_cents' ? 'text' : 'number'}
+                  inputMode={objMetricKind === 'finance_cents' ? 'decimal' : 'numeric'}
+                  min={1}
+                  value={objTarget}
+                  onChange={(e) => setObjTarget(e.target.value)}
+                  style={workspaceInputStyle}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -621,50 +758,67 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
         <>
           {activeTab === 'overview' && (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="p-5" style={{ ...workspaceCardStyle, backgroundColor: 'var(--bg-hero)' }}>
-                  <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Objetivos ativos
-                  </span>
-                  <p
-                    className="text-3xl font-normal tabular-nums mt-2"
-                    style={{ fontFamily: 'var(--font-editorial)' }}
-                  >
-                    {summaryStats.total}
-                  </p>
+              {/* Asymmetric Things-3 Summary Hero + Hairline Stats */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                <div className="meta-glass-card-hero lg:col-span-5 p-5 sm:p-6 flex flex-col justify-between gap-4">
+                  <div>
+                    <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Progresso médio observado
+                    </span>
+                    <p
+                      className="text-4xl sm:text-5xl font-normal tracking-tight tabular-nums mt-1.5 leading-none"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      {summaryStats.avgPercent}%
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
+                      <div
+                        className="h-full rounded-full transition-[width] duration-300"
+                        style={{ width: `${summaryStats.avgPercent}%`, backgroundColor: 'var(--accent)' }}
+                      />
+                    </div>
+                    <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {pluralizePt(summaryStats.total, 'objetivo acompanhado', 'objetivos acompanhados')}
+                    </p>
+                  </div>
                 </div>
-                <div className="p-5" style={workspaceCardStyle}>
-                  <span className="text-xs font-medium" style={{ color: 'var(--pastel-slate-fg)' }}>
-                    Em andamento
-                  </span>
-                  <p
-                    className="text-3xl font-normal tabular-nums mt-2"
-                    style={{ fontFamily: 'var(--font-editorial)' }}
-                  >
-                    {summaryStats.inProgress}
-                  </p>
-                </div>
-                <div className="p-5" style={workspaceCardStyle}>
-                  <span className="text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>
-                    Concluídos
-                  </span>
-                  <p
-                    className="text-3xl font-normal tabular-nums mt-2"
-                    style={{ fontFamily: 'var(--font-editorial)' }}
-                  >
-                    {summaryStats.completed}
-                  </p>
-                </div>
-                <div className="p-5" style={workspaceCardStyle}>
-                  <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    Progresso médio
-                  </span>
-                  <p
-                    className="text-3xl font-normal tabular-nums mt-2"
-                    style={{ fontFamily: 'var(--font-editorial)' }}
-                  >
-                    {summaryStats.avgPercent}%
-                  </p>
+
+                <div className="meta-glass-card lg:col-span-7 grid grid-cols-3 divide-x" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="p-4 sm:p-6 flex flex-col justify-center">
+                    <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Ativos
+                    </span>
+                    <p
+                      className="text-3xl sm:text-4xl font-normal tabular-nums mt-2"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      {summaryStats.total}
+                    </p>
+                  </div>
+                  <div className="p-4 sm:p-6 flex flex-col justify-center" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <span className="text-xs font-medium" style={{ color: 'var(--pastel-slate-fg)' }}>
+                      Andamento
+                    </span>
+                    <p
+                      className="text-3xl sm:text-4xl font-normal tabular-nums mt-2"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      {summaryStats.inProgress}
+                    </p>
+                  </div>
+                  <div className="p-4 sm:p-6 flex flex-col justify-center" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <span className="text-xs font-medium" style={{ color: 'var(--pastel-sage-fg)' }}>
+                      Concluídos
+                    </span>
+                    <p
+                      className="text-3xl sm:text-4xl font-normal tabular-nums mt-2"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      {summaryStats.completed}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -680,13 +834,12 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setHorizonFilter(item.id)}
-                    className="px-3.5 min-h-[36px] rounded-full text-xs font-medium whitespace-nowrap"
+                    className="meta-glass-pill px-3.5 min-h-[36px] text-xs font-medium whitespace-nowrap active:scale-[0.97]"
                     style={{
                       backgroundColor:
                         horizonFilter === item.id ? 'var(--accent)' : 'var(--bg-card)',
                       color:
                         horizonFilter === item.id ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                      border: '1px solid var(--border-subtle)',
                     }}
                   >
                     {item.label}
@@ -702,7 +855,9 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => setSheetOpen(true)}
                 />
               ) : (
-                <div className="space-y-3.5">{filteredObjectives.map(renderObjectiveCard)}</div>
+                <div className="meta-glass-card overflow-hidden">
+                  {filteredObjectives.map(renderObjectiveRow)}
+                </div>
               )}
             </div>
           )}
@@ -721,10 +876,10 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   {HORIZON_ORDER.map((horizon) => {
                     const group = objectives.filter((o) => o.horizon === horizon);
                     return (
-                      <section key={horizon} className="p-5 space-y-3" style={workspaceCardStyle}>
+                      <section key={horizon} className="meta-glass-card p-5 space-y-3">
                         <div className="flex items-center justify-between">
                           <h2 className="text-sm font-semibold">{HORIZON_LABELS[horizon]}</h2>
-                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                          <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                             {pluralizePt(group.length, 'objetivo', 'objetivos')}
                           </span>
                         </div>
@@ -733,27 +888,30 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                             Nenhum objetivo neste horizonte.
                           </p>
                         ) : (
-                          <div className="space-y-2.5">
-                            {group.map((o) => {
+                          <div>
+                            {group.map((o, idx) => {
                               const pct = computeLocalPercent(o);
                               return (
                                 <div
                                   key={o.id}
-                                  className="p-3.5 rounded-2xl space-y-2"
-                                  style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                                  className="py-3 space-y-2"
+                                  style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <p className="text-sm font-medium truncate">{o.title}</p>
-                                    <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+                                    <p className="text-sm font-medium leading-snug">{o.title}</p>
+                                    <span className="text-xs font-semibold tabular-nums shrink-0" style={{ color: 'var(--accent)' }}>
                                       {pct}%
                                     </span>
                                   </div>
                                   <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--ring-track)' }}>
                                     <div
-                                      className="h-full rounded-full"
+                                      className="h-full rounded-full transition-[width] duration-300"
                                       style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
                                     />
                                   </div>
+                                  <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                    {formatObjectiveMetric(o)}
+                                  </p>
                                 </div>
                               );
                             })}
@@ -777,10 +935,14 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => setActiveTab('overview')}
                 />
               ) : (
-                <div className="overflow-hidden" style={workspaceCardStyle}>
-                  <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {allMilestones.map(({ objective, milestone }) => (
-                      <li key={`${objective.id}_${milestone.id}`} className="px-5 py-3.5">
+                <div className="meta-glass-card overflow-hidden">
+                  <ul>
+                    {allMilestones.map(({ objective, milestone }, idx) => (
+                      <li
+                        key={`${objective.id}_${milestone.id}`}
+                        className="px-5 py-3.5"
+                        style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
+                      >
                         <button
                           type="button"
                           onClick={() => void handleToggleMilestone(objective, milestone.id)}

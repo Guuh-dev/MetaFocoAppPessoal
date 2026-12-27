@@ -3,7 +3,10 @@ import {
   Check,
   Download,
   Globe,
+  Pencil,
   Search,
+  Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -29,7 +32,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -40,7 +42,21 @@ interface ProposedMemoryDraft {
   label: string;
   summary: string;
   kind: KnowledgeKind;
+  editing?: boolean;
 }
+
+interface GuidedChatMessage {
+  id: string;
+  role: 'assistant' | 'user';
+  text: string;
+}
+
+const QUICK_REPLY_CHIPS: ReadonlyArray<string> = [
+  'Trabalho com React, TypeScript e PostgreSQL',
+  'Prefiro respostas curtas e diretas',
+  'Estou construindo e lançando um projeto próprio',
+  'Quero organizar finanças, estudos e rotina',
+];
 
 const DISCOVERY_AREAS: ReadonlyArray<{ id: DiscoveryArea; label: string }> = [
   { id: 'development', label: 'Desenvolvimento' },
@@ -111,6 +127,14 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
   // Guided mini-chat step state
   const [contextPrompt, setContextPrompt] = useState('');
   const [proposals, setProposals] = useState<ProposedMemoryDraft[]>([]);
+  const [chatMessages, setChatMessages] = useState<GuidedChatMessage[]>([
+    {
+      id: 'msg_welcome',
+      role: 'assistant',
+      text: 'Este é um espaço opcional para me contar em quais áreas você atua, quais ferramentas usa e como prefere receber respostas. Tudo aqui roda em modo guiado local e nada é salvo sem sua confirmação.',
+    },
+  ]);
+  const [allowPublicResearch, setAllowPublicResearch] = useState(false);
 
   // Manual entry sheet
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -201,13 +225,32 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
     }
   };
 
-  const handleGenerateProposals = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = contextPrompt.trim();
+  const processGuidedMessage = (raw: string) => {
+    const clean = raw.trim();
     if (!clean) return;
     const drafts = proposeMemoriesFromPrompt(clean);
-    setProposals(drafts);
+    const stamp = Date.now();
+    setChatMessages((prev) => [
+      ...prev,
+      { id: `u_${stamp}`, role: 'user', text: clean },
+      {
+        id: `a_${stamp}`,
+        role: 'assistant',
+        text:
+          drafts.length > 0
+            ? `Organizei localmente ${pluralizePt(drafts.length, 'proposta de memória', 'propostas de memória')} a partir do que você escreveu. Revise abaixo para confirmar, editar ou rejeitar.`
+            : 'Não identifiquei itens claros para propor. Tente separar cada preferência ou ferramenta com ponto ou nova linha.',
+      },
+    ]);
+    if (drafts.length > 0) {
+      setProposals((prev) => [...prev, ...drafts]);
+    }
     setContextPrompt('');
+  };
+
+  const handleGenerateProposals = (e: React.FormEvent) => {
+    e.preventDefault();
+    processGuidedMessage(contextPrompt);
   };
 
   const handleConfirmProposal = async (draft: ProposedMemoryDraft) => {
@@ -411,39 +454,51 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
       ) : (
         <>
           {activeTab === 'guided' && (
-            <div className="space-y-5">
-              {/* Step 1: Optional Intro + Interest Pills */}
-              <section className="p-5 sm:p-6 space-y-4" style={workspaceCardStyle}>
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+            <div className="space-y-4">
+              {/* Honest Mode Banner */}
+              <section className="meta-glass-card-hero p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full"
-                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full inline-flex items-center gap-1"
+                      style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}
                     >
-                      Opcional · 100% sob seu controle
+                      <ShieldCheck size={12} /> Modo guiado local
                     </span>
-                    <h2
-                      className="text-xl font-normal tracking-tight pt-1"
-                      style={{ fontFamily: 'var(--font-editorial)' }}
-                    >
-                      O que faz parte do seu momento atual?
-                    </h2>
-                    <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-                      Selecione as áreas que interessam a você. Nada é salvo sem sua confirmação explícita.
-                    </p>
+                    <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Opcional · Sem IA externa ativa nesta etapa
+                    </span>
                   </div>
-                  {!profile?.onboardingSkipped && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSkipOnboarding()}
-                      className="text-xs font-medium px-3 py-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
-                    >
-                      Pular por enquanto
-                    </button>
-                  )}
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Suas respostas são organizadas localmente para revisão. Nenhuma memória é gravada sem você confirmar explicitamente.
+                  </p>
                 </div>
 
+                {!profile?.onboardingSkipped && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSkipOnboarding()}
+                    className="meta-glass-pill text-xs font-medium px-3.5 py-1.5 shrink-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Pular por enquanto
+                  </button>
+                )}
+              </section>
+
+              {/* Guided Interest Areas */}
+              <section className="meta-glass-card p-5 space-y-3">
+                <div className="space-y-0.5">
+                  <h2
+                    className="text-lg font-normal tracking-tight"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
+                  >
+                    O que faz parte do seu momento atual?
+                  </h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Toque nas áreas relevantes para o seu contexto pessoal.
+                  </p>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {DISCOVERY_AREAS.map((area) => {
                     const active = selectedAreas.includes(area.id);
@@ -452,8 +507,9 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
                         key={area.id}
                         type="button"
                         data-testid={`discovery-pill-${area.id}`}
+                        aria-pressed={active}
                         onClick={() => void handleToggleArea(area.id)}
-                        className="px-3.5 min-h-[40px] rounded-full text-xs font-medium transition-colors"
+                        className="meta-glass-pill px-3.5 min-h-[38px] text-xs font-medium transition-transform active:scale-[0.96]"
                         style={{
                           backgroundColor: active ? 'var(--accent)' : 'var(--bg-card-soft)',
                           color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
@@ -466,46 +522,52 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
                 </div>
               </section>
 
-              {/* Step 2: Contextual Mini-Chat Prompt */}
-              <section className="p-5 sm:p-6 space-y-4" style={workspaceCardStyle}>
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold" style={{ color: 'var(--accent)' }}>
-                    Etapa 2 · Conte ao Orion com suas palavras
-                  </p>
-                  <p
-                    className="text-base sm:text-lg leading-relaxed"
-                    style={{ fontFamily: 'var(--font-editorial)' }}
-                  >
-                    &ldquo;Quais ferramentas você usa no dia a dia, em que projetos está focado ou como prefere receber respostas?&rdquo;
-                  </p>
+              {/* Claude / NotebookLM-style Mini-Chat Stream */}
+              <section className="meta-glass-card p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={15} style={{ color: 'var(--accent)' }} />
+                    <span className="text-sm font-semibold">Conversa guiada</span>
+                  </div>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Organização local determinística
+                  </span>
                 </div>
 
-                <form onSubmit={handleGenerateProposals} className="space-y-2.5">
-                  <textarea
-                    rows={3}
-                    aria-label="Descreva seu contexto para o Orion"
-                    placeholder="Ex: Trabalho com React e PostgreSQL. Prefiro respostas curtas e diretas. Estou construindo um aplicativo pessoal."
-                    value={contextPrompt}
-                    onChange={(e) => setContextPrompt(e.target.value)}
-                    style={{ ...workspaceInputStyle, minHeight: '92px' }}
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={!contextPrompt.trim()}
-                      className="px-4 min-h-[44px] rounded-full text-xs font-semibold disabled:opacity-45"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                {/* Chat Thread */}
+                <div className="space-y-3">
+                  {chatMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
-                      Preparar sugestões para revisão
-                    </button>
-                  </div>
-                </form>
+                      <div
+                        className={`max-w-[88%] sm:max-w-[78%] px-4 py-3 text-sm leading-relaxed ${
+                          msg.role === 'user'
+                            ? 'rounded-2xl rounded-br-md'
+                            : 'rounded-2xl rounded-bl-md'
+                        }`}
+                        style={{
+                          backgroundColor:
+                            msg.role === 'user' ? 'var(--bg-user-message)' : 'var(--bg-card-soft)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-subtle)',
+                          fontFamily:
+                            msg.role === 'assistant' ? 'var(--font-editorial)' : 'var(--font-interface)',
+                          fontSize: msg.role === 'assistant' ? '15.5px' : '13.5px',
+                        }}
+                      >
+                        {msg.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
-                {/* Step 3: Proposed Memory Confirmation / Edit / Reject */}
+                {/* Reviewable Proposed Memory Cards */}
                 {proposals.length > 0 && (
-                  <div className="space-y-3 pt-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                  <div className="space-y-2.5 pt-2" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Revise antes de salvar ({pluralizePt(proposals.length, 'sugestão', 'sugestões')})
+                      Propostas para revisão ({pluralizePt(proposals.length, 'item', 'itens')})
                     </p>
                     {proposals.map((draft) => (
                       <div
@@ -516,87 +578,189 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
                           border: '1px solid var(--border-strong)',
                         }}
                       >
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <input
-                            aria-label="Editar título da memória proposta"
-                            value={draft.label}
-                            onChange={(e) =>
-                              setProposals((prev) =>
-                                prev.map((p) =>
-                                  p.id === draft.id ? { ...p, label: e.target.value } : p,
-                                ),
-                              )
-                            }
-                            className="sm:col-span-2"
-                            style={workspaceInputStyle}
-                          />
-                          <select
-                            aria-label="Editar categoria da memória proposta"
-                            value={draft.kind}
-                            onChange={(e) =>
-                              setProposals((prev) =>
-                                prev.map((p) =>
-                                  p.id === draft.id
-                                    ? { ...p, kind: e.target.value as KnowledgeKind }
-                                    : p,
-                                ),
-                              )
-                            }
-                            style={workspaceInputStyle}
-                          >
-                            {(
-                              ['preference', 'technical', 'user_fact', 'project_context', 'procedure'] as KnowledgeKind[]
-                            ).map((k) => (
-                              <option key={k} value={k}>
-                                {KNOWLEDGE_KIND_LABELS[k]}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <textarea
-                          rows={2}
-                          aria-label="Editar resumo da memória proposta"
-                          value={draft.summary}
-                          onChange={(e) =>
-                            setProposals((prev) =>
-                              prev.map((p) =>
-                                p.id === draft.id ? { ...p, summary: e.target.value } : p,
-                              ),
-                            )
-                          }
-                          style={{ ...workspaceInputStyle, minHeight: '64px' }}
-                        />
-                        <div className="flex items-center justify-end gap-2">
+                        {draft.editing ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                aria-label="Editar título da memória proposta"
+                                value={draft.label}
+                                onChange={(e) =>
+                                  setProposals((prev) =>
+                                    prev.map((p) =>
+                                      p.id === draft.id ? { ...p, label: e.target.value } : p,
+                                    ),
+                                  )
+                                }
+                                className="sm:col-span-2"
+                                style={workspaceInputStyle}
+                              />
+                              <select
+                                aria-label="Editar categoria da memória proposta"
+                                value={draft.kind}
+                                onChange={(e) =>
+                                  setProposals((prev) =>
+                                    prev.map((p) =>
+                                      p.id === draft.id
+                                        ? { ...p, kind: e.target.value as KnowledgeKind }
+                                        : p,
+                                    ),
+                                  )
+                                }
+                                style={workspaceInputStyle}
+                              >
+                                {(
+                                  ['preference', 'technical', 'user_fact', 'project_context', 'procedure'] as KnowledgeKind[]
+                                ).map((k) => (
+                                  <option key={k} value={k}>
+                                    {KNOWLEDGE_KIND_LABELS[k]}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <textarea
+                              rows={2}
+                              aria-label="Editar resumo da memória proposta"
+                              value={draft.summary}
+                              onChange={(e) =>
+                                setProposals((prev) =>
+                                  prev.map((p) =>
+                                    p.id === draft.id ? { ...p, summary: e.target.value } : p,
+                                  ),
+                                )
+                              }
+                              style={{ ...workspaceInputStyle, minHeight: '64px' }}
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold">{draft.label}</p>
+                              <span
+                                className="text-[10px] font-medium px-2 py-0.5 rounded-full"
+                                style={{ backgroundColor: 'var(--bg-card)', color: 'var(--text-secondary)' }}
+                              >
+                                {KNOWLEDGE_KIND_LABELS[draft.kind]}
+                              </span>
+                            </div>
+                            {draft.summary && (
+                              <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {draft.summary}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() =>
                               setProposals((prev) => prev.filter((p) => p.id !== draft.id))
                             }
-                            className="inline-flex items-center gap-1 px-3.5 min-h-[38px] rounded-full text-xs font-medium"
-                            style={{
-                              backgroundColor: 'var(--bg-card)',
-                              color: 'var(--text-secondary)',
-                            }}
+                            className="inline-flex items-center gap-1 px-3 min-h-[34px] rounded-full text-xs font-medium"
+                            style={{ backgroundColor: 'var(--bg-card)', color: 'var(--text-secondary)' }}
                           >
-                            <X size={13} /> Descartar
+                            <X size={12} /> Rejeitar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProposals((prev) =>
+                                prev.map((p) =>
+                                  p.id === draft.id ? { ...p, editing: !p.editing } : p,
+                                ),
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-3 min-h-[34px] rounded-full text-xs font-medium"
+                            style={{ backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                          >
+                            <Pencil size={12} /> {draft.editing ? 'Concluir edição' : 'Editar'}
                           </button>
                           <button
                             type="button"
                             disabled={submitting}
                             onClick={() => void handleConfirmProposal(draft)}
-                            className="inline-flex items-center gap-1 px-4 min-h-[38px] rounded-full text-xs font-semibold"
-                            style={{
-                              backgroundColor: 'var(--accent)',
-                              color: 'var(--accent-fg)',
-                            }}
+                            className="meta-glass-pill inline-flex items-center gap-1 px-3.5 min-h-[34px] text-xs font-semibold"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
                           >
-                            <Check size={13} /> Confirmar e salvar
+                            <Check size={12} /> Confirmar
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
+
+                {/* Quick-reply Chips */}
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {QUICK_REPLY_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => processGuidedMessage(chip)}
+                      className="px-3 py-1.5 rounded-full text-[11px] font-medium transition-opacity hover:opacity-85 active:scale-[0.97]"
+                      style={{
+                        backgroundColor: 'var(--bg-card-soft)',
+                        color: 'var(--text-secondary)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      + {chip}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Chat Composer */}
+                <form onSubmit={handleGenerateProposals} className="space-y-2.5 pt-1">
+                  <div
+                    className="flex items-end gap-2 p-2.5 rounded-2xl"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      border: '1px solid var(--border-strong)',
+                    }}
+                  >
+                    <textarea
+                      rows={2}
+                      aria-label="Descreva seu contexto para o Orion"
+                      placeholder="Ex: Trabalho com React e PostgreSQL. Prefiro respostas diretas..."
+                      value={contextPrompt}
+                      onChange={(e) => setContextPrompt(e.target.value)}
+                      className="flex-1 bg-transparent outline-none text-sm resize-none px-1.5 py-1"
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!contextPrompt.trim()}
+                      aria-label="Preparar sugestões para revisão"
+                      className="meta-glass-pill inline-flex items-center justify-center w-10 h-10 shrink-0 disabled:opacity-40 active:scale-[0.95]"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                    >
+                      <Send size={15} />
+                    </button>
+                  </div>
+
+                  {/* Explicit Public Research Authorization Toggle */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={allowPublicResearch}
+                        onChange={(e) => setAllowPublicResearch(e.target.checked)}
+                        className="rounded accent-current"
+                      />
+                      <span>Autorizar consulta pública de documentação quando houver provedor configurado</span>
+                    </label>
+                    {allowPublicResearch && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('research')}
+                        className="text-[11px] font-medium hover:underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        Ir para pesquisa pública
+                      </button>
+                    )}
+                  </div>
+                </form>
               </section>
             </div>
           )}
@@ -605,8 +769,7 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
             <div className="space-y-4">
               {/* Controls bar */}
               <div
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                style={workspaceCardStyle}
+                className="meta-glass-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="relative flex-1">
                   <Search
@@ -662,12 +825,13 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => setSheetOpen(true)}
                 />
               ) : (
-                <div className="overflow-hidden" style={workspaceCardStyle}>
-                  <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {filteredEntries.map((entry) => (
+                <div className="meta-glass-card overflow-hidden">
+                  <ul>
+                    {filteredEntries.map((entry, idx) => (
                       <li
                         key={entry.id}
                         className="p-4 sm:p-5 flex items-start justify-between gap-3"
+                        style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -709,7 +873,7 @@ export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
           )}
 
           {activeTab === 'research' && (
-            <section className="p-5 sm:p-6 space-y-4" style={workspaceCardStyle}>
+            <section className="meta-glass-card p-5 sm:p-6 space-y-4">
               <div className="flex items-start gap-3">
                 <span
                   className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"

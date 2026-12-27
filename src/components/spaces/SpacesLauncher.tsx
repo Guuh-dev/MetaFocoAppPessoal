@@ -28,7 +28,6 @@ import {
   SPACE_DEFINITIONS,
   type SpaceId,
   WorkspaceErrorBanner,
-  workspaceCardStyle,
 } from './WorkspaceShell';
 
 export interface SpacesLauncherProps {
@@ -245,11 +244,8 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
       initial={prefersReducedMotion ? undefined : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={prefersReducedMotion ? { duration: 0.06 } : ORION_SHEET_TRANSITION}
-      className="fixed inset-0 z-[75] overflow-y-auto"
+      className="meta-space-canvas fixed inset-0 z-[75] overflow-y-auto"
       style={{
-        backgroundColor: 'var(--bg-outer)',
-        backgroundImage:
-          'radial-gradient(ellipse 80% 42% at 50% -10%, var(--accent-soft), transparent 72%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}
@@ -280,11 +276,9 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
               onClick={() => void loadLiveMetrics()}
               disabled={loading}
               aria-label="Atualizar métricas"
-              className="inline-flex items-center justify-center w-11 h-11 rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+              className="meta-glass-pill inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 transition-opacity hover:opacity-80 disabled:opacity-50"
               style={{
-                backgroundColor: 'var(--bg-card)',
                 color: 'var(--text-secondary)',
-                border: '1px solid var(--border-subtle)',
               }}
             >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
@@ -293,11 +287,9 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar Espaços"
-              className="inline-flex items-center justify-center w-11 h-11 rounded-full transition-opacity hover:opacity-80"
+              className="meta-glass-pill inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 transition-opacity hover:opacity-80"
               style={{
-                backgroundColor: 'var(--bg-card)',
                 color: 'var(--text-primary)',
-                border: '1px solid var(--border-subtle)',
               }}
             >
               <X size={16} />
@@ -319,7 +311,7 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
           </div>
 
           {favoriteDefs.length === 0 ? (
-            <div className="p-6 text-center" style={workspaceCardStyle}>
+            <div className="meta-glass-card p-6 text-center">
               <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
                 Toque na estrela em qualquer espaço abaixo para fixá-lo nos seus favoritos.
               </p>
@@ -341,8 +333,7 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
                         ? { duration: 0.06 }
                         : { ...SPRING_SNAPPY, delay: index * 0.03 }
                     }
-                    className="group p-5 text-left flex flex-col justify-between gap-4 transition-transform active:scale-[0.985]"
-                    style={workspaceCardStyle}
+                    className="meta-glass-card group p-5 text-left flex flex-col justify-between gap-4 active:scale-[0.985]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <span
@@ -362,15 +353,15 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
                       </span>
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
                       <p className="text-sm font-semibold">{space.label}</p>
                       <p
-                        className="text-xl sm:text-2xl font-normal tracking-tight tabular-nums"
+                        className="text-xl sm:text-2xl font-normal tracking-tight tabular-nums leading-snug break-words"
                         style={{ fontFamily: 'var(--font-editorial)' }}
                       >
                         {loading && !metric.available ? 'Carregando...' : metric.headline}
                       </p>
-                      <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                         {metric.detail}
                       </p>
                     </div>
@@ -390,15 +381,16 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
             </span>
           </div>
 
-          <div className="overflow-hidden" style={workspaceCardStyle}>
-            <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {SPACE_DEFINITIONS.map((space) => {
+          <div className="meta-glass-card overflow-hidden">
+            <ul>
+              {SPACE_DEFINITIONS.map((space, idx) => {
                 const isFav = activeFavorites.includes(space.id);
                 const metric = metrics[space.id];
                 return (
                   <li
                     key={space.id}
                     className="flex items-center justify-between gap-2 px-4 py-3 sm:px-5"
+                    style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                   >
                     <button
                       type="button"
@@ -413,8 +405,8 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
                         {space.icon}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold truncate">{space.label}</span>
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-semibold">{space.label}</span>
                           {metric.available && (
                             <span
                               className="hidden sm:inline text-xs tabular-nums"
@@ -424,7 +416,7 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
                             </span>
                           )}
                         </div>
-                        <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        <p className="text-xs leading-snug mt-0.5" style={{ color: 'var(--text-muted)' }}>
                           {space.subtitle}
                         </p>
                       </div>

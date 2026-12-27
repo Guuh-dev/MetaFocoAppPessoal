@@ -35,7 +35,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -139,6 +138,44 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
     () => subscriptions.filter((s) => s.currency === currency),
     [subscriptions, currency],
   );
+
+  const pipelineBreakdown = useMemo(() => {
+    const counts: Record<CrmStage, { count: number; valueCents: number }> = {
+      lead: { count: 0, valueCents: 0 },
+      qualified: { count: 0, valueCents: 0 },
+      proposal: { count: 0, valueCents: 0 },
+      negotiation: { count: 0, valueCents: 0 },
+      won: { count: 0, valueCents: 0 },
+      lost: { count: 0, valueCents: 0 },
+    };
+    for (const lead of leads) {
+      const col = mapStageToKanbanColumn(lead.stage);
+      counts[col].count += 1;
+      if (lead.currency === currency) {
+        counts[col].valueCents += lead.estimatedValueCents;
+      }
+    }
+    const total = KANBAN_COLUMNS.reduce((acc, c) => acc + counts[c.stage].count, 0);
+    return {
+      total,
+      rows: KANBAN_COLUMNS.map((col) => ({
+        ...col,
+        count: counts[col.stage].count,
+        valueCents: counts[col.stage].valueCents,
+        pct: total > 0 ? Math.round((counts[col.stage].count / total) * 100) : 0,
+      })),
+    };
+  }, [leads, currency]);
+
+  const extendedMetrics = metrics as
+    | (NonNullable<typeof metrics> & { closedLeadsCount?: number; wonLeadsCount?: number })
+    | undefined;
+  const closedLeadsCount =
+    extendedMetrics?.closedLeadsCount ??
+    leads.filter((l) => l.stage === 'won' || l.stage === 'lost').length;
+  const wonLeadsCount =
+    extendedMetrics?.wonLeadsCount ??
+    leads.filter((l) => l.stage === 'won').length;
 
   const openLeadSheet = (initialStage: CrmStage = 'lead') => {
     setFormError(null);
@@ -612,100 +649,245 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
             <div className="space-y-5">
               {/* Separated MRR, ARR, Setup Fee */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <div className="p-5" style={{ ...workspaceCardStyle, backgroundColor: 'var(--bg-hero)' }}>
+                <div className="meta-glass-card-hero p-5 sm:p-6">
                   <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                     MRR recorrente ({currency})
                   </span>
                   <p
-                    className="text-3xl font-normal tracking-tight tabular-nums mt-2"
+                    className="text-3xl sm:text-4xl font-normal tracking-tight tabular-nums mt-2"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                     data-testid="business-mrr-value"
                   >
                     {formatCurrencyCents(metrics?.mrrCents ?? 0, currency)}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1.5" style={{ color: 'var(--text-muted)' }}>
                     Exclui taxas únicas de implantação
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5 sm:p-6">
                   <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                     ARR anualizado ({currency})
                   </span>
                   <p
-                    className="text-3xl font-normal tracking-tight tabular-nums mt-2"
+                    className="text-3xl sm:text-4xl font-normal tracking-tight tabular-nums mt-2"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                   >
                     {formatCurrencyCents(metrics?.arrCents ?? 0, currency)}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1.5" style={{ color: 'var(--text-muted)' }}>
                     12 meses da base ativa em {currency}
                   </p>
                 </div>
 
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5 sm:p-6">
                   <span className="text-xs font-medium" style={{ color: 'var(--pastel-amber-fg)' }}>
                     Taxas de implantação (Setup)
                   </span>
                   <p
-                    className="text-3xl font-normal tracking-tight tabular-nums mt-2"
+                    className="text-3xl sm:text-4xl font-normal tracking-tight tabular-nums mt-2"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                   >
                     {formatCurrencyCents(metrics?.nonRecurringSetupCents ?? 0, currency)}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1.5" style={{ color: 'var(--text-muted)' }}>
                     Receita pontual separada do MRR
                   </p>
                 </div>
               </div>
 
-              {/* Secondary KPIs */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="p-4" style={workspaceCardStyle}>
+              {/* Honest Secondary KPIs */}
+              <div className="meta-glass-card overflow-hidden grid grid-cols-2 lg:grid-cols-4">
+                <div className="p-4 sm:p-5">
                   <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                     Clientes ativos
                   </span>
-                  <p className="text-xl font-semibold tabular-nums mt-1">
+                  <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
                     {metrics?.activeClientCount ?? 0}
                   </p>
+                  <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {metrics?.arpaCents !== null && metrics?.arpaCents !== undefined
+                      ? `ARPA ${formatCurrencyCents(metrics.arpaCents, currency)}`
+                      : 'Sem base ativa'}
+                  </p>
                 </div>
-                <div className="p-4" style={workspaceCardStyle}>
+
+                <div
+                  className="p-4 sm:p-5 border-l"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                   <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                     Pipeline aberto
                   </span>
-                  <p className="text-xl font-semibold tabular-nums mt-1">
+                  <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
                     {metrics?.openPipelineCount ?? 0}
                   </p>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    {pluralizePt(leads.length, 'oportunidade total', 'oportunidades totais')}
+                  </p>
                 </div>
-                <div className="p-4" style={workspaceCardStyle}>
+
+                <div
+                  className="p-4 sm:p-5 border-t lg:border-t-0 lg:border-l"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                   <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                     Margem bruta
                   </span>
-                  <p className="text-xl font-semibold tabular-nums mt-1">
-                    {metrics?.grossMarginRatio !== null && metrics?.grossMarginRatio !== undefined
-                      ? `${Math.round(metrics.grossMarginRatio * 100)}%`
-                      : '—'}
-                  </p>
+                  {metrics?.grossMarginRatio !== null && metrics?.grossMarginRatio !== undefined ? (
+                    <>
+                      <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {Math.round(metrics.grossMarginRatio * 100)}%
+                      </p>
+                      <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        Lucro {formatCurrencyCents(metrics.grossProfitCents, currency)}
+                      </p>
+                    </>
+                  ) : (metrics?.mrrCents ?? 0) > 0 ? (
+                    <>
+                      <p
+                        className="text-sm font-medium mt-2 leading-snug"
+                        style={{ color: 'var(--pastel-amber-fg)' }}
+                        data-testid="business-gross-margin-unreported"
+                      >
+                        Custos não informados
+                      </p>
+                      <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Informe o custo/mês nas assinaturas
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        —
+                      </p>
+                      <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Sem receita ativa
+                      </p>
+                    </>
+                  )}
                 </div>
-                <div className="p-4" style={workspaceCardStyle}>
+
+                <div
+                  className="p-4 sm:p-5 border-t border-l lg:border-t-0"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
                   <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                     Taxa de conversão
                   </span>
-                  <p className="text-xl font-semibold tabular-nums mt-1">
-                    {metrics?.conversionRate !== null && metrics?.conversionRate !== undefined
-                      ? `${Math.round(metrics.conversionRate * 100)}%`
-                      : '—'}
-                  </p>
+                  {metrics?.conversionRate !== null && metrics?.conversionRate !== undefined ? (
+                    <>
+                      <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        {Math.round(metrics.conversionRate * 100)}%
+                      </p>
+                      <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {wonLeadsCount}/{closedLeadsCount}{' '}
+                        {closedLeadsCount === 1 ? 'fechado' : 'fechados'}
+                        {closedLeadsCount < 5 ? ' · amostra inicial' : ''}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-normal tabular-nums mt-1" style={{ fontFamily: 'var(--font-editorial)' }}>
+                        —
+                      </p>
+                      <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Sem negócios fechados
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
+
+              {/* Attio/Stripe-style Proportional Pipeline Bar */}
+              <section className="meta-glass-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">Distribuição do pipeline</h2>
+                    <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                      Proporção real das oportunidades registradas por etapa.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('kanban')}
+                    className="text-xs font-medium inline-flex items-center gap-1 hover:underline"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Abrir CRM <ArrowUpRight size={13} />
+                  </button>
+                </div>
+
+                {pipelineBreakdown.total === 0 ? (
+                  <p className="text-xs py-2" style={{ color: 'var(--text-muted)' }}>
+                    Nenhuma oportunidade cadastrada ainda.
+                  </p>
+                ) : (
+                  <>
+                    <div
+                      className="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5"
+                      style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                      aria-label="Barra proporcional do pipeline"
+                    >
+                      {pipelineBreakdown.rows
+                        .filter((r) => r.count > 0)
+                        .map((row) => (
+                          <div
+                            key={row.stage}
+                            style={{
+                              width: `${Math.max(4, (row.count / pipelineBreakdown.total) * 100)}%`,
+                              backgroundColor: row.badgeFg,
+                            }}
+                            title={`${row.label}: ${row.count}`}
+                          />
+                        ))}
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr style={{ color: 'var(--text-muted)' }}>
+                            <th className="text-left font-medium pb-2">Etapa</th>
+                            <th className="text-right font-medium pb-2">Negócios</th>
+                            <th className="text-right font-medium pb-2">Participação</th>
+                            <th className="text-right font-medium pb-2">Valor ({currency})</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pipelineBreakdown.rows.map((row) => (
+                            <tr
+                              key={row.stage}
+                              style={{ borderTop: '1px solid var(--border-subtle)' }}
+                            >
+                              <td className="py-2.5 flex items-center gap-2">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: row.badgeFg }}
+                                />
+                                <span className="font-medium">{row.label}</span>
+                              </td>
+                              <td className="py-2.5 text-right tabular-nums">{row.count}</td>
+                              <td className="py-2.5 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                {row.pct}%
+                              </td>
+                              <td className="py-2.5 text-right tabular-nums font-medium">
+                                {formatCurrencyCents(row.valueCents, currency)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </section>
 
               {/* Quick Navigation Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <button
                   type="button"
                   onClick={() => setActiveTab('kanban')}
-                  className="p-5 text-left flex items-center justify-between gap-3 transition-transform active:scale-[0.99]"
-                  style={workspaceCardStyle}
+                  className="meta-glass-card p-5 text-left flex items-center justify-between gap-3 active:scale-[0.99]"
                 >
                   <div>
                     <p className="text-sm font-semibold flex items-center gap-2">
@@ -724,8 +906,7 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('revenue')}
-                  className="p-5 text-left flex items-center justify-between gap-3 transition-transform active:scale-[0.99]"
-                  style={workspaceCardStyle}
+                  className="meta-glass-card p-5 text-left flex items-center justify-between gap-3 active:scale-[0.99]"
                 >
                   <div>
                     <p className="text-sm font-semibold">Assinaturas e receita recorrente</p>
@@ -762,11 +943,7 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
                         setDraggingLeadId(null);
                         if (found) void handleMoveLeadStage(found, col.stage);
                       }}
-                      className="p-3.5 rounded-[20px] flex flex-col gap-3 min-h-[280px]"
-                      style={{
-                        backgroundColor: 'var(--bg-card)',
-                        border: '1px solid var(--border-subtle)',
-                      }}
+                      className="meta-glass-card p-3.5 flex flex-col gap-3 min-h-[280px]"
                     >
                       <div className="flex items-center justify-between gap-2 px-1">
                         <span
@@ -890,12 +1067,108 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => openSubscriptionSheet()}
                 />
               ) : (
-                <div className="overflow-hidden" style={workspaceCardStyle}>
-                  <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {scopedSubscriptions.map((sub) => (
+                <div className="meta-glass-card overflow-hidden">
+                  {/* Desktop Attio/Stripe hairline table */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr style={{ color: 'var(--text-muted)' }}>
+                          <th className="text-left font-medium px-5 py-3.5">Cliente</th>
+                          <th className="text-left font-medium px-3 py-3.5">Situação</th>
+                          <th className="text-left font-medium px-3 py-3.5">Recebimento</th>
+                          <th className="text-right font-medium px-3 py-3.5">MRR</th>
+                          <th className="text-right font-medium px-3 py-3.5">Setup</th>
+                          <th className="text-right font-medium px-3 py-3.5">Custo/mês</th>
+                          <th className="text-right font-medium px-5 py-3.5">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {scopedSubscriptions.map((sub) => (
+                          <tr
+                            key={sub.id}
+                            style={{ borderTop: '1px solid var(--border-subtle)' }}
+                          >
+                            <td className="px-5 py-3.5 text-sm font-semibold">{sub.clientId}</td>
+                            <td className="px-3 py-3.5">
+                              <span
+                                className="text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    sub.status === 'active'
+                                      ? 'var(--pastel-sage-bg)'
+                                      : sub.status === 'paused'
+                                        ? 'var(--pastel-amber-bg)'
+                                        : 'var(--pastel-rose-bg)',
+                                  color:
+                                    sub.status === 'active'
+                                      ? 'var(--pastel-sage-fg)'
+                                      : sub.status === 'paused'
+                                        ? 'var(--pastel-amber-fg)'
+                                        : 'var(--pastel-rose-fg)',
+                                }}
+                              >
+                                {SUB_STATUS_LABELS[sub.status]}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3.5" style={{ color: 'var(--text-secondary)' }}>
+                              {REVENUE_STATUS_LABELS[sub.revenueStatus]}
+                            </td>
+                            <td className="px-3 py-3.5 text-right tabular-nums font-semibold">
+                              {formatCurrencyCents(sub.monthlyCents, sub.currency)}
+                            </td>
+                            <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                              {formatCurrencyCents(sub.setupFeeCents, sub.currency)}
+                            </td>
+                            <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: sub.operatingCostCents > 0 ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                              {sub.operatingCostCents > 0
+                                ? formatCurrencyCents(sub.operatingCostCents, sub.currency)
+                                : 'Não inf.'}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenFinancePreview(sub.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full text-[11px] font-medium"
+                                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                                >
+                                  <Send size={11} /> Finanças
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openSubscriptionSheet(sub)}
+                                  className="px-2.5 h-8 rounded-full text-[11px] font-medium"
+                                  style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-primary)' }}
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Excluir assinatura de ${sub.clientId}`}
+                                  onClick={() => void handleDeleteSubscription(sub.id)}
+                                  className="inline-flex items-center justify-center w-8 h-8 rounded-full"
+                                  style={{
+                                    backgroundColor: 'var(--pastel-rose-bg)',
+                                    color: 'var(--pastel-rose-fg)',
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile / Tablet stacked hairline list */}
+                  <ul className="lg:hidden">
+                    {scopedSubscriptions.map((sub, idx) => (
                       <li
                         key={sub.id}
-                        className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="p-4 sm:p-5 flex flex-col gap-3"
+                        style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -925,7 +1198,10 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
                           </div>
                           <p className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                             MRR: <strong>{formatCurrencyCents(sub.monthlyCents, sub.currency)}</strong> · Setup:{' '}
-                            {formatCurrencyCents(sub.setupFeeCents, sub.currency)}
+                            {formatCurrencyCents(sub.setupFeeCents, sub.currency)} · Custo:{' '}
+                            {sub.operatingCostCents > 0
+                              ? formatCurrencyCents(sub.operatingCostCents, sub.currency)
+                              : 'Não inf.'}
                           </p>
                         </div>
 

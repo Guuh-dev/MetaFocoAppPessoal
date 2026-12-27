@@ -170,12 +170,6 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
 
   if (!open) return null;
 
-  const surface: React.CSSProperties = {
-    backgroundColor: 'var(--bg-card)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: '20px',
-  };
-
   const kpis = [
     { id: 'kpi_prio', label: 'Prioridades', value: counts.priorities, icon: <ListChecks size={15} />, hash: '#v3-objectives', tint: 'var(--pastel-lavender-fg)' },
     { id: 'kpi_obj', label: 'Objetivos ativos', value: counts.objectives, icon: <Target size={15} />, hash: '#v3-objectives', tint: 'var(--accent)' },
@@ -209,39 +203,37 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       initial={prefersReducedMotion ? undefined : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: META_EASE }}
-      className="fixed inset-0 z-[80] overflow-y-auto"
+      className="meta-space-canvas fixed inset-0 z-[80] overflow-y-auto"
       style={{
-        backgroundColor: 'var(--bg-outer)',
-        backgroundImage: 'radial-gradient(ellipse 80% 45% at 50% -10%, var(--accent-soft), transparent 70%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}
     >
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10 space-y-6">
         {/* Header */}
-        <header className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: 'var(--text-muted)' }}>
+        <header className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--text-muted)' }}>
               Command Center
             </p>
             <h1
-              className="text-3xl sm:text-4xl font-normal tracking-tight mt-1"
+              className="text-2xl sm:text-4xl font-normal tracking-tight mt-1 leading-tight"
               style={{ fontFamily: 'var(--font-editorial)' }}
             >
               {greetingLine}
             </h1>
-            <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-xs sm:text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
               Seu universo, em uma única visão.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 pt-1">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 pt-1">
             <button
               type="button"
               onClick={() => void loadBriefing()}
               disabled={loading}
               aria-label="Atualizar briefing"
-              className="p-2 rounded-full transition-opacity hover:opacity-85 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+              className="meta-glass-pill w-9 h-9 sm:w-10 sm:h-10 inline-flex items-center justify-center transition-opacity hover:opacity-85 disabled:opacity-50"
+              style={{ color: 'var(--text-secondary)' }}
             >
               {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
             </button>
@@ -250,18 +242,18 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               data-testid="open-command-palette-btn"
               onClick={onOpenPalette}
               aria-label="Abrir Command Palette (Ctrl+K)"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium"
-              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+              className="meta-glass-pill inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:h-10 sm:px-3.5 text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
             >
               <Search size={14} />
-              <span className="hidden sm:inline">Ctrl+K</span>
+              <span className="hidden sm:inline tabular-nums">Ctrl+K</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Fechar Command Center"
-              className="p-2 rounded-full"
-              style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-primary)' }}
+              className="meta-glass-pill w-9 h-9 sm:w-10 sm:h-10 inline-flex items-center justify-center"
+              style={{ color: 'var(--text-primary)' }}
             >
               <X size={16} />
             </button>
@@ -289,12 +281,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           initial={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={prefersReducedMotion ? { duration: 0.08 } : SPRING_SNAPPY}
-          className="p-5 space-y-2.5"
-          style={{
-            ...surface,
-            backgroundColor: 'var(--bg-hero)',
-            borderColor: 'var(--border-strong)',
-          }}
+          className="meta-glass-card-hero p-5 sm:p-6 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
@@ -341,12 +328,11 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               type="button"
               data-testid={k.id}
               onClick={() => onNavigateHash(k.hash)}
-              className="p-5 text-left transition-transform active:scale-[0.98]"
-              style={surface}
+              className="meta-glass-card p-4 sm:p-5 text-left active:scale-[0.98]"
             >
               <span className="inline-flex" style={{ color: k.tint }}>{k.icon}</span>
               <p
-                className="text-3xl sm:text-4xl font-normal mt-2 tracking-tight"
+                className="text-3xl sm:text-4xl font-normal mt-2 tracking-tight tabular-nums"
                 style={{ fontFamily: 'var(--font-editorial)' }}
               >
                 {k.value}
@@ -365,11 +351,10 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               key={s.id}
               type="button"
               onClick={() => onNavigateHash(s.hash)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-opacity hover:opacity-85"
+              className="meta-glass-pill inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 active:scale-[0.98]"
               style={{
                 backgroundColor: s.id === 'qs_all' ? 'var(--accent-soft)' : 'var(--bg-card)',
                 color: s.id === 'qs_all' ? 'var(--accent)' : 'var(--text-secondary)',
-                border: '1px solid var(--border-subtle)',
               }}
             >
               {s.icon}
@@ -384,14 +369,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             <h2 className="text-sm font-semibold">Próximas ações</h2>
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Hoje</span>
           </div>
-          <div className="space-y-2">
-            {nextActions.map((act) => (
+          <div className="meta-glass-card overflow-hidden">
+            {nextActions.map((act, idx) => (
               <button
                 key={act.id}
                 type="button"
                 onClick={() => onNavigateHash(act.hash)}
-                className="w-full p-4 flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99]"
-                style={surface}
+                className="w-full p-4 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03] active:scale-[0.995]"
+                style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span
@@ -401,8 +386,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                     {act.icon}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{act.title}</p>
-                    <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-sm font-medium leading-snug">{act.title}</p>
+                    <p className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--text-muted)' }}>
                       {act.subtitle}
                     </p>
                   </div>
@@ -416,11 +401,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         {/* Pergunte ao Orion composer */}
         <form onSubmit={handleAskSubmit} className="pt-1">
           <div
-            className="flex items-center gap-2.5 px-4 py-3 rounded-2xl"
-            style={{
-              backgroundColor: 'var(--bg-card)',
-              border: '1px solid var(--border-strong)',
-            }}
+            className="meta-glass-card flex items-center gap-2.5 px-4 py-3.5"
           >
             <Sparkles size={15} style={{ color: 'var(--accent)' }} className="shrink-0" />
             <input

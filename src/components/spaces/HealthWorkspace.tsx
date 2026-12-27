@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
+  Check,
   Droplets,
   Dumbbell,
   Moon,
@@ -8,7 +10,7 @@ import {
   Smartphone,
   Trash2,
 } from 'lucide-react';
-import { ActivityRing } from '../DesignSystem';
+import { ActivityRing, AnimatedProgressBar } from '../DesignSystem';
 import {
   deleteHealthWorkout,
   formatApiError,
@@ -29,7 +31,6 @@ import {
   WorkspaceErrorBanner,
   WorkspaceLoadingState,
   WorkspaceShell,
-  workspaceCardStyle,
   workspaceInputStyle,
 } from './WorkspaceShell';
 
@@ -51,9 +52,11 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
   favoriteSpaces,
   onToggleFavorite,
 }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [activeTab, setActiveTab] = useState<HealthTab>('today');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [hydrationPulse, setHydrationPulse] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -158,12 +161,17 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
 
   const handleAddHydration = async (amountMl: number) => {
     setError(null);
+    setHydrationPulse(amountMl);
     try {
       await logHealthHydration({ amountMl, date: todayIso });
       setFeedback(`+${amountMl} ml de água registrado.`);
       await loadDashboard();
     } catch (err) {
       setError(formatApiError(err, 'Não foi possível registrar hidratação.'));
+    } finally {
+      window.setTimeout(() => {
+        setHydrationPulse((curr) => (curr === amountMl ? null : curr));
+      }, 650);
     }
   };
 
@@ -284,7 +292,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
           type="button"
           onClick={() => openSheet('goals')}
           aria-label="Ajustar metas de saúde"
-          className="inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full"
+          className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-transform active:scale-[0.96]"
           style={{
             backgroundColor: 'var(--bg-card-soft)',
             color: 'var(--text-secondary)',
@@ -299,7 +307,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
           type="button"
           data-testid="health-primary-cta"
           onClick={() => openSheet(activeTab === 'sleep' ? 'sleep' : 'workout')}
-          className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+          className="meta-glass-pill inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[36px] rounded-full text-xs font-medium transition-transform active:scale-[0.97] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
           <Plus size={14} />
@@ -600,7 +608,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
             <div className="space-y-5">
               {/* Three Apple-Fitness-inspired ActivityRing cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="p-5 flex items-center justify-between gap-4" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5 flex items-center justify-between gap-4">
                   <div className="space-y-2 min-w-0">
                     <div
                       className="inline-flex items-center gap-1.5 text-xs font-medium"
@@ -615,32 +623,42 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     >
                       {analytics?.todayHydrationMl ?? 0} ml
                     </p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       Meta: {goals.dailyHydrationMl} ml
                     </p>
-                    <button
-                      type="button"
-                      data-testid="health-add-250ml"
-                      onClick={() => void handleAddHydration(250)}
-                      className="inline-flex items-center justify-center px-3.5 min-h-[38px] rounded-full text-xs font-semibold transition-transform active:scale-[0.97]"
-                      style={{
-                        backgroundColor: 'var(--pastel-slate-bg)',
-                        color: 'var(--pastel-slate-fg)',
-                      }}
-                    >
-                      + 250 ml
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {[250, 500].map((ml) => {
+                        const active = hydrationPulse === ml;
+                        return (
+                          <motion.button
+                            key={ml}
+                            type="button"
+                            whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                            data-testid={`health-add-${ml}ml`}
+                            onClick={() => void handleAddHydration(ml)}
+                            className="inline-flex items-center justify-center gap-1 px-3 min-h-[36px] rounded-full text-xs font-semibold tabular-nums transition-opacity"
+                            style={{
+                              backgroundColor: 'var(--pastel-slate-bg)',
+                              color: 'var(--pastel-slate-fg)',
+                            }}
+                          >
+                            {active ? <Check size={12} /> : null}
+                            <span>+ {ml} ml</span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <ActivityRing
                     percent={hydrationPercent}
-                    size={72}
+                    size={76}
                     strokeWidth={6}
                     colorVar="var(--pastel-slate-fg)"
                     label={`Hidratação ${hydrationPercent}%`}
                   />
                 </div>
 
-                <div className="p-5 flex items-center justify-between gap-4" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5 flex items-center justify-between gap-4">
                   <div className="space-y-2 min-w-0">
                     <div
                       className="inline-flex items-center gap-1.5 text-xs font-medium"
@@ -654,13 +672,13 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     >
                       {latestSleep ? `${(latestSleep.durationMinutes / 60).toFixed(1)} h` : '—'}
                     </p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       Meta: {(goals.dailySleepMinutes / 60).toFixed(1)} h
                     </p>
                     <button
                       type="button"
                       onClick={() => openSheet('sleep')}
-                      className="inline-flex items-center justify-center px-3.5 min-h-[38px] rounded-full text-xs font-semibold"
+                      className="inline-flex items-center justify-center px-3.5 min-h-[36px] rounded-full text-xs font-semibold transition-transform active:scale-[0.96]"
                       style={{
                         backgroundColor: 'var(--pastel-lavender-bg)',
                         color: 'var(--pastel-lavender-fg)',
@@ -671,14 +689,14 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   </div>
                   <ActivityRing
                     percent={sleepPercent}
-                    size={72}
+                    size={76}
                     strokeWidth={6}
                     colorVar="var(--pastel-lavender-fg)"
                     label={`Sono ${sleepPercent}%`}
                   />
                 </div>
 
-                <div className="p-5 flex items-center justify-between gap-4" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5 flex items-center justify-between gap-4">
                   <div className="space-y-2 min-w-0">
                     <div
                       className="inline-flex items-center gap-1.5 text-xs font-medium"
@@ -692,13 +710,13 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                     >
                       {weeklyWorkoutsCount} / {goals.weeklyWorkouts}
                     </p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       Volume acumulado: {analytics?.totalVolumeKg ?? 0} kg
                     </p>
                     <button
                       type="button"
                       onClick={() => openSheet('workout')}
-                      className="inline-flex items-center justify-center px-3.5 min-h-[38px] rounded-full text-xs font-semibold"
+                      className="inline-flex items-center justify-center px-3.5 min-h-[36px] rounded-full text-xs font-semibold transition-transform active:scale-[0.96]"
                       style={{
                         backgroundColor: 'var(--pastel-sage-bg)',
                         color: 'var(--pastel-sage-fg)',
@@ -709,7 +727,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   </div>
                   <ActivityRing
                     percent={workoutsPercent}
-                    size={72}
+                    size={76}
                     strokeWidth={6}
                     colorVar="var(--pastel-sage-fg)"
                     label={`Treinos ${workoutsPercent}%`}
@@ -718,13 +736,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
               </div>
 
               {/* Compassionate Readiness Note */}
-              <div
-                className="p-5 rounded-[20px] space-y-1.5"
-                style={{
-                  backgroundColor: 'var(--bg-hero)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
+              <div className="meta-glass-card-hero p-5 space-y-1.5">
                 <p
                   className="text-base font-normal"
                   style={{ fontFamily: 'var(--font-editorial)' }}
@@ -738,10 +750,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
               </div>
 
               {/* Honest Health Connect Status (zero internal phase labels) */}
-              <div
-                className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                style={workspaceCardStyle}
-              >
+              <div className="meta-glass-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span
                     className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"
@@ -783,7 +792,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       0,
                     );
                     return (
-                      <div key={w.id} className="p-5 space-y-3" style={workspaceCardStyle}>
+                      <div key={w.id} className="meta-glass-card p-5 space-y-3">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="text-sm font-semibold truncate">{w.title}</p>
@@ -835,7 +844,7 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
           {activeTab === 'sleep' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                     Média registrada
                   </span>
@@ -847,11 +856,11 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                       ? `${(analytics.avgSleepMinutes / 60).toFixed(1)} h`
                       : '—'}
                   </p>
-                  <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {pluralizePt(sleepLogs.length, 'noite registrada', 'noites registradas')}
                   </p>
                 </div>
-                <div className="p-5" style={workspaceCardStyle}>
+                <div className="meta-glass-card p-5">
                   <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                     Meta diária de descanso
                   </span>
@@ -875,31 +884,45 @@ export const HealthWorkspace: React.FC<SpaceWorkspaceProps> = ({
                   onAction={() => openSheet('sleep')}
                 />
               ) : (
-                <div className="overflow-hidden" style={workspaceCardStyle}>
+                <div className="meta-glass-card overflow-hidden">
                   <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {[...sleepLogs].reverse().map((s) => (
-                      <li key={s.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-medium tabular-nums">
-                            {(s.durationMinutes / 60).toFixed(1)} horas ({s.durationMinutes} min)
-                          </p>
-                          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                            {formatShortDatePt(s.date)}
-                          </p>
-                        </div>
-                        {s.quality && (
-                          <span
-                            className="text-xs font-medium px-2.5 py-1 rounded-full"
-                            style={{
-                              backgroundColor: 'var(--pastel-lavender-bg)',
-                              color: 'var(--pastel-lavender-fg)',
-                            }}
-                          >
-                            Qualidade {s.quality}/5
-                          </span>
-                        )}
-                      </li>
-                    ))}
+                    {[...sleepLogs].reverse().map((s) => {
+                      const pct = Math.min(
+                        100,
+                        Math.round((s.durationMinutes / Math.max(1, goals.dailySleepMinutes)) * 100),
+                      );
+                      return (
+                        <li key={s.id} className="px-5 py-3.5 space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-medium tabular-nums">
+                                {(s.durationMinutes / 60).toFixed(1)} horas ({s.durationMinutes} min)
+                              </p>
+                              <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                {formatShortDatePt(s.date)} · {pct}% da sua meta de descanso
+                              </p>
+                            </div>
+                            {s.quality && (
+                              <span
+                                className="text-xs font-medium tabular-nums px-2.5 py-1 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: 'var(--pastel-lavender-bg)',
+                                  color: 'var(--pastel-lavender-fg)',
+                                }}
+                              >
+                                Qualidade {s.quality}/5
+                              </span>
+                            )}
+                          </div>
+                          <AnimatedProgressBar
+                            percent={pct}
+                            height={5}
+                            colorVar="var(--pastel-lavender-fg)"
+                            ariaLabel={`Sono em ${formatShortDatePt(s.date)}`}
+                          />
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}

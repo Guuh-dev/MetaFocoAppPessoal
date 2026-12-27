@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -195,11 +195,8 @@ export function WorkspaceShell<T extends string>({
       initial={prefersReducedMotion ? undefined : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={prefersReducedMotion ? { duration: 0.06 } : ORION_SHEET_TRANSITION}
-      className="fixed inset-0 z-[75] flex overflow-hidden"
+      className="meta-space-canvas fixed inset-0 z-[75] flex overflow-hidden"
       style={{
-        backgroundColor: 'var(--bg-outer)',
-        backgroundImage:
-          'radial-gradient(ellipse 80% 42% at 50% -10%, var(--accent-soft), transparent 72%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
       }}
@@ -207,13 +204,9 @@ export function WorkspaceShell<T extends string>({
       {/* Desktop Collapsible Sidebar */}
       <aside
         aria-label="Navegação de espaços"
-        className={`hidden md:flex flex-col shrink-0 transition-[width] duration-200 ${
+        className={`meta-glass-sidebar hidden md:flex flex-col shrink-0 transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-[74px]' : 'w-[252px]'
         }`}
-        style={{
-          backgroundColor: 'var(--bg-app)',
-          borderRight: '1px solid var(--border-subtle)',
-        }}
       >
         <div
           className="flex items-center justify-between gap-2 px-3.5 py-4"
@@ -292,8 +285,8 @@ export function WorkspaceShell<T extends string>({
                     <motion.span
                       layoutId="workspace-sidebar-active"
                       transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-xl"
-                      style={{ backgroundColor: 'var(--accent)' }}
+                      className="meta-glass-pill absolute inset-0"
+                      style={{ backgroundColor: 'var(--accent)', borderRadius: '12px' }}
                     />
                   )}
                   <span className="relative z-10 shrink-0">{space.icon}</span>
@@ -337,8 +330,8 @@ export function WorkspaceShell<T extends string>({
                       <motion.span
                         layoutId="workspace-sidebar-active"
                         transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-xl"
-                        style={{ backgroundColor: 'var(--accent)' }}
+                        className="meta-glass-pill absolute inset-0"
+                        style={{ backgroundColor: 'var(--accent)', borderRadius: '12px' }}
                       />
                     )}
                     <span className="relative z-10 shrink-0">{space.icon}</span>
@@ -375,19 +368,110 @@ export function WorkspaceShell<T extends string>({
       {/* Main Full-Width Workspace Canvas */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header
-          className="px-4 pt-3.5 pb-3 sm:px-7 shrink-0"
+          className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-7 shrink-0"
           style={{
             borderBottom: '1px solid var(--border-subtle)',
-            backgroundColor: 'var(--bg-app)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-app) 88%, transparent)',
           }}
         >
-          <div className="mx-auto max-w-6xl flex items-start justify-between gap-3">
+          {/* Mobile Header (< sm): two-row layout guarantees zero title/subtitle truncation on 360px–390px */}
+          <div className="sm:hidden space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Voltar para Espaços"
+                className="inline-flex items-center gap-1.5 pl-2 pr-3 h-9 rounded-full text-xs font-medium shrink-0 transition-transform active:scale-[0.97]"
+                style={{
+                  backgroundColor: 'var(--bg-card-soft)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <ArrowLeft size={15} />
+                <span>Espaços</span>
+              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {headerExtra}
+                {primaryAction}
+                {onRefresh && (
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    disabled={loading}
+                    aria-label="Atualizar dados"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-transform active:scale-[0.96] disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--bg-card-soft)',
+                      color: 'var(--text-secondary)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Fechar espaço"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-transform active:scale-[0.96]"
+                  style={{
+                    backgroundColor: 'var(--bg-card-soft)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-lg shrink-0"
+                  style={{ backgroundColor: meta.badgeBg, color: meta.badgeFg }}
+                >
+                  {meta.icon}
+                </span>
+                <h1
+                  className="text-[22px] leading-tight font-normal tracking-tight"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
+                  {resolvedTitle}
+                </h1>
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(spaceId)}
+                    aria-label={isFavorite ? 'Remover dos favoritos' : 'Fixar nos favoritos'}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-full shrink-0 transition-transform active:scale-[0.92]"
+                    style={{
+                      color: isFavorite ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <Star size={14} fill={isFavorite ? 'currentColor' : 'none'} />
+                  </button>
+                )}
+              </div>
+              <p
+                className="text-xs leading-snug"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {resolvedSubtitle}
+              </p>
+            </div>
+          </div>
+
+          {/* Desktop & Tablet Header (>= sm) */}
+          <div className="hidden sm:flex mx-auto max-w-6xl items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={onBack}
                 aria-label="Voltar para Espaços"
-                className="md:hidden shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-full transition-opacity active:opacity-75"
+                className="md:hidden shrink-0 inline-flex items-center justify-center w-10 h-10 rounded-full transition-transform active:scale-[0.97]"
                 style={{
                   backgroundColor: 'var(--bg-card-soft)',
                   color: 'var(--text-primary)',
@@ -405,7 +489,7 @@ export function WorkspaceShell<T extends string>({
                     {meta.icon}
                   </span>
                   <h1
-                    className="text-xl sm:text-2xl font-normal tracking-tight truncate"
+                    className="text-xl sm:text-2xl font-normal tracking-tight"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                   >
                     {resolvedTitle}
@@ -415,7 +499,7 @@ export function WorkspaceShell<T extends string>({
                       type="button"
                       onClick={() => onToggleFavorite(spaceId)}
                       aria-label={isFavorite ? 'Remover dos favoritos' : 'Fixar nos favoritos'}
-                      className="p-1.5 rounded-full transition-opacity hover:opacity-80"
+                      className="p-1.5 rounded-full transition-opacity hover:opacity-80 shrink-0"
                       style={{
                         color: isFavorite ? 'var(--accent)' : 'var(--text-muted)',
                       }}
@@ -425,7 +509,7 @@ export function WorkspaceShell<T extends string>({
                   )}
                 </div>
                 <p
-                  className="text-xs sm:text-sm mt-0.5 truncate"
+                  className="text-xs sm:text-sm mt-0.5"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {resolvedSubtitle}
@@ -442,7 +526,7 @@ export function WorkspaceShell<T extends string>({
                   onClick={onRefresh}
                   disabled={loading}
                   aria-label="Atualizar dados"
-                  className="inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
                   style={{
                     backgroundColor: 'var(--bg-card-soft)',
                     color: 'var(--text-secondary)',
@@ -456,7 +540,7 @@ export function WorkspaceShell<T extends string>({
                 type="button"
                 onClick={onClose}
                 aria-label="Fechar espaço"
-                className="inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-full transition-opacity hover:opacity-80"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full transition-opacity hover:opacity-80"
                 style={{
                   backgroundColor: 'var(--bg-card-soft)',
                   color: 'var(--text-primary)',
@@ -485,7 +569,7 @@ export function WorkspaceShell<T extends string>({
                     aria-selected={active}
                     data-testid={`${spaceId}-tab-${tab.id}`}
                     onClick={() => onTabChange(tab.id)}
-                    className="relative inline-flex items-center gap-1.5 px-3.5 min-h-[40px] md:min-h-[34px] rounded-full text-xs font-medium whitespace-nowrap shrink-0"
+                    className="relative inline-flex items-center gap-1.5 px-3.5 min-h-[38px] md:min-h-[34px] rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]"
                     style={{
                       color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
                       backgroundColor: active ? 'transparent' : 'var(--bg-card-soft)',
@@ -495,7 +579,7 @@ export function WorkspaceShell<T extends string>({
                       <motion.span
                         layoutId={`workspace-tab-pill-${spaceId}`}
                         transition={prefersReducedMotion ? { duration: 0.06 } : SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-full"
+                        className="meta-glass-pill absolute inset-0 rounded-full"
                         style={{ backgroundColor: 'var(--accent)' }}
                       />
                     )}
@@ -520,16 +604,19 @@ export function WorkspaceShell<T extends string>({
           )}
         </header>
 
-        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-6">
-          <motion.div
-            key={activeTab}
-            initial={prefersReducedMotion ? undefined : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0.06 : 0.2, ease: META_EASE }}
-            className="mx-auto max-w-6xl space-y-5 pb-10"
-          >
-            {children}
-          </motion.div>
+        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeTab}
+              initial={prefersReducedMotion ? undefined : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: prefersReducedMotion ? 0.06 : 0.16, ease: META_EASE }}
+              className="mx-auto max-w-6xl space-y-5 pb-8"
+            >
+              {children}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
@@ -615,10 +702,7 @@ export const WorkspaceErrorBanner: React.FC<{
 export const WorkspaceLoadingState: React.FC<{ label?: string }> = ({
   label = 'Carregando dados do servidor...',
 }) => (
-  <div
-    className="p-10 rounded-[20px] flex flex-col items-center justify-center gap-3 text-center"
-    style={workspaceCardStyle}
-  >
+  <div className="meta-glass-card p-10 flex flex-col items-center justify-center gap-3 text-center">
     <Loader2 size={20} className="animate-spin" style={{ color: 'var(--accent)' }} />
     <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
       {label}
@@ -632,10 +716,7 @@ export const WorkspaceEmptyState: React.FC<{
   actionLabel?: string;
   onAction?: () => void;
 }> = ({ title, description, actionLabel, onAction }) => (
-  <div
-    className="p-8 rounded-[20px] text-center space-y-2.5"
-    style={workspaceCardStyle}
-  >
+  <div className="meta-glass-card p-8 text-center space-y-2.5">
     <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
       {title}
     </p>
@@ -647,7 +728,7 @@ export const WorkspaceEmptyState: React.FC<{
         <button
           type="button"
           onClick={onAction}
-          className="inline-flex items-center justify-center px-4 min-h-[44px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+          className="meta-glass-pill inline-flex items-center justify-center px-4 min-h-[44px] rounded-full text-xs font-medium transition-transform active:scale-[0.98] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
           {actionLabel}
