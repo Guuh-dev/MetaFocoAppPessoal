@@ -1,6 +1,16 @@
 # META 3.0 — Final Handoff to Codex
 
-## Continuidade P27 recovery + início P28 — status em 2026-12-27
+## Final Sprint — continuidade atual (2026-12-27)
+
+- **Git:** branch `recovery/v3-foundation-gate`, entrada `ec0e0e2`, quatro commits locais anteriores preservados. P27 recovery continua com evidência negativa da assertion terminal em `scripts/qa/pwa-update-recovery.json`; não relaxar o gate.
+- **PWA:** o teste confirmou falha instalada preserva V3, dados IndexedDB/outbox, restart, duas abas controladas e asset V4 online/offline. A referência anterior ficou `redundant`; a atual foi observada `activating`. Não há causa comprovada nem critério terminal verde. Última tentativa da rodada concluída.
+- **Android:** minSdk 26 autorizado e aplicado; Android 7/API 24–25 não é suportado. Health Connect 1.1.0 usa SDK oficial para disponibilidade, permissões/read agregados e revoke. Build debug + 19 testes JVM passaram com JDK 21 local isolado. APK `.v3debug` não foi instalado; A16 ainda precisa ser conectado/autorizado por USB. Backend local sintético, apenas debug, aceita localhost e pode ser ligado via `adb reverse tcp:3000 tcp:3000`.
+- **Orion/P28:** ToolExecutionEngine conectado ao endpoint read-only de contexto com scope e filtro por conta; pipeline existente conectado com consentimento, custo/limite, cancelamento e provider server-side opcional. Sem provider retorna 503 honesto; mocks são identificados nos testes. Observability integrado ao middleware/API e Orion. Tavily sem provider/falha não fabrica mais referências.
+- **Gates:** lint/rules, unit 262/262, contracts 81/81, security 32/32, MCP 33 pass/2 skip (testes reais de PostgreSQL sem URL/serviço), Firestore Emulator 4/4, build:prod, release-check, secrets scan 0, Android build + 19 JVM. PWA terminal assertion falha; sem visual matrix/Android físico/PostgreSQL real nesta rodada.
+- **Performance:** entry 370.57 kB (102.86 gzip), Firebase 579.88 kB (173.86 gzip). Não refatorado; métrica anterior de FCP/DCL é amostra única e não comprova FPS.
+- **Externo:** staging e providers sem credenciais/sessões de staging disponíveis. Sem deploy, OTA, billing, produção ou instalação no aparelho. PR #167 permanece draft e sem merge. Commits novos serão locais até validação e autenticação oficial.
+
+### Registro histórico P27 recovery + início P28
 
 - Chrome instalado/headless com perfil persistente. Falha de instalação V4 observada como `redundant`; V3 e dados sintéticos sobreviveram ao restart offline. No retry, `updatefound → installed → activating → controllerchange` foi registrado nas duas abas. O worker/asset V4 foi servido e sobreviveu ao modo offline, mas a assertion do estado terminal falhou porque `registration.active.state` foi observado como `activating`. P27 continua incompleto.
 - Diagnóstico sustentado: `registerType: 'autoUpdate'` força Workbox `skipWaiting`/`clientsClaim`; a transição pode pular rapidamente o estado observável `waiting`, e `controllerchange` chegou enquanto o novo worker ainda estava `activating`. O teste anterior aguardava `waiting` e podia perder a transição. A permanência observada em `activating` ainda não tem causa comprovada; manter a falha e não relaxar assertions.
