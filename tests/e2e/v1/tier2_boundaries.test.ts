@@ -24,6 +24,10 @@ import {
   withMockLocalStorage,
   withTempDir,
 } from './helpers.ts';
+import {
+  createEphemeralOtaSigningEnv,
+  verifyOtaManifestEnvelope,
+} from './otaTestFixtures.ts';
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   assert.ok(
@@ -794,14 +798,21 @@ describe('Tier 2 — Area 4: Unified apiClient & Backend Production Kit Boundari
 
 describe('Tier 2 — Area 5: Mobile/Native Google Login Fallback Boundaries (F07)', () => {
   it('T2-A5-01: unconfigured GOOGLE_OAUTH_CLIENT_SECRET yields googleOAuthConfigured: false & 503 GOOGLE_OAUTH_NOT_CONFIGURED', async () => {
+    const apiKey = 'meta-t2-a5-01-ephemeral-key';
     const srv = await startV1Server({
-      env: { GOOGLE_OAUTH_CLIENT_SECRET: '' },
+      env: {
+        META_API_KEY: apiKey,
+        GOOGLE_OAUTH_CLIENT_SECRET: '',
+      },
     });
     try {
       const health = (await (await fetch(`${srv.baseUrl}/api/health`)).json()) as Record<string, unknown>;
       assert.equal(health.googleOAuthConfigured, false);
 
-      const startRes = await fetch(`${srv.baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const startRes = await fetch(`${srv.baseUrl}/api/auth/google/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
       assert.equal(startRes.status, 503);
       const body = (await startRes.json()) as Record<string, unknown>;
       assert.equal(body.code, 'GOOGLE_OAUTH_NOT_CONFIGURED');
@@ -832,14 +843,19 @@ describe('Tier 2 — Area 5: Mobile/Native Google Login Fallback Boundaries (F07
   });
 
   it('T2-A5-03: /api/auth/google/callback escapes XSS in error param & enforces single-use state against replay', async () => {
+    const apiKey = 'meta-t2-a5-03-ephemeral-key';
     const srv = await startV1Server({
       env: {
+        META_API_KEY: apiKey,
         GOOGLE_OAUTH_CLIENT_ID: '123456-e2e.apps.googleusercontent.com',
         GOOGLE_OAUTH_CLIENT_SECRET: 'e2e-oauth-secret-value',
       },
     });
     try {
-      const startRes = await fetch(`${srv.baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const startRes = await fetch(`${srv.baseUrl}/api/auth/google/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
       assert.equal(startRes.status, 200);
       const { state } = (await startRes.json()) as { state: string };
 
@@ -862,8 +878,10 @@ describe('Tier 2 — Area 5: Mobile/Native Google Login Fallback Boundaries (F07
   });
 
   it('T2-A5-04: /api/auth/google/exchange rejects empty, non-string & unknown handoff tokens with 4xx JSON', async () => {
+    const apiKey = 'meta-t2-a5-04-ephemeral-key';
     const srv = await startV1Server({
       env: {
+        META_API_KEY: apiKey,
         GOOGLE_OAUTH_CLIENT_ID: '123456-e2e.apps.googleusercontent.com',
         GOOGLE_OAUTH_CLIENT_SECRET: 'e2e-oauth-secret-value',
       },
@@ -878,7 +896,10 @@ describe('Tier 2 — Area 5: Mobile/Native Google Login Fallback Boundaries (F07
       for (const payload of payloads) {
         const res = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
           body: JSON.stringify(payload),
         });
         assert.ok(
@@ -1056,49 +1077,55 @@ describe('Tier 2 — Area 6: Self-Hosted Kotlin OTA Engine & Script Boundaries (
     const rollbackScript = repoPath('scripts/rollback-ota-manifest.mjs');
     assert.ok(fs.existsSync(buildScript), 'scripts/build-ota-bundle.mjs must exist');
     assert.ok(fs.existsSync(rollbackScript), 'scripts/rollback-ota-manifest.mjs must exist');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-ota-t2-a604');
 
-    await withTempDir('meta-ota-t2-tamper', async (tmpDir) => {
-      const d1 = path.join(tmpDir, 'd1');
-      const o1 = path.join(tmpDir, 'o1');
-      createSyntheticOtaDist(d1, { indexHtml: '<html>v1</html>' });
-      const b1 = runSubprocess(process.execPath, [
-        buildScript, '--channel', 'preview', '--dist', d1, '--out-dir', o1, '--message', 'v1',
-      ]);
-      assert.equal(b1.status, 0, `Build 1 failed: ${b1.stderr}`);
-      const m1Path = path.join(o1, 'ota-manifest.json');
-      const m1 = JSON.parse(fs.readFileSync(m1Path, 'utf8')) as Record<string, unknown>;
-      const zip1 = path.join(o1, String(m1.assetName));
+    try {
+      await withTempDir('meta-ota-t2-tamper', async (tmpDir) => {
+        const d1 = path.join(tmpDir, 'd1');
+        const o1 = path.join(tmpDir, 'o1');
+        createSyntheticOtaDist(d1, { indexHtml: '<html>v1</html>' });
+        const b1 = runSubprocess(process.execPath, [
+          buildScript, '--channel', 'preview', '--dist', d1, '--out-dir', o1, '--message', 'v1',
+        ], { env: otaEnv.env });
+        assert.equal(b1.status, 0, `Build 1 failed: ${b1.stderr}`);
+        const m1Path = path.join(o1, 'ota-manifest.json');
+        const m1 = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(m1Path, 'utf8')), otaEnv.publicKeyPem);
+        assert.ok(m1, 'Build 1 manifest must have valid ES256 signature');
+        const zip1 = path.join(o1, String(m1.assetName));
 
-      await new Promise((r) => setTimeout(r, 1100));
-      const d2 = path.join(tmpDir, 'd2');
-      const o2 = path.join(tmpDir, 'o2');
-      createSyntheticOtaDist(d2, { indexHtml: '<html>v2</html>' });
-      const b2 = runSubprocess(process.execPath, [
-        buildScript, '--channel', 'preview', '--dist', d2, '--out-dir', o2, '--previous-manifest', m1Path, '--message', 'v2',
-      ]);
-      assert.equal(b2.status, 0, `Build 2 failed: ${b2.stderr}`);
-      const m2Path = path.join(o2, 'ota-manifest.json');
+        await new Promise((r) => setTimeout(r, 1100));
+        const d2 = path.join(tmpDir, 'd2');
+        const o2 = path.join(tmpDir, 'o2');
+        createSyntheticOtaDist(d2, { indexHtml: '<html>v2</html>' });
+        const b2 = runSubprocess(process.execPath, [
+          buildScript, '--channel', 'preview', '--dist', d2, '--out-dir', o2, '--previous-manifest', m1Path, '--message', 'v2',
+        ], { env: otaEnv.env });
+        assert.equal(b2.status, 0, `Build 2 failed: ${b2.stderr}`);
+        const m2Path = path.join(o2, 'ota-manifest.json');
 
-      const tamperedZip = path.join(tmpDir, 'tampered.zip');
-      const buf = fs.readFileSync(zip1);
-      buf[0] ^= 0xff;
-      fs.writeFileSync(tamperedZip, buf);
+        const tamperedZip = path.join(tmpDir, 'tampered.zip');
+        const buf = fs.readFileSync(zip1);
+        buf[0] ^= 0xff;
+        fs.writeFileSync(tamperedZip, buf);
 
-      const outManifest = path.join(tmpDir, 'should-not-exist.json');
-      const rb = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        m2Path,
-        '--target',
-        'previous',
-        '--verify-file',
-        tamperedZip,
-        '--out-manifest',
-        outManifest,
-      ]);
-      assert.notEqual(rb.status, 0, 'Tampered zip SHA-256 must fail closed with non-zero exit');
-      assert.ok(!fs.existsSync(outManifest), 'Failed rollback verification must NOT emit out-manifest');
-    });
+        const outManifest = path.join(tmpDir, 'should-not-exist.json');
+        const rb = runSubprocess(process.execPath, [
+          rollbackScript,
+          '--manifest',
+          m2Path,
+          '--target',
+          'previous',
+          '--verify-file',
+          tamperedZip,
+          '--out-manifest',
+          outManifest,
+        ], { env: otaEnv.env });
+        assert.notEqual(rb.status, 0, 'Tampered zip SHA-256 must fail closed with non-zero exit');
+        assert.ok(!fs.existsSync(outManifest), 'Failed rollback verification must NOT emit out-manifest');
+      });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T2-A6-05: live server.ts /api/ota/* rejects invalid channels, missing asset & Zip-Slip/traversal filenames with 400 JSON', async () => {
