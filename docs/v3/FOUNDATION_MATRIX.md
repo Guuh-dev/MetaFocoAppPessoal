@@ -1,5 +1,22 @@
 # META 3.0 — Matriz de rastreabilidade da fundação
 
+## Evidência P28 local — 2026-12-28
+
+| Domínio | Estado observado | Limite |
+| --- | --- | --- |
+| PostgreSQL/MCP/memória | `test:v3` 167/167 em PG16 real, zero skips; memória 19 casos | Bridge cobre oito domínios; auditoria exaustiva de nove routers e concorrência de cada rota não demonstrada |
+| Backup/restore | 12/12, incluindo GCM, adulteração, chave errada, seletivo, interrupção, rollback e contas | Restore remoto não executado |
+| Segurança/Orion | Security 32/32, contracts 81/81, Orion runtime 3/3; SQL de memória corrigido | Sem credenciais/provider real; DNS rebinding de futuros fetches arbitrários não validado |
+| Android | Debug build e 19 JVM testes executados | Galaxy A16, Health Connect e OTA em runtime pendentes |
+| UI/Axe | 100 screenshots, 35 Axe zero violações, zero overflow/erros | Testes de navegação e invariantes pontuais; não cobre toda interação |
+| E2E legado V1 | **113/113 pass (0 fail, 0 skips)** | `yq` portável (`PATH`/`YQ_BIN`/`../meta-tools`), Git Bash, `tsx` direto Windows, `otaTestFixtures.ts` ES256 efêmero em `os.tmpdir()`, auth sintética A4/A5; zero assertions enfraquecidas |
+| Performance | Entrada 372.11 kB, Firebase 579.88 kB; FCP 588 ms, DCL 323 ms, transições locais em `performance.json` | Uma amostra headless; sem FPS/bateria |
+
+
+## P27 — atualização local validada em 2026-12-27
+
+O protocolo de ativação adiada em `vite.config.ts` e `src/components/PwaUpdateNotice.tsx` passou a matriz Chrome/CDP de atualização normal, falha de instalação, retry, ativação terminal, duas abas, restart, offline, IndexedDB/outbox por conta e `/api/` sem cache. Três execuções completas e capturas desktop/mobile estão em `artifacts/qa/p27-final/`. O fluxo antigo `autoUpdate` e seus resultados negativos abaixo são históricos. P28 segue parcial; P29 aguarda staging, Android físico/Health Connect, restore/rollback remoto, auditorias finais e 14 dias reais.
+
 ## Final Closure — estado de gate observado em 2026-12-27
 
 | Fase | Estado | Evidência atual / pendência |
@@ -31,9 +48,9 @@
 | P24 | Parcial | Build/release/secrets locais passam; staging, R2 e cron externos não configurados. |
 | P25 | Implementada, aguardando validação | ObservabilityEngine conectado a HTTP/Orion; cobertura completa de automações/backups/integrações e monitoramento externo pendente. |
 | P26 | Implementada, aguardando validação | Build debug isolado + 19 testes JVM aprovados; Health Connect com importação consentida persistente, deduplicação/exclusão testadas em PG16. Sem dispositivo ADB; Health Connect/native runtime seguem sem prova física. Android 7 (API 24–25) excluído. |
-| P27 | Bloqueada | Chrome instalado/headless: V3/IndexedDB/outbox preservados na falha; retry após restart gera controllerchange nas duas abas e V4 serve asset online/offline. A leitura terminal permanece `activating` em vez de `activated`; causa interna não isolada e gate strict falha. |
+| P27 | Lifecycle PWA local aprovado; validação física pendente | Ativação adiada: V4 espera enquanto V3 controla abas; falha injetada preserva V3; CDP confirma `activated` do worker esperado após fechamento/restart, duas abas V4, offline, dados por conta e `/api/` fora do cache. Matriz 3/3 em `artifacts/qa/p27-final/`. Instalação por UI e interrupção física ainda pendentes. |
 | P28 | Parcial | IDOR corrigido, Orion/observability runtime conectados; matriz visual Playwright atual (100 capturas/35 Axe) executada. Auditoria funcional integral e integrações/staging externos continuam pendentes. |
-| P29 | Bloqueada | RC não aprovado por P27, Android/Health Connect, staging/backup e estabilidade de 14 dias pendentes. |
+| P29 | Bloqueada | RC não aprovado: validação física PWA/Android/Health Connect, staging, backup/restore/rollback remoto, performance e estabilidade real de 14 dias pendentes. |
 
 Última atualização (2026-12-27): PG16 isolado Health/MCP/bridge 9/9; build Android + 19 JVM; matriz atual 100 capturas/35 Axe/zero violações. P27: a falha preserva V3 e dados; retry após restart gera controllerchange em 2 abas e V4 serve online/offline, mas `registration.active.state` observado continua `activating`, sem prova terminal estável `activated`; o polling sem fetch repetido também falha. Não atribuir causa sem prova. Teste isolado não rastreado `v3MemoryPostgres.test.ts` falha 10/19 porque o fake pool retorna rows vazias para SQL de `memories`; smoke real PG16 de initialize/save/list/stats/delete passou 1/1. O arquivo mantém-se intacto, sem blob Git, timestamp local 2026-12-22; os 19 casos completos não foram executados em PG real.
 

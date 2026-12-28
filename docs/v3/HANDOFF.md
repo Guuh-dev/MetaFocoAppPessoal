@@ -1,5 +1,28 @@
 # META 3.0 — Final Handoff to Codex
 
+## P28 local checkpoint — 2026-12-28
+
+- Checkout `recovery/v3-foundation-gate` at `28578e9`; no commit, push, merge, deploy or production change. Existing P27 tracked/untracked work and external backups preserved. Execution checklist: `P28_EXECUTION_CHECKLIST.md`.
+- Disposable PG16 at `127.0.0.1:54399/meta_mcp_test`: full `test:v3` **167/167, zero skips**. The 19 previously fake-backed memory assertions were run against real SQL. Fixed dedup parameter typing, confidence update SQL, retracted filtering and parameterized list limit. Corrected one invalid fixture expectation (one `rotina`, not two). MemoryRepository has no runtime constructor callsite identified; this is a validated library, not proof of integrated account isolation.
+- Backup/restore **12/12**; runtime Orion **3/3**; Firestore Emulator, unit **262/262**, security **32/32**, contracts **81/81**, lint, lint:rules, build:prod, scanner, release-check and verify passed. `test:v3` outside PG failed because the new real-DB suite requires `MCP_TEST_DATABASE_URL`; the authoritative PG run passed. Logs: `artifacts/qa/p28-final/`.
+- Android `assembleDebug` passed and `:app:testDebugUnitTest --rerun-tasks` executed **19/19** with isolated JDK 21. No APK install. Chrome/PG16 visual matrix: **100 screenshots**, **35 Axe checks with zero violations**, zero overflow/console/page/API errors; gallery: `artifacts/qa/p28-final/visual-matrix/index.html`. Functional checks include objective percentage, honest business margin and 360px headings; this does not establish every workflow or native runtime.
+- Final local Chrome performance sample: server ready 1555 ms, `page.goto` DOM ready 329 ms, Navigation DCL 323 ms, FCP 588 ms; five hash transitions including a fixed 100 ms settle took 109–145 ms. Build: entry JS 372.11 kB (103.25 gzip), Firebase 579.88 kB (173.86 gzip). No Firebase architecture change without measured benefit.
+- Legacy `test:e2e:v1` is **PASS — 113/113 (0 fail, 0 skipped, 67.1s)** in the final consolidated run after P28 closure and CI portability cleanup (up from 83/113 → 93/113 → **113/113**). Consolidated local gates: `git diff --check` PASS, `lint` PASS, `lint:rules` PASS, `build:prod` PASS, `test:unit` PASS, `test:security` **32/32**, `test:contracts` **81/81**, `test:v3` PG16 **167/167 (0 skips)**, `test:mcp` PG16 **35/35 (0 skips)**, `v3_pg16_full_integration` **2/2**, Firestore Emulator **4/4**, `security:secrets` **0 leaks**, `release:check` (`app v2.0.0 / web v2.6.10`). Operational P29 checklist: `docs/v3/P29_OPERATIONAL_CHECKLIST.md`. Android debug APK preserved at `android/app/build/outputs/apk/debug/app-debug.apk` (not installed).
+
+### P29 external procedure (requires owner-controlled environments)
+
+1. Connect Galaxy A16 to an authorized QA host; verify debug application ID, Keystore/biometric migration, Health Connect permissions/revocation and OTA crash/restart with synthetic data. Do not install from this session.
+2. Provision isolated staging with separate Neon database, Render service, Cloudflare Worker/R2 and Firebase project; inject new secrets through each provider's secret store. Rotate any credentials known compromised before use. Verify OAuth redirects, Gemini/Tavily availability and GitHub integration with least privilege.
+3. Snapshot staging first; run migrations, authenticated cross-account tests, encrypted backup export/import, selective restore and remote rollback; compare checksums and recover from an injected interruption. Record logs without secrets.
+4. Start a dated 14-day real stability log only after staging and device gates pass. Record daily availability, sync, errors, cost and recovery checks. No day is credited by this local session.
+
+## Atualização P27 — 2026-12-27
+
+- Branch `recovery/v3-foundation-gate`, sem commit/push/merge/deploy. O checkout real usa ativação nativa adiada (`registerType: prompt`, `skipWaiting: false`, `clientsClaim: false`) com aviso visível nas abas V3; o Workbox mantém precache e `/api/` `NetworkOnly`.
+- Matriz reproduzível: `node scripts/qa/pwa-deferred-update.mjs`. Três execuções completas em Chrome instalado/perfil persistente passaram instalação defeituosa → V3 preservada → retry waiting → CDP `activated` → duas abas V4 → restart → offline → IndexedDB/outbox por conta → `/api/` sem Cache Storage. A versão mais recente do retry foi identificada antes do restart e confirmada terminal após o restart. Evidências e screenshots em `artifacts/qa/p27-final/`.
+- Gates: lint, lint:rules, unit 262/262, security 32/32, contracts 81/81, build:prod, verify/release-check e scanner 0 achados; persistência focada 8/8. Verify MCP 33 pass/2 skip sem PG real. O `activating` antigo de `autoUpdate` não teve causa interna demonstrada; este protocolo passou sem forçar ativação.
+- P28 permanece parcial: integrações externas, performance medida e auditoria funcional ainda exigem evidências. P29 segue bloqueada por staging/restore/rollback remoto, Android físico/Health Connect, QA final e 14 dias reais de estabilidade. As seções anteriores abaixo preservam o histórico do fluxo antigo e não substituem a evidência nova.
+
 ## Final Closure — estado observado em 2026-12-27
 
 ### Revalidação de gates desta etapa
