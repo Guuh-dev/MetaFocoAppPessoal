@@ -38,22 +38,34 @@ if (!selectedFiles) {
   process.exit(2);
 }
 
+const localTsxCli = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const localTsx = path.join(
   REPO_ROOT,
   'node_modules',
   '.bin',
   process.platform === 'win32' ? 'tsx.cmd' : 'tsx',
 );
-const cmd = fs.existsSync(localTsx) ? localTsx : 'npx';
-const cmdArgs = fs.existsSync(localTsx)
-  ? ['--test', ...selectedFiles]
-  : ['tsx', '--test', ...selectedFiles];
+const useDirectNode = fs.existsSync(localTsxCli);
+const cmd = useDirectNode
+  ? process.execPath
+  : fs.existsSync(localTsx)
+    ? localTsx
+    : process.platform === 'win32'
+      ? 'npx.cmd'
+      : 'npx';
+const cmdArgs = useDirectNode
+  ? [localTsxCli, '--test', ...selectedFiles]
+  : fs.existsSync(localTsx)
+    ? ['--test', ...selectedFiles]
+    : ['tsx', '--test', ...selectedFiles];
 
 console.log(`[META v2.0.0 E2E] Running tier=${tierArg} (${selectedFiles.length} suite file(s))...`);
 const result = spawnSync(cmd, cmdArgs, {
   cwd: REPO_ROOT,
   stdio: 'inherit',
   env: process.env,
+  shell: !useDirectNode && process.platform === 'win32',
+  windowsHide: true,
 });
 
 process.exit(result.status ?? 1);
