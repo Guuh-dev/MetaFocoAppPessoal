@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { PwaUpdateNotice } from './components/PwaUpdateNotice.tsx';
 import { initNativeBridge } from './services/nativeBridge.ts';
 import './index.css';
 
@@ -27,6 +28,7 @@ if (Capacitor.isNativePlatform()) {
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
+    {!Capacitor.isNativePlatform() && <PwaUpdateNotice />}
     <App />
   </ErrorBoundary>,
 );
