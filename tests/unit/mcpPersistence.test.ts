@@ -523,7 +523,7 @@ test('resolvePgSslConfig disables SSL on localhost and enables TLS for hosted Re
   assert.equal(resolvePgSslConfig('postgres://user:pass@127.0.0.1:5432/meta', {}), false);
   assert.deepEqual(
     resolvePgSslConfig('postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta', {}),
-    { rejectUnauthorized: false },
+    { rejectUnauthorized: true },
   );
   assert.deepEqual(
     resolvePgSslConfig('postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta', {
@@ -531,15 +531,39 @@ test('resolvePgSslConfig disables SSL on localhost and enables TLS for hosted Re
     }),
     { rejectUnauthorized: true },
   );
+  assert.deepEqual(
+    resolvePgSslConfig('postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta', {
+      NODE_ENV: 'development',
+      DATABASE_SSL_REJECT_UNAUTHORIZED: 'false',
+    }),
+    { rejectUnauthorized: false },
+  );
+  assert.throws(
+    () =>
+      resolvePgSslConfig(
+        'postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta?sslmode=disable',
+        { NODE_ENV: 'production' },
+      ),
+    /sslmode=disable/i,
+  );
+  assert.throws(
+    () =>
+      resolvePgSslConfig('postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta', {
+        NODE_ENV: 'production',
+        PGSSLMODE: 'disable',
+      }),
+    /PGSSLMODE=disable/i,
+  );
   assert.equal(
     resolvePgSslConfig(
       'postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta?sslmode=disable',
-      {},
+      { NODE_ENV: 'development' },
     ),
     false,
   );
   assert.equal(
     resolvePgSslConfig('postgres://user:pass@dpg-abc123.oregon-postgres.render.com/meta', {
+      NODE_ENV: 'development',
       PGSSLMODE: 'disable',
     }),
     false,
