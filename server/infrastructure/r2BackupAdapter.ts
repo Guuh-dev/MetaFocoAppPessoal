@@ -14,6 +14,10 @@
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
+import {
+  createS3R2Backend,
+  R2_GENERIC_TOKEN_REJECTED_REASON,
+} from './r2S3Transport';
 
 export const R2_BACKUP_FORMAT = 'META_ENCRYPTED_BACKUP_V2' as const;
 export const R2_REQUIRED_ALGORITHM = 'AES-256-GCM' as const;
@@ -54,6 +58,8 @@ export interface R2AdapterStatus {
   state: R2AdapterStatusState;
   provider: 'cloudflare_r2';
   bucket: string | null;
+  transport: 's3' | 'memory' | 'none';
+  hasRemoteS3Transport: boolean;
   reason?: string;
   billingAutoEnable: false;
   plaintextAllowed: false;
@@ -78,6 +84,7 @@ export interface R2ObjectSummary {
  * In tests and local verification, use `createInMemoryR2Backend()`.
  */
 export interface R2ObjectStorageBackend {
+  readonly transport?: 's3' | 'memory';
   putObject(
     key: string,
     body: string,
@@ -429,6 +436,7 @@ export function createInMemoryR2Backend(options?: {
   const nowIso = options?.nowIso ?? (() => new Date().toISOString());
 
   return {
+    transport: 'memory',
     async putObject(key, body, metadata) {
       store.set(key, {
         key,
@@ -499,6 +507,8 @@ export class R2BackupAdapter {
         state: 'unavailable',
         provider: 'cloudflare_r2',
         bucket: null,
+        transport: 'none',
+        hasRemoteS3Transport: false,
         reason:
           this.unavailableReason ??
           'Cloudflare R2 credentials not configured; billing is disabled and remote backup upload is unavailable',
@@ -507,10 +517,13 @@ export class R2BackupAdapter {
       };
     }
 
+    const transport: 's3' | 'memory' = this.backend.transport === 's3' ? 's3' : 'memory';
     return {
       state: 'ready',
       provider: 'cloudflare_r2',
       bucket: this.config.bucket,
+      transport,
+      hasRemoteS3Transport: transport === 's3',
       billingAutoEnable: false,
       plaintextAllowed: false,
     };
@@ -807,6 +820,57 @@ export class R2BackupAdapter {
     }
   }
 
+  public async deleteEncryptedBackup(
+    accountId: string,
+    backupId: string,
+  ): Promise<{
+    ok: boolean;
+    status: 'deleted' | 'not_found' | 'unavailable' | 'error';
+    code?: R2ErrorCode;
+    reason?: string;
+    objectKey?: string;
+  }> {
+    if (!this.isAvailable()) {
+      return {
+        ok: false,
+        status: 'unavailable',
+        code: 'UNAVAILABLE',
+        reason: this.getStatus().reason,
+      };
+    }
+    try {
+      const objectKey = buildR2BackupObjectKey(accountId, backupId);
+      const manifest = await this.readManifestInternal(accountId);
+      const exists = manifest.entries.some((e) => e.backupId === backupId);
+      const deletedObj = await this.backend!.deleteObject(objectKey);
+      if (!exists && !deletedObj) {
+        return {
+          ok: false,
+          status: 'not_found',
+          code: 'NOT_FOUND',
+          reason: `Backup ${backupId} not found for account ${accountId}`,
+          objectKey,
+        };
+      }
+      if (exists) {
+        await this.writeManifestInternal({
+          schemaVersion: R2_MANIFEST_SCHEMA_VERSION,
+          accountId,
+          updatedAtIso: new Date().toISOString(),
+          entries: manifest.entries.filter((e) => e.backupId !== backupId),
+        });
+      }
+      return { ok: true, status: 'deleted', objectKey };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'error',
+        code: 'STORAGE_ERROR',
+        reason: err instanceof Error ? err.message : 'R2 delete failed',
+      };
+    }
+  }
+
   public async verifyObjectIntegrity(
     accountId: string,
     backupId: string,
@@ -903,13 +967,19 @@ export function createR2BackupAdapterFromEnv(
       unavailableReason: `Cloudflare R2 unavailable: missing env vars (${missing.join(', ')}). Billing is not enabled.`,
     });
   }
-  if (!backend) {
+  if (backend) {
+    return new R2BackupAdapter({ config, backend });
+  }
+  const hasS3Pair = Boolean(config.accessKeyId?.trim() && config.secretAccessKey?.trim());
+  if (!hasS3Pair) {
     return new R2BackupAdapter({
       config: null,
       backend: null,
-      unavailableReason:
-        'Cloudflare R2 credentials detected but no storage backend transport is wired yet.',
+      unavailableReason: config.apiToken?.trim()
+        ? R2_GENERIC_TOKEN_REJECTED_REASON
+        : 'CLOUDFLARE_R2_ACCESS_KEY_ID and CLOUDFLARE_R2_SECRET_ACCESS_KEY are required for S3-compatible R2 transport.',
     });
   }
-  return new R2BackupAdapter({ config, backend });
+  const s3Backend = createS3R2Backend(config);
+  return new R2BackupAdapter({ config, backend: s3Backend });
 }

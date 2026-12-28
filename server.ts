@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { formatStructuredLog } from './server/observability/structuredLogger.ts';
 import { createObservabilityEngine } from './server/observability/observabilityEngine.ts';
 import { createOwnerSessionMiddleware, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
+import { createR2BackupAdapterFromEnv, type R2ObjectStorageBackend } from './server/infrastructure/r2BackupAdapter.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -1686,6 +1687,7 @@ export interface CreateMetaAppOptions {
   mcpApprovalTtlMs?: number;
   ownerSessionStore?: OwnerSessionStore;
   verifyOwnerIdentity?: VerifyOwnerIdentity;
+  r2Backend?: R2ObjectStorageBackend;
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -2030,6 +2032,142 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
   >();
 
+  const r2BackupAdapter = createR2BackupAdapterFromEnv(env, options.r2Backend ?? null);
+
+  const resolveR2AccountId = (
+    req: express.Request,
+    res: express.Response,
+    rawRequested?: unknown,
+  ): string | null => {
+    const ownerSub =
+      typeof res.locals?.ownerSession?.subject === 'string' && res.locals.ownerSession.subject.trim()
+        ? res.locals.ownerSession.subject.trim()
+        : null;
+    const requested =
+      typeof rawRequested === 'string' && rawRequested.trim()
+        ? rawRequested.trim().slice(0, 120)
+        : null;
+    if (ownerSub && requested && requested !== ownerSub) {
+      res.status(403).json({ ok: false, error: 'Acesso negado: conta divergente da sessão autenticada.' });
+      return null;
+    }
+    const resolved = ownerSub || requested || (typeof req.header('x-meta-account-id') === 'string' ? req.header('x-meta-account-id')!.trim().slice(0, 120) : '');
+    if (!resolved || !/^[A-Za-z0-9._-]{1,128}$/.test(resolved) || resolved.includes('..')) {
+      res.status(400).json({ ok: false, error: 'accountId inválido ou ausente.' });
+      return null;
+    }
+    return resolved;
+  };
+
+  const hasForbiddenRecoveryKey = (input: unknown): boolean => {
+    if (!input || typeof input !== 'object') return false;
+    const obj = input as Record<string, unknown>;
+    return Object.keys(obj).some((k) => /recovery[-_]?key/i.test(k));
+  };
+
+  app.get('/api/backups/r2/status', (_req, res) => {
+    const status = r2BackupAdapter.getStatus();
+    res.json({ ok: true, ...status, r2Configured: status.state === 'ready' && status.hasRemoteS3Transport });
+  });
+
+  app.post('/api/backups/r2/upload', async (req, res) => {
+    const envelope = req.body?.envelope ?? req.body;
+    if (hasForbiddenRecoveryKey(req.body) || hasForbiddenRecoveryKey(envelope)) {
+      res.status(400).json({ ok: false, code: 'RECOVERY_KEY_FORBIDDEN', error: 'A Recovery Key nunca pode ser enviada ao servidor ou ao R2.' });
+      return;
+    }
+    const accountId = resolveR2AccountId(req, res, envelope?.accountId);
+    if (!accountId) return;
+    if (typeof envelope?.accountId === 'string' && envelope.accountId.trim() !== accountId) {
+      res.status(403).json({ ok: false, code: 'ACCOUNT_MISMATCH', error: 'Envelope pertence a outra conta.' });
+      return;
+    }
+    const result = await r2BackupAdapter.uploadEncryptedBackup(
+      { ...(envelope && typeof envelope === 'object' ? envelope : {}), accountId },
+      { idempotencyKey: typeof req.header('idempotency-key') === 'string' ? req.header('idempotency-key') : undefined },
+    );
+    if (result.status === 'unavailable') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'rejected') {
+      res.status(400).json(result);
+      return;
+    }
+    if (!result.ok) {
+      res.status(502).json(result);
+      return;
+    }
+    res.status(result.status === 'idempotent_replay' ? 200 : 201).json(result);
+  });
+
+  app.get('/api/backups/r2/objects', async (req, res) => {
+    const accountId = resolveR2AccountId(req, res, req.query.accountId);
+    if (!accountId) return;
+    const result = await r2BackupAdapter.getManifest(accountId);
+    if (result.status === 'unavailable') {
+      res.status(503).json(result);
+      return;
+    }
+    if (!result.ok) {
+      res.status(502).json(result);
+      return;
+    }
+    res.json({ ok: true, accountId, entries: result.manifest?.entries ?? [] });
+  });
+
+  app.get('/api/backups/r2/objects/:backupId', async (req, res) => {
+    const accountId = resolveR2AccountId(req, res, req.query.accountId);
+    if (!accountId) return;
+    const backupId = String(req.params.backupId || '').trim();
+    if (!backupId || !/^[A-Za-z0-9._-]{1,128}$/.test(backupId) || backupId.includes('..')) {
+      res.status(400).json({ ok: false, error: 'backupId inválido.' });
+      return;
+    }
+    const result = await r2BackupAdapter.downloadEncryptedBackup(accountId, backupId);
+    if (result.status === 'unavailable') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'not_found') {
+      res.status(404).json(result);
+      return;
+    }
+    if (result.status === 'tampered') {
+      res.status(409).json(result);
+      return;
+    }
+    if (!result.ok) {
+      res.status(502).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.delete('/api/backups/r2/objects/:backupId', async (req, res) => {
+    const accountId = resolveR2AccountId(req, res, req.query.accountId);
+    if (!accountId) return;
+    const backupId = String(req.params.backupId || '').trim();
+    if (!backupId || !/^[A-Za-z0-9._-]{1,128}$/.test(backupId) || backupId.includes('..')) {
+      res.status(400).json({ ok: false, error: 'backupId inválido.' });
+      return;
+    }
+    const result = await r2BackupAdapter.deleteEncryptedBackup(accountId, backupId);
+    if (result.status === 'unavailable') {
+      res.status(503).json(result);
+      return;
+    }
+    if (result.status === 'not_found') {
+      res.status(404).json(result);
+      return;
+    }
+    if (!result.ok) {
+      res.status(502).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
   app.get('/api/backups/metadata', async (req, res) => {
     const accountId =
       typeof req.query.accountId === 'string' && req.query.accountId.trim()
@@ -2037,15 +2175,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
         : undefined;
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.round(rawLimit))) : 50;
-    const r2Configured = Boolean(
-      (env.CLOUDFLARE_R2_BUCKET || '').trim() &&
-        (env.CLOUDFLARE_R2_ACCESS_KEY_ID || '').trim() &&
-        (env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '').trim(),
-    );
+    const r2Status = r2BackupAdapter.getStatus();
+    const r2Configured = r2Status.state === 'ready' && r2Status.hasRemoteS3Transport;
 
     if (v3Repo && v3StorageMode === 'postgres') {
       const items = await v3Repo.listBackupMetadata(accountId, limit);
-      res.json({ ok: true, storage: 'postgres', r2Configured, items, backups: items });
+      res.json({ ok: true, storage: 'postgres', r2Configured, r2Status, items, backups: items });
       return;
     }
 
@@ -2053,7 +2188,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       .filter((item) => (!accountId ? true : item.accountId === accountId))
       .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
       .slice(0, limit);
-    res.json({ ok: true, storage: 'memory', r2Configured, items, backups: items });
+    res.json({ ok: true, storage: 'memory', r2Configured, r2Status, items, backups: items });
   });
 
   app.post('/api/backups/metadata', async (req, res) => {
