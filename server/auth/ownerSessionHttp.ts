@@ -2,6 +2,7 @@ import type { Request, RequestHandler, Response } from 'express';
 import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { Pool } from 'pg';
 import { isAuthorizedCronTickRequest } from '../middleware/security';
+import { buildSafePgPoolConfig } from '../mcp/pgBackend';
 import { OwnerSessionRepository, type OwnerSession, type SessionQuery } from './ownerSessionRepository';
 
 const COOKIE_NAME = '__Host-meta_session';
@@ -82,7 +83,9 @@ export function createOwnerSessionMiddleware(options: {
   const connectionString = (env.META_OWNER_DATABASE_URL || '').trim();
   const configured = Boolean(clientId && ownerSubject && validOrigin(origin) && (options.store || connectionString));
   const store = options.store || (connectionString
-    ? new OwnerSessionRepository(new Pool({ connectionString }) as unknown as SessionQuery)
+    ? new OwnerSessionRepository(
+        new Pool(buildSafePgPoolConfig(connectionString, env)) as unknown as SessionQuery,
+      )
     : null);
   const verify = options.verify || verifyGoogleOwnerIdentity;
   // Local per-process throttle, not a substitute for a distributed edge limit.
