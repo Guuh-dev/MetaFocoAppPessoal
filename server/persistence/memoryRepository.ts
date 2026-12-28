@@ -213,13 +213,13 @@ export class MemoryRepository {
              temporal_last_accessed_at = NOW(),
              temporal_access_count = temporal_access_count + 1,
              temporal_relevance_score = least(1.00, temporal_relevance_score + 0.10),
-             contradiction_id = CASE WHEN $3 IS NOT NULL THEN $3 ELSE contradiction_id END,
-             corrected_from = CASE WHEN $4 IS NOT NULL THEN $4 ELSE corrected_from END,
-             deletion_protection = CASE WHEN $5 = 'pinned' THEN 'pinned' ELSE deletion_protection END,
+             contradiction_id = COALESCE($2::text, contradiction_id),
+             corrected_from = COALESCE($3::text, corrected_from),
+             deletion_protection = CASE WHEN $4::text = 'pinned' THEN 'pinned' ELSE deletion_protection END,
              confidence = greatest(0.01, least(1.00, confidence + 0.05)),
              validity = 'valid'
            WHERE id = $1`,
-          [existingId, memory.contradictionId, memory.contradictionId, memory.correctedFrom, memory.deletionProtection]
+          [existingId, memory.contradictionId, memory.correctedFrom, memory.deletionProtection]
         );
         await client.query('COMMIT');
 
@@ -294,7 +294,7 @@ export class MemoryRepository {
   ): Promise<PersistentMemoryRecord[]> {
     const client = await this.pool.connect();
     try {
-      const conditions: Array<string> = ['validity != \'retracted\''];
+      const conditions: Array<string> = [filters?.validity === 'retracted' ? "validity = 'retracted'" : "validity != 'retracted'"];
       const values: Array<unknown> = [];
       let paramIdx = 1;
 
@@ -327,7 +327,8 @@ export class MemoryRepository {
 
       const effectiveLimit = limit ?? filters?.limit;
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-      const limitClause = effectiveLimit ? `LIMIT ${effectiveLimit}` : '';
+      const limitClause = effectiveLimit !== undefined ? `LIMIT $${paramIdx}` : '';
+      if (effectiveLimit !== undefined) values.push(Math.max(1, Math.min(1000, Math.trunc(effectiveLimit))));
 
       const result = await client.query(
         `SELECT * FROM memories ${whereClause} ORDER BY temporal_relevance_score DESC, temporal_created_at DESC ${limitClause}`,
@@ -350,13 +351,13 @@ export class MemoryRepository {
 
       // Update confidence
       await client.query(
-        `UPDATE memories SET confidence = greatest(0.01, least(1.00, $1)), updated_at = NOW() WHERE id = $2`,
+        `UPDATE memories SET confidence = greatest(0.01, least(1.00, $1)) WHERE id = $2`,
         [newConfidence, memoryId]
       );
 
       // Also update last accessed time
       await client.query(
-        `UPDATE memories SET temporal_last_accessed_at = NOW(), temporal_access_count = temporal_access_count + 1, temporal_relevance_score = least(1.00, temporal_relevance_score + 0.10) WHERE id = $2`,
+        `UPDATE memories SET temporal_last_accessed_at = NOW(), temporal_access_count = temporal_access_count + 1, temporal_relevance_score = least(1.00, temporal_relevance_score + 0.10) WHERE id = $1`,
         [memoryId]
       );
 
