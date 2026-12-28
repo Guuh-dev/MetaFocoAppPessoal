@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { META_WEB_VERSION } from '../../src/constants/release';
 import type { McpApprovalQueue } from './approvalQueue';
+import { AgentActionDeduplicator } from './dedup';
 import type { McpToolExecutor } from './executors';
 import type { McpPolicyEngine } from './policyEngine';
 import { buildHitlDiffPreview } from './previewBuilder';
@@ -86,6 +87,7 @@ export interface McpHttpHandlerDeps {
   policyEngine: McpPolicyEngine;
   approvalQueue: McpApprovalQueue;
   executor: McpToolExecutor;
+  deduplicator?: AgentActionDeduplicator;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -93,6 +95,8 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
   const router = express.Router();
   const env = deps.env ?? process.env;
   const allowedOrigins = parseAllowedMcpOrigins(env);
+  const deduplicator =
+    deps.deduplicator ?? new AgentActionDeduplicator({ nowFn: () => deps.store.nowMs() });
   const activeSessions = new Map<string, { tokenId: string; createdAt: number }>();
   const rateWindows = new Map<string, { count: number; resetAt: number }>();
 
@@ -123,7 +127,7 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
         res.setHeader(
           'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+          'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version, Idempotency-Key',
         );
         res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, MCP-Protocol-Version');
         res.setHeader('Access-Control-Max-Age', '600');
@@ -326,11 +330,52 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
           });
         }
 
+        // Mutating tools support cross-agent and retry deduplication via Idempotency-Key or canonical payload hash
+        const isMutatingTool = !toolMeta.annotations.readOnlyHint;
+        const headerIdemRaw = req.headers['idempotency-key'];
+        const headerIdem = Array.isArray(headerIdemRaw) ? headerIdemRaw[0] : headerIdemRaw;
+        const argIdem =
+          typeof toolArgs.idempotencyKey === 'string' ? toolArgs.idempotencyKey : undefined;
+        const explicitIdempotencyKey =
+          (typeof headerIdem === 'string' && headerIdem.trim()) ||
+          (typeof argIdem === 'string' && argIdem.trim()) ||
+          undefined;
+        const cleanToolArgs: Record<string, unknown> =
+          isMutatingTool && 'idempotencyKey' in toolArgs
+            ? Object.fromEntries(
+                Object.entries(toolArgs).filter(([key]) => key !== 'idempotencyKey'),
+              )
+            : toolArgs;
+
+        if (isMutatingTool) {
+          const dedupCheck = await deduplicator.checkDurable({
+            toolName,
+            args: cleanToolArgs,
+            explicitIdempotencyKey,
+          });
+          if (dedupCheck.duplicate) {
+            const payload = {
+              status: 'deduplicated',
+              deduplicated: true,
+              dedupKey: dedupCheck.key,
+              originalAgentId: dedupCheck.originalAgentId,
+              recordedAt: dedupCheck.recordedAtIso,
+              cachedResult: dedupCheck.cachedResult,
+              message:
+                'Ação mutável já registrada recentemente; execução duplicada evitada com segurança.',
+            };
+            return makeJsonRpcResult(id, {
+              isError: false,
+              content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+            });
+          }
+        }
+
         // Policy: ASK (HITL Approval Queue)
         if (effectivePolicy === 'ask') {
           const preview = buildHitlDiffPreview({
             toolName,
-            args: toolArgs,
+            args: cleanToolArgs,
             store: deps.store,
           });
           const approval = deps.approvalQueue.enqueue({
@@ -339,7 +384,7 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
             requiredScope: toolMeta.requiredScope,
             tokenId: token.tokenId,
             tokenLabel: token.label,
-            args: toolArgs,
+            args: cleanToolArgs,
             preview,
           });
           deps.executor.recordAuditResult({
@@ -363,6 +408,16 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
               'Ação enviada para aprovação na aba MCP do app META. Consulte o status usando meta_check_approval com este approvalId.',
           };
 
+          if (isMutatingTool) {
+            await deduplicator.recordDurable({
+              agentId: token.label || token.tokenId,
+              toolName,
+              args: cleanToolArgs,
+              explicitIdempotencyKey,
+              result: payload,
+            });
+          }
+
           return makeJsonRpcResult(id, {
             isError: false,
             content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
@@ -372,7 +427,7 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
         // Policy: ALLOW (execute immediately)
         const execResult = await deps.executor.executeTool({
           toolName,
-          args: toolArgs,
+          args: cleanToolArgs,
           requestId,
           tokenId: token.tokenId,
           tokenLabel: token.label,
@@ -404,6 +459,16 @@ export function createMcpHttpRouter(deps: McpHttpHandlerDeps): express.Router {
           ...(execResult.error ? { error: execResult.error } : {}),
           data: execResult.data,
         };
+
+        if (isMutatingTool && execResult.ok) {
+          await deduplicator.recordDurable({
+            agentId: token.label || token.tokenId,
+            toolName,
+            args: cleanToolArgs,
+            explicitIdempotencyKey,
+            result: responsePayload,
+          });
+        }
 
         return makeJsonRpcResult(id, {
           isError: !execResult.ok,

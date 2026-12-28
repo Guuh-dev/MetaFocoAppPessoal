@@ -1,4 +1,21 @@
+import type { PersistedDailyTokenUsage, V3PostgresRepository } from '../persistence/v3Schema';
+
 export type ModelTier = 'fast' | 'balanced' | 'deep' | 'fallback';
+
+export class OrionBudgetExceededError extends Error {
+  public readonly statusCode = 429;
+  public readonly dailyTokenBudget: number;
+  public readonly totalTokens: number;
+
+  constructor(dailyTokenBudget: number, totalTokens: number) {
+    super(
+      `Orion daily token budget exceeded (${totalTokens}/${dailyTokenBudget}). Try again after the next UTC day or raise ORION_DAILY_TOKEN_BUDGET.`
+    );
+    this.name = 'OrionBudgetExceededError';
+    this.dailyTokenBudget = dailyTokenBudget;
+    this.totalTokens = totalTokens;
+  }
+}
 
 export interface TokenUsageEntry {
   model: string;
@@ -20,6 +37,27 @@ export interface BudgetSnapshot {
   requestCount: number;
   byModel: Record<string, number>;
   recommendedTier: ModelTier | null;
+  storage?: 'postgres' | 'memory';
+}
+
+export interface OrionBudgetPersistenceAdapter {
+  loadDay(dateKey: string): Promise<PersistedDailyTokenUsage>;
+  recordUsage(params: {
+    dateKey: string;
+    model: string;
+    promptTokens: number;
+    outputTokens: number;
+    cachedTokens?: number;
+  }): Promise<void>;
+}
+
+export function createPostgresOrionBudgetAdapter(
+  repo: Pick<V3PostgresRepository, 'loadDailyTokenUsage' | 'recordDailyTokenUsage'>,
+): OrionBudgetPersistenceAdapter {
+  return {
+    loadDay: (dateKey) => repo.loadDailyTokenUsage(dateKey),
+    recordUsage: (params) => repo.recordDailyTokenUsage(params),
+  };
 }
 
 export function resolveModelTierForThinking(
@@ -57,16 +95,21 @@ function toUtcDateKey(ms: number): string {
 export class OrionBudgetTracker {
   private readonly dailyTokenBudget: number | null;
   private readonly nowFn: () => number;
+  private persistence?: OrionBudgetPersistenceAdapter;
   private dateKey: string;
+  private hydratedDateKey: string | null = null;
   private totalPromptTokens = 0;
   private totalOutputTokens = 0;
   private totalCachedTokens = 0;
   private requestCount = 0;
   private byModel = new Map<string, number>();
+  private pendingWriteChain: Promise<void> = Promise.resolve();
+  private lastPersistenceError: string | null = null;
 
   constructor(options?: {
     dailyTokenBudget?: number | null;
     nowFn?: () => number;
+    persistence?: OrionBudgetPersistenceAdapter;
   }) {
     const rawBudget = options?.dailyTokenBudget;
     this.dailyTokenBudget =
@@ -74,19 +117,63 @@ export class OrionBudgetTracker {
         ? Math.round(rawBudget)
         : null;
     this.nowFn = options?.nowFn ?? (() => Date.now());
+    this.persistence = options?.persistence;
     this.dateKey = toUtcDateKey(this.nowFn());
+  }
+
+  public attachPersistence(adapter: OrionBudgetPersistenceAdapter): void {
+    this.persistence = adapter;
+    this.hydratedDateKey = null;
+  }
+
+  public isPersistent(): boolean {
+    return Boolean(this.persistence);
+  }
+
+  public getLastPersistenceError(): string | null {
+    return this.lastPersistenceError;
   }
 
   private rollDayIfNeeded(ms: number): void {
     const currentKey = toUtcDateKey(ms);
     if (currentKey !== this.dateKey) {
       this.dateKey = currentKey;
+      this.hydratedDateKey = null;
       this.totalPromptTokens = 0;
       this.totalOutputTokens = 0;
       this.totalCachedTokens = 0;
       this.requestCount = 0;
       this.byModel.clear();
     }
+  }
+
+  /**
+   * Hydrates today's token counters from PostgreSQL so daily budget enforcement
+   * survives server restarts and multi-instance deployments.
+   */
+  public async hydrate(nowMs = this.nowFn()): Promise<BudgetSnapshot> {
+    this.rollDayIfNeeded(nowMs);
+    if (!this.persistence || this.hydratedDateKey === this.dateKey) {
+      return this.getSnapshot();
+    }
+    const targetKey = this.dateKey;
+    try {
+      const persisted = await this.persistence.loadDay(targetKey);
+      if (this.dateKey === targetKey) {
+        this.totalPromptTokens = Math.max(this.totalPromptTokens, persisted.totalPromptTokens);
+        this.totalOutputTokens = Math.max(this.totalOutputTokens, persisted.totalOutputTokens);
+        this.totalCachedTokens = Math.max(this.totalCachedTokens, persisted.totalCachedTokens);
+        this.requestCount = Math.max(this.requestCount, persisted.requestCount);
+        for (const [model, count] of Object.entries(persisted.byModel)) {
+          this.byModel.set(model, Math.max(this.byModel.get(model) ?? 0, count));
+        }
+        this.hydratedDateKey = targetKey;
+        this.lastPersistenceError = null;
+      }
+    } catch (err) {
+      this.lastPersistenceError = err instanceof Error ? err.message : 'budget_hydrate_error';
+    }
+    return this.getSnapshot();
   }
 
   public recordUsage(entry: TokenUsageEntry): BudgetSnapshot {
@@ -104,7 +191,33 @@ export class OrionBudgetTracker {
     this.requestCount += 1;
     this.byModel.set(entry.model, (this.byModel.get(entry.model) ?? 0) + billable);
 
+    if (this.persistence) {
+      const adapter = this.persistence;
+      const dateKey = this.dateKey;
+      const model = entry.model;
+      this.pendingWriteChain = this.pendingWriteChain
+        .then(() =>
+          adapter.recordUsage({
+            dateKey,
+            model,
+            promptTokens: prompt,
+            outputTokens: output,
+            cachedTokens: cached,
+          }),
+        )
+        .then(() => {
+          this.lastPersistenceError = null;
+        })
+        .catch((err) => {
+          this.lastPersistenceError = err instanceof Error ? err.message : 'budget_persist_error';
+        });
+    }
+
     return this.getSnapshot();
+  }
+
+  public async flushPendingPersistence(): Promise<void> {
+    await this.pendingWriteChain;
   }
 
   public getRecommendedTier(desiredTier: ModelTier): ModelTier {
@@ -138,6 +251,7 @@ export class OrionBudgetTracker {
       recommendedTier: this.dailyTokenBudget
         ? selectTierWithBudget('deep', utilizationRatio)
         : null,
+      storage: this.persistence ? 'postgres' : 'memory',
     };
   }
 }

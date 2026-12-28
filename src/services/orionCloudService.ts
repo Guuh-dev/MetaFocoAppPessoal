@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import type { ChatMessage, ChatMode, ChatThread, OrionMemory } from '../types/meta';
@@ -18,8 +19,11 @@ import {
 } from '../utils/orionMemoryHelpers';
 import { db, handleFirestoreError, OperationType } from './firebaseClient';
 import { createImmutableCloudMessage } from '../utils/immutableCloudMessage';
-import { saveChatThreadMetadata } from './chatThreadMetadata';
 import { cloudContentOrThrow, CLOUD_MEMORY_CONTENT_LIMIT, CLOUD_MESSAGE_CONTENT_LIMIT } from '../utils/orionCloudContent';
+import {
+  deleteChatThreadMetadata,
+  saveChatThreadMetadata,
+} from './chatThreadMetadata';
 
 const VALID_MODES = new Set<ChatMode>(['geral', 'grill_me', 'professor', 'agenda']);
 
@@ -192,7 +196,21 @@ export async function createChatThreadInCloud(
   userId: string,
   thread: ChatThread,
 ): Promise<void> {
-  await updateChatThreadMetaInCloud(userId, thread);
+  const safeUid = sanitizeFirestoreId(userId);
+  const safeChatId = sanitizeFirestoreId(thread.id, 'chat');
+  const path = `users/${safeUid}/chats/${safeChatId}`;
+  const lastMsg = thread.messages[thread.messages.length - 1];
+
+  try {
+    await saveChatThreadMetadata(db, safeUid, safeChatId, {
+      title: (thread.title || 'Nova conversa').trim().slice(0, 120) || 'Nova conversa',
+      mode: normalizeMode(thread.mode),
+      messageCount: Math.min(500, Math.max(0, thread.messages.length)),
+      lastMessagePreview: (lastMsg?.content || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 }
 
 export async function updateChatThreadMetaInCloud(
@@ -267,7 +285,7 @@ export async function deleteChatThreadFromCloud(
     if (results.some((result) => result.status === 'rejected')) {
       throw new Error('Failed to delete one or more cloud messages');
     }
-    await deleteDoc(doc(db, threadPath));
+    await deleteChatThreadMetadata(db, safeUid, safeChatId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, threadPath);
   }

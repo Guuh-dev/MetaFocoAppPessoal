@@ -66,7 +66,7 @@ const findings = [];
 
 function checkEnvFile(relPath, fullPath) {
   const base = path.basename(relPath);
-  if (base === '.env.example') return;
+  if (base === '.env.example' || base === '.env.staging.example') return;
   if (base === '.env' || base.startsWith('.env.')) {
     findings.push(`${relPath}: arquivo .env proibido no repositório (${base})`);
     return;
@@ -106,7 +106,11 @@ function scanFileContent(relPath, fullPath) {
       relPath.startsWith('dist/') &&
       allowedFirebaseKey &&
       match === allowedFirebaseKey;
-    if (!isAllowlistedSource && !isAllowlistedDist) {
+    const isAllowlistedAndroidBundle =
+      relPath.startsWith('android/app/src/main/assets/public/') &&
+      allowedFirebaseKey &&
+      match === allowedFirebaseKey;
+    if (!isAllowlistedSource && !isAllowlistedDist && !isAllowlistedAndroidBundle) {
       findings.push(`${relPath}: chave Google API detectada fora da allowlist (${match.slice(0, 10)}…)`);
     }
   }

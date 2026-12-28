@@ -298,6 +298,9 @@ test('Tier 1 — researchAgent: separates work tools from research subject and u
   });
   assert.ok(tavilyResult.excludedWorkTools.includes('antigravity'));
   assert.ok(tavilyResult.excludedExistingRepos.includes('MetaFocoAppPessoal'));
+  assert.equal(tavilyResult.available, false);
+  assert.equal(tavilyResult.unavailableReason, 'search_provider_not_configured');
+  assert.equal(tavilyResult.results.length, 0);
   assert.ok(
     tavilyResult.results.every(
       (r) => !r.title.toLowerCase().includes('metafocoapppessoal'),

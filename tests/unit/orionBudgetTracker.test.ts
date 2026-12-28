@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  OrionBudgetExceededError,
   OrionBudgetTracker,
   resolveModelTierForThinking,
   selectTierWithBudget,
 } from '../../server/orion/budgetTracker';
+import { runOrionAgentLoop } from '../../server/orion/agentLoop';
 
 test('resolveModelTierForThinking maps lane and thinking level cleanly', () => {
   assert.equal(resolveModelTierForThinking('HIGH', 'plan_schedule'), 'deep');
@@ -56,4 +58,28 @@ test('OrionBudgetTracker aggregates usage, enforces daily roll-over, and respect
   assert.equal(snap.totalTokens, 0);
   assert.equal(snap.requestCount, 0);
   assert.equal(tracker.getRecommendedTier('deep'), 'deep');
+});
+
+test('P7 gate: agent loop refuses new execution after daily token budget is exhausted', async () => {
+  const tracker = new OrionBudgetTracker({ dailyTokenBudget: 100 });
+  tracker.recordUsage({
+    model: 'gemini-3.6-flash',
+    tier: 'fast',
+    promptTokens: 60,
+    outputTokens: 50,
+  });
+
+  await assert.rejects(
+    () =>
+      runOrionAgentLoop({
+        userPrompt: 'oi',
+        budgetTracker: tracker,
+        apiKey: 'synthetic-test-key',
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof OrionBudgetExceededError);
+      assert.equal(err.statusCode, 429);
+      return true;
+    },
+  );
 });

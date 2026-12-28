@@ -2,6 +2,10 @@ import {
   getCandidateModelsForLane,
   OrionCapacityError,
 } from './circuitBreaker';
+import {
+  OrionBudgetExceededError,
+  type OrionBudgetTracker,
+} from './budgetTracker';
 import { buildOrionSystemInstruction } from './contextBuilder';
 import { ExecutionLedger } from './executionLedger';
 import { GeminiNativeLLMDriver } from './modelClient';
@@ -9,6 +13,8 @@ import { getActiveProposal } from './planStore';
 import { buildRenderReceipt, enforceReceiptTruthOnReply } from './receipts';
 import type { GitHubRepoRaw } from './researchAgent';
 import { routeOrionRequest } from './router';
+import { classifyOrionIntent } from './intelligence/memoryEngine';
+import { containsPromptInjection } from './intelligence/agentEngine';
 import { buildTemporalAnchor } from './timeEngine';
 import {
   executeCreateCalendarEvents,
@@ -83,6 +89,7 @@ export interface OrionAgentLoopInput {
   seedRepos?: GitHubRepoRaw[];
   driver?: LLMDriver;
   apiKey?: string;
+  budgetTracker?: OrionBudgetTracker;
 }
 
 export interface OrionAgentLoopOutput {
@@ -108,10 +115,24 @@ export async function runOrionAgentLoop(
     input.activeProposal
   );
 
+  const intent = classifyOrionIntent(input.userPrompt);
   const route = routeOrionRequest({
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
+    budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatio,
   });
+  void intent;
+
+  // P7 Cost Governor: block new executions once the daily token budget is exhausted.
+  if (input.budgetTracker) {
+    const snapshot = input.budgetTracker.getSnapshot();
+    if (snapshot.dailyTokenBudget && snapshot.totalTokens >= snapshot.dailyTokenBudget) {
+      throw new OrionBudgetExceededError(
+        snapshot.dailyTokenBudget,
+        snapshot.totalTokens,
+      );
+    }
+  }
 
   // R8 Guard: Validate upfront that at least one valid model is available for this lane
   // (throws OrionCapacityError if plan_schedule / research_recommend models are all in 503 cooldown,
@@ -162,6 +183,7 @@ export async function runOrionAgentLoop(
       apiKey: input.apiKey || process.env.GEMINI_API_KEY || '',
       fallbackModels: route.fallbackModels,
       thinkingLevel: route.thinkingLevel,
+      budgetTracker: input.budgetTracker,
     });
 
   const previousSteps: Array<{
@@ -1176,6 +1198,13 @@ async function dispatchOrionToolCall(
     researchCtx: ResearchToolsContext;
   }
 ): Promise<Record<string, unknown>> {
+  if (containsPromptInjection(JSON.stringify(tc.args ?? ''))) {
+    return {
+      ok: false,
+      blocked: true,
+      error: 'Prompt injection pattern detected in tool arguments.',
+    };
+  }
   switch (tc.name) {
     case 'list_meta_items':
       return executeListMetaItems(tc.args, {

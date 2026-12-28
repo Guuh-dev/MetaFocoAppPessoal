@@ -18,6 +18,12 @@ import {
   withMockLocalStorage,
   withTempDir,
 } from './helpers.ts';
+import {
+  buildValidOtaPayload,
+  createEphemeralOtaSigningEnv,
+  signOtaManifest,
+  verifyOtaManifestEnvelope,
+} from './otaTestFixtures.ts';
 
 describe('Tier 3 — Cross-Feature Combinations (12 integration flows)', () => {
   it('T3-01: Widget snapshot + theme resolving + overdue priority sorting + active Focus state', async () => {
@@ -234,76 +240,102 @@ describe('Tier 3 — Cross-Feature Combinations (12 integration flows)', () => {
   it('T3-05: OTA bundle build v1 -> build v2 with --previous-manifest -> rollback to v1 with --verify-zip', async () => {
     const buildScript = repoPath('scripts/build-ota-bundle.mjs');
     const rollbackScript = repoPath('scripts/rollback-ota-manifest.mjs');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-t3-ota-chain-key-');
 
-    await withTempDir('meta-t3-ota-chain', async (tmpDir) => {
-      const dist1 = path.join(tmpDir, 'dist1');
-      const out1 = path.join(tmpDir, 'out1');
-      createSyntheticOtaDist(dist1, { indexHtml: '<html><body>bundle-v1</body></html>' });
+    try {
+      await withTempDir('meta-t3-ota-chain', async (tmpDir) => {
+        const dist1 = path.join(tmpDir, 'dist1');
+        const out1 = path.join(tmpDir, 'out1');
+        createSyntheticOtaDist(dist1, { indexHtml: '<html><body>bundle-v1</body></html>' });
 
-      const r1 = runSubprocess(process.execPath, [
-        buildScript,
-        '--channel',
-        'production',
-        '--dist',
-        dist1,
-        '--out-dir',
-        out1,
-        '--message',
-        'Release v1',
-      ]);
-      assert.equal(r1.status, 0, r1.stderr);
-      const m1Path = path.join(out1, 'ota-manifest.json');
-      const m1 = JSON.parse(fs.readFileSync(m1Path, 'utf8')) as Record<string, unknown>;
-      const zip1Path = path.join(out1, String(m1.assetName));
+        const r1 = runSubprocess(
+          process.execPath,
+          [
+            buildScript,
+            '--channel',
+            'production',
+            '--dist',
+            dist1,
+            '--out-dir',
+            out1,
+            '--message',
+            'Release v1',
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(r1.status, 0, r1.stderr);
+        const m1Path = path.join(out1, 'ota-manifest.json');
+        const m1Env = JSON.parse(fs.readFileSync(m1Path, 'utf8'));
+        const m1 = verifyOtaManifestEnvelope(m1Env, otaEnv.publicKeyPem);
+        assert.ok(m1, 'v1 manifest signature must verify with ephemeral ES256 public key');
+        const zip1Path = path.join(out1, String(m1.assetName));
 
-      await new Promise((r) => setTimeout(r, 25));
+        await new Promise((r) => setTimeout(r, 25));
 
-      const dist2 = path.join(tmpDir, 'dist2');
-      const out2 = path.join(tmpDir, 'out2');
-      createSyntheticOtaDist(dist2, { indexHtml: '<html><body>bundle-v2</body></html>' });
-      const r2 = runSubprocess(process.execPath, [
-        buildScript,
-        '--channel',
-        'production',
-        '--dist',
-        dist2,
-        '--out-dir',
-        out2,
-        '--previous-manifest',
-        m1Path,
-        '--message',
-        'Release v2',
-      ]);
-      assert.equal(r2.status, 0, r2.stderr);
-      const m2Path = path.join(out2, 'ota-manifest.json');
-      const m2 = JSON.parse(fs.readFileSync(m2Path, 'utf8')) as Record<string, unknown>;
-      assert.equal(m2.previousBundleId, m1.bundleId);
+        const dist2 = path.join(tmpDir, 'dist2');
+        const out2 = path.join(tmpDir, 'out2');
+        createSyntheticOtaDist(dist2, { indexHtml: '<html><body>bundle-v2</body></html>' });
+        const r2 = runSubprocess(
+          process.execPath,
+          [
+            buildScript,
+            '--channel',
+            'production',
+            '--dist',
+            dist2,
+            '--out-dir',
+            out2,
+            '--previous-manifest',
+            m1Path,
+            '--message',
+            'Release v2',
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(r2.status, 0, r2.stderr);
+        const m2Path = path.join(out2, 'ota-manifest.json');
+        const m2Env = JSON.parse(fs.readFileSync(m2Path, 'utf8'));
+        const m2 = verifyOtaManifestEnvelope(m2Env, otaEnv.publicKeyPem);
+        assert.ok(m2, 'v2 manifest signature must verify with ephemeral ES256 public key');
+        assert.equal(m2.previousBundleId, m1.bundleId);
+        assert.equal(m2.sequence, Number(m1.sequence) + 1);
 
-      const rbManifestPath = path.join(tmpDir, 'rolled-back.json');
-      const rbAuditPath = path.join(tmpDir, 'audit.json');
-      const rb = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        m2Path,
-        '--target',
-        'previous',
-        '--verify-file',
-        zip1Path,
-        '--out-manifest',
-        rbManifestPath,
-        '--out-audit',
-        rbAuditPath,
-      ]);
-      assert.equal(rb.status, 0, rb.stderr);
+        const rbManifestPath = path.join(tmpDir, 'rolled-back.json');
+        const rbAuditPath = path.join(tmpDir, 'audit.json');
+        const rb = runSubprocess(
+          process.execPath,
+          [
+            rollbackScript,
+            '--manifest',
+            m2Path,
+            '--target',
+            'previous',
+            '--verify-file',
+            zip1Path,
+            '--out-manifest',
+            rbManifestPath,
+            '--out-audit',
+            rbAuditPath,
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(rb.status, 0, rb.stderr);
 
-      const rolled = JSON.parse(fs.readFileSync(rbManifestPath, 'utf8')) as Record<string, unknown>;
-      assert.equal(rolled.bundleId, m1.bundleId);
-      assert.equal(rolled.sha256, sha256File(zip1Path));
+        const rolledEnv = JSON.parse(fs.readFileSync(rbManifestPath, 'utf8'));
+        const rolled = verifyOtaManifestEnvelope(rolledEnv, otaEnv.publicKeyPem);
+        assert.ok(rolled, 'rolled-back manifest signature must verify with ephemeral ES256 public key');
+        assert.equal(rolled.bundleId, m1.bundleId);
+        assert.equal(rolled.sha256, sha256File(zip1Path));
+        assert.equal(rolled.sequence, Number(m2.sequence) + 1);
+        assert.equal(rolled.rollbackOf, m2.bundleId);
 
-      const audit = JSON.parse(fs.readFileSync(rbAuditPath, 'utf8')) as Record<string, unknown>;
-      assert.equal(audit.fromBundleId, m2.bundleId);
-      assert.equal(audit.toBundleId, m1.bundleId);
-    });
+        const audit = JSON.parse(fs.readFileSync(rbAuditPath, 'utf8')) as Record<string, unknown>;
+        assert.equal(audit.fromBundleId, m2.bundleId);
+        assert.equal(audit.toBundleId, m1.bundleId);
+      });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T3-06: OTA manifest generated by build-ota-bundle.mjs passes otaService.ts validateOtaManifest & semver check', async () => {
@@ -314,31 +346,45 @@ describe('Tier 3 — Cross-Feature Combinations (12 integration flows)', () => {
       ['validateOtaManifest', 'parseOtaManifest'],
       'validateOtaManifest',
     );
+    const otaEnv = createEphemeralOtaSigningEnv('meta-t3-ota-svc-key-');
 
-    await withTempDir('meta-t3-ota-svc', (tmpDir) => {
-      const distDir = path.join(tmpDir, 'dist');
-      const outDir = path.join(tmpDir, 'out');
-      createSyntheticOtaDist(distDir);
-      const res = runSubprocess(process.execPath, [
-        buildScript,
-        '--channel',
-        'preview',
-        '--dist',
-        distDir,
-        '--out-dir',
-        outDir,
-      ]);
-      assert.equal(res.status, 0, res.stderr);
-      const manifest = JSON.parse(
-        fs.readFileSync(path.join(outDir, 'ota-manifest.json'), 'utf8'),
-      );
-      const validated = validateFn(manifest) as Record<string, unknown> | null;
-      assert.ok(validated && validated.bundleId === manifest.bundleId);
+    try {
+      await withTempDir('meta-t3-ota-svc', (tmpDir) => {
+        const distDir = path.join(tmpDir, 'dist');
+        const outDir = path.join(tmpDir, 'out');
+        createSyntheticOtaDist(distDir);
+        const res = runSubprocess(
+          process.execPath,
+          [
+            buildScript,
+            '--channel',
+            'preview',
+            '--dist',
+            distDir,
+            '--out-dir',
+            outDir,
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(res.status, 0, res.stderr);
+        const envelope = JSON.parse(
+          fs.readFileSync(path.join(outDir, 'ota-manifest.json'), 'utf8'),
+        );
+        const verified = verifyOtaManifestEnvelope(envelope, otaEnv.publicKeyPem);
+        assert.ok(verified, 'build-ota-bundle.mjs envelope must verify with ephemeral ES256 key');
+        const validated = validateFn(envelope) as Record<string, unknown> | null;
+        assert.ok(validated && validated.bundleId === verified.bundleId);
 
-      // Future minNativeVersion must be rejected by validator
-      const incompatible = { ...manifest, minNativeVersion: '2.0.0' };
-      assert.equal(validateFn(incompatible), null);
-    });
+        // Future minNativeVersion must be rejected by validator even when properly signed
+        const incompatible = signOtaManifest(
+          { ...verified, minNativeVersion: '9.9.9' },
+          otaEnv.privateKeyPem,
+        );
+        assert.equal(validateFn(incompatible), null);
+      });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T3-07: server.ts rewriteOtaManifestDownloadUrl + otaService.ts validateOtaManifest round-trip', async () => {
@@ -352,33 +398,57 @@ describe('Tier 3 — Cross-Feature Combinations (12 integration flows)', () => {
       ['validateOtaManifest'],
       'validateOtaManifest',
     );
+    const otaEnv = createEphemeralOtaSigningEnv('meta-t3-ota-rw-key-');
 
-    const rawManifest = {
-      schemaVersion: 1,
-      channel: 'production',
-      appVersion: '1.0.0',
-      minNativeVersion: '1.0.0',
-      bundleId: 'v1.0.0-20261204-abc1234',
-      commitSha: 'abc1234',
-      message: 'Prod update',
-      assetName: 'meta-ota-production-v1.0.0-abc1234.zip',
-      downloadUrl:
-        'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
-      sha256: 'b'.repeat(64),
-      sizeBytes: 4096,
-      publishedAt: '2026-12-04T12:00:00Z',
-      previousBundleId: null,
-      history: [],
-    };
+    try {
+      const rawManifest = buildValidOtaPayload({
+        schemaVersion: 1,
+        channel: 'production',
+        appVersion: '1.0.0',
+        minNativeVersion: '1.0.0',
+        bundleId: 'v1.0.0-20261204-abc1234',
+        commitSha: 'abc1234',
+        message: 'Prod update',
+        assetName: 'meta-ota-production-v1.0.0-abc1234.zip',
+        downloadUrl:
+          'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
+        sha256: 'b'.repeat(64),
+        sizeBytes: 4096,
+      });
 
-    const rewritten = rewriteFn(rawManifest, 'production', 'https://meta-backend.example.com');
-    assert.equal(
-      rewritten.downloadUrl,
-      'https://meta-backend.example.com/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip',
-    );
-    const validated = validateFn(rewritten);
-    assert.ok(validated, 'Rewritten proxy manifest must pass otaService validateOtaManifest');
-    assert.equal(validated.downloadUrl, rewritten.downloadUrl);
+      const rewritten = rewriteFn(rawManifest, 'production', 'https://meta-backend.example.com');
+      assert.equal(
+        rewritten.downloadUrl,
+        'https://meta-backend.example.com/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip',
+      );
+      // Unsigned manifest must fail closed in validateOtaManifest
+      assert.equal(validateFn(rewritten), null, 'Unsigned rewritten manifest must be rejected');
+
+      // Re-signed canonical envelope passes both ES256 verification and validateOtaManifest
+      const signedRewritten = signOtaManifest(rewritten, otaEnv.privateKeyPem);
+      const verified = verifyOtaManifestEnvelope(signedRewritten, otaEnv.publicKeyPem);
+      assert.ok(verified, 'Signed rewritten manifest must pass ES256 verification');
+      const validated = validateFn(signedRewritten);
+      assert.ok(validated, 'Signed rewritten proxy manifest must pass otaService validateOtaManifest');
+      assert.equal(validated.downloadUrl, rewritten.downloadUrl);
+
+      // 1-byte tamper in signing.payload must fail signature verification
+      const rawPayload = signedRewritten.signing.payload;
+      const flippedChar = rawPayload[0] === 'A' ? 'B' : 'A';
+      const tampered = {
+        signing: {
+          ...signedRewritten.signing,
+          payload: flippedChar + rawPayload.slice(1),
+        },
+      };
+      assert.equal(
+        verifyOtaManifestEnvelope(tampered, otaEnv.publicKeyPem),
+        null,
+        '1-byte tampered payload must fail ES256 verification',
+      );
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T3-08: Change detector + classifier + workflow matrix alignment across web, native and backend edits', async () => {

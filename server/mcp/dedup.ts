@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { PersistedMcpIdempotencyRecord, V3PostgresRepository } from '../persistence/v3Schema';
 
 export interface DedupEntry {
   key: string;
@@ -18,6 +19,25 @@ export type DedupCheckResult =
       recordedAtIso: string;
       cachedResult?: unknown;
     };
+
+export interface McpDedupPersistenceAdapter {
+  get(key: string, nowMs: number): Promise<PersistedMcpIdempotencyRecord | null>;
+  record(entry: PersistedMcpIdempotencyRecord): Promise<void>;
+  prune?(nowMs: number): Promise<number>;
+}
+
+export function createPostgresMcpDedupAdapter(
+  repo: Pick<
+    V3PostgresRepository,
+    'getMcpIdempotencyKey' | 'recordMcpIdempotencyKey' | 'pruneExpiredMcpIdempotencyKeys'
+  >,
+): McpDedupPersistenceAdapter {
+  return {
+    get: (key, nowMs) => repo.getMcpIdempotencyKey(key, nowMs),
+    record: (entry) => repo.recordMcpIdempotencyKey(entry),
+    prune: (nowMs) => repo.pruneExpiredMcpIdempotencyKeys(nowMs),
+  };
+}
 
 function canonicalizeValue(value: unknown): unknown {
   if (value === null || typeof value !== 'object') {
@@ -55,10 +75,24 @@ export class AgentActionDeduplicator {
   private readonly entries = new Map<string, DedupEntry>();
   private readonly ttlMs: number;
   private readonly nowFn: () => number;
+  private persistence?: McpDedupPersistenceAdapter;
 
-  constructor(options?: { ttlMs?: number; nowFn?: () => number }) {
+  constructor(options?: {
+    ttlMs?: number;
+    nowFn?: () => number;
+    persistence?: McpDedupPersistenceAdapter;
+  }) {
     this.ttlMs = Math.max(1_000, options?.ttlMs ?? 5 * 60_000);
     this.nowFn = options?.nowFn ?? (() => Date.now());
+    this.persistence = options?.persistence;
+  }
+
+  public attachPersistence(adapter: McpDedupPersistenceAdapter): void {
+    this.persistence = adapter;
+  }
+
+  public isPersistent(): boolean {
+    return Boolean(this.persistence);
   }
 
   public prune(nowMs = this.nowFn()): void {
@@ -66,6 +100,13 @@ export class AgentActionDeduplicator {
       if (entry.expiresAtMs <= nowMs) {
         this.entries.delete(key);
       }
+    }
+  }
+
+  public async pruneDurable(nowMs = this.nowFn()): Promise<void> {
+    this.prune(nowMs);
+    if (this.persistence?.prune) {
+      await this.persistence.prune(nowMs);
     }
   }
 
@@ -90,6 +131,42 @@ export class AgentActionDeduplicator {
     };
   }
 
+  /**
+   * Checks local memory cache first and falls back to PostgreSQL `mcp_idempotency_keys`
+   * so retries and cross-agent duplicates are caught even after server restarts.
+   */
+  public async checkDurable(params: {
+    toolName: string;
+    args: Record<string, unknown>;
+    explicitIdempotencyKey?: string;
+  }): Promise<DedupCheckResult> {
+    const local = this.check(params);
+    if (local.duplicate || !this.persistence) {
+      return local;
+    }
+    const nowMs = this.nowFn();
+    const persisted = await this.persistence.get(local.key, nowMs);
+    if (!persisted || persisted.expiresAtMs <= nowMs) {
+      return local;
+    }
+    const entry: DedupEntry = {
+      key: persisted.key,
+      agentId: persisted.agentId,
+      toolName: persisted.toolName,
+      recordedAtMs: persisted.recordedAtMs,
+      expiresAtMs: persisted.expiresAtMs,
+      cachedResult: persisted.cachedResult,
+    };
+    this.entries.set(entry.key, entry);
+    return {
+      duplicate: true,
+      key: entry.key,
+      originalAgentId: entry.agentId,
+      recordedAtIso: new Date(entry.recordedAtMs).toISOString(),
+      cachedResult: entry.cachedResult,
+    };
+  }
+
   public record(params: {
     agentId: string;
     toolName: string;
@@ -109,6 +186,20 @@ export class AgentActionDeduplicator {
       cachedResult: params.result,
     };
     this.entries.set(key, entry);
+    return entry;
+  }
+
+  public async recordDurable(params: {
+    agentId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    explicitIdempotencyKey?: string;
+    result?: unknown;
+  }): Promise<DedupEntry> {
+    const entry = this.record(params);
+    if (this.persistence) {
+      await this.persistence.record(entry);
+    }
     return entry;
   }
 }

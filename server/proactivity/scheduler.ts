@@ -7,6 +7,9 @@ export type AutomationKind =
   | 'custom_routine';
 
 export type AutomationRunStatus =
+  | 'running'
+  | 'interrupted'
+  | 'halted_kill_switch'
   | 'succeeded'
   | 'failed'
   | 'skipped_quiet_hours'

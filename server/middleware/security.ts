@@ -24,11 +24,49 @@ export function getConfiguredApiKey(env: NodeJS.ProcessEnv = process.env): strin
   return (env.META_API_KEY || env.API_SECRET_KEY || '').trim();
 }
 
+export function getConfiguredCronSecret(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.META_CRON_SECRET || '').trim();
+}
+
 export function timingSafeKeyEquals(expected: string, provided: string): boolean {
   if (!expected || !provided) return false;
   const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
   const providedDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
   return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
+export function extractCronSecretFromRequest(req: Pick<express.Request, 'headers'>): string {
+  const cronHeader = req.headers['x-meta-cron-secret'];
+  const cronStr = Array.isArray(cronHeader) ? cronHeader[0] : cronHeader;
+  if (typeof cronStr === 'string' && cronStr.trim()) {
+    return cronStr.trim();
+  }
+  const authHeader = req.headers.authorization;
+  const authStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (typeof authStr === 'string') {
+    const bearerMatch = authStr.match(/^Bearer\s+(.+)$/i);
+    if (bearerMatch?.[1]) {
+      return bearerMatch[1].trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Verifies dedicated Cloudflare Cron Worker credentials strictly scoped ONLY to
+ * POST /api/automations/tick (never grants access to any other API endpoint).
+ */
+export function isAuthorizedCronTickRequest(
+  req: Pick<express.Request, 'method' | 'path' | 'headers'>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (req.method !== 'POST') return false;
+  const normalizedPath = req.path.startsWith('/api/') ? req.path : `/api${req.path}`;
+  if (normalizedPath !== '/api/automations/tick') return false;
+  const expected = getConfiguredCronSecret(env);
+  if (!expected || expected.length < 16) return false;
+  const provided = extractCronSecretFromRequest(req);
+  return timingSafeKeyEquals(expected, provided);
 }
 
 export function extractApiKeyFromRequest(req: Pick<express.Request, 'headers'>): string {
@@ -86,6 +124,10 @@ export function parseAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<s
     const appOrigin = parseSingleOrigin(env.APP_URL);
     if (appOrigin) origins.add(appOrigin);
   }
+  if (env.META_OWNER_ORIGIN) {
+    const ownerOrigin = parseSingleOrigin(env.META_OWNER_ORIGIN);
+    if (ownerOrigin) origins.add(ownerOrigin);
+  }
   if (env.CORS_ALLOWED_ORIGINS) {
     for (const part of env.CORS_ALLOWED_ORIGINS.split(',')) {
       const origin = parseSingleOrigin(part);
@@ -114,6 +156,7 @@ export function isOriginAllowed(
 export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): express.RequestHandler {
   const env = options?.env ?? process.env;
   const allowedOrigins = parseAllowedOrigins(env);
+  const allowCredentials = env.META_AUTH_MODE === 'owner_session';
 
   return (req, res, next) => {
     const originHeader = req.headers.origin;
@@ -124,10 +167,13 @@ export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): exp
       res.vary('Origin');
       if (isOriginAllowed(origin, hostHeader, allowedOrigins)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
+        if (allowCredentials) {
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+        }
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader(
           'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-META-API-Key, X-API-Key',
+          'Content-Type, Authorization, X-META-API-Key, X-API-Key, X-Meta-Cron-Secret, X-Requested-With, Idempotency-Key',
         );
         res.setHeader('Access-Control-Max-Age', '600');
       }

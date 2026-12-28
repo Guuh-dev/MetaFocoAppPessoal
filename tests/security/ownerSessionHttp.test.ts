@@ -51,6 +51,33 @@ test('opt-in owner mode verifies identity, protects mutation origin and revokes 
     assert.equal('ownerSubject' in currentBody, false);
     assert.equal('token' in currentBody, false);
     assert.equal((await fetch(`${url}/api/orion/budget`, { headers: { ...forwarded, Cookie: cookieHeader } })).status, 200);
+    const crossAccountFinance = await fetch(`${url}/api/finance/summary?accountId=other-account`, {
+      headers: { ...forwarded, Origin: origin, Cookie: cookieHeader },
+    });
+    assert.equal(crossAccountFinance.status, 403);
+    const crossAccountOrion = await fetch(`${url}/api/orion/intelligence/classify`, {
+      method: 'POST',
+      headers: { ...forwarded, Origin: origin, Cookie: cookieHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'planeje a semana', accountId: 'other-account' }),
+    });
+    assert.equal(crossAccountOrion.status, 403);
+    const health = await fetch(`${url}/api/system-health`, {
+      headers: { ...forwarded, Origin: origin, Cookie: cookieHeader },
+    });
+    assert.equal(health.status, 200);
+    const healthBody = await health.json() as { report?: { metrics?: { http?: { requestsTotal?: number } } } };
+    assert.ok((healthBody.report?.metrics?.http?.requestsTotal ?? 0) > 0);
+    const unavailableResearch = await fetch(`${url}/api/orion/intelligence/research`, {
+      method: 'POST',
+      headers: { ...forwarded, Origin: origin, Cookie: cookieHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'documentação oficial do Health Connect' }),
+    });
+    assert.equal(unavailableResearch.status, 503);
+    const afterOrion = await fetch(`${url}/api/system-health`, {
+      headers: { ...forwarded, Origin: origin, Cookie: cookieHeader },
+    });
+    const afterOrionBody = await afterOrion.json() as { report?: { metrics?: { orion?: { count?: number } } } };
+    assert.ok((afterOrionBody.report?.metrics?.orion?.count ?? 0) > 0);
     assert.equal((await fetch(`${url}/api/automations/tick`, { method: 'POST', headers: { ...forwarded, Cookie: cookieHeader, Origin: 'https://evil.example', 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: [] }) })).status, 403);
     assert.equal((await fetch(`${url}/api/auth/session`, { method: 'DELETE', headers: { ...forwarded, Cookie: cookieHeader, Origin: origin } })).status, 200);
     assert.equal(state.revoked, true);

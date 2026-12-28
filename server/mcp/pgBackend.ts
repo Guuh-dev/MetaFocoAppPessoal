@@ -157,14 +157,14 @@ function parseJsonField<T>(value: unknown, fallback: T): T {
   return fallback;
 }
 
+const INSECURE_SSL_MODES = new Set(['disable', 'no-verify', 'allow', 'prefer']);
+
 export function resolvePgSslConfig(
   connectionString: string,
   env: NodeJS.ProcessEnv = process.env,
 ): false | { rejectUnauthorized: boolean } {
+  const isProduction = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
   const pgSslMode = (env.PGSSLMODE || '').trim().toLowerCase();
-  if (pgSslMode === 'disable') {
-    return false;
-  }
 
   let parsedUrl: URL | null = null;
   try {
@@ -174,26 +174,76 @@ export function resolvePgSslConfig(
   }
 
   const querySslMode = (parsedUrl?.searchParams.get('sslmode') || '').trim().toLowerCase();
-  if (querySslMode === 'disable') {
-    return false;
-  }
-
-  const rejectUnauthorized =
-    (env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase() === 'true';
-
-  if (pgSslMode === 'require' || pgSslMode === 'verify-full' || querySslMode === 'require') {
-    return { rejectUnauthorized };
-  }
-
   const host = (parsedUrl?.hostname || '').trim().toLowerCase();
   const isLocalHost =
     host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+
+  const rejectUnauthorizedRaw = (env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+  const wantsInsecure = rejectUnauthorizedRaw === 'false';
+
+  if (INSECURE_SSL_MODES.has(pgSslMode) || INSECURE_SSL_MODES.has(querySslMode)) {
+    if (isProduction && !isLocalHost) {
+      const source = querySslMode ? `sslmode=${querySslMode}` : `PGSSLMODE=${pgSslMode}`;
+      throw new Error(
+        `Refusing to weaken or disable TLS for non-localhost Postgres connection in production (${source}).`,
+      );
+    }
+    if (pgSslMode === 'disable' || querySslMode === 'disable') {
+      return false;
+    }
+  }
+
+  if (wantsInsecure && isProduction && !isLocalHost) {
+    throw new Error(
+      'Refusing to disable Postgres TLS certificate verification (DATABASE_SSL_REJECT_UNAUTHORIZED=false) in production.',
+    );
+  }
+
+  const rejectUnauthorized =
+    !wantsInsecure && pgSslMode !== 'no-verify' && querySslMode !== 'no-verify';
+
+  if (
+    pgSslMode === 'require' ||
+    pgSslMode === 'verify-ca' ||
+    pgSslMode === 'verify-full' ||
+    querySslMode === 'require' ||
+    querySslMode === 'verify-ca' ||
+    querySslMode === 'verify-full' ||
+    querySslMode === 'no-verify' ||
+    pgSslMode === 'no-verify'
+  ) {
+    return { rejectUnauthorized };
+  }
+
   if (isLocalHost) {
     return false;
   }
 
-  // Hosted Postgres providers (e.g. Render, Neon, Supabase) require TLS
+  // Hosted Postgres providers (e.g. Render, Neon, Supabase) require verified TLS by default.
   return { rejectUnauthorized };
+}
+
+/**
+ * Returns a sanitized `pg` Pool config where query-string SSL parameters
+ * (`sslmode`, `sslcert`, `sslkey`, `sslrootcert`, `uselibpqcompat`) are stripped
+ * so `pg-connection-string` cannot silently override the explicit `ssl` policy.
+ */
+export function buildSafePgPoolConfig(
+  connectionString: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { connectionString: string; ssl: false | { rejectUnauthorized: boolean } } {
+  const ssl = resolvePgSslConfig(connectionString, env);
+  let sanitized = connectionString;
+  try {
+    const parsed = new URL(connectionString);
+    for (const param of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat']) {
+      parsed.searchParams.delete(param);
+    }
+    sanitized = parsed.toString();
+  } catch {
+    sanitized = connectionString;
+  }
+  return { connectionString: sanitized, ssl };
 }
 
 export class McpPostgresBackend {
@@ -215,9 +265,9 @@ export class McpPostgresBackend {
       throw new Error('McpPostgresBackend requires a non-empty DATABASE_URL or injected pool.');
     }
 
+    const safePgConfig = buildSafePgPoolConfig(connectionString, env);
     const pool = new Pool({
-      connectionString,
-      ssl: resolvePgSslConfig(connectionString, env),
+      ...safePgConfig,
       max: options.maxConnections ?? 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,

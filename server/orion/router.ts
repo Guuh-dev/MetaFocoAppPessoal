@@ -1,7 +1,25 @@
+import {
+  type ModelTier,
+  resolveModelTierForThinking,
+  selectTierWithBudget,
+} from './budgetTracker';
 import type { ActiveProposal, OrionLane, OrionToolName } from './types';
+
+import {
+  type AdapterRegistry,
+  defaultAdapterRegistry,
+} from '../../src/services/multiProviderAdapter';
+import {
+  type ModelRegistry,
+  defaultModelRegistry,
+  TIER_ORDER,
+} from '../../src/services/modelRegistration';
 
 export interface OrionRouteDecision {
   lane: OrionLane;
+  tier: ModelTier;
+  desiredTier: ModelTier;
+  budgetDowngraded: boolean;
   mutationRequestedByUser: boolean;
   isConfirmationTurn: boolean;
   allowedTools: OrionToolName[];
@@ -16,6 +34,64 @@ const CONFIRMATION_TURN_RE =
 
 const RESEARCH_RECOMMEND_RE =
   /\b(meu\s+github|reposit[oó]rios?\s+do\s+github|portf[oó]lio|ideias?\s+de\s+projetos?|me\s+recomenda\s+\d*\s*(?:ideias?|projetos?|op[cç][oõ]es)|sugere\s+\d*\s*projetos?|pesquisa\s+na\s+web|tend[eê]ncias)\b/i;
+
+/** Select primary model and fallbacks using the model registry and adapter registry. */
+export function selectOrionModelFromRegistry(
+  lane: OrionLane,
+  thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH',
+  _adapterRegistry: AdapterRegistry = defaultAdapterRegistry,
+  modelRegistry: ModelRegistry = defaultModelRegistry,
+): { primaryModel: string; fallbackModels: string[]; thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH'; modelId: string } {
+  const tierForLane = lane === 'research_recommend' || lane === 'plan_schedule'
+    ? 'thinking'
+    : 'fast';
+
+  let primaryModel: string;
+  let fallbackModels: string[] = [];
+
+  const bestModel = modelRegistry.getBestForTier(tierForLane);
+  if (!bestModel) {
+    const fallback = modelRegistry.getAutoModel() || modelRegistry.getAll()[0];
+    if (!fallback) {
+      primaryModel = ORION_FAST_MODEL_CHAIN[0];
+      fallbackModels = [...ORION_FAST_MODEL_CHAIN.slice(1), ...ORION_THINKING_MODEL_CHAIN];
+      return { primaryModel, fallbackModels, thinkingLevel: 'LOW', modelId: 'fallback-hardcoded' };
+    }
+    primaryModel = fallback.name;
+    fallbackModels = [primaryModel];
+    return { primaryModel, fallbackModels, thinkingLevel: 'LOW', modelId: fallback.id };
+  }
+
+  primaryModel = bestModel.name;
+
+  for (const tier of TIER_ORDER.slice(TIER_ORDER.indexOf(bestModel.tier) + 1)) {
+    const lowerModels = modelRegistry.getByTier(tier);
+    for (const lowerModel of lowerModels) {
+      if (lowerModel.name !== primaryModel && !fallbackModels.includes(lowerModel.name)) {
+        fallbackModels.push(lowerModel.name);
+      }
+      if (fallbackModels.length >= 3) break;
+    }
+    if (fallbackModels.length >= 3) break;
+  }
+
+  if (fallbackModels.length < 3) {
+    const hardcodedFallbacks = [
+      ...ORION_FAST_MODEL_CHAIN.slice(1),
+      ...ORION_THINKING_MODEL_CHAIN,
+    ];
+    for (const hf of hardcodedFallbacks) {
+      if (!fallbackModels.includes(hf)) {
+        fallbackModels.push(hf);
+      }
+      if (fallbackModels.length >= 3) break;
+    }
+  }
+
+  const effectiveThinkingLevel = thinkingLevel === 'HIGH' ? 'HIGH' : 'LOW';
+
+  return { primaryModel, fallbackModels, thinkingLevel: effectiveThinkingLevel, modelId: bestModel.id };
+}
 
 const PLAN_SCHEDULE_RE =
   /\b(planej[ae]|replanej[ae]|reorganiz[ae]|remanej[ae]|organiza\s+minha|monta\s+minha\s+rotina|encaix[ae]\s+(?:na|minha)\s+(?:rotina|agenda|semana)|distribui\s+(?:minhas?\s+)?(?:tarefas?|miss[oõ]es)|estou\s+atrasad[oa]|cronograma|madrugada\s+de\s+c[oó]digo|blocos?\s+de\s+foco|das\s+\d{1,2}(?:h|:\d{2})?\s+[aà]s\s+\d{1,2}(?:h|:\d{2})?|at[eé]\s+(?:as\s+)?\d{1,2}(?:h|:\d{2})|pausa\s+[aà]s\s+\d{1,2}(?:h|:\d{2}))\b/i;
@@ -41,28 +117,85 @@ export const ORION_FAST_MODEL_CHAIN = [
   'gemini-3.5-flash-lite',
 ] as const;
 
+function applyBudgetAwareTier(
+  decision: Omit<OrionRouteDecision, 'tier' | 'desiredTier' | 'budgetDowngraded'>,
+  params: {
+    budgetUtilizationRatio?: number;
+    fastModel: string;
+    fastFallbacks: string[];
+  },
+): OrionRouteDecision {
+  const desiredTier = resolveModelTierForThinking(decision.thinkingLevel, decision.lane);
+  const ratio =
+    typeof params.budgetUtilizationRatio === 'number' && Number.isFinite(params.budgetUtilizationRatio)
+      ? Math.max(0, params.budgetUtilizationRatio)
+      : 0;
+  const effectiveTier = selectTierWithBudget(desiredTier, ratio);
+  const budgetDowngraded = effectiveTier !== desiredTier;
+
+  if (!budgetDowngraded) {
+    return {
+      ...decision,
+      tier: effectiveTier,
+      desiredTier,
+      budgetDowngraded: false,
+    };
+  }
+
+  if (effectiveTier === 'fallback') {
+    const lowCostModel = 'gemini-3.5-flash-lite';
+    return {
+      ...decision,
+      tier: effectiveTier,
+      desiredTier,
+      budgetDowngraded: true,
+      primaryModel: lowCostModel,
+      fallbackModels: [params.fastModel, ...params.fastFallbacks].filter((m) => m !== lowCostModel),
+      thinkingLevel: 'LOW',
+      disallowFlashLite: false,
+    };
+  }
+
+  if (effectiveTier === 'fast') {
+    return {
+      ...decision,
+      tier: effectiveTier,
+      desiredTier,
+      budgetDowngraded: true,
+      primaryModel: params.fastModel,
+      fallbackModels: params.fastFallbacks,
+      thinkingLevel: 'LOW',
+    };
+  }
+
+  // Downgraded from deep -> balanced
+  return {
+    ...decision,
+    tier: effectiveTier,
+    desiredTier,
+    budgetDowngraded: true,
+    thinkingLevel: 'MEDIUM',
+  };
+}
+
 export function routeOrionRequest(params: {
   userPrompt: string;
   activeProposal?: ActiveProposal | null;
   fastModelEnv?: string;
   thinkingModelEnv?: string;
+  budgetUtilizationRatio?: number;
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
-  const fastModel = (
-    params.fastModelEnv ||
-    process.env.ORION_FAST_MODEL ||
-    ORION_FAST_MODEL_CHAIN[0]
-  ).trim();
-  const thinkingModel = (
-    params.thinkingModelEnv ||
-    process.env.ORION_THINKING_MODEL ||
-    ORION_THINKING_MODEL_CHAIN[0]
-  ).trim();
 
-  const thinkingFallbacks = ORION_THINKING_MODEL_CHAIN.filter(
-    (m) => m !== thinkingModel
-  );
+  const fastModel = (params.fastModelEnv || ORION_FAST_MODEL_CHAIN[0]).trim();
+  const thinkingModel = (params.thinkingModelEnv || ORION_THINKING_MODEL_CHAIN[0]).trim();
+  const thinkingFallbacks = ORION_THINKING_MODEL_CHAIN.filter((m) => m !== thinkingModel);
   const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
+  const budgetCtx = {
+    budgetUtilizationRatio: params.budgetUtilizationRatio,
+    fastModel,
+    fastFallbacks,
+  };
 
   const hasActiveProposal = Boolean(
     params.activeProposal && params.activeProposal.options.length > 0
@@ -80,104 +213,119 @@ export function routeOrionRequest(params: {
 
   // 1. Confirmation turn -> fast model chain on plan_schedule lane
   if (isConfirmationTurn) {
-    return {
-      lane: 'plan_schedule',
-      mutationRequestedByUser: true,
-      isConfirmationTurn: true,
-      allowedTools: [
-        'commit_staged_plan',
-        'create_meta_items',
-        'create_calendar_events',
-        'list_meta_items',
-        'list_calendar_events',
-      ],
-      primaryModel: fastModel,
-      fallbackModels: fastFallbacks,
-      thinkingLevel: 'LOW',
-      disallowFlashLite: true,
-    };
+    return applyBudgetAwareTier(
+      {
+        lane: 'plan_schedule',
+        mutationRequestedByUser: true,
+        isConfirmationTurn: true,
+        allowedTools: [
+          'commit_staged_plan',
+          'create_meta_items',
+          'create_calendar_events',
+          'list_meta_items',
+          'list_calendar_events',
+        ],
+        primaryModel: fastModel,
+        fallbackModels: fastFallbacks,
+        thinkingLevel: 'LOW',
+        disallowFlashLite: true,
+      },
+      budgetCtx,
+    );
   }
 
   // 2. Portfolio research & project recommendation -> research_recommend lane (Thinking chain)
   if (RESEARCH_RECOMMEND_RE.test(prompt)) {
-    return {
-      lane: 'research_recommend',
-      mutationRequestedByUser: false,
-      isConfirmationTurn: false,
-      allowedTools: [
-        'fetch_github_portfolio',
-        'search_web_tavily',
-        'stage_plan_options',
-        'list_meta_items',
-        'list_calendar_events',
-        'save_user_memory',
-      ],
-      primaryModel: thinkingModel,
-      fallbackModels: thinkingFallbacks,
-      thinkingLevel: planningThinkingLevel,
-      disallowFlashLite: true,
-    };
+    return applyBudgetAwareTier(
+      {
+        lane: 'research_recommend',
+        mutationRequestedByUser: false,
+        isConfirmationTurn: false,
+        allowedTools: [
+          'fetch_github_portfolio',
+          'search_web_tavily',
+          'stage_plan_options',
+          'list_meta_items',
+          'list_calendar_events',
+          'save_user_memory',
+        ],
+        primaryModel: thinkingModel,
+        fallbackModels: thinkingFallbacks,
+        thinkingLevel: planningThinkingLevel,
+        disallowFlashLite: true,
+      },
+      budgetCtx,
+    );
   }
 
   // 3. Routine / focus block / overnight planning -> plan_schedule lane (Thinking chain)
   if (PLAN_SCHEDULE_RE.test(prompt)) {
-    return {
-      lane: 'plan_schedule',
-      mutationRequestedByUser,
-      isConfirmationTurn: false,
-      allowedTools: [
-        'list_meta_items',
-        'create_meta_items',
-        'update_meta_items',
-        'complete_meta_items',
-        'delete_meta_items',
-        'list_calendar_events',
-        'create_calendar_events',
-        'delete_calendar_events',
-        'stage_plan_options',
-        'commit_staged_plan',
-        'save_user_memory',
-      ],
-      primaryModel: thinkingModel,
-      fallbackModels: thinkingFallbacks,
-      thinkingLevel: planningThinkingLevel,
-      disallowFlashLite: true,
-    };
+    return applyBudgetAwareTier(
+      {
+        lane: 'plan_schedule',
+        mutationRequestedByUser,
+        isConfirmationTurn: false,
+        allowedTools: [
+          'list_meta_items',
+          'create_meta_items',
+          'update_meta_items',
+          'complete_meta_items',
+          'delete_meta_items',
+          'list_calendar_events',
+          'create_calendar_events',
+          'delete_calendar_events',
+          'stage_plan_options',
+          'commit_staged_plan',
+          'save_user_memory',
+        ],
+        primaryModel: thinkingModel,
+        fallbackModels: thinkingFallbacks,
+        thinkingLevel: planningThinkingLevel,
+        disallowFlashLite: true,
+      },
+      budgetCtx,
+    );
   }
 
   // 4. Direct CRUD (create/update/complete/delete missions or calendar events) -> fast_crud lane (Fast chain)
   if (mutationRequestedByUser) {
-    return {
-      lane: 'fast_crud',
-      mutationRequestedByUser: true,
+    return applyBudgetAwareTier(
+      {
+        lane: 'fast_crud',
+        mutationRequestedByUser: true,
+        isConfirmationTurn: false,
+        allowedTools: [
+          'list_meta_items',
+          'create_meta_items',
+          'update_meta_items',
+          'complete_meta_items',
+          'delete_meta_items',
+          'list_calendar_events',
+          'create_calendar_events',
+          'delete_calendar_events',
+          'save_user_memory',
+        ],
+        primaryModel: fastModel,
+        fallbackModels: fastFallbacks,
+        thinkingLevel: 'LOW',
+        disallowFlashLite: false,
+      },
+      budgetCtx,
+    );
+  }
+
+  // 5. Pure Q&A / status inquiry -> chat_qa lane (Fast chain)
+  return applyBudgetAwareTier(
+    {
+      lane: 'chat_qa',
+      mutationRequestedByUser: false,
       isConfirmationTurn: false,
-      allowedTools: [
-        'list_meta_items',
-        'create_meta_items',
-        'update_meta_items',
-        'complete_meta_items',
-        'delete_meta_items',
-        'list_calendar_events',
-        'create_calendar_events',
-        'delete_calendar_events',
-        'save_user_memory',
-      ],
+      allowedTools: ['list_meta_items', 'list_calendar_events', 'save_user_memory'],
       primaryModel: fastModel,
       fallbackModels: fastFallbacks,
       thinkingLevel: 'LOW',
       disallowFlashLite: false,
-    };
-  }
-
-  // 5. Pure Q&A / status inquiry -> chat_qa lane (Fast chain)
-  return {
-    lane: 'chat_qa',
-    mutationRequestedByUser: false,
-    isConfirmationTurn: false,
-    allowedTools: ['list_meta_items', 'list_calendar_events', 'save_user_memory'],
-    primaryModel: fastModel,
-    fallbackModels: fastFallbacks,
-    thinkingLevel: 'LOW',
-    disallowFlashLite: false,
-  };
+    },
+    budgetCtx,
+  );
 }

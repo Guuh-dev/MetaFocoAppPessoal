@@ -1,6 +1,7 @@
 import type express from 'express';
 import { createMcpAdminRouter } from './adminRouter';
 import { McpApprovalQueue } from './approvalQueue';
+import { AgentActionDeduplicator, type McpDedupPersistenceAdapter } from './dedup';
 import { McpToolExecutor, type McpCalendarAdapterFactory } from './executors';
 import { createMcpHttpRouter } from './httpHandler';
 import { McpPolicyEngine } from './policyEngine';
@@ -10,6 +11,8 @@ import { McpTokenService } from './tokenService';
 export interface McpSubsystemOptions extends McpStoreOptions {
   env?: NodeJS.ProcessEnv;
   approvalTtlMs?: number;
+  dedupTtlMs?: number;
+  dedupPersistence?: McpDedupPersistenceAdapter;
   calendarAdapterFactory?: McpCalendarAdapterFactory;
 }
 
@@ -19,6 +22,7 @@ export interface McpSubsystem {
   policyEngine: McpPolicyEngine;
   approvalQueue: McpApprovalQueue;
   executor: McpToolExecutor;
+  deduplicator: AgentActionDeduplicator;
   mcpRouter: express.Router;
   adminRouter: express.Router;
   init: () => Promise<void>;
@@ -47,6 +51,11 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
     approvalQueue,
     options.calendarAdapterFactory,
   );
+  const deduplicator = new AgentActionDeduplicator({
+    ttlMs: options.dedupTtlMs,
+    nowFn: options.nowFn,
+    persistence: options.dedupPersistence,
+  });
 
   const mcpRouter = createMcpHttpRouter({
     store,
@@ -54,6 +63,7 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
     policyEngine,
     approvalQueue,
     executor,
+    deduplicator,
     env,
   });
 
@@ -70,6 +80,7 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
   const sweepInterval = setInterval(() => {
     try {
       approvalQueue.sweepExpired();
+      void deduplicator.pruneDurable().catch(() => {});
     } catch {
       // Ignore background sweep errors
     }
@@ -84,6 +95,7 @@ export function createMcpSubsystem(options: McpSubsystemOptions = {}): McpSubsys
     policyEngine,
     approvalQueue,
     executor,
+    deduplicator,
     mcpRouter,
     adminRouter,
     init: () => store.init(),

@@ -28,6 +28,13 @@ import {
   withMockLocalStorage,
   withTempDir,
 } from './helpers.ts';
+import {
+  buildValidOtaPayload,
+  createEphemeralOtaSigningEnv,
+  listZipEntriesPortable,
+  signOtaManifest,
+  verifyOtaManifestEnvelope,
+} from './otaTestFixtures.ts';
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   assert.ok(
@@ -784,8 +791,9 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
   });
 
   it('T1-A4-04: live ephemeral server.ts serves public /api/health v2.0.0, CORS OPTIONS 204 & 3 auth headers', async () => {
-    // Open mode first
+    // Open mode first (explicit dev mode; production mode fails closed without META_API_KEY)
     const openSrv = await startV1Server({
+      mode: 'dev',
       env: { META_API_KEY: '', API_SECRET_KEY: '' },
     });
     try {
@@ -852,10 +860,16 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
     const chatIdx = serverSrc.indexOf("app.post('/api/ai/chat'");
     assert.ok(planIdx >= 0 && chatIdx >= 0 && planIdx < chatIdx, "server.ts must keep app.post('/api/ai/plan' before app.post('/api/ai/chat'");
 
-    const srv = await startV1Server({ mode: 'production' });
+    const apiKey = 'meta-t1-a4-05-ephemeral-key';
+    const srv = await startV1Server({
+      mode: 'production',
+      env: { META_API_KEY: apiKey },
+    });
     let stopRes: { exitCode: number | null; signal: NodeJS.Signals | null };
     try {
-      const res = await fetch(`${srv.baseUrl}/api/nonexistent-v1-endpoint`);
+      const res = await fetch(`${srv.baseUrl}/api/nonexistent-v1-endpoint`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
       assert.equal(res.status, 404, 'Unknown /api/* route must return HTTP 404');
       const ct = res.headers.get('content-type') ?? '';
       assert.match(ct, /application\/json/i, `Expected JSON Content-Type for /api/* 404 (got "${ct}")`);
@@ -919,8 +933,10 @@ describe('Tier 1 — Area 4: Unified apiClient & Backend Production Kit (F03, F0
 
 describe('Tier 1 — Area 5: Mobile/Native Google Login Fallback (F07)', () => {
   it('T1-A5-01: live server.ts /api/auth/google/start generates S256 PKCE URL & distinct states when OAuth configured', async () => {
+    const apiKey = 'meta-t1-a5-01-ephemeral-key';
     const srv = await startV1Server({
       env: {
+        META_API_KEY: apiKey,
         APP_URL: 'https://meta.example.org',
         GOOGLE_OAUTH_CLIENT_ID: '123456-e2e.apps.googleusercontent.com',
         GOOGLE_OAUTH_CLIENT_SECRET: 'e2e-oauth-secret-value',
@@ -931,7 +947,10 @@ describe('Tier 1 — Area 5: Mobile/Native Google Login Fallback (F07)', () => {
       const health = (await healthRes.json()) as Record<string, unknown>;
       assert.equal(health.googleOAuthConfigured, true);
 
-      const start1Res = await fetch(`${srv.baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const start1Res = await fetch(`${srv.baseUrl}/api/auth/google/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
       assert.equal(start1Res.status, 200, `Expected 200 from /api/auth/google/start. Logs:\n${srv.logs()}`);
       const body1 = (await start1Res.json()) as Record<string, unknown>;
       assert.ok(typeof body1.authUrl === 'string' && body1.authUrl.length > 0);
@@ -952,7 +971,10 @@ describe('Tier 1 — Area 5: Mobile/Native Google Login Fallback (F07)', () => {
         `Expected calendar.events scope (got "${url1.searchParams.get('scope')}")`,
       );
 
-      const start2Res = await fetch(`${srv.baseUrl}/api/auth/google/start`, { method: 'POST' });
+      const start2Res = await fetch(`${srv.baseUrl}/api/auth/google/start`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
       assert.equal(start2Res.status, 200);
       const body2 = (await start2Res.json()) as Record<string, unknown>;
       const url2 = new URL(String(body2.authUrl));
@@ -1109,8 +1131,7 @@ describe('Tier 1 — Area 6: Self-Hosted Kotlin OTA Engine & Packaging/Rollback 
       ['validateOtaManifest', 'parseOtaManifest', 'isValidOtaManifest'],
       'OTA manifest validator',
     );
-    const validManifest = {
-      schemaVersion: 1,
+    const unsignedManifest = buildValidOtaPayload({
       channel: 'production',
       appVersion: '1.0.0',
       minNativeVersion: '1.0.0',
@@ -1121,137 +1142,168 @@ describe('Tier 1 — Area 6: Self-Hosted Kotlin OTA Engine & Packaging/Rollback 
       downloadUrl: 'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
       sha256: 'a'.repeat(64),
       sizeBytes: 1024,
-      publishedAt: '2026-12-04T04:00:00Z',
-      previousBundleId: null,
-      history: [],
-    };
-    const res = validateFn(validManifest);
-    assert.ok(res !== false && res !== null && res !== undefined, 'Valid OTA manifest must pass validation');
+    });
+    assert.equal(
+      validateFn(unsignedManifest),
+      null,
+      'Unsigned OTA manifest must fail closed in validateOtaManifest',
+    );
+    const otaEnv = createEphemeralOtaSigningEnv('meta-ota-t1-a602');
+    try {
+      const signedEnvelope = signOtaManifest(unsignedManifest, otaEnv.privateKeyPem);
+      const prevVerifyKey = process.env.META_OTA_VERIFY_KEY_FILE;
+      process.env.META_OTA_VERIFY_KEY_FILE = otaEnv.verifyKeyFile;
+      try {
+        const res = validateFn(signedEnvelope);
+        assert.ok(res !== false && res !== null && res !== undefined, 'Signed valid OTA manifest must pass validation');
+      } finally {
+        if (prevVerifyKey === undefined) delete process.env.META_OTA_VERIFY_KEY_FILE;
+        else process.env.META_OTA_VERIFY_KEY_FILE = prevVerifyKey;
+      }
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T1-A6-03: scripts/build-ota-bundle.mjs builds valid zip + manifest, strips bloat/SW/maps & writes GITHUB_OUTPUT', async () => {
     const scriptAbs = repoPath('scripts/build-ota-bundle.mjs');
     assert.ok(fs.existsSync(scriptAbs), 'scripts/build-ota-bundle.mjs must exist');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-ota-t1-a603');
 
-    await withTempDir('meta-ota-t1-build', (tmpDir) => {
-      const distDir = path.join(tmpDir, 'dist');
-      const outDir = path.join(tmpDir, 'out');
-      const ghOutput = path.join(tmpDir, 'github_output.txt');
-      fs.writeFileSync(ghOutput, '', 'utf8');
-      createSyntheticOtaDist(distDir);
+    try {
+      await withTempDir('meta-ota-t1-build', async (tmpDir) => {
+        const distDir = path.join(tmpDir, 'dist');
+        const outDir = path.join(tmpDir, 'out');
+        const ghOutput = path.join(tmpDir, 'github_output.txt');
+        fs.writeFileSync(ghOutput, '', 'utf8');
+        createSyntheticOtaDist(distDir);
 
-      const res = runSubprocess(
-        process.execPath,
-        [
-          scriptAbs,
-          '--channel',
-          'preview',
-          '--dist',
-          distDir,
-          '--out-dir',
-          outDir,
-          '--message',
-          'E2E OTA build',
-        ],
-        { env: { GITHUB_OUTPUT: ghOutput } },
-      );
-      assert.equal(res.status, 0, `build-ota-bundle.mjs failed: ${res.stderr}\n${res.stdout}`);
+        const res = runSubprocess(
+          process.execPath,
+          [
+            scriptAbs,
+            '--channel',
+            'preview',
+            '--dist',
+            distDir,
+            '--out-dir',
+            outDir,
+            '--message',
+            'E2E OTA build',
+          ],
+          { env: { ...otaEnv.env, GITHUB_OUTPUT: ghOutput } },
+        );
+        assert.equal(res.status, 0, `build-ota-bundle.mjs failed: ${res.stderr}\n${res.stdout}`);
 
-      const manifestPath = path.join(outDir, 'ota-manifest.json');
-      assert.ok(fs.existsSync(manifestPath), 'ota-manifest.json must be emitted');
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-      assert.equal(manifest.schemaVersion, 1);
-      assert.equal(manifest.channel, 'preview');
-      assert.equal(manifest.appVersion, '1.5.1');
-      assert.ok(String(manifest.bundleId).startsWith('v1.5.1-'));
-      assert.match(String(manifest.minNativeVersion ?? ''), /^\d+\.\d+\.\d+/);
-      assert.ok(typeof manifest.bundleId === 'string' && manifest.bundleId.length > 0);
-      assert.match(String(manifest.assetName ?? ''), /^meta-ota-[a-z0-9._-]+\.zip$/);
-      assert.ok(String(manifest.downloadUrl ?? '').endsWith(String(manifest.assetName)));
-      assert.match(String(manifest.sha256 ?? ''), /^[a-f0-9]{64}$/);
-      assert.ok(Array.isArray(manifest.history));
+        const manifestPath = path.join(outDir, 'ota-manifest.json');
+        assert.ok(fs.existsSync(manifestPath), 'ota-manifest.json must be emitted');
+        const rawEnvelope = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+        const manifest = verifyOtaManifestEnvelope(rawEnvelope, otaEnv.publicKeyPem);
+        assert.ok(manifest, 'Emitted OTA manifest must carry a valid ES256 signature');
+        const releaseMod = await loadDynamicModule('src/constants/release.ts');
+        const expectedWebVersion = String(releaseMod.META_WEB_VERSION);
+        assert.equal(manifest.schemaVersion, 1);
+        assert.equal(manifest.channel, 'preview');
+        assert.equal(manifest.appVersion, expectedWebVersion);
+        assert.ok(String(manifest.bundleId).startsWith(`v${expectedWebVersion}-`));
+        assert.match(String(manifest.minNativeVersion ?? ''), /^\d+\.\d+\.\d+/);
+        assert.ok(typeof manifest.bundleId === 'string' && manifest.bundleId.length > 0);
+        assert.match(String(manifest.assetName ?? ''), /^meta-ota-[a-z0-9._-]+\.zip$/);
+        assert.ok(String(manifest.downloadUrl ?? '').endsWith(String(manifest.assetName)));
+        assert.match(String(manifest.sha256 ?? ''), /^[a-f0-9]{64}$/);
+        assert.ok(Array.isArray(manifest.history));
 
-      const zipPath = path.join(outDir, String(manifest.assetName));
-      assert.ok(fs.existsSync(zipPath), `Expected zip archive at ${zipPath}`);
-      assert.equal(manifest.sha256, sha256File(zipPath), 'Manifest sha256 must match real zip SHA-256');
-      assert.equal(manifest.sizeBytes, fs.statSync(zipPath).size, 'Manifest sizeBytes must match zip size');
+        const zipPath = path.join(outDir, String(manifest.assetName));
+        assert.ok(fs.existsSync(zipPath), `Expected zip archive at ${zipPath}`);
+        assert.equal(manifest.sha256, sha256File(zipPath), 'Manifest sha256 must match real zip SHA-256');
+        assert.equal(manifest.sizeBytes, fs.statSync(zipPath).size, 'Manifest sizeBytes must match zip size');
 
-      const entries = listZipEntries(zipPath);
-      assert.ok(entries.includes('index.html'), 'Zip must include index.html');
-      assert.ok(entries.includes('assets/app.js'), 'Zip must include assets/app.js');
-      assert.ok(entries.includes('assets/app.css'), 'Zip must include assets/app.css');
-      assert.ok(!entries.some((e) => e.includes('aistudio')), `Zip must strip assets/aistudio/* (entries: ${entries.join(', ')})`);
-      assert.ok(!entries.some((e) => /(^|\/)sw\.js$/.test(e)), 'Zip must strip sw.js');
-      assert.ok(!entries.some((e) => /(^|\/)workbox-/.test(e)), 'Zip must strip workbox-*');
-      assert.ok(!entries.some((e) => e.endsWith('.map')), 'Zip must strip *.map sourcemaps');
-      assert.ok(!entries.some((e) => /(^|\/)\.env/.test(e)), 'Zip must strip .env* files');
+        const entries = listZipEntriesPortable(zipPath);
+        assert.ok(entries.includes('index.html'), 'Zip must include index.html');
+        assert.ok(entries.includes('assets/app.js'), 'Zip must include assets/app.js');
+        assert.ok(entries.includes('assets/app.css'), 'Zip must include assets/app.css');
+        assert.ok(!entries.some((e) => e.includes('aistudio')), `Zip must strip assets/aistudio/* (entries: ${entries.join(', ')})`);
+        assert.ok(!entries.some((e) => /(^|\/)sw\.js$/.test(e)), 'Zip must strip sw.js');
+        assert.ok(!entries.some((e) => /(^|\/)workbox-/.test(e)), 'Zip must strip workbox-*');
+        assert.ok(!entries.some((e) => e.endsWith('.map')), 'Zip must strip *.map sourcemaps');
+        assert.ok(!entries.some((e) => /(^|\/)\.env/.test(e)), 'Zip must strip .env* files');
 
-      const ghText = fs.readFileSync(ghOutput, 'utf8');
-      assert.match(ghText, /bundle_id=/);
-      assert.match(ghText, /zip_name=/);
-      assert.match(ghText, /sha256=/);
-      assert.match(ghText, /manifest_path=/);
-    });
+        const ghText = fs.readFileSync(ghOutput, 'utf8');
+        assert.match(ghText, /bundle_id=/);
+        assert.match(ghText, /zip_name=/);
+        assert.match(ghText, /sha256=/);
+        assert.match(ghText, /manifest_path=/);
+      });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T1-A6-04: scripts/build-ota-bundle.mjs preserves previousBundleId and history[] with --previous-manifest', async () => {
     const scriptAbs = repoPath('scripts/build-ota-bundle.mjs');
     assert.ok(fs.existsSync(scriptAbs), 'scripts/build-ota-bundle.mjs must exist');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-ota-t1-a604');
 
-    await withTempDir('meta-ota-t1-hist', async (tmpDir) => {
-      const dist1 = path.join(tmpDir, 'dist1');
-      const out1 = path.join(tmpDir, 'out1');
-      createSyntheticOtaDist(dist1, { indexHtml: '<html><body>v1-alpha</body></html>' });
+    try {
+      await withTempDir('meta-ota-t1-hist', async (tmpDir) => {
+        const dist1 = path.join(tmpDir, 'dist1');
+        const out1 = path.join(tmpDir, 'out1');
+        createSyntheticOtaDist(dist1, { indexHtml: '<html><body>v1-alpha</body></html>' });
 
-      const r1 = runSubprocess(process.execPath, [
-        scriptAbs,
-        '--channel',
-        'preview',
-        '--dist',
-        dist1,
-        '--out-dir',
-        out1,
-        '--message',
-        'Build 1',
-      ]);
-      assert.equal(r1.status, 0, `Build 1 failed: ${r1.stderr}`);
-      const m1Path = path.join(out1, 'ota-manifest.json');
-      const m1 = JSON.parse(fs.readFileSync(m1Path, 'utf8')) as Record<string, unknown>;
+        const r1 = runSubprocess(process.execPath, [
+          scriptAbs,
+          '--channel',
+          'preview',
+          '--dist',
+          dist1,
+          '--out-dir',
+          out1,
+          '--message',
+          'Build 1',
+        ], { env: otaEnv.env });
+        assert.equal(r1.status, 0, `Build 1 failed: ${r1.stderr}`);
+        const m1Path = path.join(out1, 'ota-manifest.json');
+        const m1 = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(m1Path, 'utf8')), otaEnv.publicKeyPem);
+        assert.ok(m1, 'Build 1 manifest must have valid ES256 signature');
 
-      await new Promise((r) => setTimeout(r, 1100));
+        await new Promise((r) => setTimeout(r, 1100));
 
-      const dist2 = path.join(tmpDir, 'dist2');
-      const out2 = path.join(tmpDir, 'out2');
-      createSyntheticOtaDist(dist2, {
-        indexHtml: '<html><body>v2-beta-updated</body></html>',
-        appJs: 'console.log("META OTA v2");\n',
+        const dist2 = path.join(tmpDir, 'dist2');
+        const out2 = path.join(tmpDir, 'out2');
+        createSyntheticOtaDist(dist2, {
+          indexHtml: '<html><body>v2-beta-updated</body></html>',
+          appJs: 'console.log("META OTA v2");\n',
+        });
+
+        const r2 = runSubprocess(process.execPath, [
+          scriptAbs,
+          '--channel',
+          'preview',
+          '--dist',
+          dist2,
+          '--out-dir',
+          out2,
+          '--previous-manifest',
+          m1Path,
+          '--message',
+          'Build 2',
+        ], { env: otaEnv.env });
+        assert.equal(r2.status, 0, `Build 2 failed: ${r2.stderr}`);
+        const m2 = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(path.join(out2, 'ota-manifest.json'), 'utf8')), otaEnv.publicKeyPem);
+        assert.ok(m2, 'Build 2 manifest must have valid ES256 signature');
+
+        assert.notEqual(m2.bundleId, m1.bundleId);
+        assert.equal(m2.previousBundleId, m1.bundleId);
+        const history = m2.history as Array<Record<string, unknown>>;
+        assert.ok(Array.isArray(history) && history.length >= 1, 'history[] must preserve build 1');
+        const prevEntry = history.find((h) => h.bundleId === m1.bundleId);
+        assert.ok(prevEntry, 'history[] must include m1.bundleId');
+        assert.equal(prevEntry.sha256, m1.sha256);
+        assert.equal(prevEntry.assetName, m1.assetName);
       });
-
-      const r2 = runSubprocess(process.execPath, [
-        scriptAbs,
-        '--channel',
-        'preview',
-        '--dist',
-        dist2,
-        '--out-dir',
-        out2,
-        '--previous-manifest',
-        m1Path,
-        '--message',
-        'Build 2',
-      ]);
-      assert.equal(r2.status, 0, `Build 2 failed: ${r2.stderr}`);
-      const m2 = JSON.parse(fs.readFileSync(path.join(out2, 'ota-manifest.json'), 'utf8')) as Record<string, unknown>;
-
-      assert.notEqual(m2.bundleId, m1.bundleId);
-      assert.equal(m2.previousBundleId, m1.bundleId);
-      const history = m2.history as Array<Record<string, unknown>>;
-      assert.ok(Array.isArray(history) && history.length >= 1, 'history[] must preserve build 1');
-      const prevEntry = history.find((h) => h.bundleId === m1.bundleId);
-      assert.ok(prevEntry, 'history[] must include m1.bundleId');
-      assert.equal(prevEntry.sha256, m1.sha256);
-      assert.equal(prevEntry.assetName, m1.assetName);
-    });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T1-A6-05: scripts/rollback-ota-manifest.mjs handles --target previous and explicit target with --verify-file & audit JSON', async () => {
@@ -1259,93 +1311,101 @@ describe('Tier 1 — Area 6: Self-Hosted Kotlin OTA Engine & Packaging/Rollback 
     const rollbackScript = repoPath('scripts/rollback-ota-manifest.mjs');
     assert.ok(fs.existsSync(buildScript), 'scripts/build-ota-bundle.mjs must exist');
     assert.ok(fs.existsSync(rollbackScript), 'scripts/rollback-ota-manifest.mjs must exist');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-ota-t1-a605');
 
-    await withTempDir('meta-ota-t1-rb', async (tmpDir) => {
-      const outs: Array<{ manifestPath: string; manifest: Record<string, unknown>; zipPath: string }> = [];
-      for (let i = 1; i <= 3; i++) {
-        if (i > 1) {
-          await new Promise((r) => setTimeout(r, 1100));
+    try {
+      await withTempDir('meta-ota-t1-rb', async (tmpDir) => {
+        const outs: Array<{ manifestPath: string; manifest: Record<string, unknown>; zipPath: string }> = [];
+        for (let i = 1; i <= 3; i++) {
+          if (i > 1) {
+            await new Promise((r) => setTimeout(r, 1100));
+          }
+          const d = path.join(tmpDir, `dist${i}`);
+          const o = path.join(tmpDir, `out${i}`);
+          createSyntheticOtaDist(d, {
+            indexHtml: `<html><body>release-${i}</body></html>`,
+            appJs: `console.log("META OTA release ${i}");\n`,
+          });
+          const args = [
+            buildScript,
+            '--channel',
+            'production',
+            '--dist',
+            d,
+            '--out-dir',
+            o,
+            '--message',
+            `Release ${i}`,
+          ];
+          if (i > 1) {
+            args.push('--previous-manifest', outs[i - 2].manifestPath);
+          }
+          const res = runSubprocess(process.execPath, args, { env: otaEnv.env });
+          assert.equal(res.status, 0, `Build ${i} failed: ${res.stderr}`);
+          const manifestPath = path.join(o, 'ota-manifest.json');
+          const manifest = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(manifestPath, 'utf8')), otaEnv.publicKeyPem);
+          assert.ok(manifest, `Build ${i} manifest must carry valid ES256 signature`);
+          outs.push({
+            manifestPath,
+            manifest,
+            zipPath: path.join(o, String(manifest.assetName)),
+          });
         }
-        const d = path.join(tmpDir, `dist${i}`);
-        const o = path.join(tmpDir, `out${i}`);
-        createSyntheticOtaDist(d, {
-          indexHtml: `<html><body>release-${i}</body></html>`,
-          appJs: `console.log("META OTA release ${i}");\n`,
-        });
-        const args = [
-          buildScript,
-          '--channel',
-          'production',
-          '--dist',
-          d,
-          '--out-dir',
-          o,
+
+        // Rollback 3 -> 2 via --target previous
+        const rbPrevManifest = path.join(tmpDir, 'rb-prev-manifest.json');
+        const rbPrevAudit = path.join(tmpDir, 'rb-prev-audit.json');
+        const rb1 = runSubprocess(process.execPath, [
+          rollbackScript,
+          '--manifest',
+          outs[2].manifestPath,
+          '--target',
+          'previous',
           '--message',
-          `Release ${i}`,
-        ];
-        if (i > 1) {
-          args.push('--previous-manifest', outs[i - 2].manifestPath);
-        }
-        const res = runSubprocess(process.execPath, args);
-        assert.equal(res.status, 0, `Build ${i} failed: ${res.stderr}`);
-        const manifestPath = path.join(o, 'ota-manifest.json');
-        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-        outs.push({
-          manifestPath,
-          manifest,
-          zipPath: path.join(o, String(manifest.assetName)),
-        });
-      }
+          'Rollback to previous',
+          '--verify-file',
+          outs[1].zipPath,
+          '--out-manifest',
+          rbPrevManifest,
+          '--out-audit',
+          rbPrevAudit,
+        ], { env: otaEnv.env });
+        assert.equal(rb1.status, 0, `Rollback previous failed: ${rb1.stderr}\n${rb1.stdout}`);
+        const mPrev = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(rbPrevManifest, 'utf8')), otaEnv.publicKeyPem);
+        assert.ok(mPrev, 'Rollback previous manifest must carry valid ES256 signature');
+        const audit1 = JSON.parse(fs.readFileSync(rbPrevAudit, 'utf8')) as Record<string, unknown>;
+        assert.equal(mPrev.bundleId, outs[1].manifest.bundleId);
+        assert.equal(mPrev.sha256, outs[1].manifest.sha256);
+        assert.equal(audit1.fromBundleId, outs[2].manifest.bundleId);
+        assert.equal(audit1.toBundleId, outs[1].manifest.bundleId);
 
-      // Rollback 3 -> 2 via --target previous
-      const rbPrevManifest = path.join(tmpDir, 'rb-prev-manifest.json');
-      const rbPrevAudit = path.join(tmpDir, 'rb-prev-audit.json');
-      const rb1 = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        outs[2].manifestPath,
-        '--target',
-        'previous',
-        '--message',
-        'Rollback to previous',
-        '--verify-file',
-        outs[1].zipPath,
-        '--out-manifest',
-        rbPrevManifest,
-        '--out-audit',
-        rbPrevAudit,
-      ]);
-      assert.equal(rb1.status, 0, `Rollback previous failed: ${rb1.stderr}\n${rb1.stdout}`);
-      const mPrev = JSON.parse(fs.readFileSync(rbPrevManifest, 'utf8')) as Record<string, unknown>;
-      const audit1 = JSON.parse(fs.readFileSync(rbPrevAudit, 'utf8')) as Record<string, unknown>;
-      assert.equal(mPrev.bundleId, outs[1].manifest.bundleId);
-      assert.equal(mPrev.sha256, outs[1].manifest.sha256);
-      assert.equal(audit1.fromBundleId, outs[2].manifest.bundleId);
-      assert.equal(audit1.toBundleId, outs[1].manifest.bundleId);
-
-      // Rollback 3 -> 1 directly via explicit --target <m1.bundleId>
-      const rbExplicitManifest = path.join(tmpDir, 'rb-explicit-manifest.json');
-      const rbExplicitAudit = path.join(tmpDir, 'rb-explicit-audit.json');
-      const rb2 = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        outs[2].manifestPath,
-        '--target',
-        String(outs[0].manifest.bundleId),
-        '--message',
-        'Rollback directly to build 1',
-        '--verify-file',
-        outs[0].zipPath,
-        '--out-manifest',
-        rbExplicitManifest,
-        '--out-audit',
-        rbExplicitAudit,
-      ]);
-      assert.equal(rb2.status, 0, `Rollback explicit failed: ${rb2.stderr}\n${rb2.stdout}`);
-      const mExp = JSON.parse(fs.readFileSync(rbExplicitManifest, 'utf8')) as Record<string, unknown>;
-      assert.equal(mExp.bundleId, outs[0].manifest.bundleId);
-      assert.equal(mExp.sha256, outs[0].manifest.sha256);
-    });
+        // Rollback 3 -> 1 directly via explicit --target <m1.bundleId>
+        const rbExplicitManifest = path.join(tmpDir, 'rb-explicit-manifest.json');
+        const rbExplicitAudit = path.join(tmpDir, 'rb-explicit-audit.json');
+        const rb2 = runSubprocess(process.execPath, [
+          rollbackScript,
+          '--manifest',
+          outs[2].manifestPath,
+          '--target',
+          String(outs[0].manifest.bundleId),
+          '--message',
+          'Rollback directly to build 1',
+          '--verify-file',
+          outs[0].zipPath,
+          '--out-manifest',
+          rbExplicitManifest,
+          '--out-audit',
+          rbExplicitAudit,
+        ], { env: otaEnv.env });
+        assert.equal(rb2.status, 0, `Rollback explicit failed: ${rb2.stderr}\n${rb2.stdout}`);
+        const mExp = verifyOtaManifestEnvelope(JSON.parse(fs.readFileSync(rbExplicitManifest, 'utf8')), otaEnv.publicKeyPem);
+        assert.ok(mExp, 'Rollback explicit manifest must carry valid ES256 signature');
+        assert.equal(mExp.bundleId, outs[0].manifest.bundleId);
+        assert.equal(mExp.sha256, outs[0].manifest.sha256);
+      });
+    } finally {
+      otaEnv.cleanup();
+    }
   });
 
   it('T1-A6-06: live ephemeral server.ts registers /api/ota/manifest & /api/ota/bundle protected by META_API_KEY (never SPA HTML)', async () => {
@@ -1438,10 +1498,11 @@ describe('Tier 1 — Area 7: Complete META GitHub Actions Suite & Verification S
         }
         if (uses.startsWith('oven-sh/setup-bun@')) {
           const withObj = asRecord(step.with ?? {}, `${wfPath} setup-bun with`);
+          // Bun 1.4.0 is pinned deliberately in ci.yml for lockfile compatibility (commit affa775).
           assert.match(
             String(withObj['bun-version'] ?? ''),
-            /^1\.3\./,
-            `${wfPath} setup-bun must pin Bun 1.3.x (got "${String(withObj['bun-version'])}")`,
+            /^1\.[34]\./,
+            `${wfPath} setup-bun must pin Bun 1.3.x or 1.4.x (got "${String(withObj['bun-version'])}")`,
           );
         }
       }

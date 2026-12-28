@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+
+function signedEnvelope(payload: Record<string, unknown>) {
+  return {
+    ...payload,
+    signing: {
+      algorithm: 'ES256',
+      keyId: 'meta-ota-p256-v1',
+      payload: Buffer.from(JSON.stringify(payload)).toString('base64url'),
+      signature: 'AA',
+    },
+  } as import('../services/otaService').OtaManifest;
+}
 import {
   applyOtaUpdate,
   buildDirectGitHubAssetUrl,
@@ -60,24 +72,30 @@ describe('otaHelpers & otaService unit tests', () => {
       publishedAt: '2026-12-04T12:00:00Z',
       previousBundleId: null,
       history: [],
+      sequence: 1,
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      rollbackOf: null,
     };
 
-    const parsed = validateOtaManifest(valid, '1.0.0');
+    const envelope = signedEnvelope(valid);
+    const parsed = validateOtaManifest(envelope, '1.0.0');
     assert.ok(parsed);
     assert.equal(parsed.bundleId, valid.bundleId);
-    assert.equal(isValidOtaManifest(valid, '1.0.0'), true);
+    assert.equal(isValidOtaManifest(envelope, '1.0.0'), true);
+    assert.equal(validateOtaManifest(valid, '1.0.0'), null, 'unsigned manifests fail closed');
 
     // Rejects when minNativeVersion > currentNativeVersion
-    assert.equal(validateOtaManifest({ ...valid, minNativeVersion: '1.1.0' }, '1.0.0'), null);
+    assert.equal(validateOtaManifest(signedEnvelope({ ...valid, minNativeVersion: '1.1.0' }), '1.0.0'), null);
     // Rejects HTTP downloadUrl
     assert.equal(
-      validateOtaManifest({ ...valid, downloadUrl: 'http://example.com/ota.zip' }, '1.0.0'),
+      validateOtaManifest(signedEnvelope({ ...valid, downloadUrl: 'http://example.com/ota.zip' }), '1.0.0'),
       null,
     );
     // Rejects path traversal in bundleId
-    assert.equal(validateOtaManifest({ ...valid, bundleId: '../evil' }, '1.0.0'), null);
+    assert.equal(validateOtaManifest(signedEnvelope({ ...valid, bundleId: '../evil' }), '1.0.0'), null);
     // Rejects invalid sha256
-    assert.equal(validateOtaManifest({ ...valid, sha256: '12345' }, '1.0.0'), null);
+    assert.equal(validateOtaManifest(signedEnvelope({ ...valid, sha256: '12345' }), '1.0.0'), null);
   });
 
   it('builds direct GitHub release manifest and asset fallback URLs per channel', () => {
@@ -120,7 +138,7 @@ describe('otaHelpers & otaService unit tests', () => {
     const prevLocalStorage = g.localStorage;
     const prevFetch = globalThis.fetch;
 
-    const validManifest = {
+    const validManifest = signedEnvelope({
       schemaVersion: 1,
       channel: 'production',
       appVersion: '1.0.0',
@@ -130,7 +148,8 @@ describe('otaHelpers & otaService unit tests', () => {
       downloadUrl:
         'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.0.0-abc1234.zip',
       sha256: 'b'.repeat(64),
-    };
+      sequence: 1, issuedAt: Date.now(), expiresAt: Date.now() + 60_000, rollbackOf: null,
+    });
 
     try {
       let calledUrl = '';
@@ -174,7 +193,7 @@ describe('otaHelpers & otaService unit tests', () => {
     const prevCapacitor = g.Capacitor;
     const prevLocalStorage = g.localStorage;
 
-    const proxyManifest = {
+    const proxyManifest = signedEnvelope({
       schemaVersion: 1 as const,
       channel: 'production' as const,
       appVersion: '1.0.0',
@@ -184,7 +203,8 @@ describe('otaHelpers & otaService unit tests', () => {
       downloadUrl:
         'https://metafocoapppessoal.onrender.com/api/ota/bundle?channel=production&asset=meta-ota-production-v1.0.0-abc1234.zip',
       sha256: 'c'.repeat(64),
-    };
+      sequence: 1, issuedAt: Date.now(), expiresAt: Date.now() + 60_000, rollbackOf: null,
+    });
 
     try {
       const calls: Array<{ manifest: Record<string, unknown>; authToken?: string }> = [];
@@ -326,7 +346,7 @@ describe('otaHelpers & otaService unit tests', () => {
     const prevLocalStorage = g.localStorage;
     const prevFetch = globalThis.fetch;
 
-    const validManifest = {
+    const validManifest = signedEnvelope({
       schemaVersion: 1,
       channel: 'production',
       appVersion: '1.8.0',
@@ -336,7 +356,8 @@ describe('otaHelpers & otaService unit tests', () => {
       downloadUrl:
         'https://github.com/Guuh-dev/MetaFocoAppPessoal/releases/download/ota-production/meta-ota-production-v1.8.0-abc1234.zip',
       sha256: 'd'.repeat(64),
-    };
+      sequence: 1, issuedAt: Date.now(), expiresAt: Date.now() + 60_000, rollbackOf: null,
+    });
 
     try {
       g.localStorage = {

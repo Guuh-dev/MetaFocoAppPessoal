@@ -302,6 +302,8 @@ export interface GitHubPortfolioProfile {
 }
 
 export interface TavilyCleanSearchResult {
+  available: boolean;
+  unavailableReason?: 'search_provider_not_configured' | 'search_provider_failed';
   cleanQuery: string;
   excludedWorkTools: string[];
   excludedExistingRepos: string[];

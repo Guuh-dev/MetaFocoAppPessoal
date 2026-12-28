@@ -9,7 +9,6 @@ import {
   buildSampleAppState,
   createSyntheticOtaDist,
   formatLocalDateISO,
-  listZipEntries,
   loadDynamicModule,
   pickExportedFunction,
   repoPath,
@@ -19,6 +18,11 @@ import {
   withMockLocalStorage,
   withTempDir,
 } from './helpers.ts';
+import {
+  createEphemeralOtaSigningEnv,
+  listZipEntriesPortable,
+  verifyOtaManifestEnvelope,
+} from './otaTestFixtures.ts';
 
 describe('Tier 4 — End-to-End User & Production Scenarios (5 full lifecycles)', () => {
   it('T4-01: Full Native User Day Lifecycle — missions, overdue priority, widget snapshot, local notifications & focus session', async () => {
@@ -91,91 +95,129 @@ describe('Tier 4 — End-to-End User & Production Scenarios (5 full lifecycles)'
   it('T4-02: Complete Self-Hosted OTA Lifecycle — build v1 -> build v2 -> tamper detection -> verified rollback', async () => {
     const buildScript = repoPath('scripts/build-ota-bundle.mjs');
     const rollbackScript = repoPath('scripts/rollback-ota-manifest.mjs');
+    const otaEnv = createEphemeralOtaSigningEnv('meta-t4-ota-e2e-key-');
+    const untrustedEnv = createEphemeralOtaSigningEnv('meta-t4-ota-untrusted-key-');
 
-    await withTempDir('meta-t4-ota-e2e', async (tmpDir) => {
-      const dist1 = path.join(tmpDir, 'dist-v1');
-      const out1 = path.join(tmpDir, 'out-v1');
-      createSyntheticOtaDist(dist1, { indexHtml: '<html><body>ota-release-1</body></html>' });
+    try {
+      await withTempDir('meta-t4-ota-e2e', async (tmpDir) => {
+        const dist1 = path.join(tmpDir, 'dist-v1');
+        const out1 = path.join(tmpDir, 'out-v1');
+        createSyntheticOtaDist(dist1, { indexHtml: '<html><body>ota-release-1</body></html>' });
 
-      const b1 = runSubprocess(process.execPath, [
-        buildScript,
-        '--channel',
-        'production',
-        '--dist',
-        dist1,
-        '--out-dir',
-        out1,
-        '--message',
-        'OTA Production Release 1',
-      ]);
-      assert.equal(b1.status, 0, b1.stderr);
-      const m1Path = path.join(out1, 'ota-manifest.json');
-      const m1 = JSON.parse(fs.readFileSync(m1Path, 'utf8')) as Record<string, unknown>;
-      const zip1Path = path.join(out1, String(m1.assetName));
+        const b1 = runSubprocess(
+          process.execPath,
+          [
+            buildScript,
+            '--channel',
+            'production',
+            '--dist',
+            dist1,
+            '--out-dir',
+            out1,
+            '--message',
+            'OTA Production Release 1',
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(b1.status, 0, b1.stderr);
+        const m1Path = path.join(out1, 'ota-manifest.json');
+        const m1Env = JSON.parse(fs.readFileSync(m1Path, 'utf8'));
+        const m1 = verifyOtaManifestEnvelope(m1Env, otaEnv.publicKeyPem);
+        assert.ok(m1, 'v1 manifest must verify with trusted ephemeral ES256 public key');
+        assert.equal(
+          verifyOtaManifestEnvelope(m1Env, untrustedEnv.publicKeyPem),
+          null,
+          'v1 manifest must fail verification with untrusted public key',
+        );
+        const zip1Path = path.join(out1, String(m1.assetName));
 
-      // Verify bloat/SW/maps stripped from v1 zip
-      const zip1Entries = listZipEntries(zip1Path);
-      assert.ok(zip1Entries.includes('index.html'));
-      assert.ok(!zip1Entries.some((e) => e.includes('aistudio') || e.endsWith('.map') || e.endsWith('sw.js')));
+        // Verify bloat/SW/maps stripped from v1 zip
+        const zip1Entries = listZipEntriesPortable(zip1Path);
+        assert.ok(zip1Entries.includes('index.html'));
+        assert.ok(!zip1Entries.some((e) => e.includes('aistudio') || e.endsWith('.map') || e.endsWith('sw.js')));
 
-      await new Promise((r) => setTimeout(r, 25));
+        await new Promise((r) => setTimeout(r, 25));
 
-      const dist2 = path.join(tmpDir, 'dist-v2');
-      const out2 = path.join(tmpDir, 'out-v2');
-      createSyntheticOtaDist(dist2, { indexHtml: '<html><body>ota-release-2</body></html>' });
-      const b2 = runSubprocess(process.execPath, [
-        buildScript,
-        '--channel',
-        'production',
-        '--dist',
-        dist2,
-        '--out-dir',
-        out2,
-        '--previous-manifest',
-        m1Path,
-        '--message',
-        'OTA Production Release 2',
-      ]);
-      assert.equal(b2.status, 0, b2.stderr);
-      const m2Path = path.join(out2, 'ota-manifest.json');
+        const dist2 = path.join(tmpDir, 'dist-v2');
+        const out2 = path.join(tmpDir, 'out-v2');
+        createSyntheticOtaDist(dist2, { indexHtml: '<html><body>ota-release-2</body></html>' });
+        const b2 = runSubprocess(
+          process.execPath,
+          [
+            buildScript,
+            '--channel',
+            'production',
+            '--dist',
+            dist2,
+            '--out-dir',
+            out2,
+            '--previous-manifest',
+            m1Path,
+            '--message',
+            'OTA Production Release 2',
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(b2.status, 0, b2.stderr);
+        const m2Path = path.join(out2, 'ota-manifest.json');
+        const m2Env = JSON.parse(fs.readFileSync(m2Path, 'utf8'));
+        const m2 = verifyOtaManifestEnvelope(m2Env, otaEnv.publicKeyPem);
+        assert.ok(m2, 'v2 manifest must verify with trusted ephemeral ES256 public key');
+        assert.equal(m2.sequence, Number(m1.sequence) + 1);
 
-      // Tampered zip must be rejected by rollback script
-      const tamperedZip = path.join(tmpDir, 'tampered.zip');
-      fs.copyFileSync(zip1Path, tamperedZip);
-      fs.appendFileSync(tamperedZip, Buffer.from([0x42]));
-      const badOut = path.join(tmpDir, 'bad-out.json');
-      const badRb = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        m2Path,
-        '--target',
-        'previous',
-        '--verify-file',
-        tamperedZip,
-        '--out-manifest',
-        badOut,
-      ]);
-      assert.notEqual(badRb.status, 0, 'Tampered zip must abort rollback');
-      assert.equal(fs.existsSync(badOut), false);
+        // Tampered zip must be rejected by rollback script
+        const tamperedZip = path.join(tmpDir, 'tampered.zip');
+        fs.copyFileSync(zip1Path, tamperedZip);
+        fs.appendFileSync(tamperedZip, Buffer.from([0x42]));
+        const badOut = path.join(tmpDir, 'bad-out.json');
+        const badRb = runSubprocess(
+          process.execPath,
+          [
+            rollbackScript,
+            '--manifest',
+            m2Path,
+            '--target',
+            'previous',
+            '--verify-file',
+            tamperedZip,
+            '--out-manifest',
+            badOut,
+          ],
+          { env: otaEnv.env },
+        );
+        assert.notEqual(badRb.status, 0, 'Tampered zip must abort rollback');
+        assert.equal(fs.existsSync(badOut), false);
 
-      // Authentic zip succeeds and restores v1 manifest
-      const goodOut = path.join(tmpDir, 'good-out.json');
-      const goodRb = runSubprocess(process.execPath, [
-        rollbackScript,
-        '--manifest',
-        m2Path,
-        '--target',
-        String(m1.bundleId),
-        '--verify-file',
-        zip1Path,
-        '--out-manifest',
-        goodOut,
-      ]);
-      assert.equal(goodRb.status, 0, goodRb.stderr);
-      const restored = JSON.parse(fs.readFileSync(goodOut, 'utf8')) as Record<string, unknown>;
-      assert.equal(restored.bundleId, m1.bundleId);
-      assert.equal(restored.sha256, sha256File(zip1Path));
-    });
+        // Authentic zip succeeds and restores v1 manifest with higher monotonic sequence
+        const goodOut = path.join(tmpDir, 'good-out.json');
+        const goodRb = runSubprocess(
+          process.execPath,
+          [
+            rollbackScript,
+            '--manifest',
+            m2Path,
+            '--target',
+            String(m1.bundleId),
+            '--verify-file',
+            zip1Path,
+            '--out-manifest',
+            goodOut,
+          ],
+          { env: otaEnv.env },
+        );
+        assert.equal(goodRb.status, 0, goodRb.stderr);
+        const restoredEnv = JSON.parse(fs.readFileSync(goodOut, 'utf8'));
+        const restored = verifyOtaManifestEnvelope(restoredEnv, otaEnv.publicKeyPem);
+        assert.ok(restored, 'restored manifest must verify with trusted ephemeral ES256 public key');
+        assert.equal(restored.bundleId, m1.bundleId);
+        assert.equal(restored.sha256, sha256File(zip1Path));
+        assert.equal(restored.sequence, Number(m2.sequence) + 1);
+        assert.equal(restored.rollbackOf, m2.bundleId);
+      });
+    } finally {
+      otaEnv.cleanup();
+      untrustedEnv.cleanup();
+    }
   });
 
   it('T4-03: Mobile Google OAuth PKCE Bridge — start -> XSS/state replay defense -> callback -> single-use handoff', async () => {

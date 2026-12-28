@@ -248,18 +248,120 @@ function buildChildEnv(
   return env;
 }
 
+function findOnPath(
+  toolName: string,
+  options?: { excludePaths?: readonly string[] },
+): string | null {
+  const rawPath = process.env.PATH ?? process.env.Path ?? '';
+  if (!rawPath) return null;
+  const exts =
+    process.platform === 'win32'
+      ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+          .split(';')
+          .map((e) => e.trim())
+          .filter(Boolean)
+      : [''];
+  const excluded = new Set(
+    (options?.excludePaths ?? []).map((p) => path.normalize(p).toLowerCase()),
+  );
+  for (const dir of rawPath.split(path.delimiter)) {
+    const trimmed = dir.trim().replace(/^"(.*)"$/, '$1');
+    if (!trimmed) continue;
+    const candidates =
+      process.platform === 'win32'
+        ? [toolName, ...exts.map((ext) => `${toolName}${ext}`)]
+        : [toolName];
+    for (const candidateName of candidates) {
+      const candidate = path.join(trimmed, candidateName);
+      if (excluded.has(path.normalize(candidate).toLowerCase())) continue;
+      if (fs.existsSync(candidate)) {
+        try {
+          if (fs.statSync(candidate).isFile()) return candidate;
+        } catch {
+          // Ignore unreadable entries
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function resolveYqBin(): string {
+  const envBin = process.env.YQ_BIN?.trim();
+  if (envBin) return envBin;
+  const onPath = findOnPath('yq');
+  if (onPath) return onPath;
+  if (process.platform === 'win32') {
+    const fallbacks = [
+      path.resolve(WORKSPACE_ROOT, '..', 'meta-tools', 'yq.exe'),
+    ];
+    for (const candidate of fallbacks) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return 'yq';
+}
+
+export function resolveBashBin(): string {
+  const envBin = process.env.BASH_BIN?.trim();
+  if (envBin) return envBin;
+  if (process.platform === 'win32') {
+    // Prefer Git Bash on Windows; never fall back to broken WSL System32\bash.exe.
+    const gitBashCandidates = [
+      'C:\\Program Files\\Git\\bin\\bash.exe',
+      'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+    ];
+    for (const candidate of gitBashCandidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    const winRoot = process.env.SystemRoot ?? 'C:\\Windows';
+    const onPath = findOnPath('bash', {
+      excludePaths: [
+        path.join(winRoot, 'System32', 'bash.exe'),
+        path.join(winRoot, 'Sysnative', 'bash.exe'),
+      ],
+    });
+    if (onPath) return onPath;
+  } else {
+    const onPath = findOnPath('bash');
+    if (onPath) return onPath;
+  }
+  return 'bash';
+}
+
 export function runSubprocess(
   cmd: string,
   args: readonly string[],
   options?: SubprocessOptions,
 ): SubprocessResult {
-  const result: SpawnSyncReturns<string> = spawnSync(cmd, [...args], {
+  let resolvedCmd =
+    cmd === 'yq' ? resolveYqBin() : cmd === 'bash' ? resolveBashBin() : cmd;
+  let resolvedArgs = [...args];
+  if (
+    process.platform === 'win32' &&
+    /\.cmd$/i.test(resolvedCmd) &&
+    path.basename(resolvedCmd).toLowerCase().startsWith('tsx')
+  ) {
+    const cliMjs = path.resolve(
+      path.dirname(resolvedCmd),
+      '..',
+      'tsx',
+      'dist',
+      'cli.mjs',
+    );
+    if (fs.existsSync(cliMjs)) {
+      resolvedCmd = process.execPath;
+      resolvedArgs = [cliMjs, ...resolvedArgs];
+    }
+  }
+  const result: SpawnSyncReturns<string> = spawnSync(resolvedCmd, resolvedArgs, {
     cwd: options?.cwd ?? REPO_ROOT,
     env: buildChildEnv(options?.env),
     encoding: 'utf8',
     timeout: options?.timeoutMs ?? 60_000,
     maxBuffer: 25 * 1024 * 1024,
     input: options?.input,
+    windowsHide: true,
   });
   return {
     status: result.status,
@@ -337,6 +439,11 @@ export async function startV1Server(
     WA_AUTH_DIR: waAuthDir,
     ...(options?.env ?? {}),
   };
+  // Production-mode E2E scenarios need an explicit synthetic API key so they
+  // exercise the authenticated route behavior rather than the fail-closed boot guard.
+  if (mode === 'production' && !baseOverrides.META_API_KEY && !baseOverrides.API_SECRET_KEY) {
+    baseOverrides.META_API_KEY = `meta_v1_e2e_${process.pid}_${port}`;
+  }
   const env = buildChildEnv(baseOverrides);
 
   let cmd: string;
@@ -346,7 +453,10 @@ export async function startV1Server(
     spawnArgs = [entryAbs];
   } else {
     const tsxBin = resolveTsxBin();
-    if (path.basename(tsxBin).startsWith('npx')) {
+    if (process.platform === 'win32' && /\.cmd$/i.test(tsxBin) && path.basename(tsxBin).toLowerCase().startsWith('tsx')) {
+      cmd = process.execPath;
+      spawnArgs = [path.resolve(path.dirname(tsxBin), '..', 'tsx', 'dist', 'cli.mjs'), entryAbs];
+    } else if (path.basename(tsxBin).startsWith('npx')) {
       cmd = tsxBin;
       spawnArgs = ['tsx', entryAbs];
     } else {
@@ -355,10 +465,24 @@ export async function startV1Server(
     }
   }
 
+  // V1 integration scenarios exercise the unsigned legacy OTA builder contract.
+  // Supply an ephemeral test-only P-256 key when the host vault is not configured.
+  const childEnv = { ...env };
+  if (!childEnv.META_OTA_SIGNING_KEY_FILE) {
+    const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-v1-ota-key-'));
+    const keyPath = path.join(keyDir, 'qa-private.pem');
+    const { generateKeyPairSync } = await import('node:crypto');
+    const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    fs.writeFileSync(keyPath, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+    childEnv.META_OTA_SIGNING_KEY_FILE = keyPath;
+  }
+
   const child = spawn(cmd, spawnArgs, {
     cwd,
-    env,
-    detached: true,
+    env: childEnv,
+    detached: process.platform !== 'win32',
+    shell: false,
+    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -412,7 +536,8 @@ export async function startV1Server(
 
       const killTimer = setTimeout(() => {
         try {
-          process.kill(-pid, 'SIGKILL');
+          if (process.platform === 'win32') child.kill();
+          else process.kill(-pid, 'SIGKILL');
         } catch {
           try {
             child.kill('SIGKILL');
@@ -429,7 +554,8 @@ export async function startV1Server(
     });
 
     try {
-      process.kill(-pid, 'SIGTERM');
+      if (process.platform === 'win32') child.kill('SIGTERM');
+      else process.kill(-pid, 'SIGTERM');
     } catch {
       try {
         child.kill('SIGTERM');
@@ -446,7 +572,8 @@ export async function startV1Server(
   const exitFailsafe = () => {
     if (!stopped && child.pid) {
       try {
-        process.kill(-child.pid, 'SIGKILL');
+        if (process.platform === 'win32') child.kill();
+        else process.kill(-child.pid, 'SIGKILL');
       } catch {
         // Ignore
       }
@@ -490,7 +617,7 @@ export function parseYamlWithYq(absOrRelPath: string): Record<string, unknown> {
     fs.existsSync(absPath),
     `Expected YAML file to exist: ${absOrRelPath} (${absPath})`,
   );
-  const res = runSubprocess('yq', ['.', absPath], { timeoutMs: 15_000 });
+  const res = runSubprocess('yq', ['-o=json', '.', absPath], { timeoutMs: 15_000 });
   assert.equal(
     res.status,
     0,
