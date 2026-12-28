@@ -1,16 +1,21 @@
 import { getApps, initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import productionFirebaseConfig from '../../firebase-applet-config.json';
+import { resolveFirebaseConfig, type FirebaseEnvInput } from './firebaseConfig';
 
+const viteEnv: FirebaseEnvInput =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? (import.meta.env as unknown as FirebaseEnvInput)
+    : {};
+
+const resolvedFirebase = resolveFirebaseConfig(viteEnv, productionFirebaseConfig);
+
+export const firebaseEnvironment = resolvedFirebase.env;
 export const firebaseApp =
-  getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+  getApps().length > 0 ? getApps()[0] : initializeApp(resolvedFirebase.config);
 
-const configuredDbId =
-  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  'ai-studio-metarotinadiscip-bbaea33a-e937-4f37-9eae-9b81397f1c43';
-
-export const db = getFirestore(firebaseApp, configuredDbId);
+export const db = getFirestore(firebaseApp, resolvedFirebase.firestoreDatabaseId);
 export const auth = getAuth(firebaseApp);
 
 export { handleFirestoreError, OperationType } from '../utils/firestoreDiagnostics';

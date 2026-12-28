@@ -66,7 +66,7 @@ const findings = [];
 
 function checkEnvFile(relPath, fullPath) {
   const base = path.basename(relPath);
-  if (base === '.env.example') return;
+  if (base === '.env.example' || base === '.env.staging.example') return;
   if (base === '.env' || base.startsWith('.env.')) {
     findings.push(`${relPath}: arquivo .env proibido no repositório (${base})`);
     return;
