@@ -67,6 +67,7 @@ import { ProfessionSelector } from './ProfessionSelector';
 import { PrivacySessionSection } from './PrivacySessionSection';
 import { ProactivitySection } from './ProactivitySection';
 import { BackupRecoverySection } from './BackupRecoverySection';
+import { QaDiagnosticsSection } from './QaDiagnosticsSection';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
 
 const GLASS_THEME_ID = 'glass' as ThemeId;
@@ -641,7 +642,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
         >
           {/* Clean full-viewport header so underlying chat never bleeds through */}
           <div
-            className="w-full md:max-w-[430px] shrink-0 flex items-center justify-between gap-2 px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-3 border-b"
+            className="w-full md:max-w-[430px] shrink-0 flex items-center justify-between gap-2 px-5 pt-[calc(var(--sat)+1rem)] pb-3 border-b"
             style={{
               backgroundColor: isGlassTheme ? 'transparent' : 'var(--bg-app)',
               borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -671,7 +672,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             </button>
           </div>
 
-          <div className="w-full md:max-w-[430px] flex-1 overflow-y-auto px-5 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-5">
+          <div className="w-full md:max-w-[430px] flex-1 overflow-y-auto px-5 py-4 pb-[calc(var(--sab)+2.5rem)] space-y-5">
 
         {/* Sub-tabs — Segmented Control Sliding Pill (420ms) */}
         <div
@@ -1509,6 +1510,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </p>
               )}
             </div>
+
+            {import.meta.env.VITE_QA_DIAGNOSTICS === '1' && <QaDiagnosticsSection />}
 
             <PrivacySessionSection
               googleConnected={googleConnected}

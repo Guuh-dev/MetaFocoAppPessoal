@@ -4,7 +4,7 @@
  * Never hardcodes credentials and never falls back to localStorage as canonical domain storage.
  */
 
-import { buildApiHeaders, resolveApiUrl } from './apiClient';
+import { buildApiHeaders, hydrateNativeServerCredential, resolveApiUrl } from './apiClient';
 
 export type CurrencyCode = 'BRL' | 'USD' | 'EUR';
 
@@ -100,6 +100,9 @@ async function v3Request<T>(
     acceptText?: boolean;
   } = {},
 ): Promise<T> {
+  // Ensure native Keystore credential is loaded before the first domain request
+  // (prevents a cold-start 401 race before the secure store finishes hydrating).
+  await hydrateNativeServerCredential().catch(() => undefined);
   const url = resolveApiUrl(path);
   const hasBody = options.body !== undefined;
   const headers = buildApiHeaders(

@@ -1,7 +1,6 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
-import { StatusBar, Style } from '@capacitor/status-bar';
 import type { ResolvedThemeId } from '../types/meta';
 import { isDarkResolvedTheme, THEME_META_COLORS } from '../utils/themeHelpers';
 
@@ -32,14 +31,28 @@ export function parseMetaDeepLink(url: string | null | undefined): MetaDeepLink 
   }
 }
 
-/** Syncs status bar colours (#111312 dark / #FAF8F5 light family) with the app theme. */
+/** Syncs system bars with the resolved META theme (#111312 dark / #FAF8F5 light family), edge-to-edge safe. */
 export async function syncNativeTheme(resolved: ResolvedThemeId): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
-    await StatusBar.setBackgroundColor({ color: THEME_META_COLORS[resolved] });
-    await StatusBar.setStyle({ style: isDarkResolvedTheme(resolved) ? Style.Dark : Style.Light });
+    await SystemBars.setStyle({
+      style: isDarkResolvedTheme(resolved) ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    });
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_META_COLORS[resolved]);
   } catch {
-    /* status bar unavailable */
+    /* system bars unavailable */
+  }
+}
+
+/** Light selection haptic for dock transitions (no-op on web / unsupported devices). */
+export async function triggerDockHaptic(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const { Haptics, ImpactStyle } = await import('@capacitor/haptics');
+    await Haptics.impact({ style: ImpactStyle.Light });
+  } catch {
+    /* haptics unavailable */
   }
 }
 
