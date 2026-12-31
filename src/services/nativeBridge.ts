@@ -40,13 +40,23 @@ export async function syncNativeTheme(resolved: ResolvedThemeId): Promise<void> 
       style: isDarkResolvedTheme(resolved) ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
     });
     // Android 14 and older are not edge-to-edge: the WebView starts below the
-    // status bar, so setting only the icon style leaves light icons over the
-    // default white window background in dark themes. Match the bar background
-    // to the active theme; on Android 15+ edge-to-edge this call is a no-op.
-    try {
-      await StatusBar.setBackgroundColor({ color: THEME_META_COLORS[resolved] });
-    } catch {
-      /* status bar background unavailable (edge-to-edge / unsupported) */
+    // status bar and SystemBars resets the window background to white, leaving
+    // light icons over a white bar in dark themes. Force an opaque status bar
+    // and paint it with the active theme color. Android 15+ (edge-to-edge)
+    // is intentionally untouched because its transparent bar already reveals
+    // the app background.
+    const androidMajor = Number(/Android\s+(\d+)/i.exec(navigator.userAgent || '')?.[1] || 0);
+    if (androidMajor > 0 && androidMajor < 15) {
+      try {
+        await StatusBar.setOverlaysWebView({ overlay: false });
+      } catch {
+        /* overlay toggle unavailable */
+      }
+      try {
+        await StatusBar.setBackgroundColor({ color: THEME_META_COLORS[resolved] });
+      } catch {
+        /* status bar background unavailable */
+      }
     }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', THEME_META_COLORS[resolved]);
