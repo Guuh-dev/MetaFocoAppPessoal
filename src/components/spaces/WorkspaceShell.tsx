@@ -404,7 +404,7 @@ export function WorkspaceShell<T extends string>({
                 }}
               >
                 <ArrowLeft size={16} />
-                <span>Espaços</span>
+                <span className="hidden min-[400px]:inline">Espaços</span>
               </button>
 
               <div className="flex items-center gap-2 shrink-0 [&_button]:min-h-[44px] [&_button]:min-w-[44px] [&_button]:justify-center">
