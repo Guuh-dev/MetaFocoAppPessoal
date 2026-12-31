@@ -21,6 +21,7 @@
     "test:v3": "tsx --test tests/unit/*.test.ts",
     "test:firestore:emulator": "node tools/firestore-emulator/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-meta-test --config firebase.emulator.json --only firestore \"tsx --test tests/firestore/*.emulator.test.ts\"",
     "test:e2e:v1": "node tests/e2e/v1/run_all.mjs --tier all",
+    "test:web:regression": "node scripts/qa/web-regression.mjs",
     "security:secrets": "node scripts/scan-secrets.mjs",
     "release:check": "node scripts/release-check.mjs",
     "verify:baseline": "node scripts/verify-v1-baseline.mjs",
@@ -61,6 +62,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@capacitor/cli": "^8.6.3",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@firebase/rules-unit-testing": "6.0.0",
@@ -74,6 +76,7 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.27.0",
     "eslint": "^10.16.0",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
