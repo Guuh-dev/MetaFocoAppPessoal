@@ -3,7 +3,8 @@ import crypto from 'crypto';
 import { isIP } from 'node:net';
 import { formatStructuredLog } from './server/observability/structuredLogger.ts';
 import { createObservabilityEngine } from './server/observability/observabilityEngine.ts';
-import { createOwnerSessionMiddleware, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
+import { createOwnerSessionMiddleware, validOwnerSessionOrigin, type OwnerSessionStore, type VerifyOwnerIdentity } from './server/auth/ownerSessionHttp.ts';
+import { getOrionRuntimeStatus, isOrionExplicitlyDisabled } from './server/orion/availability.ts';
 import { createR2BackupAdapterFromEnv, type R2ObjectStorageBackend } from './server/infrastructure/r2BackupAdapter.ts';
 import express from 'express';
 import fs from 'fs';
@@ -231,10 +232,14 @@ function loadSkillMarkdown(skillName: string): string {
 }
 
 function getGeminiClient(env: NodeJS.ProcessEnv = process.env): GoogleGenAI | null {
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  // Explicit disable or invalid flag fails closed even if a key is present.
+  if (isOrionExplicitlyDisabled(env)) return null;
+  const availability = getOrionRuntimeStatus(env);
+  if (availability.status === 'invalid' || availability.status === 'disabled' || !availability.configured) {
     return null;
   }
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -243,6 +248,29 @@ function getGeminiClient(env: NodeJS.ProcessEnv = process.env): GoogleGenAI | nu
       },
     },
   });
+}
+
+function buildOrionUnavailableResponse(env: NodeJS.ProcessEnv, fallbackMessage: string): { status: number; body: { error: string; code?: string } } {
+  const availability = getOrionRuntimeStatus(env);
+  if (availability.status === 'disabled') {
+    return {
+      status: 503,
+      body: {
+        error: 'O Orion está desativado neste ambiente (ORION_ENABLED=false). As demais funções continuam disponíveis.',
+        code: 'ORION_DISABLED',
+      },
+    };
+  }
+  if (availability.status === 'invalid') {
+    return {
+      status: 503,
+      body: {
+        error: 'Configuração inválida de Orion (ORION_ENABLED). Use explicitamente true ou false.',
+        code: 'ORION_CONFIG_INVALID',
+      },
+    };
+  }
+  return { status: 503, body: { error: fallbackMessage } };
 }
 
 function parseJsonSafely<T>(rawText: string): T {
@@ -1697,10 +1725,23 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   const app = express();
   const observabilityEngine = createObservabilityEngine({ env: env.NODE_ENV ?? 'development' });
   app.locals.observabilityEngine = observabilityEngine;
-  // Trust forwarding headers only from explicitly named proxy IPs.
-  if (env.META_AUTH_MODE === 'owner_session' && env.META_OWNER_TRUST_PROXY_IPS) {
-    const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
-    if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
+  // Trust forwarding headers only from explicitly named proxy IPs or an explicit hop count
+  // (e.g. META_OWNER_TRUST_PROXY_HOPS=1 on Render staging). Without this, req.secure stays
+  // false behind a TLS-terminating proxy and owner_session fails closed with HTTP 403.
+  if (env.META_AUTH_MODE === 'owner_session') {
+    const proxies = (env.META_OWNER_TRUST_PROXY_IPS || '')
+      .split(',')
+      .map((ip) => ip.trim())
+      .filter(Boolean);
+    if (proxies.length && proxies.every((ip) => isIP(ip))) {
+      app.set('trust proxy', proxies);
+    } else {
+      const hopsRaw = (env.META_OWNER_TRUST_PROXY_HOPS || '').trim();
+      if (/^[0-9]$/.test(hopsRaw)) {
+        const hops = Number(hopsRaw);
+        if (hops >= 0 && hops <= 5) app.set('trust proxy', hops);
+      }
+    }
   }
   app.use(express.json({ limit: '1mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -1750,9 +1791,19 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   // Mount CORS BEFORE API key authentication so OPTIONS preflights succeed cleanly
   app.use('/api', createCorsMiddleware({ env }));
-  app.use('/api', env.META_AUTH_MODE === 'owner_session'
-    ? createOwnerSessionMiddleware({ env, store: options.ownerSessionStore, verify: options.verifyOwnerIdentity })
-    : createApiAuthMiddleware({ env }));
+  if (env.META_AUTH_MODE === 'owner_session') {
+    const ownerSessionMiddleware = createOwnerSessionMiddleware({
+      env,
+      store: options.ownerSessionStore,
+      verify: options.verifyOwnerIdentity,
+    });
+    if (ownerSessionMiddleware.dispose) {
+      app.locals.disposeOwnerSession = ownerSessionMiddleware.dispose;
+    }
+    app.use('/api', ownerSessionMiddleware);
+  } else {
+    app.use('/api', createApiAuthMiddleware({ env }));
+  }
   app.get('/api/system-health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, report: observabilityEngine.buildDiagnosticReport(undefined, 30) });
@@ -1827,9 +1878,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   }
 
   const healthHandler: express.RequestHandler = (_req, res) => {
+    const orionAvailability = getOrionRuntimeStatus(env);
     res.json({
       ok: true,
-      aiConfigured: Boolean(getGeminiClient(env)),
+      aiConfigured: orionAvailability.configured,
+      orionEnabled: orionAvailability.enabled,
+      orionStatus: orionAvailability.status,
       authRequired: env.META_AUTH_MODE === 'owner_session' || env.NODE_ENV === 'production' || Boolean(getConfiguredApiKey(env)),
       googleOAuthConfigured: getGoogleOAuthConfig(env).configured,
       mcpEnabled: true,
@@ -1858,7 +1912,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       authMode === 'owner_session' &&
         ownerClientId &&
         (env.META_OWNER_GOOGLE_SUB || '').trim() &&
-        (env.META_OWNER_ORIGIN || '').trim() &&
+        validOwnerSessionOrigin((env.META_OWNER_ORIGIN || '').trim()) &&
         (options.ownerSessionStore || (env.META_OWNER_DATABASE_URL || '').trim()),
     );
     res.json({
@@ -1884,6 +1938,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
         billingTier,
         trainingOptOutGuaranteed: billingTier === 'paid',
         storeStatelessDefault: true,
+        orionStatus: getOrionRuntimeStatus(env).status,
       },
     });
   });
@@ -2625,10 +2680,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
     const ai = getGeminiClient(env);
     if (!ai) {
-      res.status(503).json({
-        error:
-          'A Gemini API ainda não está ativada neste ambiente. Configure a variável GEMINI_API_KEY no painel Settings > Secrets para gerar planos automáticos — enquanto isso, você pode criar e organizar missões normalmente.',
-      });
+      const unavailable = buildOrionUnavailableResponse(
+        env,
+        'A Gemini API ainda não está ativada neste ambiente. Configure a variável GEMINI_API_KEY no painel Settings > Secrets para gerar planos automáticos — enquanto isso, você pode criar e organizar missões normalmente.',
+      );
+      res.status(unavailable.status).json(unavailable.body);
       return;
     }
 
@@ -2776,10 +2832,11 @@ Regras obrigatórias:
   app.post('/api/ai/weekly-diagnostic', async (req, res) => {
     const ai = getGeminiClient(env);
     if (!ai) {
-      res.status(503).json({
-        error:
-          'A Gemini API não está configurada neste ambiente. Configure GEMINI_API_KEY em Settings > Secrets para gerar diagnósticos semanais.',
-      });
+      const unavailable = buildOrionUnavailableResponse(
+        env,
+        'A Gemini API não está configurada neste ambiente. Configure GEMINI_API_KEY em Settings > Secrets para gerar diagnósticos semanais.',
+      );
+      res.status(unavailable.status).json(unavailable.body);
       return;
     }
 
@@ -2874,10 +2931,11 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
 
     const ai = getGeminiClient(env);
     if (!ai) {
-      res.status(503).json({
-        error:
-          'A Gemini API ainda não está ativada neste ambiente. Configure GEMINI_API_KEY no painel Settings > Secrets para conversar com o Orion.',
-      });
+      const unavailable = buildOrionUnavailableResponse(
+        env,
+        'A Gemini API ainda não está ativada neste ambiente. Configure GEMINI_API_KEY no painel Settings > Secrets para conversar com o Orion.',
+      );
+      res.status(unavailable.status).json(unavailable.body);
       return;
     }
 
@@ -5228,11 +5286,14 @@ export async function startServer() {
   }
 
   const server = app.listen(port, '0.0.0.0', () => {
+    const orionAvailability = getOrionRuntimeStatus(process.env);
     const diagnostics = {
       version: META_APP_VERSION,
       nodeEnv: process.env.NODE_ENV || 'development',
       port,
-      geminiConfigured: Boolean(getGeminiClient(process.env)),
+      geminiConfigured: orionAvailability.configured,
+      orionEnabled: orionAvailability.enabled,
+      orionStatus: orionAvailability.status,
       apiKeyProtected: Boolean(getConfiguredApiKey(process.env)),
       googleOAuthConfigured: getGoogleOAuthConfig(process.env).configured,
       mcpStorage: app.locals.mcpStorageMode || 'file',
@@ -5254,14 +5315,18 @@ export async function startServer() {
     forceTimer.unref();
     server.close(() => {
       const disposeMcp = app.locals.disposeMcp as (() => Promise<void>) | undefined;
-      Promise.resolve(disposeMcp ? disposeMcp() : undefined)
-        .catch(() => {
+      const disposeOwnerSession = app.locals.disposeOwnerSession as (() => Promise<void>) | undefined;
+      Promise.all([
+        Promise.resolve(disposeMcp ? disposeMcp() : undefined).catch(() => {
           // Ignore MCP store close errors on shutdown
-        })
-        .finally(() => {
-          clearTimeout(forceTimer);
-          process.exit(0);
-        });
+        }),
+        Promise.resolve(disposeOwnerSession ? disposeOwnerSession() : undefined).catch(() => {
+          // Ignore owner-session pool close errors on shutdown
+        }),
+      ]).finally(() => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      });
     });
   };
 

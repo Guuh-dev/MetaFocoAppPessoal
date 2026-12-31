@@ -40,12 +40,16 @@ services:
         sync: false
       - key: META_OWNER_TRUST_PROXY_IPS
         sync: false
+      - key: META_OWNER_TRUST_PROXY_HOPS
+        value: "1"
       - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_SECRET
         sync: false
       - key: GOOGLE_OAUTH_SESSION_SECRET
         sync: false
+      - key: ORION_ENABLED
+        value: "false"
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_BILLING_TIER

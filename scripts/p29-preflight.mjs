@@ -23,6 +23,14 @@ function readNonEmpty(env, key) {
   return trimmed;
 }
 
+function parseOrionEnabledFlag(env) {
+  const raw = readNonEmpty(env, 'ORION_ENABLED').toLowerCase();
+  if (!raw) return 'unspecified';
+  if (['false', '0', 'off', 'disabled', 'disable', 'no'].includes(raw)) return 'disabled';
+  if (['true', '1', 'on', 'enabled', 'enable', 'yes'].includes(raw)) return 'enabled';
+  return 'invalid';
+}
+
 function isPlaceholder(value) {
   return PLACEHOLDER_RE.test(value);
 }
@@ -305,7 +313,50 @@ export function runPreflight(options = {}) {
   checks.push(checkUrlVar(env, 'cron', 'META_BACKEND_URL', { required: isStrictRemote, allowHttpLocalhost }));
 
   // 5. Orion / Gemini
-  checks.push(checkSecretMinLen(env, 'ai', 'GEMINI_API_KEY', { required: isStrictRemote, minLength: 10 }));
+  const orionFlag = parseOrionEnabledFlag(env);
+  const orionDisabled = orionFlag === 'disabled';
+  if (orionFlag === 'disabled' || orionFlag === 'enabled') {
+    checks.push({
+      group: 'ai',
+      name: 'ORION_ENABLED',
+      required: false,
+      state: 'configurado',
+      message: orionDisabled
+        ? 'Orion desativado explicitamente; nenhuma chave de IA é exigida e nenhum provedor será chamado'
+        : 'Orion habilitado explicitamente; chave do provedor obrigatória em staging/produção',
+    });
+  } else if (orionFlag === 'invalid') {
+    checks.push({
+      group: 'ai',
+      name: 'ORION_ENABLED',
+      required: false,
+      state: 'inválido',
+      message: 'use explicitamente true ou false (o runtime falha fechado em valor inválido)',
+    });
+  } else {
+    checks.push({
+      group: 'ai',
+      name: 'ORION_ENABLED',
+      required: false,
+      state: 'ausente',
+      message: 'não definida; comportamento legado exige GEMINI_API_KEY quando houver IA',
+    });
+  }
+  if (orionDisabled) {
+    const geminiKey = readNonEmpty(env, 'GEMINI_API_KEY');
+    const hasGeminiKey = Boolean(geminiKey) && !isPlaceholder(geminiKey);
+    checks.push({
+      group: 'ai',
+      name: 'GEMINI_API_KEY',
+      required: false,
+      state: hasGeminiKey ? 'configurado' : 'ausente',
+      message: hasGeminiKey
+        ? 'definida, porém não será usada enquanto ORION_ENABLED=false'
+        : 'não exigida: Orion desativado explicitamente (sem chave fictícia)',
+    });
+  } else {
+    checks.push(checkSecretMinLen(env, 'ai', 'GEMINI_API_KEY', { required: isStrictRemote, minLength: 10 }));
+  }
   checks.push(checkPresenceVar(env, 'ai', 'GEMINI_BILLING_TIER', { required: false }));
   checks.push(checkPresenceVar(env, 'ai', 'ORION_ENGINE', { required: false }));
   checks.push(checkPresenceVar(env, 'ai', 'ORION_FAST_MODEL', { required: false }));

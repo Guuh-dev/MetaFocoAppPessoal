@@ -88,6 +88,54 @@ test('runPreflight validates format errors and never leaks secret values in outp
   }
 });
 
+test('runPreflight accepts explicit ORION_ENABLED=false without any AI key or fictitious placeholder', () => {
+  const validSha256 = 'a'.repeat(64);
+  const report = runPreflight({
+    envName: 'staging',
+    env: {
+      ORION_ENABLED: 'false',
+      DATABASE_URL: 'postgresql://user:pass@ep-staging.neon.tech/meta?sslmode=require',
+      DATABASE_SSL_REJECT_UNAUTHORIZED: 'true',
+      APP_URL: 'https://meta-staging.onrender.com',
+      CORS_ALLOWED_ORIGINS: 'https://meta-staging.onrender.com',
+      META_API_KEY: 'x'.repeat(32),
+      GOOGLE_OAUTH_CLIENT_ID: '123.apps.googleusercontent.com',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'y'.repeat(24),
+      GOOGLE_OAUTH_SESSION_SECRET: 'z'.repeat(32),
+      META_CRON_SECRET: 'c'.repeat(24),
+      META_BACKEND_URL: 'https://meta-staging.onrender.com',
+      MCP_STATIC_TOKEN_HASH: validSha256,
+      VITE_FIREBASE_ENV: 'staging',
+      VITE_FIREBASE_PROJECT_ID: 'meta-staging-isolated',
+      VITE_FIREBASE_API_KEY: 'fb-staging-key',
+      VITE_FIREBASE_AUTH_DOMAIN: 'meta-staging-isolated.firebaseapp.com',
+      VITE_FIREBASE_APP_ID: '1:2:web:abc',
+      VITE_API_BASE_URL: 'https://meta-staging.onrender.com',
+    },
+    prodFirebaseProjectId: 'prod-project-xyz',
+    checkLocalDeps: false,
+  });
+  const byName = new Map(report.checks.map((c) => [c.name, c]));
+  assert.equal(byName.get('ORION_ENABLED')?.state, 'configurado');
+  assert.equal(byName.get('GEMINI_API_KEY')?.required, false);
+  assert.equal(byName.get('GEMINI_API_KEY')?.state, 'ausente');
+  assert.equal(report.summary.missingRequired, 0);
+  assert.equal(report.summary.inválido, 0);
+  assert.equal(report.summary.hasFailures, false);
+});
+
+test('runPreflight rejects invalid ORION_ENABLED instead of weakening validation', () => {
+  const report = runPreflight({
+    envName: 'staging',
+    env: { ORION_ENABLED: 'maybe', GEMINI_API_KEY: 'g'.repeat(24) },
+    prodFirebaseProjectId: 'prod-project-xyz',
+    checkLocalDeps: false,
+  });
+  const flag = report.checks.find((c) => c.name === 'ORION_ENABLED');
+  assert.equal(flag?.state, 'inválido');
+  assert.equal(report.summary.hasFailures, true);
+});
+
 test('runPreflight reports configurado (never validado) for well-formed staging env vars', () => {
   const validSha256 = 'a'.repeat(64);
   const report = runPreflight({

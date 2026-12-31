@@ -15,6 +15,9 @@ export interface OwnerSessionStore {
   revoke(subject: string, id: string): Promise<boolean>;
 }
 export type VerifyOwnerIdentity = (idToken: string, audience: string) => Promise<string | null>;
+export interface OwnerSessionMiddleware extends RequestHandler {
+  dispose?: () => Promise<void>;
+}
 
 /**
  * Strictly validates Google OIDC ID token claims beyond signature verification:
@@ -46,7 +49,7 @@ export async function verifyGoogleOwnerIdentity(idToken: string, audience: strin
   return validateGoogleIdTokenPayload(ticket.getPayload(), audience);
 }
 
-function validOrigin(value: string): boolean {
+export function validOwnerSessionOrigin(value: string): boolean {
   try {
     const parsed = new URL(value);
     return parsed.protocol === 'https:' && parsed.origin === value && !parsed.username && !parsed.password;
@@ -74,18 +77,24 @@ export function createOwnerSessionMiddleware(options: {
   env: NodeJS.ProcessEnv;
   store?: OwnerSessionStore;
   verify?: VerifyOwnerIdentity;
-}): RequestHandler {
+}): OwnerSessionMiddleware {
   const { env } = options;
   const clientId = (env.META_OWNER_GOOGLE_CLIENT_ID || '').trim();
   const ownerSubject = (env.META_OWNER_GOOGLE_SUB || '').trim();
   const origin = (env.META_OWNER_ORIGIN || '').trim();
   const sameSite = resolveCookieSameSite(env);
   const connectionString = (env.META_OWNER_DATABASE_URL || '').trim();
-  const configured = Boolean(clientId && ownerSubject && validOrigin(origin) && (options.store || connectionString));
-  const store = options.store || (connectionString
-    ? new OwnerSessionRepository(
-        new Pool(buildSafePgPoolConfig(connectionString, env)) as unknown as SessionQuery,
-      )
+  const configured = Boolean(clientId && ownerSubject && validOwnerSessionOrigin(origin) && (options.store || connectionString));
+  let ownedPool: Pool | null = null;
+  if (!options.store && connectionString) {
+    ownedPool = new Pool(buildSafePgPoolConfig(connectionString, env));
+    // Idle database errors must not become unhandled 'error' events that crash the process.
+    ownedPool.on('error', () => {
+      console.error(JSON.stringify({ event: 'owner_session_pool_error', message: 'PostgreSQL owner-session pool error' }));
+    });
+  }
+  const store = options.store || (ownedPool
+    ? new OwnerSessionRepository(ownedPool as unknown as SessionQuery)
     : null);
   const verify = options.verify || verifyGoogleOwnerIdentity;
   // Local per-process throttle, not a substitute for a distributed edge limit.
@@ -100,7 +109,7 @@ export function createOwnerSessionMiddleware(options: {
     return true;
   }
 
-  return (req, res, next) => {
+  const middleware: OwnerSessionMiddleware = (req, res, next) => {
     const path = req.path;
     if (path === '/auth/session' || path === '/auth/session/config') res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') return next();
@@ -175,4 +184,11 @@ export function createOwnerSessionMiddleware(options: {
       if (!res.headersSent) res.status(503).json({ error: 'Serviço temporariamente indisponível.' });
     });
   };
+  if (ownedPool) {
+    const poolToClose = ownedPool;
+    middleware.dispose = async () => {
+      await poolToClose.end().catch(() => {});
+    };
+  }
+  return middleware;
 }

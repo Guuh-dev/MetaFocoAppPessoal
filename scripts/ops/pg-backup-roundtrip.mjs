@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+/**
+ * Local synthetic roundtrip proof for the portable encrypted PostgreSQL backup.
+ * Refuses non-loopback databases. Creates and drops two disposable databases.
+ *
+ * Run with: npx tsx scripts/ops/pg-backup-roundtrip.mjs
+ * Environment: PG_BACKUP_TEST_DATABASE_URL or DATABASE_URL (loopback synthetic admin DB).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import pg from 'pg';
+import { createV3PostgresRepository } from '../../server/persistence/v3Schema.ts';
+import { MCP_POSTGRES_MIGRATIONS } from '../../server/mcp/pgBackend.ts';
+import { OWNER_SESSION_SCHEMA } from '../../server/auth/ownerSessionRepository.ts';
+import {
+  createPgBackup,
+  decryptPgEnvelope,
+  restorePgBackup,
+} from './pg-backup.mjs';
+
+const { Client } = pg;
+const baseUrl = (process.env.PG_BACKUP_TEST_DATABASE_URL || process.env.DATABASE_URL || '').trim();
+if (!baseUrl) {
+  console.error('PG_BACKUP_TEST_DATABASE_URL or DATABASE_URL is required.');
+  process.exit(2);
+}
+const parsedBase = new URL(baseUrl);
+if (!['127.0.0.1', 'localhost', '::1'].includes(parsedBase.hostname) || parsedBase.protocol !== 'postgresql:') {
+  console.error('Roundtrip proof only accepts a loopback synthetic PostgreSQL URL.');
+  process.exit(2);
+}
+const passphrase = 'Synthetic-Backup-Roundtrip-Pass-2026!';
+const suffix = crypto.randomBytes(4).toString('hex');
+const sourceDb = `meta_pgbackup_src_${suffix}`;
+const targetDb = `meta_pgbackup_dst_${suffix}`;
+const urlForDb = (dbName) => {
+  const next = new URL(baseUrl);
+  next.pathname = `/${dbName}`;
+  return next.toString();
+};
+const admin = new Client({ connectionString: urlForDb('postgres') });
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-pgbackup-roundtrip-'));
+const backupFile = path.join(tempDir, 'staging.pgbackup.json');
+const tamperedFile = path.join(tempDir, 'tampered.pgbackup.json');
+const results = [];
+const check = (name, detail) => {
+  results.push({ name, status: 'PASS', detail });
+  console.log(`[PASS] ${name}${detail ? ` — ${detail}` : ''}`);
+};
+
+async function applySchema(databaseUrl, seed = true) {
+  const repo = createV3PostgresRepository({
+    connectionString: databaseUrl,
+    env: { ...process.env, DATABASE_URL: databaseUrl, DATABASE_SSL_REJECT_UNAUTHORIZED: 'false' },
+  });
+  if (!repo) throw new Error('Could not create V3 repository');
+  try {
+    await repo.migrateVersioned();
+  } finally {
+    await repo.close();
+  }
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    for (const statement of MCP_POSTGRES_MIGRATIONS) await client.query(statement);
+    await client.query(OWNER_SESSION_SCHEMA);
+    if (!seed) return;
+    await client.query(`INSERT INTO orion_token_usage_daily (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count)
+      VALUES ('2026-12-31', 'synthetic-model', 120, 80, 5, 2)`);
+    await client.query(`INSERT INTO automation_rules (id, name, kind, enabled, paused, config_json)
+      VALUES ('rule-synthetic-1', 'Regra sintética', 'custom_routine', TRUE, FALSE, '{"timezone":"America/Sao_Paulo","hour":9}'::jsonb)`);
+    await client.query(`INSERT INTO automation_control (key, value_json)
+      VALUES ('kill_switch', '{"active":false,"reason":"synthetic"}'::jsonb)`);
+    await client.query(`INSERT INTO backup_snapshots_meta (id, sha256, byte_size, schema_version, account_id, label, domains_json, integrity_status)
+      VALUES ('bkp-synthetic', $1, 1234, 2, 'synthetic-account', 'Roundtrip QA', '["missions","habits"]'::jsonb, 'verified')`, ['a'.repeat(64)]);
+    await client.query(`INSERT INTO mcp_policies (domain, policy) VALUES ('tasks', 'read_only') ON CONFLICT (domain) DO UPDATE SET policy = EXCLUDED.policy`);
+    await client.query(`INSERT INTO meta_owner_sessions (id, owner_subject, token_hash, expires_at)
+      VALUES ('00000000-0000-4000-8000-000000000001', 'synthetic-owner', $1, NOW() + INTERVAL '1 hour')`, ['b'.repeat(64)]);
+  } finally {
+    await client.end();
+  }
+}
+
+async function tableCounts(databaseUrl) {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const result = await client.query(`SELECT table_schema, table_name FROM information_schema.tables
+      WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog','information_schema')
+      ORDER BY table_schema, table_name`);
+    const counts = {};
+    for (const row of result.rows) {
+      const qual = `"${row.table_schema}"."${row.table_name}"`;
+      const count = await client.query(`SELECT COUNT(*)::int AS count FROM ${qual}`);
+      counts[`${row.table_schema}.${row.table_name}`] = Number(count.rows[0].count);
+    }
+    return counts;
+  } finally {
+    await client.end();
+  }
+}
+
+try {
+  await admin.connect();
+  await admin.query(`CREATE DATABASE "${sourceDb}"`);
+  await admin.query(`CREATE DATABASE "${targetDb}"`);
+  const sourceUrl = urlForDb(sourceDb);
+  const targetUrl = urlForDb(targetDb);
+  await applySchema(sourceUrl, true);
+  await applySchema(targetUrl, false);
+
+  const sourceCountsBefore = await tableCounts(sourceUrl);
+  const created = await createPgBackup({ databaseUrl: sourceUrl, passphrase, outputFile: backupFile, label: 'roundtrip-qa' });
+  check('Backup lógico criptografado criado', `${created.tables.length} tabelas, ${created.totalRows} linhas, ${created.bytes} bytes, SHA-256 ${created.ciphertextSha256.slice(0, 12)}…`);
+  const envelope = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+  const rawText = fs.readFileSync(backupFile, 'utf8');
+  if (rawText.includes('Regra sintética') || rawText.includes('synthetic-owner') || rawText.includes('Roundtrip QA')) {
+    throw new Error('plaintext synthetic data leaked into encrypted backup');
+  }
+  check('Envelope não contém dados sintéticos em texto claro', `formato=${envelope.format}, algoritmo=${envelope.algorithm}`);
+
+  let wrongPassRejected = false;
+  try { decryptPgEnvelope(envelope, 'Wrong-Passphrase-2026!'); } catch { wrongPassRejected = true; }
+  if (!wrongPassRejected) throw new Error('wrong passphrase was accepted');
+  check('Senha incorreta rejeitada', 'AES-256-GCM auth tag inválido');
+
+  const tampered = JSON.parse(JSON.stringify(envelope));
+  const mid = Math.floor(tampered.ciphertextBase64.length / 2);
+  tampered.ciphertextBase64 = tampered.ciphertextBase64.slice(0, mid) + (tampered.ciphertextBase64[mid] === 'A' ? 'B' : 'A') + tampered.ciphertextBase64.slice(mid + 1);
+  fs.writeFileSync(tamperedFile, JSON.stringify(tampered));
+  let tamperRejected = false;
+  try { await restorePgBackup({ databaseUrl: targetUrl, passphrase, inputFile: tamperedFile }); } catch { tamperRejected = true; }
+  if (!tamperRejected) throw new Error('tampered backup was accepted');
+  check('Arquivo adulterado rejeitado', 'checksum/auth tag inválidos');
+
+  // Target is schema-empty except for the migration-seeded mcp_snapshot_revision row.
+  const restored = await restorePgBackup({ databaseUrl: targetUrl, passphrase, inputFile: backupFile, allowNonEmpty: true });
+  check('Restauração em banco limpo com verificação por tabela', `${restored.tables.length} tabelas, ${restored.totalRows} linhas, digests idênticos`);
+  const targetCounts = await tableCounts(targetUrl);
+  for (const [table, count] of Object.entries(restored.tables.reduce((acc, item) => ({ ...acc, [item.table]: item.rowCount }), {}))) {
+    if (targetCounts[table] !== count || sourceCountsBefore[table] !== count) {
+      throw new Error(`row count mismatch for ${table}: source=${sourceCountsBefore[table]} target=${targetCounts[table]} restored=${count}`);
+    }
+  }
+  check('Contagens de origem e destino coincidem', 'todas as tabelas do backup conferidas');
+
+  let nonEmptyRejected = false;
+  try { await restorePgBackup({ databaseUrl: targetUrl, passphrase, inputFile: backupFile }); } catch (error) {
+    nonEmptyRejected = String(error instanceof Error ? error.message : error).includes('TARGET_NOT_EMPTY');
+  }
+  if (!nonEmptyRejected) throw new Error('restore into non-empty target was not rejected');
+  check('Restauração recusada em destino não vazio', 'TARGET_NOT_EMPTY sem --allow-non-empty');
+
+  const output = {
+    ok: true,
+    finishedAt: new Date().toISOString(),
+    backupFileBytes: fs.statSync(backupFile).size,
+    ciphertextSha256: envelope.ciphertextSha256,
+    tables: restored.tables.map((item) => item.table),
+    totalRows: restored.totalRows,
+    results,
+  };
+  fs.writeFileSync(path.join(tempDir, 'report.json'), JSON.stringify(output, null, 2));
+  console.log(`PG backup roundtrip: ${results.length}/${results.length} PASS`);
+  console.log(`Evidence: ${path.join(tempDir, 'report.json')}`);
+} catch (error) {
+  console.error(`PG backup roundtrip failed: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+} finally {
+  await admin.query(`DROP DATABASE IF EXISTS "${sourceDb}" WITH (FORCE)`).catch(() => {});
+  await admin.query(`DROP DATABASE IF EXISTS "${targetDb}" WITH (FORCE)`).catch(() => {});
+  await admin.end().catch(() => {});
+}

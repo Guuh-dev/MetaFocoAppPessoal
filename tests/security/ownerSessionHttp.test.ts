@@ -96,6 +96,24 @@ test('misconfigured owner mode is fail closed and never falls back to API key', 
 });
 
 
+test('explicit trusted proxy hop count accepts Render-style forwarded HTTPS', async () => {
+  await runServer(
+    { ...baseEnv, META_OWNER_TRUST_PROXY_IPS: '', META_OWNER_TRUST_PROXY_HOPS: '1' },
+    async (url, state) => {
+      const login = await fetch(`${url}/api/auth/session`, {
+        method: 'POST',
+        headers: { ...forwarded, Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: 'owner-id-token' }),
+      });
+      assert.equal(login.status, 200);
+      const cookieHeader = (login.headers.get('set-cookie') || '').split(';')[0];
+      assert.equal((await fetch(`${url}/api/auth/session`, { headers: { ...forwarded, Cookie: cookieHeader } })).status, 200);
+      assert.equal((await fetch(`${url}/api/auth/session`, { method: 'DELETE', headers: { ...forwarded, Cookie: cookieHeader, Origin: origin } })).status, 200);
+      assert.equal(state.revoked, true);
+    },
+  );
+});
+
 test('untrusted forwarded protocol does not bypass HTTPS', async () => {
   await runServer({ ...baseEnv, META_OWNER_TRUST_PROXY_IPS: '' }, async (url) => {
     const res = await fetch(`${url}/api/auth/session`, { method: 'POST', headers: { ...forwarded, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: 'owner-id-token' }) });

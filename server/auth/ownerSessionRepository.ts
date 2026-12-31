@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
-/** These primitives are not connected to authentication middleware. */
+/** Minimal query surface used by the owner-session repository and middleware. */
 export interface SessionQuery {
   query<Row = Record<string, unknown>>(sql: string, values?: unknown[]): Promise<{ rows: Row[]; rowCount?: number | null }>;
 }
