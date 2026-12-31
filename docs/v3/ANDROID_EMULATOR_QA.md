@@ -32,10 +32,19 @@ o aparelho.
 7. **Credencial:** configurada via CDP no diálogo real do app (vai para o Keystore
    nativo); o script confirma `API key configurada: sim` e os probes
    `/api/health` e `/api/finance/summary` em HTTP 200 sem imprimir a chave.
-8. **Maestro:** fluxos em `maestro/qa/` (onboarding, navegação, Orion, workspaces,
-   persistência, teclado).
-9. **Evidências:** screenshots, JUnit XML, `native-checks.json`, `dumpsys` de janela/
-   atividades/memória/GPU e Logcat sanitizado como artefatos (7 dias).
+8. **Maestro:** fluxos em `maestro/qa/` para onboarding, navegação, Orion e teclado.
+   A imagem API 34 traz WebView 113, que não expõe placeholders de input ao
+   UIAutomator; por isso os fluxos de formulário (workspaces, CRUD e persistência)
+   rodam em `scripts/qa/emulator-functional.mjs` via CDP cru (`Runtime.evaluate`),
+   e as verificações nativas em `scripts/qa/emulator-native-checks.mjs` usam o
+   mesmo cliente CDP, sem depender do Playwright.
+9. **Estabilidade do emulador:** o emulador 37.x com SwiftShader GLES crasha ao
+   renderizar WebView (SIGSEGV); o workflow fixa o build 13823996 (36.1.9) e usa
+   `-gpu swangle_indirect`. A permissão `POST_NOTIFICATIONS` do app QA é
+   pré-concedida para o diálogo do sistema não cobrir o onboarding.
+10. **Evidências:** screenshots, JUnit XML, `functional-results.json`,
+    `native-checks.json`, `dumpsys` de janela/atividades/memória/GPU e Logcat
+    sanitizado como artefatos (7 dias).
 
 ## Acionamento controlado
 
