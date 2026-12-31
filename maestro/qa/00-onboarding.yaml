@@ -4,26 +4,44 @@ appId: app.metafoco.android.v3debug
 # Asserts BUG-001 regression: the global dock must never render during onboarding.
 - launchApp:
     clearState: true
-- assertVisible: "Come.ar agora"
+- extendedWaitUntil:
+    visible: "Come.ar agora"
+    timeout: 30000
 - assertNotVisible: "Insights"
 - takeScreenshot: "onboarding-01-welcome"
 - tapOn: "Come.ar agora"
-- assertVisible: "Qual .*nome.*"
+- extendedWaitUntil:
+    visible: "Qual .*nome.*"
+    timeout: 30000
 - takeScreenshot: "onboarding-02-name"
 # The name input is auto-focused on step 2; older system WebViews do not expose
 # placeholders to UIAutomator, so type directly instead of tapping the hint.
 - inputText: "QA Emulador"
 - hideKeyboard
 - tapOn: "Continuar"
+- extendedWaitUntil:
+    visible: "Configurar depois"
+    timeout: 30000
 - assertNotVisible: "Insights"
 - tapOn: "Configurar depois"
+- extendedWaitUntil:
+    visible: "Continuar"
+    timeout: 30000
 - assertNotVisible: "Insights"
 - takeScreenshot: "onboarding-04-attributes"
 - tapOn: "Continuar"
+- extendedWaitUntil:
+    visible: "Continuar"
+    timeout: 30000
 - assertNotVisible: "Insights"
 - tapOn: "Continuar"
+- extendedWaitUntil:
+    visible: "Entrar no META"
+    timeout: 30000
 - assertNotVisible: "Insights"
 - takeScreenshot: "onboarding-06-final"
 - tapOn: "Entrar no META"
-- assertVisible: "Hoje"
+- extendedWaitUntil:
+    visible: "Hoje"
+    timeout: 30000
 - takeScreenshot: "onboarding-07-home"
