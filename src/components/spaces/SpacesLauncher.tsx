@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUpRight,
+  BookOpen,
+  Command as CommandIcon,
+  Plug,
   RefreshCw,
   Star,
   X,
@@ -35,6 +38,7 @@ export interface SpacesLauncherProps {
   favoriteSpaces?: SpaceId[];
   onToggleFavorite?: (space: SpaceId) => void;
   onSelectSpace: (space: SpaceId) => void;
+  onNavigateHash?: (hash: string) => void;
   onClose: () => void;
 }
 
@@ -59,6 +63,7 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
   favoriteSpaces,
   onToggleFavorite,
   onSelectSpace,
+  onNavigateHash,
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -299,6 +304,87 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
 
         {errorMessage && (
           <WorkspaceErrorBanner message={errorMessage} onRetry={() => void loadLiveMetrics()} />
+        )}
+
+        {onNavigateHash && (
+          <section aria-label="Central e integrações" className="space-y-3">
+            <div className="flex items-center justify-between px-0.5">
+              <h2 className="text-sm font-semibold">Central &amp; Integrações</h2>
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Acesso rápido
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <button
+                type="button"
+                data-testid="space-utility-command"
+                onClick={() => onNavigateHash('#v3-command')}
+                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
+              >
+                <span
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  <CommandIcon size={16} />
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="text-sm font-semibold flex items-center gap-1.5">
+                    Command Center
+                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
+                  </span>
+                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    Briefing, prioridades e visão geral
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="space-utility-integrations"
+                onClick={() => onNavigateHash('#v3-integrations')}
+                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
+              >
+                <span
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                  style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}
+                >
+                  <Plug size={16} />
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="text-sm font-semibold flex items-center gap-1.5">
+                    Integrações
+                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
+                  </span>
+                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    Conectores, permissões e serviços
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="space-utility-library"
+                onClick={() => onNavigateHash('#v3-library')}
+                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
+              >
+                <span
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                  style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }}
+                >
+                  <BookOpen size={16} />
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="text-sm font-semibold flex items-center gap-1.5">
+                    Biblioteca de Conhecimento
+                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
+                  </span>
+                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    Knowledge Library · memórias e referências
+                  </span>
+                </span>
+              </button>
+            </div>
+          </section>
         )}
 
         {/* Favoritos Grid */}

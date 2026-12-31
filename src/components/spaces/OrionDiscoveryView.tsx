@@ -108,14 +108,23 @@ function proposeMemoriesFromPrompt(rawText: string): ProposedMemoryDraft[] {
   });
 }
 
-export const OrionDiscoveryView: React.FC<SpaceWorkspaceProps> = ({
+interface OrionDiscoveryViewProps extends SpaceWorkspaceProps {
+  initialTab?: DiscoveryTab;
+}
+
+export const OrionDiscoveryView: React.FC<OrionDiscoveryViewProps> = ({
+  initialTab = 'guided',
   onBack,
   onClose,
   onSelectSpace,
   favoriteSpaces,
   onToggleFavorite,
 }) => {
-  const [activeTab, setActiveTab] = useState<DiscoveryTab>('guided');
+  const [activeTab, setActiveTab] = useState<DiscoveryTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

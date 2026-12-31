@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
-import { Award, CalendarDays, LayoutGrid, MessageCircle, TrendingUp } from 'lucide-react';
+import { Award, CalendarDays, LayoutGrid, Layers, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
 import {
   BOTTOM_NAV_TAB_ORDER,
@@ -18,14 +18,16 @@ const TAB_PILL_TRANSITION = {
   ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
 };
 
+export type BottomNavTarget = TabId | 'spaces';
+
 interface BottomNavProps {
   activeTab: TabId;
-  onSelectTab: (tab: TabId) => void;
+  onSelectTab: (tab: BottomNavTarget) => void;
   hidden?: boolean;
 }
 
 const TABS: {
-  id: TabId;
+  id: BottomNavTarget;
   label: string;
   icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
 }[] = [
@@ -34,6 +36,7 @@ const TABS: {
   { id: 'rpg', label: 'RPG', icon: Award },
   { id: 'week', label: 'Semana', icon: CalendarDays },
   { id: 'insights', label: 'Insights', icon: TrendingUp },
+  { id: 'spaces', label: 'Espaços', icon: Layers },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -49,7 +52,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const prevTabRef = useRef<TabId>(activeTab);
   const flightDirectionRef = useRef<TabDirection>(0);
   const lastTrackWidthRef = useRef<number>(0);
-  const pointerHandledTabRef = useRef<TabId | null>(null);
+  const pointerHandledTabRef = useRef<BottomNavTarget | null>(null);
 
   if (prevTabRef.current !== activeTab) {
     flightDirectionRef.current = resolveTabDirection(prevTabRef.current, activeTab);
@@ -134,7 +137,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <div
           ref={trackRef}
           data-testid="bottom-nav-track"
-          className="relative grid grid-cols-5 items-center h-[46px]"
+          className="relative grid grid-cols-6 items-center h-[46px]"
         >
           {trackWidth > 0 && hasDockTab && (
             <span

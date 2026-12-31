@@ -8,6 +8,7 @@ import {
   FileText,
   Gamepad2,
   Home,
+  Layers,
   Pin,
   PinOff,
   Plug,
@@ -42,6 +43,7 @@ export interface ChatSidebarDrawerProps {
   onOpenCalendarConnect: () => void;
   onOpenProfile?: () => void;
   onNavigateTab?: (tab: TabId) => void;
+  onOpenSpaces?: () => void;
   onRevokeAlwaysAllow: () => void;
   pendingMcpApprovals?: number;
   brandTitle?: string;
@@ -134,6 +136,7 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
   onOpenCalendarConnect,
   onOpenProfile,
   onNavigateTab,
+  onOpenSpaces,
   pendingMcpApprovals = 0,
   brandTitle = 'Orion',
   pinnedChatIds,
@@ -212,12 +215,13 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
   const newChatBtnFg = isDarkMode ? '#141413' : '#FAF8F5';
 
   const metaTabs: ReadonlyArray<{
-    id: TabId;
+    id: TabId | 'spaces';
     label: string;
     icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
     badge?: number;
   }> = [
     { id: 'home', label: 'Hoje', icon: Home },
+    { id: 'spaces', label: 'Espaços V3', icon: Layers },
     { id: 'week', label: 'Semana', icon: CalendarDays },
     { id: 'insights', label: 'Insights', icon: BarChart3 },
     { id: 'rpg', label: 'Loja & RPG', icon: Gamepad2 },
@@ -502,7 +506,11 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
                           key={id}
                           type="button"
                           onClick={() => {
-                            onNavigateTab(id);
+                            if (id === 'spaces') {
+                              onOpenSpaces?.();
+                            } else {
+                              onNavigateTab?.(id);
+                            }
                             onClose();
                           }}
                           className="w-full min-h-[40px] px-2.5 rounded-[11px] flex items-center justify-between gap-2 text-left text-[14.5px] font-normal transition-colors active:opacity-75"

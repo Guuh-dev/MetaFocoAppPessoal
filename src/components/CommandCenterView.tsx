@@ -2,14 +2,17 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
+  BookOpen,
   Briefcase,
   ChevronRight,
   Code2,
+  Compass,
   GraduationCap,
   HeartPulse,
   LayoutGrid,
   ListChecks,
   Loader2,
+  Plug,
   RefreshCw,
   Search,
   Sparkles,
@@ -60,6 +63,12 @@ function getActionIcon(hashTarget: string): React.ReactNode {
       return <Briefcase size={15} />;
     case '#v3-health':
       return <HeartPulse size={15} />;
+    case '#v3-discovery':
+      return <Compass size={15} />;
+    case '#v3-library':
+      return <BookOpen size={15} />;
+    case '#v3-integrations':
+      return <Plug size={15} />;
     case '#v3-objectives':
     default:
       return <Target size={15} />;
@@ -185,6 +194,9 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     { id: 'qs_biz', label: 'Negócios', hash: '#v3-business', icon: <Briefcase size={13} /> },
     { id: 'qs_hea', label: 'Saúde', hash: '#v3-health', icon: <HeartPulse size={13} /> },
     { id: 'qs_obj', label: 'Objetivos', hash: '#v3-objectives', icon: <Target size={13} /> },
+    { id: 'qs_disc', label: 'Orion Discovery', hash: '#v3-discovery', icon: <Compass size={13} /> },
+    { id: 'qs_lib', label: 'Biblioteca', hash: '#v3-library', icon: <BookOpen size={13} /> },
+    { id: 'qs_int', label: 'Integrações', hash: '#v3-integrations', icon: <Plug size={13} /> },
   ];
 
   const handleAskSubmit = (e: React.FormEvent) => {

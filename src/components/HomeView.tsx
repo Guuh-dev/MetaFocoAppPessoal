@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Coins,
+  Layers,
   Moon,
   Plus,
   Shield,
@@ -82,6 +83,7 @@ interface HomeViewProps {
   onOpenFocus: (mission?: Mission) => void;
   onGoToShop: () => void;
   onGoToWeek: () => void;
+  onOpenSpaces?: () => void;
   onToggleMission: (missionId: string) => void;
   onSelectMission: (mission: Mission) => void;
   onToggleHabit: (habitId: string) => void;
@@ -103,6 +105,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenFocus,
   onGoToShop,
   onGoToWeek,
+  onOpenSpaces,
   onToggleMission,
   onSelectMission,
   onToggleHabit,
@@ -408,6 +411,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
         }}
         className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 py-0.5 will-change-transform"
       >
+        {onOpenSpaces && (
+          <motion.button
+            type="button"
+            data-testid="home-open-spaces"
+            onClick={onOpenSpaces}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+            transition={prefersReducedMotion ? { duration: 0.01 } : EXPRESSIVE_SPATIAL_SPRING}
+            className="meta-glass-pill min-h-[40px] pl-1.5 pr-2.5 sm:min-h-[42px] sm:pl-2 sm:pr-3.5 rounded-full shrink-0 flex items-center gap-1.5 border text-[11.5px] sm:text-[12.5px] font-semibold transition-transform active:scale-[0.97] whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--glass-accent-soft, var(--pastel-lavender-bg))',
+              borderColor: 'var(--glass-accent, var(--glass-rim-side, var(--border-subtle)))',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.34)), 0 6px 16px var(--glass-accent-soft, rgba(0, 0, 0, 0.08))',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span
+              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--glass-accent, var(--pastel-lavender-fg))',
+                color: 'var(--glass-accent-fg, var(--bg-app))',
+              }}
+              aria-hidden="true"
+            >
+              <Layers size={13} strokeWidth={2.3} />
+            </span>
+            Espaços
+          </motion.button>
+        )}
+
         <motion.button
           type="button"
           onClick={() => onOpenNewMission(todayStr)}

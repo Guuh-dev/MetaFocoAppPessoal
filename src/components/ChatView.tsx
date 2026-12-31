@@ -200,6 +200,7 @@ interface ChatViewProps {
   onOpenCalendarConnect: () => void;
   onOpenProfile?: () => void;
   onNavigateTab?: (tab: TabId) => void;
+  onOpenSpaces?: () => void;
   onConsumePendingOrionPrompt?: () => void;
   pendingMcpApprovals?: number;
 }
@@ -450,6 +451,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenCalendarConnect,
   onOpenProfile,
   onNavigateTab,
+  onOpenSpaces,
   onConsumePendingOrionPrompt,
   pendingMcpApprovals = 0,
 }) => {
@@ -3393,6 +3395,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onOpenCalendarConnect={onOpenCalendarConnect}
         onOpenProfile={onOpenProfile}
         onNavigateTab={onNavigateTab}
+        onOpenSpaces={onOpenSpaces}
         onRevokeAlwaysAllow={onRevokeAlwaysAllowCalendar}
         onOpenSearchAll={() => {
           setSidebarOpen(false);

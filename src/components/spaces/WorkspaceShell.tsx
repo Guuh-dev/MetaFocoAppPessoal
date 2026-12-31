@@ -101,8 +101,8 @@ export const SPACE_DEFINITIONS: readonly SpaceDefinition[] = [
   },
   {
     id: 'discovery',
-    label: 'Meu Universo',
-    subtitle: 'Interesses, contexto pessoal e biblioteca',
+    label: 'Orion Discovery',
+    subtitle: 'Meu Universo: interesses, contexto e biblioteca de conhecimento',
     hashRoute: '#v3-discovery',
     badgeBg: 'var(--pastel-lavender-bg)',
     badgeFg: 'var(--pastel-lavender-fg)',

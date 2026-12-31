@@ -458,6 +458,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [spacesLauncherOpen, setSpacesLauncherOpen] = useState(false);
   const [activeSpace, setActiveSpace] = useState<SpaceId | null>(null);
+  const [discoveryInitialTab, setDiscoveryInitialTab] = useState<'guided' | 'library' | 'research'>('guided');
   const [favoriteSpaces, setFavoriteSpaces] = useState<SpaceId[]>(() => {
     try {
       const raw = window.localStorage.getItem('meta_favorite_spaces_v1');
@@ -503,6 +504,12 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     window.location.hash = `#v3-${space}`;
   }, []);
 
+  const openSpacesLauncher = useCallback(() => {
+    closeAllV3Surfaces();
+    clearV3Hash();
+    setSpacesLauncherOpen(true);
+  }, [closeAllV3Surfaces, clearV3Hash]);
+
   // Global Ctrl+K / Cmd+K shortcut for Command Palette
   useEffect(() => {
     const handleShortcut = (e: KeyboardEvent) => {
@@ -534,8 +541,13 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       } else if (hash === '#v3-spaces' || hash === '#v3-hub') {
         closeAllV3Surfaces();
         setSpacesLauncherOpen(true);
+      } else if (hash === '#v3-library') {
+        closeAllV3Surfaces();
+        setDiscoveryInitialTab('library');
+        setActiveSpace('discovery');
       } else if (spaceMap[hash]) {
         closeAllV3Surfaces();
+        if (spaceMap[hash] === 'discovery') setDiscoveryInitialTab('guided');
         setActiveSpace(spaceMap[hash]);
       } else if (hash === '#v3-rpg') {
         closeAllV3Surfaces();
@@ -2443,7 +2455,11 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     handleSelectTab('chat');
   };
 
-  const handleSelectTab = (nextTab: TabId, skipScroll = false) => {
+  const handleSelectTab = (nextTab: TabId | 'spaces', skipScroll = false) => {
+    if (nextTab === 'spaces') {
+      openSpacesLauncher();
+      return;
+    }
     if (nextTab === activeTab) return;
     setTabDirection(resolveTabDirection(activeTab, nextTab));
     setActiveTab(nextTab);
@@ -2701,6 +2717,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                   }}
                   onGoToShop={openShopFromHome}
                   onGoToWeek={() => handleSelectTab('week')}
+                  onOpenSpaces={openSpacesLauncher}
                   onToggleMission={handleToggleMission}
                   onSelectMission={(mission) => {
                     setEditingMission(mission);
@@ -2870,6 +2887,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                         setProfileModalOpen(true);
                       }}
                       onNavigateTab={handleSelectTab}
+                      onOpenSpaces={openSpacesLauncher}
                       onConsumePendingOrionPrompt={() =>
                         setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
                       }
@@ -3150,6 +3168,9 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         favoriteSpaces={favoriteSpaces}
         onToggleFavorite={handleToggleFavoriteSpace}
         onSelectSpace={navigateToSpace}
+        onNavigateHash={(hash) => {
+          window.location.hash = hash;
+        }}
         onClose={() => {
           setSpacesLauncherOpen(false);
           clearV3Hash();
@@ -3242,6 +3263,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       )}
       {activeSpace === 'discovery' && (
         <OrionDiscoveryView
+          initialTab={discoveryInitialTab}
           onBack={() => {
             window.location.hash = '#v3-spaces';
           }}
