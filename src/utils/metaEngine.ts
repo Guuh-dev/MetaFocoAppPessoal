@@ -520,6 +520,9 @@ export function validateBackupState(raw: unknown): AppState | null {
       ...(typeof obj.profile.focusEndAlertEnabled === 'boolean'
         ? { focusEndAlertEnabled: obj.profile.focusEndAlertEnabled }
         : {}),
+      ...(obj.profile.chatResponseFont === 'sans' || obj.profile.chatResponseFont === 'serif'
+        ? { chatResponseFont: obj.profile.chatResponseFont }
+        : {}),
       weeklyReviewReminderEnabled:
         typeof obj.profile.weeklyReviewReminderEnabled === 'boolean'
           ? obj.profile.weeklyReviewReminderEnabled

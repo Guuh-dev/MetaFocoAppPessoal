@@ -49,6 +49,21 @@ test('lossy normalization preserves the original for recovery', () => {
 });
 
 
+test('chat response font preference survives reload without entering recovery', () => {
+  const initial = createNewUserInitialState(new Date('2025-01-01T00:00:00Z'));
+  for (const chatResponseFont of ['sans', 'serif'] as const) {
+    const original = {
+      ...initial,
+      profile: { ...initial.profile, chatResponseFont },
+    };
+    const result = readInitialState(storage({ [STORAGE_KEY]: JSON.stringify(original) }));
+    assert.equal(result.status, 'ready');
+    if (result.status === 'ready') {
+      assert.equal(result.state.profile.chatResponseFont, chatResponseFont);
+    }
+  }
+});
+
 test('opening state preserves collections beyond former size limits', () => {
   const initial = createNewUserInitialState(new Date('2025-01-01T00:00:00Z'));
   const original = {
