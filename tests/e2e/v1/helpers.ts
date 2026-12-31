@@ -400,6 +400,25 @@ async function waitForServerHealth(
   );
 }
 
+const DEFAULT_SERVER_START_TIMEOUT_MS = 20_000;
+const MAX_LOCAL_QA_SERVER_START_TIMEOUT_MS = 60_000;
+
+export function resolveServerStartTimeoutMs(explicitTimeoutMs?: number): number {
+  if (explicitTimeoutMs !== undefined) {
+    return explicitTimeoutMs;
+  }
+  const isCi = process.env.CI === 'true' || process.env.CI === '1';
+  const raw = process.env.META_QA_SERVER_START_TIMEOUT_MS;
+  if (isCi || !raw) {
+    return DEFAULT_SERVER_START_TIMEOUT_MS;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_SERVER_START_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(parsed), MAX_LOCAL_QA_SERVER_START_TIMEOUT_MS);
+}
+
 export async function startV1Server(
   options?: V1ServerOptions,
 ): Promise<V1ServerHandle> {
@@ -589,7 +608,7 @@ export async function startV1Server(
   process.once('exit', exitFailsafe);
 
   try {
-    await waitForServerHealth(baseUrl, child, getLogs, options?.timeoutMs ?? 20_000);
+    await waitForServerHealth(baseUrl, child, getLogs, options?.timeoutMs ?? resolveServerStartTimeoutMs());
   } catch (err: unknown) {
     process.removeListener('exit', exitFailsafe);
     await stopInternal();
