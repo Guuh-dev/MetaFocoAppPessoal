@@ -267,7 +267,7 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
             }}
           >
             {/* Top-left Editorial Serif Brand Header (00:44 & 00:49) */}
-            <div className="px-5 pt-[max(1.35rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between">
+            <div className="px-5 pt-[calc(var(--sat)+1.1rem)] pb-3 flex items-center justify-between">
               <h2
                 className="text-[26px] font-medium tracking-[-0.02em] leading-none"
                 style={{ fontFamily: 'var(--font-editorial)', color: primaryText }}
@@ -545,7 +545,7 @@ const ChatSidebarDrawerComponent: React.FC<ChatSidebarDrawerProps> = ({
 
             {/* Bottom Sticky Bar: Circular 40px Settings (left) & Circular 40px New Chat (right) (00:44 & 00:49) */}
             <div
-              className="px-4 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between"
+              className="px-4 pt-2.5 pb-[calc(var(--sab)+0.85rem)] border-t flex items-center justify-between"
               style={{ borderColor: drawerBorder }}
             >
               <button

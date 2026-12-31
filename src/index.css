@@ -6,6 +6,12 @@
   color-scheme: light;
   --font-interface: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-editorial: 'Newsreader', Georgia, serif;
+  /* Shared safe-area tokens: Capacitor 8 SystemBars injects --safe-area-inset-*;
+     env() is the fallback for browsers / WebView >= 140. */
+  --sat: max(0px, var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --sar: max(0px, var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+  --sab: max(0px, var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --sal: max(0px, var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
   --bg-outer: #EFECE6;
   --bg-claude-shell: #EFECE6;
   --bg-app: #FAF8F5;
@@ -924,6 +930,36 @@ a.meta-glass-card {
 [data-theme="glass"] .meta-glass-dock {
   backdrop-filter: blur(20px) saturate(165%);
   -webkit-backdrop-filter: blur(20px) saturate(165%);
+}
+
+/* Galaxy A16 / mobile performance: static dock blur is expensive over scrolling
+   surfaces; keep the dock opaque instead of reprocessing the backdrop per frame. */
+@media (max-width: 767px) {
+  [data-theme="glass"] .meta-glass-dock,
+  [data-theme="glass"] .meta-glass-sidebar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  [data-theme="glass"] .meta-glass-dock {
+    background-color: var(--glass-surface-strong);
+  }
+}
+
+.meta-global-dock {
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-meta-sheet-open="true"] .meta-global-dock,
+html[data-meta-modal-open="true"] .meta-global-dock {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 16px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meta-global-dock {
+    transition: none !important;
+  }
 }
 
 [data-theme="glass"] .meta-glass-surface,

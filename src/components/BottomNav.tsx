@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Award, CalendarDays, LayoutGrid, Layers, MessageCircle, TrendingUp } from 'lucide-react';
 import type { TabId } from '../types/meta';
+import { triggerDockHaptic } from '../services/nativeBridge';
 import {
-  BOTTOM_NAV_TAB_ORDER,
   type TabDirection,
   computeSlidingPillBounds,
-  getBottomNavTabIndex,
   resolvePillEdgeTransitions,
   resolveTabDirection,
 } from '../utils/tabNavigationHelpers';
@@ -18,10 +17,18 @@ const TAB_PILL_TRANSITION = {
   ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
 };
 
+export const DOCK_MORPH_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.9,
+};
+
 export type BottomNavTarget = TabId | 'spaces';
 
 interface BottomNavProps {
   activeTab: TabId;
+  activeTarget?: BottomNavTarget;
   onSelectTab: (tab: BottomNavTarget) => void;
   hidden?: boolean;
 }
@@ -41,6 +48,7 @@ const TABS: {
 
 export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
+  activeTarget,
   onSelectTab,
   hidden = false,
 }) => {
@@ -107,13 +115,19 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     return null;
   }
 
-  const hasDockTab = BOTTOM_NAV_TAB_ORDER.includes(activeTab);
-  const activeIndex = getBottomNavTabIndex(activeTab);
+  const effectiveTarget = activeTarget ?? activeTab;
+  const rawActiveIndex = TABS.findIndex((tab) => tab.id === effectiveTarget);
+  const hasDockTab = rawActiveIndex >= 0;
+  const activeIndex = Math.max(0, rawActiveIndex);
   const pillBounds = computeSlidingPillBounds({
     trackWidth,
     tabCount: TABS.length,
     activeIndex,
   });
+  const selectTab = (tab: BottomNavTarget) => {
+    void triggerDockHaptic();
+    onSelectTab(tab);
+  };
   const edgeTransitions = resolvePillEdgeTransitions({
     direction: flightDirectionRef.current,
     prefersReducedMotion,
@@ -123,10 +137,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav
       aria-label="Navegação principal"
-      className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none px-4 pb-[max(0.85rem,calc(env(safe-area-inset-bottom,0px)+0.55rem))]"
+      className="meta-global-dock fixed bottom-0 left-0 right-0 z-[90] flex justify-center pointer-events-none px-3 pb-[max(0.65rem,calc(var(--sab)+0.5rem))]"
     >
-      <div
-        className="meta-glass-dock w-full max-w-[358px] pointer-events-auto rounded-full border p-[5px] transition-colors duration-200"
+      <motion.div
+        layoutId="meta-primary-dock-capsule"
+        layout
+        transition={prefersReducedMotion ? { duration: 0.01 } : DOCK_MORPH_SPRING}
+        className="meta-glass-dock w-full max-w-[420px] pointer-events-auto rounded-full border p-[5px]"
         style={{
           backgroundColor: 'var(--glass-dock-bg, var(--glass-surface-strong, var(--nav-dock-bg)))',
           borderColor: 'var(--glass-rim-side, var(--nav-dock-border))',
@@ -137,7 +154,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <div
           ref={trackRef}
           data-testid="bottom-nav-track"
-          className="relative grid grid-cols-6 items-center h-[46px]"
+          className="relative grid grid-cols-6 items-center h-[54px]"
         >
           {trackWidth > 0 && hasDockTab && (
             <span
@@ -160,7 +177,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
           {TABS.map((tab) => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+            const isActive = effectiveTarget === tab.id;
             return (
               <button
                 key={tab.id}
@@ -170,7 +187,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                     event.currentTarget.dataset.pressed = 'true';
                     pointerHandledTabRef.current = tab.id;
                     if (!isActive) {
-                      onSelectTab(tab.id);
+                      selectTab(tab.id);
                     }
                   }
                 }}
@@ -179,7 +196,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                     pointerHandledTabRef.current = null;
                     return;
                   }
-                  onSelectTab(tab.id);
+                  selectTab(tab.id);
                 }}
                 onPointerUp={(event) => event.currentTarget.removeAttribute('data-pressed')}
                 onPointerCancel={(event) => {
@@ -192,7 +209,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 aria-label={tab.label}
                 title={tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className="meta-nav-tab relative z-10 flex items-center justify-center h-full rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
+                className="meta-nav-tab relative z-10 flex flex-col items-center justify-center gap-0.5 h-full min-w-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   color: isActive
                     ? 'var(--glass-accent-fg, var(--nav-dock-pill-fg))'
@@ -206,11 +223,17 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 >
                   <Icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
                 </span>
+                <span
+                  className="max-w-full truncate text-[9.5px] font-semibold leading-none tracking-[-0.01em]"
+                  aria-hidden="true"
+                >
+                  {tab.label}
+                </span>
               </button>
             );
           })}
         </div>
-      </div>
+      </motion.div>
     </nav>
   );
 };

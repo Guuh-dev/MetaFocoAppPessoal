@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import { ArrowLeft } from 'lucide-react';
 
 export type ClaudeSubTabId = 'chat' | 'projects' | 'code' | 'artifacts';
 
@@ -7,10 +8,18 @@ export interface ClaudeBottomTabsProps {
   activeSubTab: ClaudeSubTabId;
   onSelectSubTab: (tab: ClaudeSubTabId) => void;
   onHaptic?: () => void;
+  onBack?: () => void;
   hidden?: boolean;
   badges?: Partial<Record<ClaudeSubTabId, number>>;
   className?: string;
 }
+
+const DOCK_MORPH_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.9,
+};
 
 /**
  * Liquid Glass Floating Dock Pill (580ms) spring preset from meta-favorites-v2.json:
@@ -207,6 +216,7 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
   activeSubTab,
   onSelectSubTab,
   onHaptic,
+  onBack,
   hidden = false,
   badges,
   className = '',
@@ -225,25 +235,53 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
   return (
     <nav
       aria-label="Navegação inferior do Orion"
-      className={`w-full shrink-0 select-none px-3 pt-2 pb-[max(0.55rem,env(safe-area-inset-bottom))] ${className}`}
+      className={`w-full shrink-0 select-none px-3 pt-2 pb-[max(0.65rem,calc(var(--sab)+0.5rem))] ${className}`}
       style={{
         backgroundColor: 'var(--claude-shell-outer, #000000)',
       }}
     >
-      {/* Concentric Liquid Glass Floating Dock Capsule (54px height, 5px/6px padding, 5-theme tokens) */}
-      <div
-        role="tablist"
-        aria-label="Seções do Orion"
-        className="meta-glass-dock relative mx-auto grid h-[54px] w-full max-w-[348px] grid-cols-4 items-center rounded-full px-1.5 py-[5px]"
-        style={{
-          backgroundColor:
-            'var(--glass-surface, var(--claude-pill-surface, #1A1A19))',
-          border:
-            '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
-          boxShadow:
-            'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), inset 0 -1px 0 var(--glass-rim-side, rgba(255,255,255,0.06)), var(--glass-shadow, 0 10px 26px rgba(0,0,0,0.34))',
-        }}
-      >
+      <div className="mx-auto flex w-full max-w-[348px] items-center justify-center gap-2">
+        {onBack && (
+          <motion.button
+            type="button"
+            onClick={onBack}
+            aria-label="Voltar para a tela anterior"
+            title="Voltar"
+            initial={prefersReducedMotion ? false : { opacity: 0, x: -8, scale: 0.92 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0, x: -8, scale: 0.92 }}
+            transition={prefersReducedMotion ? { duration: 0.08 } : DOCK_MORPH_SPRING}
+            className="meta-glass-dock inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-[var(--glass-accent)] active:scale-[0.96]"
+            style={{
+              backgroundColor: 'var(--glass-dock-bg, var(--glass-surface-strong, var(--claude-pill-surface, #1A1A19)))',
+              borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+              color: 'var(--text-primary)',
+              boxShadow:
+                'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), var(--glass-shadow, 0 10px 26px rgba(0,0,0,0.34))',
+            }}
+          >
+            <ArrowLeft size={18} strokeWidth={2} />
+          </motion.button>
+        )}
+
+        {/* Concentric Liquid Glass Floating Dock Capsule (54px height, 5px/6px padding, 5-theme tokens) */}
+        <motion.div
+          layoutId="meta-primary-dock-capsule"
+          layout
+          role="tablist"
+          aria-label="Seções do Orion"
+          transition={prefersReducedMotion ? { duration: 0.01 } : DOCK_MORPH_SPRING}
+          className="meta-glass-dock relative grid h-[54px] min-w-0 flex-1 grid-cols-4 items-center rounded-full px-1.5 py-[5px]"
+          style={{
+            maxWidth: onBack ? 280 : 348,
+            backgroundColor:
+              'var(--glass-surface, var(--claude-pill-surface, #1A1A19))',
+            border:
+              '1px solid var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.1)))',
+            boxShadow:
+              'inset 0 1px 0 var(--glass-specular, rgba(255,255,255,0.22)), inset 0 -1px 0 var(--glass-rim-side, rgba(255,255,255,0.06)), var(--glass-shadow, 0 10px 26px rgba(0,0,0,0.34))',
+          }}
+        >
         {/* Pure GPU-composited Liquid Glass Active Pill (580ms spring, zero layout thrashing) */}
         <div
           aria-hidden="true"
@@ -318,6 +356,7 @@ const ClaudeBottomTabsInner: React.FC<ClaudeBottomTabsProps> = ({
             </button>
           );
         })}
+        </motion.div>
       </div>
     </nav>
   );

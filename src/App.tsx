@@ -5,7 +5,7 @@
 import { Activity, type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { createChatThreadSyncQueue, mergeLoadedChatMessages } from './utils/chatThreadSyncQueue';
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Crown, Plug, WifiOff } from 'lucide-react';
 import {
   META_EASE,
@@ -124,10 +124,10 @@ import {
   subscribeOrionMemories,
   updateChatThreadMetaInCloud,
 } from './services/orionCloudService';
-import { BottomNav } from './components/BottomNav';
+import { BottomNav, type BottomNavTarget } from './components/BottomNav';
 import { HomeView } from './components/HomeView';
 import { MissionModal } from './components/MissionModal';
-import { hideNativeSplash, setupNativeBridge, syncNativeTheme } from './services/nativeBridge';
+import { hideNativeSplash, setupNativeBridge, syncNativeTheme, triggerDockHaptic } from './services/nativeBridge';
 import { syncWidgetSnapshot } from './services/widgetSync';
 import { syncNativeNotifications } from './services/nativeNotifications';
 import {
@@ -450,6 +450,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     });
   }
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [chatVisited, setChatVisited] = useState(false);
   const [v3HubOpen, setV3HubOpen] = useState(false);
   const [v3HubTab, setV3HubTab] = useState<'finance' | 'study' | 'dev' | 'business' | 'health' | 'objectives' | 'integrations'>('integrations');
   const [v3OverlayOpen, setV3OverlayOpen] = useState(false);
@@ -459,6 +460,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const [spacesLauncherOpen, setSpacesLauncherOpen] = useState(false);
   const [activeSpace, setActiveSpace] = useState<SpaceId | null>(null);
   const [discoveryInitialTab, setDiscoveryInitialTab] = useState<'guided' | 'library' | 'research'>('guided');
+  const orionReturnTabRef = useRef<TabId>('home');
   const [favoriteSpaces, setFavoriteSpaces] = useState<SpaceId[]>(() => {
     try {
       const raw = window.localStorage.getItem('meta_favorite_spaces_v1');
@@ -509,6 +511,18 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     clearV3Hash();
     setSpacesLauncherOpen(true);
   }, [closeAllV3Surfaces, clearV3Hash]);
+
+  const handleOrionBack = useCallback(() => {
+    const target = orionReturnTabRef.current || 'home';
+    orionReturnTabRef.current = 'home';
+    void triggerDockHaptic();
+    setTabDirection(resolveTabDirection('chat', target));
+    setActiveTab(target);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'chat') setChatVisited(true);
+  }, [activeTab]);
 
   // Global Ctrl+K / Cmd+K shortcut for Command Palette
   useEffect(() => {
@@ -855,9 +869,42 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     state.profile.weeklyReviewReminderEnabled,
   ]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    const blockingModalOpen =
+      focusModalOpen ||
+      aiModalOpen ||
+      missionModalOpen ||
+      profileModalOpen ||
+      attrModalOpen ||
+      rewardModalOpen ||
+      habitModalOpen ||
+      calendarModalOpen ||
+      whatsappModalOpen ||
+      commandPaletteOpen ||
+      replayOnboardingOpen;
+    root.dataset.metaModalOpen = blockingModalOpen ? 'true' : 'false';
+    return () => {
+      delete root.dataset.metaModalOpen;
+    };
+  }, [
+    focusModalOpen,
+    aiModalOpen,
+    missionModalOpen,
+    profileModalOpen,
+    attrModalOpen,
+    rewardModalOpen,
+    habitModalOpen,
+    calendarModalOpen,
+    whatsappModalOpen,
+    commandPaletteOpen,
+    replayOnboardingOpen,
+  ]);
+
   const nativeBackRef = useRef<() => boolean>(() => false);
   nativeBackRef.current = () => {
     const closers: Array<[boolean, () => void]> = [
+      [commandPaletteOpen, () => setCommandPaletteOpen(false)],
       [focusModalOpen, () => setFocusModalOpen(false)],
       [aiModalOpen, () => setAiModalOpen(false)],
       [missionModalOpen, () => setMissionModalOpen(false)],
@@ -865,11 +912,44 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       [attrModalOpen, () => setAttrModalOpen(false)],
       [rewardModalOpen, () => setRewardModalOpen(false)],
       [habitModalOpen, () => setHabitModalOpen(false)],
+      [whatsappModalOpen, () => setWhatsappModalOpen(false)],
       [calendarModalOpen, () => setCalendarModalOpen(false)],
     ];
     const open = closers.find(([isOpen]) => isOpen);
     if (open) {
       open[1]();
+      return true;
+    }
+    if (typeof document !== 'undefined' && document.documentElement.dataset.metaSheetOpen === 'true') {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      return true;
+    }
+    if (activeTab === 'chat') {
+      handleOrionBack();
+      return true;
+    }
+    if (commandCenterOpen) {
+      setCommandCenterOpen(false);
+      clearV3Hash();
+      return true;
+    }
+    if (activeSpace) {
+      openSpacesLauncher();
+      return true;
+    }
+    if (spacesLauncherOpen) {
+      setSpacesLauncherOpen(false);
+      clearV3Hash();
+      return true;
+    }
+    if (v3HubOpen) {
+      setV3HubOpen(false);
+      clearV3Hash();
+      return true;
+    }
+    if (v3OverlayOpen) {
+      setV3OverlayOpen(false);
+      clearV3Hash();
       return true;
     }
     if (activeTab !== 'home') {
@@ -2461,6 +2541,32 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       return;
     }
     if (nextTab === activeTab) return;
+    if (nextTab === 'chat') {
+      if (activeTab !== 'chat') {
+        orionReturnTabRef.current = activeTab;
+      }
+      setTabDirection(resolveTabDirection(activeTab, nextTab));
+      setActiveTab(nextTab);
+      if (!skipScroll && typeof window !== 'undefined' && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+      return;
+    }
+    // Leaving Orion via another global destination ends its contextual return stack.
+    if (activeTab === 'chat') {
+      orionReturnTabRef.current = 'home';
+    }
+    // Other global destinations always bring the base tab forward; V3 surfaces close.
+    if (
+      activeSpace ||
+      spacesLauncherOpen ||
+      commandCenterOpen ||
+      v3HubOpen ||
+      v3OverlayOpen
+    ) {
+      closeAllV3Surfaces();
+      clearV3Hash();
+    }
     setTabDirection(resolveTabDirection(activeTab, nextTab));
     setActiveTab(nextTab);
     if (!skipScroll && typeof window !== 'undefined' && window.scrollY > 0) {
@@ -2507,9 +2613,15 @@ function MetaApp({ initialState }: { initialState: AppState }) {
 
   const isNativeApp = Capacitor.isNativePlatform();
   const isGlassTheme = resolvedTheme === 'glass';
+  const hasV3Surface = Boolean(
+    activeSpace || spacesLauncherOpen || commandCenterOpen || v3HubOpen || v3OverlayOpen,
+  );
+  const dockActiveTarget: BottomNavTarget = hasV3Surface ? 'spaces' : activeTab;
+  const hideV3SurfacesForChat = activeTab === 'chat' && hasV3Surface;
 
   return (
     <MotionConfig reducedMotion="user">
+    <LayoutGroup id="meta-primary-dock">
     {cloudSyncFailed && (
       <div
         role="alert"
@@ -2609,7 +2721,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.36, ease: META_EASE }}
-              className={`mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2 ${
+              className={`mx-5 mt-[max(0.75rem,var(--sat))] rounded-full px-3.5 py-2 text-[12px] font-semibold flex items-center justify-center gap-2 ${
                 isGlassTheme ? 'meta-glass-pill border' : ''
               }`}
               style={{
@@ -2651,7 +2763,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
             {pendingMcpApprovals > 0 && activeTab !== 'mcp' && (
               <div
                 role="status"
-                className={`mx-5 mt-[max(0.75rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-3 ${
+                className={`mx-5 mt-[max(0.75rem,var(--sat))] rounded-[16px] px-3.5 py-2.5 border flex items-center justify-between gap-3 ${
                   isGlassTheme ? 'meta-glass-surface' : ''
                 }`}
                 style={{
@@ -2687,8 +2799,8 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                 activeTab === 'chat'
                   ? 'p-0'
                   : isOnline && !(pendingMcpApprovals > 0 && activeTab !== 'mcp')
-                    ? 'px-5 pt-[max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))]'
-                    : 'px-5 pt-3'
+                    ? 'px-5 pt-[max(1rem,var(--sat))]'
+                    : 'px-5 pt-[max(0.75rem,var(--sat))]'
               }
             >
               <RetainedTab key={`home-${workspaceRevision}`} visible={activeTab === 'home'} direction={tabDirection}>
@@ -2814,14 +2926,13 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                 </Suspense>
               </RetainedTab>
 
-              {(activeTab === 'chat' || activeTab === 'mcp') && (
+              {chatVisited && (
+                <div style={{ display: activeTab === 'chat' ? undefined : 'none' }}>
                 <motion.div
-                  key={activeTab}
                   initial={tabMotionProps.initial}
                   animate={tabMotionProps.animate}
                   transition={tabMotionProps.transition}
                 >
-                  {activeTab === 'chat' ? (
                     <Suspense fallback={<div className="min-h-[45vh] flex items-center justify-center text-sm" style={{ color: 'var(--text-secondary)' }} role="status">Abrindo Orion…</div>}>
                     <ChatView
                       state={state}
@@ -2888,36 +2999,40 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                       }}
                       onNavigateTab={handleSelectTab}
                       onOpenSpaces={openSpacesLauncher}
+                      onOrionBack={handleOrionBack}
                       onConsumePendingOrionPrompt={() =>
                         setState((prev) => ({ ...prev, pendingOrionPrompt: null }))
                       }
                       pendingMcpApprovals={pendingMcpApprovals}
                     />
                     </Suspense>
-                  ) : (
-                    <Suspense fallback={null}>
-                      <McpView
-                        onBack={() => handleSelectTab('home')}
-                        onSyncNow={syncWorkspaceWithMcp}
-                        onApplyPendingOps={applyMcpPendingOps}
-                        onPendingCountChange={setPendingMcpApprovals}
-                        onOpenSettings={() => {
-                          setProfileSection('general');
-                          setProfileModalOpen(true);
-                        }}
-                        onNotify={showToast}
-                      />
-                    </Suspense>
-                  )}
+                </motion.div>
+                </div>
+              )}
+              {activeTab === 'mcp' && (
+                <motion.div
+                  key="mcp"
+                  initial={tabMotionProps.initial}
+                  animate={tabMotionProps.animate}
+                  transition={tabMotionProps.transition}
+                >
+                  <Suspense fallback={null}>
+                    <McpView
+                      onBack={() => handleSelectTab('home')}
+                      onSyncNow={syncWorkspaceWithMcp}
+                      onApplyPendingOps={applyMcpPendingOps}
+                      onPendingCountChange={setPendingMcpApprovals}
+                      onOpenSettings={() => {
+                        setProfileSection('general');
+                        setProfileModalOpen(true);
+                      }}
+                      onNotify={showToast}
+                    />
+                  </Suspense>
                 </motion.div>
               )}
             </main>
 
-            <BottomNav
-              activeTab={activeTab}
-              onSelectTab={handleSelectTab}
-              hidden={activeTab === 'chat'}
-            />
           </>
         )}
 
@@ -2933,7 +3048,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
               exit={{ opacity: 0, y: -14, scale: 0.96 }}
               transition={SPRING_SNAPPY}
               aria-live="polite"
-              className="fixed top-[max(1rem,var(--safe-area-inset-top,env(safe-area-inset-top)))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left meta-glass-surface"
+              className="fixed top-[max(1rem,var(--sat))] left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2.5rem)] max-w-[390px] rounded-[20px] px-4 py-3 border shadow-xl flex items-center gap-3 text-left meta-glass-surface"
               style={{
                 backgroundColor: 'var(--glass-dock-bg, var(--bg-card))',
                 borderColor: levelUpBanner.rankColor,
@@ -3163,6 +3278,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         onDisconnected={() => setWhatsappConnectedLabel(null)}
       />
 
+      <div style={{ display: hideV3SurfacesForChat ? 'none' : 'contents' }}>
       <SpacesLauncher
         open={spacesLauncherOpen}
         favoriteSpaces={favoriteSpaces}
@@ -3316,6 +3432,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
           handleSelectTab('chat');
         }}
       />
+      </div>
 
       <CommandPalette
         open={commandPaletteOpen}
@@ -3331,6 +3448,13 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         }}
       />
       </Suspense>
+
+      <BottomNav
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        hidden={activeTab === 'chat'}
+        activeTarget={dockActiveTarget}
+      />
 
       <AttributeModal
         open={attrModalOpen}
@@ -3356,6 +3480,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         onDeleteHabit={handleDeleteHabit}
       />
     </div>
+    </LayoutGroup>
     </MotionConfig>
   );
 }

@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
+  ArrowLeft,
   BookOpen,
   Brain,
   CalendarPlus,
@@ -201,6 +202,7 @@ interface ChatViewProps {
   onOpenProfile?: () => void;
   onNavigateTab?: (tab: TabId) => void;
   onOpenSpaces?: () => void;
+  onOrionBack?: () => void;
   onConsumePendingOrionPrompt?: () => void;
   pendingMcpApprovals?: number;
 }
@@ -452,6 +454,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenProfile,
   onNavigateTab,
   onOpenSpaces,
+  onOrionBack,
   onConsumePendingOrionPrompt,
   pendingMcpApprovals = 0,
 }) => {
@@ -2305,20 +2308,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {activeSubTab === 'chat' && (
         <div className="relative flex flex-1 min-h-0 w-full flex-col">
           {/* Native Claude Mobile Top Chrome on Outer #000000 Shell (00:00, 00:08-00:10) */}
-          <header className="shrink-0 flex items-center justify-between gap-2.5 px-3.5 pt-[max(0.65rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px))] pb-2.5">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir barra de chats e memória do Orion"
-              className="meta-glass-pill meta-press-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
-                borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <ClaudeHamburgerIcon size={18} />
-            </button>
+          <header className="shrink-0 flex items-center justify-between gap-2.5 px-3.5 pt-[calc(var(--sat)+0.65rem)] pb-2.5">
+            <div className="flex shrink-0 items-center gap-1.5">
+              {hideBottomTabs && onOrionBack && (
+                <button
+                  type="button"
+                  onClick={onOrionBack}
+                  aria-label="Voltar para a tela anterior"
+                  className="meta-glass-pill meta-press-tactile flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                  style={{
+                    backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                    borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <ArrowLeft size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Abrir barra de chats e memória do Orion"
+                className="meta-glass-pill meta-press-tactile flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
+                  borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <ClaudeHamburgerIcon size={18} />
+              </button>
+            </div>
 
             {messages.length > 0 && !isAnonymousMode ? (
               <span
@@ -3331,6 +3351,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Native Claude Mobile 4-Tab Bottom Bar on Outer #000000 Shell (00:00, 00:19, 00:31, 00:35) */}
       <ClaudeBottomTabs
         activeSubTab={activeSubTab}
+        onBack={onOrionBack}
         onSelectSubTab={(nextSubTab) => {
           setShowQuickMenu(false);
           setActiveSubTab(nextSubTab);
@@ -3510,7 +3531,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               animate={{ y: 0, opacity: 1 }}
               exit={prefersReducedMotion ? undefined : { y: 28, opacity: 0 }}
               transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_DRAWER}
-              className="meta-glass-surface relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] space-y-3"
+              className="meta-glass-surface relative w-full md:max-w-[430px] rounded-t-[24px] border-t px-5 pt-4 pb-[calc(var(--sab)+1.5rem)] space-y-3"
               style={{
                 backgroundColor: 'var(--claude-sheet-bg, #171716)',
                 borderColor: 'var(--glass-rim-side, var(--claude-border, rgba(255,255,255,0.08)))',

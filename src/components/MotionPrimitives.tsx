@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
@@ -262,6 +262,36 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
 }) => {
   const isNativeApp = Capacitor.isNativePlatform();
   const reducedMotion = useReducedMotion();
+  const backdropClickRef = useRef(onBackdropClick);
+  backdropClickRef.current = onBackdropClick;
+
+  // Mark open sheets globally so the persistent global dock can retreat behind
+  // truly blocking modals, and let Android back / Escape dismiss the top sheet.
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const current = Number(root.dataset.metaSheetCount || '0');
+    root.dataset.metaSheetCount = String(current + 1);
+    root.dataset.metaSheetOpen = 'true';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && backdropClickRef.current) {
+        event.preventDefault();
+        backdropClickRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      const next = Math.max(0, Number(root.dataset.metaSheetCount || '1') - 1);
+      if (next <= 0) {
+        delete root.dataset.metaSheetCount;
+        delete root.dataset.metaSheetOpen;
+      } else {
+        root.dataset.metaSheetCount = String(next);
+      }
+    };
+  }, [open]);
+
   const panelTransition = reducedMotion ? { duration: 0 } : ORION_SHEET_TRANSITION;
   const resolvedSheetStyle: React.CSSProperties = {
     backgroundColor: 'var(--claude-sheet-bg, var(--bg-sheet, var(--bg-app)))',
@@ -272,8 +302,8 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   const resolvedSheetClassName =
     sheetClassName ??
     (isNativeApp
-      ? 'w-full max-h-[90dvh] overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4'
-      : 'w-full md:max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4');
+      ? 'w-full max-h-[90dvh] overflow-y-auto rounded-t-[28px] p-5 pb-[max(1.5rem,calc(var(--sab)+1rem))] space-y-4'
+      : 'w-full md:max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-[28px] md:rounded-[28px] p-5 pb-[max(1.5rem,calc(var(--sab)+1rem))] space-y-4');
 
   return (
     <AnimatePresence>
