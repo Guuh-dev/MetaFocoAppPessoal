@@ -1,0 +1,409 @@
+name: META 3.0 QA - Android Emulator (Manual, Isolated)
+
+# Device-independent Android QA: boots a hardware-accelerated Android emulator on
+# a GitHub-hosted Linux runner, installs the isolated QA APK (v3debug), runs the
+# synthetic local backend + PostgreSQL, executes Maestro flows and uploads
+# screenshots, sanitized logcat and reports. Never touches production, never
+# publishes releases or OTA, never enables billing.
+#
+# Not equivalent to physical Galaxy A16 homologation: real haptics, biometrics,
+# real hardware sensors and the physical WebView remain pending.
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: "Android API level (Maestro supports 29-34)"
+        required: true
+        default: "34"
+        type: choice
+        options:
+          - "34"
+          - "33"
+          - "31"
+      run_maestro:
+        description: "Run Maestro UI flows"
+        required: true
+        default: true
+        type: boolean
+  # workflow_dispatch is unavailable until a workflow exists on the default branch.
+  # This controlled push trigger runs the same isolated QA only from
+  # recovery/v3-termux-qa and only when emulator-QA files change.
+  push:
+    branches:
+      - recovery/v3-termux-qa
+    paths:
+      - ".github/workflows/android-emulator-qa.yml"
+      - "scripts/qa/android-emulator-qa.sh"
+      - "scripts/qa/emulator-cdp.mjs"
+      - "scripts/qa/emulator-configure.mjs"
+      - "scripts/qa/emulator-native-checks.mjs"
+      - "scripts/qa/run-qa-backend.mjs"
+      - "maestro/qa/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-android-emulator-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Synthetic QA-only Firebase web config (not production, not a secret).
+  QA_FIREBASE_ENV: staging
+  QA_FIREBASE_PROJECT_ID: meta-qa-ci-synthetic
+  QA_FIREBASE_API_KEY: synthetic-qa-public-client-key
+  QA_FIREBASE_AUTH_DOMAIN: meta-qa-ci-synthetic.firebaseapp.com
+  QA_FIREBASE_APP_ID: 1:0:web:syntheticqa000000
+  QA_FIREBASE_FIRESTORE_DATABASE_ID: "(default)"
+  QA_FIREBASE_STORAGE_BUCKET: meta-qa-ci-synthetic.appspot.com
+  QA_FIREBASE_MESSAGING_SENDER_ID: "0"
+  # QA-only: WebView on http://localhost talks to the runner backend via adb reverse.
+  CAPACITOR_ANDROID_SCHEME: http
+  VITE_QA_DIAGNOSTICS: "1"
+  # Public certificate fingerprint only (not a secret); pins persistent QA signing.
+  QA_EXPECTED_CERT_SHA256: f2057296dbeb01ad65929c1bf2646483c51a999a9ab6af7fb1b823e3a5862bae
+  QA_BACKEND_URL: http://localhost:4406
+
+jobs:
+  android-emulator-qa:
+    name: META QA Emulator (v3debug, isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: meta_qa
+          POSTGRES_PASSWORD: meta_qa_local_password
+          POSTGRES_DB: meta_mcp_test
+        ports:
+          - 54399:5432
+        options: >-
+          --health-cmd "pg_isready -U meta_qa -d meta_mcp_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Enable KVM for hardware-accelerated emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Setup Bun 1.4.0
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Install required Android SDK packages (preinstalled ubuntu-latest SDK)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_ROOT"
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [[ -z "$SDKMGR" ]]; then
+            SDKMGR="$(find "$SDK_ROOT/cmdline-tools" -type f -path '*/bin/sdkmanager' 2>/dev/null | sort -V | tail -1)"
+          fi
+          test -x "$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Generate ephemeral QA backend key (never printed)
+        run: |
+          KEY="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEY"
+          echo "QA_API_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Validate QA invariants
+        run: |
+          set -euo pipefail
+          node scripts/release-check.mjs
+          test "$(node -p "require('./package.json').version")" = "2.0.0"
+          grep -q "META_APP_VERSION = '2.0.0'" src/constants/release.ts
+          grep -Eq 'versionCode[[:space:]]+2$' android/app/build.gradle
+          grep -q 'versionName "2.0.0"' android/app/build.gradle
+          grep -q 'applicationIdSuffix ".v3debug"' android/app/build.gradle
+          grep -q 'android:usesCleartextTraffic="false"' android/app/src/main/AndroidManifest.xml
+          grep -q '<base-config cleartextTrafficPermitted="false" />' android/app/src/debug/res/xml/meta_debug_network_security_config.xml
+          grep -q '<domain includeSubdomains="false">localhost</domain>' android/app/src/debug/res/xml/meta_debug_network_security_config.xml
+          test ! -f android/app/google-services.json
+          echo "QA invariants valid: package=app.metafoco.android.v3debug app=2.0.0 OTA guarded"
+
+      - name: Install dependencies from official lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Validate Firebase QA config fails closed against production
+        env:
+          VITE_FIREBASE_ENV: ${{ env.QA_FIREBASE_ENV }}
+          VITE_FIREBASE_PROJECT_ID: ${{ env.QA_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ env.QA_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ env.QA_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ env.QA_FIREBASE_APP_ID }}
+          VITE_FIREBASE_FIRESTORE_DATABASE_ID: ${{ env.QA_FIREBASE_FIRESTORE_DATABASE_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ env.QA_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ env.QA_FIREBASE_MESSAGING_SENDER_ID }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/firebase-qa-check.ts" <<'TS'
+          import fs from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          import path from 'node:path';
+
+          async function main() {
+            const production = JSON.parse(fs.readFileSync('firebase-applet-config.json', 'utf8'));
+            const mod = await import(pathToFileURL(path.resolve('src/services/firebaseConfig.ts')).href);
+            const resolved = mod.resolveFirebaseConfig(process.env, production);
+            const expected = process.env.VITE_FIREBASE_PROJECT_ID;
+            if (
+              resolved.env !== 'staging' ||
+              resolved.source !== 'env' ||
+              !expected ||
+              resolved.config.projectId !== expected ||
+              resolved.config.projectId === production.projectId
+            ) {
+              console.error('Firebase QA isolation failed:', resolved.env, resolved.source, resolved.config.projectId);
+              process.exit(1);
+            }
+            let rejectedProductionProject = false;
+            try {
+              mod.resolveFirebaseConfig(
+                { ...process.env, VITE_FIREBASE_ENV: 'staging', VITE_FIREBASE_PROJECT_ID: production.projectId },
+                production,
+              );
+            } catch (error) {
+              rejectedProductionProject = String(error instanceof Error ? error.message : error).includes(
+                'FIREBASE_STAGING_MUST_BE_ISOLATED',
+              );
+            }
+            if (!rejectedProductionProject) {
+              console.error('Firebase QA isolation failed: production project was not rejected');
+              process.exit(1);
+            }
+            console.log(`Firebase QA isolation OK: env=${resolved.env} source=${resolved.source} project=${resolved.config.projectId} (production project rejected)`);
+          }
+
+          main().catch((error) => {
+            console.error(error instanceof Error ? error.message : String(error));
+            process.exit(1);
+          });
+          TS
+          npx tsx "$RUNNER_TEMP/firebase-qa-check.ts"
+
+      - name: Build isolated QA web bundle
+        env:
+          VITE_FIREBASE_ENV: ${{ env.QA_FIREBASE_ENV }}
+          VITE_FIREBASE_PROJECT_ID: ${{ env.QA_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ env.QA_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ env.QA_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ env.QA_FIREBASE_APP_ID }}
+          VITE_FIREBASE_FIRESTORE_DATABASE_ID: ${{ env.QA_FIREBASE_FIRESTORE_DATABASE_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ env.QA_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ env.QA_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_API_BASE_URL: ${{ env.QA_BACKEND_URL }}
+        run: |
+          set -euo pipefail
+          # Runner-only QA hardening; the working tree is restored on exit and nothing is committed.
+          cp firebase-applet-config.json "$RUNNER_TEMP/firebase-applet-config.production.json"
+          cp src/services/otaService.ts "$RUNNER_TEMP/otaService.ts"
+          restore_qa_build_inputs() {
+            cp "$RUNNER_TEMP/firebase-applet-config.production.json" firebase-applet-config.json
+            cp "$RUNNER_TEMP/otaService.ts" src/services/otaService.ts
+          }
+          trap restore_qa_build_inputs EXIT
+          node <<'NODE'
+          const fs = require('node:fs');
+          const qaFallback = {
+            projectId: 'meta-qa-ci-disabled-fallback',
+            appId: '1:0:web:disabledfallback',
+            apiKey: 'synthetic-disabled-fallback-key',
+            authDomain: 'disabled-fallback.invalid',
+            firestoreDatabaseId: '(default)',
+            storageBucket: '',
+            messagingSenderId: '',
+            measurementId: '',
+            oAuthClientId: '',
+            recaptchaSiteKey: '',
+          };
+          fs.writeFileSync('firebase-applet-config.json', JSON.stringify(qaFallback, null, 2));
+          let ota = fs.readFileSync('src/services/otaService.ts', 'utf8');
+          const repoLiteral = "const DEFAULT_GITHUB_OTA_REPO = 'Guuh-dev/MetaFocoAppPessoal';";
+          if (!ota.includes(repoLiteral)) throw new Error('OTA default repo literal not found');
+          ota = ota.replace(repoLiteral, "const DEFAULT_GITHUB_OTA_REPO = 'qa-ota-disabled.invalid';");
+          for (const signature of [
+            'export async function fetchOtaManifest(',
+            'export async function applyOtaUpdate(',
+          ]) {
+            const start = ota.indexOf(signature);
+            if (start < 0) throw new Error(`OTA function not found: ${signature}`);
+            const brace = ota.indexOf('{', start);
+            ota =
+              ota.slice(0, brace + 1) +
+              "\n  throw new Error('OTA_DISABLED_IN_QA_BUILD: este APK de QA isolado não consulta nem aplica OTA.');\n" +
+              ota.slice(brace + 1);
+          }
+          fs.writeFileSync('src/services/otaService.ts', ota);
+          NODE
+          npm run build
+          bash scripts/post-build-check.sh dist
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const assert = (cond, msg) => { if (!cond) { console.error('QA build isolation failed: ' + msg); process.exit(1); } };
+          const prod = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'firebase-applet-config.production.json'), 'utf8'));
+          const assetsDir = path.resolve('dist/assets');
+          let blob = '';
+          for (const file of fs.readdirSync(assetsDir)) {
+            if (file.endsWith('.js')) blob += fs.readFileSync(path.join(assetsDir, file), 'utf8');
+          }
+          assert(blob.includes(process.env.VITE_FIREBASE_PROJECT_ID), 'QA Firebase project missing from bundle');
+          assert(blob.includes(process.env.VITE_API_BASE_URL), 'QA loopback backend URL missing from bundle');
+          assert(blob.includes('OTA_DISABLED_IN_QA_BUILD'), 'OTA QA guard missing from bundle');
+          for (const value of [prod.projectId, prod.apiKey, prod.authDomain, prod.appId]) {
+            if (value && value.length >= 6) assert(!blob.includes(value), 'production Firebase identifier leaked into QA bundle');
+          }
+          for (const forbidden of [
+            'Guuh-dev/MetaFocoAppPessoal',
+            'releases/download/ota-',
+            'metafocoapppessoal.onrender.com',
+            'generativelanguage.googleapis.com',
+          ]) {
+            assert(!blob.includes(forbidden), `production identifier present in QA bundle: ${forbidden}`);
+          }
+          console.log('QA bundle isolation verified: synthetic Firebase only, localhost backend, OTA disabled, no production identifiers');
+          NODE
+
+      - name: Capacitor sync Android
+        run: npx cap sync android
+
+      - name: Prepare persistent QA signing keystore (temporary, runner-only)
+        env:
+          QA_KEYSTORE_BASE64: ${{ secrets.QA_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${QA_KEYSTORE_BASE64:-}" ]]; then
+            echo "QA_ANDROID_KEYSTORE_BASE64 secret is required for persistent QA signing." >&2
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/meta-qa-v3debug.p12"
+          printf '%s' "$QA_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "QA_ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Gradle assembleDebug
+        env:
+          QA_ANDROID_STORE_PASSWORD: ${{ secrets.QA_ANDROID_STORE_PASSWORD }}
+          QA_ANDROID_KEY_ALIAS: ${{ secrets.QA_ANDROID_KEY_ALIAS }}
+          QA_ANDROID_KEY_PASSWORD: ${{ secrets.QA_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Verify APK identity and QA signature
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -1)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | grep -E '^package: ' | head -1
+          echo "$BADGING" | grep -q "name='app.metafoco.android.v3debug'"
+          echo "$BADGING" | grep -q "versionCode='2'"
+          echo "$BADGING" | grep -q "versionName='2.0.0'"
+          SIGNER_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
+          echo "$SIGNER_INFO" | grep -qi "certificate SHA-256 digest: ${QA_EXPECTED_CERT_SHA256}"
+          "$APKSIGNER" verify --verbose "$APK" >/dev/null
+          mkdir -p qa-apk
+          cp "$APK" "qa-apk/META-QA-v3debug-2.0.0.apk"
+          sha256sum qa-apk/META-QA-v3debug-2.0.0.apk
+
+      - name: Install Maestro CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Build server bundle and start synthetic QA backend
+        env:
+          DATABASE_URL: postgresql://meta_qa:meta_qa_local_password@127.0.0.1:54399/meta_mcp_test
+          META_API_KEY: ${{ env.QA_API_KEY }}
+          MCP_DATA_DIR: ${{ runner.temp }}/mcp-data
+          PORT: "4406"
+          NODE_ENV: production
+          CORS_ALLOWED_ORIGINS: http://localhost,http://127.0.0.1:4406
+        run: |
+          set -euo pipefail
+          npm run build:server
+          mkdir -p "$MCP_DATA_DIR"
+          nohup node scripts/qa/run-qa-backend.mjs > "$RUNNER_TEMP/qa-backend.log" 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS "http://127.0.0.1:4406/api/health" > "$RUNNER_TEMP/health.json"; then
+              cat "$RUNNER_TEMP/health.json"
+              echo "QA backend healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "QA backend failed to start" >&2
+          cat "$RUNNER_TEMP/qa-backend.log" >&2 || true
+          exit 1
+
+      - name: Boot emulator, configure app and run Maestro
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level || '34' }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          disable-animations: true
+          emulator-options: "-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none"
+          script: bash scripts/qa/android-emulator-qa.sh ${{ (inputs.run_maestro == false) && '--no-maestro' || '' }}
+
+      - name: Upload emulator QA evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: meta-android-emulator-qa-${{ github.run_number }}
+          path: emulator-artifacts/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload backend log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: meta-android-emulator-backend-${{ github.run_number }}
+          path: ${{ runner.temp }}/qa-backend.log
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Remove temporary QA signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/meta-qa-v3debug.p12"
