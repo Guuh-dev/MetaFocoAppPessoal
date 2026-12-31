@@ -3449,12 +3449,14 @@ function MetaApp({ initialState }: { initialState: AppState }) {
       />
       </Suspense>
 
-      <BottomNav
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        hidden={activeTab === 'chat'}
-        activeTarget={dockActiveTarget}
-      />
+      {!showOnboarding && (
+        <BottomNav
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          hidden={activeTab === 'chat'}
+          activeTarget={dockActiveTarget}
+        />
+      )}
 
       <AttributeModal
         open={attrModalOpen}
