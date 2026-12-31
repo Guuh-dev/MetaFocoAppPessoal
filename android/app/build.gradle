@@ -29,6 +29,17 @@ android {
                 keyPassword metaProp('ANDROID_KEY_PASSWORD')
             }
         }
+        // Persistent QA signing (debug variant only). Configured exclusively from
+        // CI environment variables; release signing above is untouched.
+        if (System.getenv('QA_ANDROID_KEYSTORE_PATH')) {
+            create('qaDebug') {
+                storeFile file(System.getenv('QA_ANDROID_KEYSTORE_PATH'))
+                storePassword System.getenv('QA_ANDROID_STORE_PASSWORD') ?: ''
+                keyAlias System.getenv('QA_ANDROID_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('QA_ANDROID_KEY_PASSWORD') ?: ''
+                storeType 'PKCS12'
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
@@ -39,6 +50,10 @@ android {
         debug {
             // Keep local QA installs isolated from the owner's installed META app.
             applicationIdSuffix ".v3debug"
+            def qaKsPath = System.getenv('QA_ANDROID_KEYSTORE_PATH')
+            if (qaKsPath) {
+                signingConfig signingConfigs.getByName('qaDebug')
+            }
         }
         release {
             minifyEnabled false
