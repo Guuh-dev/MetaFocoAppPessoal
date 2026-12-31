@@ -50,6 +50,10 @@ env:
   QA_FIREBASE_FIRESTORE_DATABASE_ID: "(default)"
   QA_FIREBASE_STORAGE_BUCKET: meta-qa-ci-synthetic.appspot.com
   QA_FIREBASE_MESSAGING_SENDER_ID: "0"
+  # QA-only: WebView on http://localhost talks to same-device http://localhost:4406
+  # without mixed-content ambiguity; exposes sanitized diagnostics panel.
+  CAPACITOR_ANDROID_SCHEME: http
+  VITE_QA_DIAGNOSTICS: "1"
 
 jobs:
   android-qa-apk:
@@ -102,11 +106,11 @@ jobs:
           QA_BACKEND_URL: ${{ inputs.qa_backend_url || 'http://localhost:4406' }}
         run: |
           set -euo pipefail
-          if [[ ! "$QA_BACKEND_URL" =~ ^http://localhost:([0-9]{1,5})$ ]]; then
-            echo "QA backend URL must be http://localhost:<port>; external hosts are forbidden." >&2
+          if [[ ! "$QA_BACKEND_URL" =~ ^http://(localhost|127\.0\.0\.1):([0-9]{1,5})$ ]]; then
+            echo "QA backend URL must be http://localhost:<port> or http://127.0.0.1:<port>; external hosts are forbidden." >&2
             exit 1
           fi
-          QA_PORT="${BASH_REMATCH[1]}"
+          QA_PORT="${BASH_REMATCH[2]}"
           if (( QA_PORT < 1 || QA_PORT > 65535 )); then
             echo "QA backend port out of range: $QA_PORT" >&2
             exit 1
@@ -124,7 +128,8 @@ jobs:
           grep -q 'android:usesCleartextTraffic="false"' android/app/src/main/AndroidManifest.xml
           grep -q '<base-config cleartextTrafficPermitted="false" />' android/app/src/debug/res/xml/meta_debug_network_security_config.xml
           grep -q '<domain includeSubdomains="false">localhost</domain>' android/app/src/debug/res/xml/meta_debug_network_security_config.xml
-          test "$(grep -c '<domain ' android/app/src/debug/res/xml/meta_debug_network_security_config.xml)" -eq 1
+          grep -q '<domain includeSubdomains="false">127.0.0.1</domain>' android/app/src/debug/res/xml/meta_debug_network_security_config.xml
+          test "$(grep -c '<domain ' android/app/src/debug/res/xml/meta_debug_network_security_config.xml)" -eq 2
 
           # No production Firebase/production backend secrets or google-services injection.
           test ! -f android/app/google-services.json
@@ -308,6 +313,7 @@ jobs:
           unzip -p "$APK" "assets/public/assets/*.js" > "$RUNNER_TEMP/apk-web-assets.js"
           grep -q "meta-qa-ci-synthetic" "$RUNNER_TEMP/apk-web-assets.js"
           grep -q "OTA_DISABLED_IN_QA_BUILD" "$RUNNER_TEMP/apk-web-assets.js"
+          grep -q "Diagnóstico QA" "$RUNNER_TEMP/apk-web-assets.js"
           if grep -qE "Guuh-dev/MetaFocoAppPessoal|releases/download/ota-|metafocoapppessoal\.onrender\.com|generativelanguage\.googleapis\.com" "$RUNNER_TEMP/apk-web-assets.js"; then
             echo "Production endpoint/identifier found in APK web assets" >&2
             exit 1
