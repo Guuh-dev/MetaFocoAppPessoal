@@ -257,14 +257,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ease: SPECULAR_CAPSULE_EASE,
             }}
             whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
-            aria-label={`Abrir perfil e configurações, Nível ${levelInfo.level}`}
+            aria-label={`Abrir perfil e configurações, Nv. ${levelInfo.level}`}
             className="meta-glass-pill h-11 px-3.5 rounded-full shrink-0 flex items-center justify-center border text-[13px] font-bold tabular-nums transition-transform active:scale-[0.97]"
             style={{
               backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',
               borderColor: 'var(--glass-rim-side, var(--border-subtle))',
               boxShadow:
                 'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.28)), 0 4px 14px rgba(0, 0, 0, 0.09)',
-              color: 'var(--glass-accent, var(--accent))',
+              color: 'var(--text-primary)',
             }}
           >
             Nv. {levelInfo.level}
@@ -409,7 +409,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           delay: prefersReducedMotion ? 0 : 0.06,
           ease: SPECULAR_CAPSULE_EASE,
         }}
-        className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 py-0.5 will-change-transform"
+        className="flex flex-wrap items-center gap-1.5 sm:gap-2 py-0.5 will-change-transform"
       >
         {onOpenSpaces && (
           <motion.button

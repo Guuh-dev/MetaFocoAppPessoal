@@ -339,7 +339,7 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                   key={tier.id}
                   type="button"
                   onClick={() => setInspectedRankId(tier.id)}
-                  aria-label={`Rank ${tier.name}, a partir do nível ${tier.minLevel}`}
+                  aria-label={`${tier.name} Nv. ${tier.minLevel}+ — Rank ${tier.name} a partir do nível ${tier.minLevel}`}
                   aria-pressed={isInspected}
                   className="rounded-[16px] py-2.5 px-2 flex flex-col items-center gap-1 border transition-transform duration-200 active:scale-[0.97] meta-press-tactile"
                   style={{
@@ -376,11 +376,15 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                     }}
                   >
                     {tier.name}
-                  </span>
+                  </span>{' '}
                   <span
                     className="text-[10px] tabular-nums"
                     style={{
-                      color: isInspected ? tier.primary : 'var(--text-muted)',
+                      color: isInspected
+                        ? isDarkOrGlass
+                          ? tier.primary
+                          : 'var(--text-primary)'
+                        : 'var(--text-muted)',
                     }}
                   >
                     Nv. {tier.minLevel}+
@@ -713,9 +717,11 @@ export const RpgShopView: React.FC<RpgShopViewProps> = ({
                       transition={CRITICALLY_DAMPED_SPRING}
                       onClick={() => handleTriggerRedeem(reward)}
                       aria-label={
-                        tier.canAfford
-                          ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
-                          : `Faltam ${tier.missingCoins} moedas para "${reward.title}"`
+                        justRedeemed
+                          ? `Resgatado! "${reward.title}"`
+                          : tier.canAfford
+                            ? `Resgatar "${reward.title}" por ${reward.cost} moedas`
+                            : `${reward.cost}m — faltam ${tier.missingCoins} moedas para "${reward.title}"`
                       }
                       className={`min-h-[40px] px-4 rounded-full text-[12.5px] font-semibold whitespace-nowrap tabular-nums shrink-0 flex items-center justify-center gap-1.5 border ${
                         justRedeemed

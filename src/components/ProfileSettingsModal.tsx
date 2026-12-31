@@ -836,7 +836,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                           Aa
                         </span>
                         <span className="text-[11.5px] font-semibold">{option.label}</span>
-                        <span className="text-[10px] opacity-75">{option.description}</span>
+                        <span className="text-[10px]">{option.description}</span>
                       </button>
                     );
                   })}
@@ -880,7 +880,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       <Monitor size={11} />
                       Automático
                     </span>
-                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                    <span
+                      className="block text-[10px] leading-tight"
+                      style={{ color: isAutoTheme ? 'var(--accent)' : 'var(--text-secondary)' }}
+                    >
                       {effectivePrefersLight ? 'Claro' : 'Escuro'} do sistema
                     </span>
                   </button>
@@ -926,7 +929,15 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       <Moon size={11} />
                       Escuro
                     </span>
-                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                    <span
+                      className="block text-[10px] leading-tight"
+                      style={{
+                        color:
+                          !isAutoTheme && !isGlassTheme && isDark
+                            ? 'var(--accent)'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
                       {THEMES.find((t) => t.id === darkPreviewTheme)?.name.replace(' (Sistema)', '') ??
                         'Obsidian'}
                     </span>
@@ -973,7 +984,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       <Sun size={11} />
                       Claro
                     </span>
-                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                    <span
+                      className="block text-[10px] leading-tight"
+                      style={{
+                        color: !isAutoTheme && !isDark ? 'var(--accent)' : 'var(--text-secondary)',
+                      }}
+                    >
                       {THEMES.find((t) => t.id === lightPreviewTheme)?.name.replace(' (Sistema)', '') ??
                         'Sage'}
                     </span>
@@ -1029,7 +1045,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                       <Sparkles size={11} style={{ color: '#7DD3FC' }} />
                       Glass
                     </span>
-                    <span className="block text-[10px] leading-tight" style={{ color: 'var(--text-secondary)' }}>
+                    <span
+                      className="block text-[10px] leading-tight"
+                      style={{ color: isGlassTheme ? 'var(--accent)' : 'var(--text-secondary)' }}
+                    >
                       Liquid Glass · Transparente
                     </span>
                   </button>

@@ -263,7 +263,11 @@ export const WeekView: React.FC<WeekViewProps> = ({
           <button
             type="button"
             onClick={onOpenCalendarSync}
-            aria-label="Vincular com Google Calendar ou calendário do celular"
+            aria-label={
+              googleConnected
+                ? 'Agenda ativa — Google Calendar conectado'
+                : 'Calendários — vincular Google Calendar ou calendário do celular'
+            }
             title="Google Calendar e calendário do celular"
             className="meta-glass-pill min-h-[42px] px-3.5 rounded-full flex items-center gap-1.5 text-[12.5px] font-semibold transition-all duration-200 active:scale-[0.97]"
             style={{
@@ -589,7 +593,7 @@ export const WeekView: React.FC<WeekViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenAIReplan}
-                aria-label="Pedir ao Orion para planejar este dia"
+                aria-label="Planejar com Orion — pedir ao Orion para planejar este dia"
                 className="meta-glass-pill min-h-[34px] px-3 rounded-full border text-[12px] font-semibold shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   backgroundColor: 'var(--glass-accent-soft, var(--bg-hero))',

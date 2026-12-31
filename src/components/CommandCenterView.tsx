@@ -256,12 +256,13 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               type="button"
               data-testid="open-command-palette-btn"
               onClick={onOpenPalette}
-              aria-label="Abrir Command Palette (Ctrl+K)"
+              title="Abrir Command Palette (Ctrl+K)"
               className="meta-glass-pill inline-flex items-center justify-center gap-1.5 h-11 px-3 sm:px-3.5 text-xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
-              <Search size={14} />
+              <Search size={14} aria-hidden="true" />
               <span className="hidden sm:inline tabular-nums">Ctrl+K</span>
+              <span className="sr-only">Abrir Command Palette</span>
             </button>
             <button
               type="button"

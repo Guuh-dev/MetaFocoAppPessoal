@@ -2578,7 +2578,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           type="button"
                           onClick={() => setShowStarterSuggestions((v) => !v)}
                           aria-expanded={showStarterSuggestions}
-                          aria-label="O que vamos pensar juntos?"
+                          aria-label="Orion v2 · Conectores — O que vamos pensar juntos?"
                           className="meta-glass-pill meta-press-tactile inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] transition-opacity active:opacity-80"
                           style={{
                             backgroundColor: 'var(--claude-pill-surface, #1E1E1D)',
