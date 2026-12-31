@@ -178,15 +178,17 @@ test('T2-API-09: GET /api/tools/web-search returns 400 when q query param is mis
   assert.equal(typeof data.error, 'string');
 });
 
-test('T2-API-10: POST /api/whatsapp/send returns 400 JSON when required fields are missing', async () => {
+test('T2-API-10: legacy POST /api/whatsapp/send is retired (410) and points to official Cloud API', async () => {
   const res = await fetch(`${getBaseUrl()}/api/whatsapp/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TEST_API_KEY}` },
     body: JSON.stringify({ to: '123' }),
   });
-  assert.equal(res.status, 400);
-  const data = (await res.json()) as { error?: unknown };
+  assert.equal(res.status, 410);
+  const data = (await res.json()) as { error?: unknown; code?: unknown; officialEndpoint?: unknown };
   assert.equal(typeof data.error, 'string');
+  assert.equal(data.code, 'UNOFFICIAL_WHATSAPP_RETIRED');
+  assert.equal(data.officialEndpoint, '/api/integrations/whatsapp');
 });
 
 test('T2-API-11: POST /api/ai/chat accepts conversationId, tiered memories, freeWindows and appSummary without schema failure', async () => {
