@@ -498,10 +498,17 @@ try {
     await cdp.waitFor(`[...document.querySelectorAll('button')].some((b) => /Serif Newsreader/.test((b.innerText || '').replace(/\\s+/g, ' ')))`, 10000, 'Serif button in Settings');
     await sleep(300);
     const pressed = await cdp.evaluate(`(() => {
-      const button = [...document.querySelectorAll('button')].find((b) => /Serif Newsreader/.test(b.innerText || ''));
+      const button = [...document.querySelectorAll('button[aria-pressed]')]
+        .find((b) => /Serif Newsreader/.test((b.innerText || '').replace(/\\s+/g, ' ')));
       return button ? button.getAttribute('aria-pressed') : null;
     })()`);
-    if (pressed !== 'true') throw new Error(`Serif não persistiu (aria-pressed=${pressed})`);
+    const storedFont = await cdp.evaluate(`(() => {
+      try {
+        const state = JSON.parse(localStorage.getItem('meta_personal_app_state_v2') || '{}');
+        return state.profile ? state.profile.chatResponseFont || null : null;
+      } catch { return null; }
+    })()`);
+    if (pressed !== 'true' || storedFont !== 'serif') throw new Error(`Serif não persistiu (aria-pressed=${pressed}, estado=${storedFont})`);
     await clickButton('^Fechar configurações$');
     await waitDialogGone('Perfil e Configurações');
   });
