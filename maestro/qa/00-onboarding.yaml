@@ -1,0 +1,28 @@
+appId: app.metafoco.android.v3debug
+---
+# Fresh-state onboarding on the disposable QA emulator.
+# Asserts BUG-001 regression: the global dock must never render during onboarding.
+- launchApp:
+    clearState: true
+- assertVisible: "Come.ar agora"
+- assertNotVisible: "Insights"
+- takeScreenshot: "onboarding-01-welcome"
+- tapOn: "Come.ar agora"
+- assertVisible: "Qual .* o seu nome"
+- takeScreenshot: "onboarding-02-name"
+- tapOn: "Digite seu nome"
+- inputText: "QA Emulador"
+- hideKeyboard
+- tapOn: "Continuar"
+- assertNotVisible: "Insights"
+- tapOn: "Configurar depois"
+- assertNotVisible: "Insights"
+- takeScreenshot: "onboarding-04-attributes"
+- tapOn: "Continuar"
+- assertNotVisible: "Insights"
+- tapOn: "Continuar"
+- assertNotVisible: "Insights"
+- takeScreenshot: "onboarding-06-final"
+- tapOn: "Entrar no META"
+- assertVisible: "Hoje"
+- takeScreenshot: "onboarding-07-home"

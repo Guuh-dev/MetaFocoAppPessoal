@@ -1,0 +1,11 @@
+appId: app.metafoco.android.v3debug
+---
+# Soft keyboard on the Orion composer must not swallow the draft.
+- launchApp
+- tapOn: "Chat"
+- tapOn: "Pergunte ao Orion"
+- inputText: "Teclado QA"
+- hideKeyboard
+- assertVisible: "Teclado QA"
+- takeScreenshot: "keyboard-01-draft-after-hide"
+- tapOn: "Voltar para a tela anterior"

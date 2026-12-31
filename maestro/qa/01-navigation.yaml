@@ -1,0 +1,22 @@
+appId: app.metafoco.android.v3debug
+---
+# Six global destinations, persistent pill and launcher return.
+- launchApp
+- assertVisible: "Hoje"
+- takeScreenshot: "nav-01-home"
+- tapOn: "RPG"
+- assertVisible: "RPG & Loja"
+- takeScreenshot: "nav-02-rpg"
+- tapOn: "Semana"
+- assertVisible: "Semana"
+- takeScreenshot: "nav-03-week"
+- tapOn: "Insights"
+- assertVisible: "XP por atributo"
+- takeScreenshot: "nav-04-insights"
+- tapOn: "Espa.os"
+- assertVisible: "Favoritos"
+- takeScreenshot: "nav-05-spaces"
+- tapOn: "Fechar Espa.os"
+- tapOn: "Home"
+- assertVisible: "Hoje"
+- takeScreenshot: "nav-06-back-home"

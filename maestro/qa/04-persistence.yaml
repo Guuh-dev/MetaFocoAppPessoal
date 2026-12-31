@@ -1,0 +1,18 @@
+appId: app.metafoco.android.v3debug
+---
+# Durable persistence across process death and background/foreground.
+- launchApp
+- tapOn: "Miss.o"
+- tapOn: "Ex.: 30 min de ingl.s.*"
+- inputText: "Missao Persistente QA"
+- tapOn: "Criar miss.o"
+- assertVisible: "Missao Persistente QA"
+- takeScreenshot: "persist-01-created"
+- stopApp
+- launchApp
+- assertVisible: "Missao Persistente QA"
+- takeScreenshot: "persist-02-after-process-restart"
+- pressKey: Home
+- launchApp
+- assertVisible: "Missao Persistente QA"
+- takeScreenshot: "persist-03-after-background"

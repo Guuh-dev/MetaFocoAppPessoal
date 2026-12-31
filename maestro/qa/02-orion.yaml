@@ -1,0 +1,16 @@
+appId: app.metafoco.android.v3debug
+---
+# Orion adaptive entry + contextual return + draft preservation (no AI provider needed).
+- launchApp
+- tapOn: "Chat"
+- assertVisible: "Pergunte ao Orion"
+- takeScreenshot: "orion-00-entry"
+- tapOn: "Pergunte ao Orion"
+- inputText: "Rascunho QA emulador"
+- takeScreenshot: "orion-01-draft"
+- tapOn: "Voltar para a tela anterior"
+- assertVisible: "Hoje"
+- tapOn: "Chat"
+- assertVisible: "Rascunho QA emulador"
+- takeScreenshot: "orion-02-draft-restored"
+- tapOn: "Voltar para a tela anterior"
