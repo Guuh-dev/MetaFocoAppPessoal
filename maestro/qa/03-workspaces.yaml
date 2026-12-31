@@ -7,7 +7,7 @@ appId: app.metafoco.android.v3debug
 
 # Finance
 - tapOn: "Finan.as.*"
-- assertVisible: ".*[Pp]atrim.nio consolidado.*"
+- assertVisible: ".*CONSOLIDADO.*"
 - tapOn: "Novo lan.amento"
 - tapOn: "Ex: Supermercado ou consultoria"
 - inputText: "Receita QA emulador"

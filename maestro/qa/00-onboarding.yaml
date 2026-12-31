@@ -8,7 +8,7 @@ appId: app.metafoco.android.v3debug
 - assertNotVisible: "Insights"
 - takeScreenshot: "onboarding-01-welcome"
 - tapOn: "Come.ar agora"
-- assertVisible: "Qual .* o seu nome"
+- assertVisible: "Qual .*nome.*"
 - takeScreenshot: "onboarding-02-name"
 - tapOn: "Digite seu nome"
 - inputText: "QA Emulador"

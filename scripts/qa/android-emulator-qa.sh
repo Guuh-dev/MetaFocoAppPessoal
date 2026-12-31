@@ -53,6 +53,9 @@ echo "== Install QA APK =="
 if ! adb install -r "$APK" 2>&1 | tee "$ART/install.log"; then
   note_fail "APK install failed"
 else
+  # Pre-grant only the QA app's notification permission so Android's system
+  # permission dialog does not cover onboarding. No other permission is granted.
+  adb shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
   adb shell am start -W -n "$ACTIVITY" 2>&1 | tee "$ART/launch.log"
   sleep 8
   safe_shot "00-launch"
