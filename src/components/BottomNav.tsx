@@ -185,9 +185,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 onPointerDown={(event) => {
                   if (event.isPrimary && event.button === 0) {
                     event.currentTarget.dataset.pressed = 'true';
-                    pointerHandledTabRef.current = tab.id;
                     if (!isActive) {
+                      pointerHandledTabRef.current = tab.id;
                       selectTab(tab.id);
+                    } else {
+                      // Active visual target can still be actionable (e.g. "Espaços" inside a
+                      // workspace / Command Center must return to the Spaces launcher). Let the
+                      // click handler run instead of swallowing it as an already-handled pointer.
+                      pointerHandledTabRef.current = null;
                     }
                   }
                 }}
@@ -200,7 +205,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 }}
                 onPointerUp={(event) => event.currentTarget.removeAttribute('data-pressed')}
                 onPointerCancel={(event) => {
-                  pointerHandledTabRef.current = null;
+                  if (pointerHandledTabRef.current === tab.id) {
+                    pointerHandledTabRef.current = null;
+                  }
                   event.currentTarget.removeAttribute('data-pressed');
                 }}
                 onPointerLeave={(event) => event.currentTarget.removeAttribute('data-pressed')}
