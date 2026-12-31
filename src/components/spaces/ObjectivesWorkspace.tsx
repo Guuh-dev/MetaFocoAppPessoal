@@ -553,6 +553,8 @@ export const ObjectivesWorkspace: React.FC<SpaceWorkspaceProps> = ({
         <button
           type="button"
           data-testid="objectives-primary-cta"
+          aria-label="Novo objetivo"
+          title="Novo objetivo"
           onClick={() => {
             setFormError(null);
             setSheetOpen(true);

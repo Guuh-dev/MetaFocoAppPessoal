@@ -378,6 +378,8 @@ export const OrionDiscoveryView: React.FC<OrionDiscoveryViewProps> = ({
         <button
           type="button"
           data-testid="discovery-add-entry"
+          aria-label="Nova memória"
+          title="Nova memória"
           onClick={() => setSheetOpen(true)}
           className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}

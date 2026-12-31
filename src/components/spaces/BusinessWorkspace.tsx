@@ -385,6 +385,8 @@ export const BusinessWorkspace: React.FC<SpaceWorkspaceProps> = ({
         <button
           type="button"
           data-testid="business-primary-cta"
+          aria-label={primaryActionLabel}
+          title={primaryActionLabel}
           onClick={() => (activeTab === 'kanban' ? openLeadSheet() : openSubscriptionSheet())}
           className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] md:min-h-[36px] rounded-full text-xs font-medium transition-opacity hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}

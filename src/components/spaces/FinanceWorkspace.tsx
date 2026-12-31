@@ -526,6 +526,8 @@ export const FinanceWorkspace: React.FC<SpaceWorkspaceProps> = ({
         <button
           type="button"
           data-testid="finance-primary-cta"
+          aria-label={primaryActionLabel}
+          title={primaryActionLabel}
           onClick={handlePrimaryCta}
           className="meta-glass-pill inline-flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[36px] rounded-full text-xs font-medium transition-transform active:scale-[0.97] hover:opacity-90"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
