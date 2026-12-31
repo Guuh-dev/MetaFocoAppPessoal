@@ -10,7 +10,8 @@ appId: app.metafoco.android.v3debug
 - tapOn: "Come.ar agora"
 - assertVisible: "Qual .*nome.*"
 - takeScreenshot: "onboarding-02-name"
-- tapOn: "Digite seu nome"
+# The name input is auto-focused on step 2; older system WebViews do not expose
+# placeholders to UIAutomator, so type directly instead of tapping the hint.
 - inputText: "QA Emulador"
 - hideKeyboard
 - tapOn: "Continuar"

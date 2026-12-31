@@ -37,6 +37,7 @@ on:
       - "scripts/qa/android-emulator-qa.sh"
       - "scripts/qa/emulator-cdp.mjs"
       - "scripts/qa/emulator-configure.mjs"
+      - "scripts/qa/emulator-functional.mjs"
       - "scripts/qa/emulator-native-checks.mjs"
       - "scripts/qa/run-qa-backend.mjs"
       - "maestro/qa/**"

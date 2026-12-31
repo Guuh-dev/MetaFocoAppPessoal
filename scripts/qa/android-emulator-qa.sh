@@ -82,17 +82,26 @@ else
 fi
 
 if [[ "$RUN_MAESTRO" == "1" ]]; then
-  for flow in maestro/qa/0[1-9]-*.yaml; do
+  # Input-heavy workspace/persistence journeys run in emulator-functional.mjs:
+  # the API 34 system WebView does not expose input placeholders to Maestro.
+  for name in 01-navigation 02-orion 05-keyboard; do
+    flow="maestro/qa/$name.yaml"
     if ! has_device; then
       note_fail "emulator offline before Maestro $flow"
       break
     fi
-    name="$(basename "$flow" .yaml)"
     echo "== Maestro: $name =="
     maestro test "$flow" \
       --format junit --output "$ART/maestro-$name.xml" \
       --test-output-dir "$ART/maestro-$name" || note_fail "Maestro $name failed"
   done
+fi
+
+if has_device; then
+  echo "== Functional journeys (raw CDP) =="
+  if ! node scripts/qa/emulator-functional.mjs 2>&1 | tee "$ART/functional.log"; then
+    note_fail "functional journeys failed"
+  fi
 fi
 
 if has_device; then
