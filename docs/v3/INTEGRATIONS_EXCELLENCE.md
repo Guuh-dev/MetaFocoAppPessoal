@@ -68,6 +68,17 @@
 - Calendar/Gmail: `oauth/start` live retornou URLs Google com escopos exatos e PKCE; callback real não foi concluído por falta de consentimento interativo do proprietário (bloqueio esperado).
 - Auditoria sem tokens/segredos; contratos Orion com `orionEnabled=false` e zero escritas autônomas.
 
+### Gates finais executados (HEAD de código `c82e695`)
+
+- `npm run lint` → exit 0.
+- `npm run build:prod` → exit 0 (Vite/PWA + `server.mjs` 1.2 MB).
+- `npm run test:security` → **49/49 PASS** (inclui os 10 novos testes de integração).
+- `npm run test:unit` → **263/263 PASS**.
+- `npm run test:contracts` → **81/81 PASS**.
+- `npm run verify` → **exit 0** (MCP/Postgres 33 PASS, 2 skips de integração real condicionais; security secrets 0; release-check OK).
+- `pg-backup-roundtrip.mjs` → **9/9 PASS**; `verify-offsite-restore.mjs` (bundle diário pós-integração) → **4/4 PASS** (24 tabelas, 547 linhas, migrações 1–4).
+- UI QA Chromium real (desktop/mobile) → **6/6 PASS**, 0 exceções não tratadas, sem overflow horizontal.
+
 ## 5. Limitações e bloqueios honestos
 
 1. **Consentimento Google (Calendar/Gmail):** necessário clicar em conectar no Integration Hub staging e aprovar no Google. Em app External/Testing, refresh token expira em ~7 dias e só testadores cadastrados consentem; para uso público com Gmail restrito é exigida verificação Google + CASA. OAuth client de staging precisa manter `https://meta-v3-staging.onrender.com/api/auth/google/callback` registrado (reutilizado do fluxo já existente).
