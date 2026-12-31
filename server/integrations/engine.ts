@@ -515,9 +515,12 @@ export class IntegrationsEngine {
       dateIso: i.payload.dateIso,
       untrustedExternalContent: true,
     }));
-    const githubItems = await this.store.listItems(accountId, 'github', { limit: 500 });
-    const failedRuns = githubItems.filter((i) => i.itemType === 'github_actions_run' && ['failure', 'timed_out', 'startup_failure'].includes(String(i.payload.conclusion)));
-    const openIssues = githubItems.filter((i) => i.itemType === 'github_issue' && i.payload.state === 'open');
+    const [githubRunItems, githubIssueItems] = await Promise.all([
+      this.store.listItems(accountId, 'github', { types: ['github_actions_run'], limit: 500 }),
+      this.store.listItems(accountId, 'github', { types: ['github_issue'], limit: 500 }),
+    ]);
+    const failedRuns = githubRunItems.filter((i) => ['failure', 'timed_out', 'startup_failure'].includes(String(i.payload.conclusion)));
+    const openIssues = githubIssueItems.filter((i) => i.payload.state === 'open');
     const missions: Array<Record<string, unknown>> = [];
     for (const provider of INTEGRATION_PROVIDERS) {
       const items = await this.store.listItems(accountId, provider, { types: ['mission'], limit: 100 });

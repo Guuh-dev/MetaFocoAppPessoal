@@ -83,13 +83,23 @@ export class GitHubIntegrationService {
     return Array.from(new Set(saved.length > 0 ? saved : this.envRepos())).slice(0, INTEGRATION_LIMITS.GITHUB_MAX_REPOS);
   }
 
+  private async itemsOfType(accountId: string, itemType: string, limit = 500): Promise<IntegrationItem[]> {
+    return this.rt.store.listItems(accountId, 'github', { types: [itemType], limit });
+  }
+
   async getOverview(accountId: string): Promise<Partial<IntegrationOverview>> {
     const conn = await this.rt.store.getConnection(accountId, 'github');
     const repos = await this.authorizedRepos(accountId, conn);
-    const items = await this.rt.store.listItems(accountId, 'github', { limit: 500 });
-    const count = (type: string) => items.filter((i) => i.itemType === type).length;
-    const failedRuns = items.filter(
-      (i) => i.itemType === 'github_actions_run' && ['failure', 'timed_out', 'startup_failure'].includes(String(i.payload.conclusion)),
+    const [repoItems, commitItems, issueItems, prItems, runItems, releaseItems] = await Promise.all([
+      this.itemsOfType(accountId, 'github_repo'),
+      this.itemsOfType(accountId, 'github_commit'),
+      this.itemsOfType(accountId, 'github_issue'),
+      this.itemsOfType(accountId, 'github_pr'),
+      this.itemsOfType(accountId, 'github_actions_run'),
+      this.itemsOfType(accountId, 'github_release'),
+    ]);
+    const failedRuns = runItems.filter(
+      (i) => ['failure', 'timed_out', 'startup_failure'].includes(String(i.payload.conclusion)),
     ).length;
     const repoProjects = (conn?.settings?.repositoryProjects as Record<string, unknown> | undefined) || {};
     const syncMeta = await this.rt.store.getSyncState(accountId, 'github', 'github:sync');
@@ -106,14 +116,14 @@ export class GitHubIntegrationService {
       counts: {
         authorizedRepos: repos.length,
         linkedProjects: Object.keys(repoProjects).length,
-        repos: count('github_repo'),
-        commits: count('github_commit'),
-        issuesOpen: items.filter((i) => i.itemType === 'github_issue' && i.payload.state === 'open').length,
-        issuesClosed: items.filter((i) => i.itemType === 'github_issue' && i.payload.state === 'closed').length,
-        pullRequestsOpen: items.filter((i) => i.itemType === 'github_pr' && i.payload.state === 'open').length,
-        pullRequestsMerged: items.filter((i) => i.itemType === 'github_pr' && i.payload.merged === true).length,
+        repos: repoItems.length,
+        commits: commitItems.length,
+        issuesOpen: issueItems.filter((i) => i.payload.state === 'open').length,
+        issuesClosed: issueItems.filter((i) => i.payload.state === 'closed').length,
+        pullRequestsOpen: prItems.filter((i) => i.payload.state === 'open').length,
+        pullRequestsMerged: prItems.filter((i) => i.payload.merged === true).length,
         failedRuns,
-        releases: count('github_release'),
+        releases: releaseItems.length,
       },
       settingsSummary: {
         authorizedRepos: repos,
@@ -646,24 +656,31 @@ export class GitHubIntegrationService {
   }
 
   async getOverviewData(accountId: string) {
-    const items = await this.rt.store.listItems(accountId, 'github', { limit: 500 });
     const conn = await this.rt.store.getConnection(accountId, 'github');
-    const byType = (type: string) =>
-      items
-        .filter((i) => i.itemType === type)
-        .sort((a, b) => String(b.payload.updatedAt || b.payload.authoredAt || b.sourceUpdatedAt || b.fetchedAt).localeCompare(String(a.payload.updatedAt || a.payload.authoredAt || a.sourceUpdatedAt || a.fetchedAt)));
-    const contributions = items.find((i) => i.itemType === 'github_contributions');
+    const [repoItems, commitItems, issueItems, prItems, runItems, releaseItems, contributionItems] = await Promise.all([
+      this.itemsOfType(accountId, 'github_repo'),
+      this.itemsOfType(accountId, 'github_commit'),
+      this.itemsOfType(accountId, 'github_issue'),
+      this.itemsOfType(accountId, 'github_pr'),
+      this.itemsOfType(accountId, 'github_actions_run'),
+      this.itemsOfType(accountId, 'github_release'),
+      this.itemsOfType(accountId, 'github_contributions', 1),
+    ]);
+    const sortItems = (rows: IntegrationItem[]) => rows
+      .slice()
+      .sort((a, b) => String(b.payload.updatedAt || b.payload.authoredAt || b.sourceUpdatedAt || b.fetchedAt).localeCompare(String(a.payload.updatedAt || a.payload.authoredAt || a.sourceUpdatedAt || a.fetchedAt)));
+    const contributions = contributionItems[0];
     return {
       ok: true,
       connected: conn?.status === 'connected',
       lastSyncAt: conn?.lastSyncAt,
       lastError: conn?.lastError,
-      repos: byType('github_repo'),
-      commits: byType('github_commit').slice(0, 50),
-      issues: byType('github_issue'),
-      pullRequests: byType('github_pr'),
-      workflowRuns: byType('github_actions_run').slice(0, 30),
-      releases: byType('github_release').slice(0, 20),
+      repos: sortItems(repoItems),
+      commits: sortItems(commitItems).slice(0, 50),
+      issues: sortItems(issueItems),
+      pullRequests: sortItems(prItems),
+      workflowRuns: sortItems(runItems).slice(0, 30),
+      releases: sortItems(releaseItems).slice(0, 20),
       contributions: contributions
         ? {
             available: true,
@@ -685,23 +702,27 @@ export class GitHubIntegrationService {
   }
 
   async getWeeklySummary(accountId: string) {
-    const items = await this.rt.store.listItems(accountId, 'github', { limit: 500 });
+    const [commitItems, issues, prs, runItems, releaseItems] = await Promise.all([
+      this.itemsOfType(accountId, 'github_commit'),
+      this.itemsOfType(accountId, 'github_issue'),
+      this.itemsOfType(accountId, 'github_pr'),
+      this.itemsOfType(accountId, 'github_actions_run'),
+      this.itemsOfType(accountId, 'github_release'),
+    ]);
     const now = this.rt.nowFn();
     const sinceMs = now - 7 * 24 * 60 * 60 * 1000;
     const inWindow = (value: unknown) => {
       const t = Date.parse(String(value || ''));
       return Number.isFinite(t) && t >= sinceMs && t <= now + 60_000;
     };
-    const commits = items.filter((i) => i.itemType === 'github_commit' && inWindow(i.payload.committedAt || i.payload.authoredAt));
-    const issues = items.filter((i) => i.itemType === 'github_issue');
+    const commits = commitItems.filter((i) => inWindow(i.payload.committedAt || i.payload.authoredAt));
     const openedIssues = issues.filter((i) => inWindow(i.payload.createdAt));
     const closedIssues = issues.filter((i) => inWindow(i.payload.closedAt));
-    const prs = items.filter((i) => i.itemType === 'github_pr');
     const openedPrs = prs.filter((i) => inWindow(i.payload.createdAt));
     const mergedPrs = prs.filter((i) => inWindow(i.payload.mergedAt));
-    const runs = items.filter((i) => i.itemType === 'github_actions_run' && inWindow(i.payload.updatedAt || i.payload.createdAt));
+    const runs = runItems.filter((i) => inWindow(i.payload.updatedAt || i.payload.createdAt));
     const failedRuns = runs.filter((i) => ['failure', 'timed_out', 'startup_failure'].includes(String(i.payload.conclusion)));
-    const releases = items.filter((i) => i.itemType === 'github_release' && inWindow(i.payload.publishedAt || i.payload.createdAt));
+    const releases = releaseItems.filter((i) => inWindow(i.payload.publishedAt || i.payload.createdAt));
     const activityByRepo: Record<string, number> = {};
     const bump = (repo: unknown) => {
       const key = String(repo || 'desconhecido');
