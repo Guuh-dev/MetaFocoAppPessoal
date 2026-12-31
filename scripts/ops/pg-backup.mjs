@@ -29,6 +29,30 @@ export const PG_BACKUP_VERSION = 1;
 const KDF_ITERATIONS = 310_000;
 const SYSTEM_SCHEMAS = new Set(['pg_catalog', 'information_schema', 'pg_toast']);
 const MIGRATIONS_TABLE = { schema: 'public', name: 'v3_schema_migrations' };
+/**
+ * Authentication/session stores are intentionally never exported or restored.
+ * Restoring an old backup must not reactivate previously issued sessions or MCP tokens.
+ */
+const EXCLUDED_AUTH_TABLES = new Set(['public.meta_owner_sessions', 'public.mcp_tokens']);
+const SENSITIVE_JSON_KEY_RE =
+  /(^|_)(authorization|access_token|refresh_token|id_token|session_token|token_hash|api_key|apikey|client_secret|private_key|secret|password|passphrase|credential|cookie)($|_)|^token$/i;
+
+export function isSensitiveBackupKey(key) {
+  return SENSITIVE_JSON_KEY_RE.test(String(key));
+}
+
+export function sanitizeBackupJson(value) {
+  if (Array.isArray(value)) return value.map(sanitizeBackupJson);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (isSensitiveBackupKey(key)) continue;
+      out[key] = sanitizeBackupJson(child);
+    }
+    return out;
+  }
+  return value;
+}
 
 function quoteIdent(value) {
   return `"${String(value).replace(/"/g, '""')}"`;
@@ -159,14 +183,14 @@ async function readTableSnapshot(client, table) {
   const rowsResult = await client.query(
     `SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text AS rows_json FROM ${qual} t`,
   );
-  const rowsJson = String(rowsResult.rows[0]?.rows_json ?? '[]');
-  const rows = JSON.parse(rowsJson);
+  const rawRows = JSON.parse(String(rowsResult.rows[0]?.rows_json ?? '[]'));
+  const rows = sanitizeBackupJson(rawRows);
   return {
     schema: table.schema,
     name: table.name,
     rowCount: rows.length,
     digest: canonicalRowsDigest(rows),
-    rowsJson,
+    rowsJson: JSON.stringify(rows),
   };
 }
 
@@ -246,7 +270,9 @@ export async function createPgBackup({ databaseUrl, passphrase, outputFile, labe
     const allTables = await listTables(client);
     const migrations = await readSchemaMigrations(client, allTables);
     const dataTables = allTables.filter(
-      (table) => !(table.schema === MIGRATIONS_TABLE.schema && table.name === MIGRATIONS_TABLE.name),
+      (table) =>
+        !(table.schema === MIGRATIONS_TABLE.schema && table.name === MIGRATIONS_TABLE.name) &&
+        !EXCLUDED_AUTH_TABLES.has(tableKey(table)),
     );
     const tables = [];
     for (const table of dataTables) tables.push(await readTableSnapshot(client, table));
@@ -352,6 +378,12 @@ export async function restorePgBackup({ databaseUrl, passphrase, inputFile, allo
           const table = tableByKey.get(key);
           await client.query(`DELETE FROM ${qualified(table.schema, table.name)}`);
         }
+      }
+      // Never carry sessions/tokens across a restore; clear any pre-existing auth rows in target.
+      for (const authKey of EXCLUDED_AUTH_TABLES) {
+        if (!targetKeys.has(authKey)) continue;
+        const [schema, name] = authKey.split('.');
+        await client.query(`DELETE FROM ${qualified(schema, name)}`);
       }
       for (const key of orderedKeys) {
         const table = tableByKey.get(key);

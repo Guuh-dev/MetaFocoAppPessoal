@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import pg from 'pg';
 import { createV3PostgresRepository } from '../../server/persistence/v3Schema.ts';
 import { MCP_POSTGRES_MIGRATIONS } from '../../server/mcp/pgBackend.ts';
-import { OWNER_SESSION_SCHEMA } from '../../server/auth/ownerSessionRepository.ts';
+import { OWNER_SESSION_SCHEMA, OwnerSessionRepository } from '../../server/auth/ownerSessionRepository.ts';
 import {
   createPgBackup,
   decryptPgEnvelope,
@@ -70,14 +70,18 @@ async function applySchema(databaseUrl, seed = true) {
     await client.query(`INSERT INTO orion_token_usage_daily (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count)
       VALUES ('2026-12-31', 'synthetic-model', 120, 80, 5, 2)`);
     await client.query(`INSERT INTO automation_rules (id, name, kind, enabled, paused, config_json)
-      VALUES ('rule-synthetic-1', 'Regra sintética', 'custom_routine', TRUE, FALSE, '{"timezone":"America/Sao_Paulo","hour":9}'::jsonb)`);
+      VALUES ('rule-synthetic-1', 'Regra sintética', 'custom_routine', TRUE, FALSE, '{"timezone":"America/Sao_Paulo","hour":9,"apiKey":"synthetic-api-secret","nested":{"refresh_token":"synthetic-refresh-token"}}'::jsonb)`);
     await client.query(`INSERT INTO automation_control (key, value_json)
       VALUES ('kill_switch', '{"active":false,"reason":"synthetic"}'::jsonb)`);
     await client.query(`INSERT INTO backup_snapshots_meta (id, sha256, byte_size, schema_version, account_id, label, domains_json, integrity_status)
       VALUES ('bkp-synthetic', $1, 1234, 2, 'synthetic-account', 'Roundtrip QA', '["missions","habits"]'::jsonb, 'verified')`, ['a'.repeat(64)]);
     await client.query(`INSERT INTO mcp_policies (domain, policy) VALUES ('tasks', 'read_only') ON CONFLICT (domain) DO UPDATE SET policy = EXCLUDED.policy`);
+    const rawSessionToken = `meta_session_${'x'.repeat(43)}`;
+    const syntheticTokenHash = crypto.createHash('sha256').update(rawSessionToken, 'utf8').digest('hex');
     await client.query(`INSERT INTO meta_owner_sessions (id, owner_subject, token_hash, expires_at)
-      VALUES ('00000000-0000-4000-8000-000000000001', 'synthetic-owner', $1, NOW() + INTERVAL '1 hour')`, ['b'.repeat(64)]);
+      VALUES ('00000000-0000-4000-8000-000000000001', 'synthetic-owner', $1, NOW() + INTERVAL '1 hour')`, [syntheticTokenHash]);
+    await client.query(`INSERT INTO mcp_tokens (id, label, prefix, token_hash, scopes)
+      VALUES ('mcp-synthetic-token', 'Synthetic token', 'meta_mcp_', $1, '["read"]'::jsonb)`, ['c'.repeat(64)]);
   } finally {
     await client.end();
   }
@@ -110,6 +114,20 @@ try {
   const targetUrl = urlForDb(targetDb);
   await applySchema(sourceUrl, true);
   await applySchema(targetUrl, false);
+  // Simulate an active session that already exists in the restore target before rollback.
+  {
+    const preexisting = new Client({ connectionString: targetUrl });
+    await preexisting.connect();
+    try {
+      await preexisting.query(
+        `INSERT INTO meta_owner_sessions (id, owner_subject, token_hash, expires_at)
+         VALUES ('00000000-0000-4000-8000-000000000002', 'synthetic-owner', $1, NOW() + INTERVAL '1 hour')`,
+        ['d'.repeat(64)],
+      );
+    } finally {
+      await preexisting.end();
+    }
+  }
 
   const sourceCountsBefore = await tableCounts(sourceUrl);
   const created = await createPgBackup({ databaseUrl: sourceUrl, passphrase, outputFile: backupFile, label: 'roundtrip-qa' });
@@ -120,6 +138,20 @@ try {
     throw new Error('plaintext synthetic data leaked into encrypted backup');
   }
   check('Envelope não contém dados sintéticos em texto claro', `formato=${envelope.format}, algoritmo=${envelope.algorithm}`);
+
+  const decryptedPayload = decryptPgEnvelope(envelope, passphrase);
+  const serializedPayload = JSON.stringify(decryptedPayload);
+  if (decryptedPayload.tables.some((table) => table.name === 'meta_owner_sessions' || table.name === 'mcp_tokens')) {
+    throw new Error('auth/session tables leaked into backup payload');
+  }
+  if (serializedPayload.includes('synthetic-api-secret') || serializedPayload.includes('synthetic-refresh-token') || serializedPayload.includes('b'.repeat(64)) || serializedPayload.includes('c'.repeat(64))) {
+    throw new Error('sensitive JSON credentials leaked into backup payload');
+  }
+  const sanitizedRule = JSON.parse(decryptedPayload.tables.find((table) => table.name === 'automation_rules').rowsJson)[0]?.config_json || {};
+  if ('apiKey' in sanitizedRule || 'refresh_token' in (sanitizedRule.nested || {})) {
+    throw new Error('sensitive JSON keys were not stripped from automation rule');
+  }
+  check('Sessões, tokens MCP e chaves sensíveis em JSONB excluídos/sanitizados do backup', 'meta_owner_sessions/mcp_tokens ausentes; apiKey e refresh_token removidos de config_json');
 
   let wrongPassRejected = false;
   try { decryptPgEnvelope(envelope, 'Wrong-Passphrase-2026!'); } catch { wrongPassRejected = true; }
@@ -145,6 +177,22 @@ try {
     }
   }
   check('Contagens de origem e destino coincidem', 'todas as tabelas do backup conferidas');
+
+  const targetClient = new Client({ connectionString: targetUrl });
+  await targetClient.connect();
+  try {
+    const sessionCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM meta_owner_sessions');
+    const tokenCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM mcp_tokens');
+    const rawSessionToken = `meta_session_${'x'.repeat(43)}`;
+    const authRepo = new OwnerSessionRepository(targetClient);
+    const authenticated = await authRepo.authenticate(rawSessionToken);
+    if (sessionCount.rows[0].count !== 0 || tokenCount.rows[0].count !== 0 || authenticated !== null) {
+      throw new Error(`auth state was restored unexpectedly: sessions=${sessionCount.rows[0].count}, tokens=${tokenCount.rows[0].count}`);
+    }
+  } finally {
+    await targetClient.end();
+  }
+  check('Restauração não reativa sessões nem tokens MCP antigos', 'meta_owner_sessions=0, mcp_tokens=0, authenticate(token)=null');
 
   let nonEmptyRejected = false;
   try { await restorePgBackup({ databaseUrl: targetUrl, passphrase, inputFile: backupFile }); } catch (error) {
