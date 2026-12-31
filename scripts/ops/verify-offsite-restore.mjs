@@ -145,7 +145,8 @@ try {
   check('Senha incorreta rejeitada no backup baixado do Drive', 'AES-256-GCM auth tag inválido');
 
   await admin.connect();
-  await admin.query(`CREATE DATABASE "${dbName}"`);
+  // Use UTF8 with C locale so real external content (emoji/Unicode) restores on any local cluster.
+  await admin.query(`CREATE DATABASE "${dbName}" WITH ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`);
   const restoreUrl = urlForDb(dbName);
   await applySchema(restoreUrl);
   const restored = await restorePgBackup({

@@ -116,8 +116,8 @@ async function tableCounts(databaseUrl) {
 
 try {
   await admin.connect();
-  await admin.query(`CREATE DATABASE "${sourceDb}"`);
-  await admin.query(`CREATE DATABASE "${targetDb}"`);
+  await admin.query(`CREATE DATABASE "${sourceDb}" WITH ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`);
+  await admin.query(`CREATE DATABASE "${targetDb}" WITH ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`);
   const sourceUrl = urlForDb(sourceDb);
   const targetUrl = urlForDb(targetDb);
   await applySchema(sourceUrl, true);
