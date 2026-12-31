@@ -1,5 +1,7 @@
 # META 3.0 — Cost, Quota & Billing Guardrail Report
 
+> **Adendo 2026-12-31:** a linha de Gemini Free Tier abaixo trata apenas de custo. Pelos termos oficiais de Unpaid Services, a quota gratuita **não é elegível para dados pessoais** do META; ver [`OPERATIONAL_BOOTSTRAP.md`](./OPERATIONAL_BOOTSTRAP.md) §5 para alternativas (modelo local, Groq/Workers AI Free, Gemini pago) e custos atualizados. R2: transporte S3 já conectado; ativação continua sujeita a autorização explícita.
+
 **Data de atualização:** 2026-12-21 (Rodada 3 — P4 + P5)  
 **Regra inegociável:** Nenhum serviço pago foi ativado, nenhum cartão foi vinculado e nenhuma cobrança foi gerada. Custos **observados** são distinguidos explicitamente de **estimativas** baseadas em documentação oficial de 2026.
 

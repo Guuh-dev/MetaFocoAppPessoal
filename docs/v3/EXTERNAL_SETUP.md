@@ -3,6 +3,8 @@
 > **Purpose:** Authoritative setup guide for META 3.0 external integrations in **staging**.
 > Local development and automated unit/contract tests do not require live external billing.
 > **Never** point staging at production (`metafocoapppessoal.onrender.com` or the production Firebase project in `firebase-applet-config.json`).
+>
+> **Atualização 2026-12-31:** plano executável, inventário de rotação, pesquisa de IA/backup e checklist do proprietário: [`OPERATIONAL_BOOTSTRAP.md`](./OPERATIONAL_BOOTSTRAP.md). Em especial, **não usar Gemini Free para dados pessoais** (termos de Unpaid Services permitem uso do conteúdo para melhorar produtos e revisão humana); Orion fica desligado ou usa provedor elegível definido no bootstrap.
 
 ---
 
@@ -74,18 +76,12 @@ Follow this exact sequence. Before creating any new resource, **check existing p
      - `GOOGLE_OAUTH_SESSION_SECRET` (random 32+ hex)
 - **Cost:** Free.
 
-### 4. Gemini (Orion Engine v2 — Server-Side Only)
-- **Check existing first:** Google AI Studio → **API Keys** (confirm free-tier project, no billing enabled).
-- **Panel:** Google AI Studio → **Get API key** → Create/select staging key.
-- **Exact operation:**
-  1. Set in Render staging secrets (NEVER prefix with `VITE_`):
-     - `GEMINI_API_KEY`
-     - `GEMINI_BILLING_TIER=free`
-     - `ORION_ENGINE=v2`
-     - `ORION_FAST_MODEL=gemini-2.5-flash`
-     - `ORION_THINKING_MODEL=gemini-2.5-pro`
-     - `ORION_DAILY_TOKEN_BUDGET=250000`
-- **Validation:** `npm run security:secrets` passes with zero client-side key exposure.
+### 4. Orion AI (decisão de provedor — não ativar Gemini Free para dados pessoais)
+- **Check existing first:** não criar chave até o proprietário escolher o provedor. O runtime atual só integra Gemini (`@google/genai`).
+- **Restrição verificada (termos oficiais de 2026-03-23):** a quota gratuita do Gemini API é Unpaid Service; o conteúdo e as respostas podem ser usados para melhorar produtos e revisados por humanos, com orientação explícita para não enviar informações sensíveis, confidenciais ou pessoais. Portanto, **não usar Gemini Free para o Orion pessoal**.
+- **Opções:** modelo local no host do proprietário (recomendado para privacidade, exige adaptador e hardware); Groq Free (10 RPM/100 RPD, ZDR disponível) ou Cloudflare Workers AI Free (10.000 Neurons/dia) para baixo volume após revisão de dados e adaptador; Gemini pago somente com Cloud Billing explicitamente autorizado.
+- **Sem provedor:** manter Orion desligado (o backend responde `503`/estado indisponível honesto). O preflight continua exigindo `GEMINI_API_KEY` enquanto o runtime não tiver outro adaptador.
+- **Validation:** `npm run security:secrets` passa sem chave no bundle do cliente; nunca prefixar segredo com `VITE_`.
 
 ### 5. Tavily (Optional Web Research)
 - **Check existing first:** Tavily Dashboard → **API Keys** (free tier).
