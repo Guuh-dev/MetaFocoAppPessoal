@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { executeCronTick, validateCronEnv } from '../../infra/cloudflare-cron/worker';
+import { dispatchGithubWorkflow, executeCronTick, OPS_DISPATCH_CRON, validateCronEnv } from '../../infra/cloudflare-cron/worker';
 
 const VALID_SECRET = 'synth-cron-secret-1234567890';
 const STAGING_URL = 'https://meta-v3-staging.onrender.com';
@@ -125,6 +125,82 @@ test('does not retry on 401 unauthorized and never logs secret', async () => {
   );
 
   assert.equal(attempts, 1);
+  assert.ok(logs.every((entry) => !entry.includes(VALID_SECRET)));
+});
+
+test('twice-daily ops cron dispatches smoke and backup workflows on the QA branch', async () => {
+  const calls: Array<{ url: string; method: string; headers: Headers; body: Record<string, unknown> }> = [];
+  const logs: string[] = [];
+  const env = {
+    META_ENV: 'staging',
+    META_BACKEND_URL: STAGING_URL,
+    META_CRON_SECRET: VALID_SECRET,
+    GITHUB_DISPATCH_TOKEN: VALID_SECRET,
+    GITHUB_BACKUP_REPO: 'Guuh-dev/MetaFocoAppPessoal',
+    GITHUB_BACKUP_REF: 'recovery/v3-termux-qa',
+  };
+  const options = {
+    retryDelayMs: 0,
+    fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: String(init?.method || 'GET'),
+        headers: new Headers(init?.headers),
+        body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+      });
+      return new Response(null, { status: 204 });
+    },
+    logger: { log: (m: unknown) => logs.push(String(m)), warn: (m: unknown) => logs.push(String(m)), error: (m: unknown) => logs.push(String(m)) },
+  };
+  await Promise.all([dispatchGithubWorkflow('smoke', env, options), dispatchGithubWorkflow('backup', env, options)]);
+  assert.equal(OPS_DISPATCH_CRON, '0 6,18 * * *');
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.equal(call.url, 'https://api.github.com/repos/Guuh-dev/MetaFocoAppPessoal/actions/workflows/staging-ops.yml/dispatches');
+    assert.equal(call.method, 'POST');
+    assert.equal(call.headers.get('authorization'), `Bearer ${VALID_SECRET}`);
+    assert.equal(call.body.ref, 'recovery/v3-termux-qa');
+  }
+  assert.deepEqual(calls.map((call) => (call.body.inputs as { job?: string }).job).sort(), ['backup', 'smoke']);
+  assert.ok(logs.every((entry) => !entry.includes(VALID_SECRET)));
+});
+
+test('workflow dispatch retries 5xx and fails fast on 403 without leaking token', async () => {
+  const logs: string[] = [];
+  const logger = { log: (m: unknown) => logs.push(String(m)), warn: (m: unknown) => logs.push(String(m)), error: (m: unknown) => logs.push(String(m)) };
+  let attempts = 0;
+  await dispatchGithubWorkflow(
+    'backup',
+    { META_ENV: 'staging', META_BACKEND_URL: STAGING_URL, META_CRON_SECRET: VALID_SECRET, GITHUB_DISPATCH_TOKEN: VALID_SECRET },
+    {
+      retryDelayMs: 0,
+      fetchImpl: async () => {
+        attempts += 1;
+        return attempts === 1 ? new Response('busy', { status: 503 }) : new Response(null, { status: 204 });
+      },
+      logger,
+    },
+  );
+  assert.equal(attempts, 2);
+
+  let forbiddenAttempts = 0;
+  await assert.rejects(
+    () =>
+      dispatchGithubWorkflow(
+        'smoke',
+        { META_ENV: 'staging', META_BACKEND_URL: STAGING_URL, META_CRON_SECRET: VALID_SECRET, GITHUB_DISPATCH_TOKEN: VALID_SECRET },
+        {
+          retryDelayMs: 0,
+          fetchImpl: async () => {
+            forbiddenAttempts += 1;
+            return new Response('forbidden', { status: 403 });
+          },
+          logger,
+        },
+      ),
+    /HTTP 403/,
+  );
+  assert.equal(forbiddenAttempts, 1);
   assert.ok(logs.every((entry) => !entry.includes(VALID_SECRET)));
 });
 

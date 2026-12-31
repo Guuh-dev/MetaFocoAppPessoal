@@ -1,0 +1,105 @@
+name: META 3.0 Staging Operations (smoke + encrypted backup)
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Operation to run"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - backup
+      reason:
+        description: "Trigger source / reason"
+        required: false
+        default: "manual"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meta-staging-ops-${{ inputs.job }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: ${{ inputs.job == 'smoke' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Public staging smoke
+        run: |
+          node scripts/p29-smoke.mjs \
+            --base-url https://meta-v3-staging.onrender.com \
+            --origin https://meta-v3-staging.onrender.com \
+            --expect-auth-mode owner_session \
+            --json | tee smoke-result.json
+      - name: Upload smoke evidence (sanitized)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-smoke-${{ github.run_id }}
+          path: smoke-result.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  backup:
+    if: ${{ inputs.job == 'backup' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install rclone (free)
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rclone
+          fi
+          rclone version | head -n 1
+      - name: Configure rclone (no secret output)
+        env:
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+        run: |
+          test -n "$RCLONE_CONFIG_B64"
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONFIG_B64" | base64 -d > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+      - name: Prepare portable backup tool
+        run: |
+          mkdir -p "$RUNNER_TEMP/meta-backup"
+          cp scripts/ops/daily-offsite-backup.mjs scripts/ops/offsite-backup.mjs scripts/ops/pg-backup.mjs "$RUNNER_TEMP/meta-backup/"
+          cd "$RUNNER_TEMP/meta-backup"
+          npm init -y >/dev/null 2>&1
+          npm install pg@8 --no-audit --no-fund --silent
+      - name: Fetch current local-state backup from Drive
+        run: |
+          rclone copyto "gdrive:meta-backups/staging/local-state.metabackup" "$RUNNER_TEMP/local-state.metabackup"
+          test -s "$RUNNER_TEMP/local-state.metabackup"
+      - name: Run idempotent daily encrypted offsite backup
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          RCLONE_REMOTE: gdrive:meta-backups/staging
+          LOCAL_STATE_BACKUP_FILE: ${{ runner.temp }}/local-state.metabackup
+          BACKUP_RETENTION_DAYS: "14"
+        run: |
+          cd "$RUNNER_TEMP/meta-backup"
+          node daily-offsite-backup.mjs | tee "$GITHUB_WORKSPACE/backup-result.json"
+      - name: Upload backup result (sanitized)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-backup-${{ github.run_id }}
+          path: backup-result.json
+          retention-days: 14
+          if-no-files-found: ignore

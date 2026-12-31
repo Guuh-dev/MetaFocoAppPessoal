@@ -6,12 +6,17 @@ workers_dev = false
 preview_urls = false
 
 [triggers]
-# Runs every 30 minutes (free tier supports up to 3 triggers per Worker)
-crons = ["*/30 * * * *"]
+# Every 30 min: authenticated automation tick against Render staging.
+# Twice daily (06:00 and 18:00 UTC): dispatch daily smoke + idempotent encrypted offsite backup
+# on the QA branch (the 18:00 run is the catch-up window if 06:00 was missed; PC may be off).
+crons = ["*/30 * * * *", "0 6,18 * * *"]
 
 [vars]
 META_ENV = "staging"
 META_BACKEND_URL = "https://meta-v3-staging.onrender.com"
+GITHUB_BACKUP_REPO = "Guuh-dev/MetaFocoAppPessoal"
+GITHUB_BACKUP_REF = "recovery/v3-termux-qa"
 
-# Set secret via CLI (never commit):
+# Set secrets via CLI (never commit):
 # wrangler secret put META_CRON_SECRET --config infra/cloudflare-cron/wrangler.staging.toml
+# wrangler secret put GITHUB_DISPATCH_TOKEN --config infra/cloudflare-cron/wrangler.staging.toml
