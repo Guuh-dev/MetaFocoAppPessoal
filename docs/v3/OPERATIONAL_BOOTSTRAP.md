@@ -90,7 +90,9 @@
 | **Mistral API** | Sem free tier de API confirmado de forma consistente; tratar como pago | Fontes secundárias divergem; não usar como base de decisão | Não selecionado | Ignorar até haver página oficial clara |
 | **Modelo local (Ollama / llama.cpp / LM Studio)** | $0 de API/licença; custo é hardware e energia | Roda offline; qualidade/velocidade depende de RAM/VRAM; 8 GB RAM roda modelos 3B–4B quantizados com limitações; 16 GB+ é confortável para 7B–8B | **Melhor opção de privacidade**: dados não saem do host; não depende de termos de terceiros | Hospedar em máquina do proprietário (não no Render Free); expor só por túnel privado autenticado se precisar de acesso remoto; implementar adaptador; medir latência e qualidade antes de escolher modelo |
 
-**Recomendação operacional:** manter Orion com IA desligada (`503`/feature flag) até o proprietário escolher; priorizar **local-first** para dados reais; usar Groq/Workers AI apenas como fallback sintético/baixo volume; Gemini pago somente com billing explicitamente autorizado. Sem adaptador novo, `npm run preflight:staging` continua exigindo `GEMINI_API_KEY` (refletindo o runtime atual).
+**Recomendação operacional:** manter Orion com IA desligada (`ORION_ENABLED=false`) até o proprietário escolher; priorizar **local-first** para dados reais; usar Groq/Workers AI apenas como fallback sintético/baixo volume; Gemini pago somente com billing explicitamente autorizado.
+
+**Implementado (2026-12-31):** `ORION_ENABLED=false` é um desligamento explícito e fail-closed. O runtime não constrói cliente de provedor nem com chave presente, `/api/health` informa `orionEnabled=false`/`orionStatus=disabled`, as rotas de IA retornam `503` com `code=ORION_DISABLED`, e `p29-preflight` aceita `ORION_ENABLED=false` sem exigir chave ou placeholder. Valor inválido em `ORION_ENABLED` falha fechado (`orionStatus=invalid` / `ORION_CONFIG_INVALID`). Um provedor local/Groq/Workers AI ainda exige adaptador; o preflight continua exigindo `GEMINI_API_KEY` apenas quando `ORION_ENABLED` não está explicitamente desligado.
 
 ## 6. Backup remoto sem cobrança obrigatória
 
@@ -149,7 +151,7 @@ QA_ENV_FILE=/caminho/seguro/qa-env.json npm run test:web:backup
 npm run test:web:pwa
 ```
 
-**Leitura do preflight:** hoje `GEMINI_API_KEY` é obrigatória porque o runtime só integra Gemini. Se o provedor escolhido for local/Groq/Workers AI, o preflight continuará acusando ausência dela até o adaptador ser implementado; isso é um **bloqueio explícito**, não um falso negativo a ser contornado com chave free.
+**Leitura do preflight:** com `ORION_ENABLED=false`, nenhuma chave de IA é exigida e o preflight pode ficar verde sem chave fictícia. Se `ORION_ENABLED=true` (ou ausente), o runtime só integra Gemini e o preflight exige `GEMINI_API_KEY`; para local/Groq/Workers AI ainda é necessário implementar o adaptador. Valor inválido de `ORION_ENABLED` é reportado como `inválido` e falha o gate.
 
 **Critério de sucesso do smoke:** `ok: true`; `/api/health` e `/healthz` 200; `v3PostgresStorage=postgres`; `authRequired=true`; shell/manifest/sw 200; `authMode` coerente; rota protegida 401 sem sessão; CORS permite origem de staging com credenciais e nega `https://cors-probe.invalid`.
 
@@ -202,3 +204,32 @@ npm run test:web:pwa
 - **Custo recorrente obrigatório do plano:** $0, desde que todos os serviços permaneçam em free tier e nenhum billing seja ativado. Riscos de overage: R2 acima de 10 GB, Workers AI acima de 10k Neurons/dia, Render paid, Neon além do free, B2 além de 10 GB, Gemini paid.
 - **Não fazer sem o proprietário:** criar contas, anexar cartão, ativar R2/billing, publicar Worker/Render, revogar credenciais produtivas, alterar produção, publicar OTA/Release.
 - **Veredito:** o bootstrap operacional está **documentado e com scripts prontos**, mas **a release oficial continua bloqueada** por credenciais/contas externas, decisão de IA, owner_session, backup remoto validado, homologação física e 14 dias de estabilidade.
+
+## 12. Adendo de ativação (2026-12-31)
+
+Capacidades adicionadas e verificadas localmente nesta rodada (ainda sem provisionamento externo):
+
+| Capacidade | Comando | Verificação local |
+|---|---|---|
+| Orion explicitamente desligado | `ORION_ENABLED=false` | 2 testes de runtime + 2 de preflight PASS; health `orionStatus=disabled`, rotas de IA `503 ORION_DISABLED`, sem chave/placeholder |
+| Schema owner_session | `META_OWNER_DATABASE_URL='postgresql://...' npm run staging:owner-schema` | script aplica `meta_owner_sessions` e confirma existência; testado no PG16 local |
+| E2E owner_session com PostgreSQL real | `PG_BACKUP_TEST_DATABASE_URL='postgresql://...' npm run staging:verify-owner-session` | 6/6 PASS: Origin cruzado 403, subject errado 401, cookie `__Host` HttpOnly/Secure/Strict, rota protegida 200, persistência após restart, revogação 401 |
+| Proxy TLS do Render | `META_OWNER_TRUST_PROXY_HOPS=1` (ou `META_OWNER_TRUST_PROXY_IPS`) | teste de middleware com `X-Forwarded-Proto: https` PASS; sem configuração continua fail-closed 403 |
+| Backup PG criptografado portátil | `node scripts/ops/pg-backup.mjs backup --out <file>` / `restore --in <file>` | roundtrip 7/7 PASS: 15 tabelas, 7 linhas, AES-256-GCM/PBKDF2, senha errada e arquivo adulterado rejeitados, restauração com digests idênticos, recusa em destino não vazio |
+| Bundle offsite local + PG | `BACKUP_PASSPHRASE=... DATABASE_URL=... npm run staging:offsite-backup -- create --local-backup <file.metabackup> --out-dir <dir> [--require-offsite]` | bundle `META_OFFSITE_BUNDLE_V1` criado e verificado (`manifest.json` com SHA-256); sem `RCLONE_REMOTE` fica `local_only`; cópia Google Drive depende de `rclone config` do proprietário |
+| Inventário local | `node scripts/qa/...`/CLIs | nenhum CLI de nuvem autenticado; sem sessão de navegador conectada -> provisionamento externo bloqueado até login humano |
+
+### Lacunas de owner_session fechadas nesta rodada
+
+- `META_OWNER_TRUST_PROXY_HOPS` adicionado para Render staging; antes, só IPs literais funcionavam e o middleware retornava 403 porque `req.secure` ficava falso atrás do proxy TLS.
+- Pool do owner_session agora trata erros de conexão ociosa sem derrubar o processo e é encerrado no shutdown.
+- `GET /api/auth/session/config` agora só declara `ownerSessionConfigured=true` com origem HTTPS válida (mesma regra do middleware).
+- Script de migração da tabela de sessões e teste E2E com PostgreSQL real adicionados.
+- Ainda pendente para produção: rate limit distribuído, gestão de dispositivos/sessões, migração do modo `api_key` com recuperação testada, E2E com Google OAuth real no Render e compatibilidade cross-origin/WebView.
+
+### Evidências locais desta rodada (fora do Git)
+
+- `C:\Users\Gusta\meta-qa-web\artifacts\pg-backup-roundtrip.log` e relatório JSON em `%TEMP%\meta-pgbackup-roundtrip-*`.
+- `C:\Users\Gusta\meta-qa-web\artifacts\owner-session-e2e.log`.
+- `C:\Users\Gusta\meta-qa-web\artifacts\offsite-bundle-local\` (bundle local verificado; cópia Google Drive ainda não realizada).
+- Nenhuma conta, billing, deploy externo ou segredo de produção foi criado/alterado.
