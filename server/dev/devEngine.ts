@@ -45,6 +45,11 @@ export interface DevTask {
   milestone?: string;
   blockedBy?: string;
   createdAt: string;
+  /** Optional deterministic source link for integration-created tasks (e.g. GitHub issue). */
+  externalSource?: 'github' | 'gmail' | 'whatsapp' | 'calendar' | 'tavily';
+  externalId?: string;
+  externalUrl?: string;
+  linkedMissionId?: string;
 }
 
 export interface DevAiSession {

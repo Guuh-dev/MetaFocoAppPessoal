@@ -1,0 +1,906 @@
+import crypto from 'node:crypto';
+import { Pool } from 'pg';
+import { buildSafePgPoolConfig, type PgPoolLike } from '../mcp/pgBackend.ts';
+import { V3_VERSIONED_MIGRATIONS, withNeonRetry } from '../persistence/v3Schema.ts';
+import type {
+  IntegrationAction,
+  IntegrationAuditEntry,
+  IntegrationConnection,
+  IntegrationCredentials,
+  IntegrationItem,
+  IntegrationProvider,
+  IntegrationSyncState,
+  IntegrationUsage,
+  OAuthStateRecord,
+} from './engineTypes.ts';
+
+export interface ListItemsFilter {
+  types?: string[];
+  externalIds?: string[];
+  limit?: number;
+  offset?: number;
+}
+
+export interface ListActionsFilter {
+  provider?: IntegrationProvider;
+  status?: IntegrationAction['status'];
+  limit?: number;
+}
+
+export interface IntegrationStore {
+  init(): Promise<void>;
+  close(): Promise<void>;
+  getConnection(accountId: string, provider: IntegrationProvider): Promise<IntegrationConnection | null>;
+  saveConnection(connection: IntegrationConnection): Promise<void>;
+  deleteConnection(accountId: string, provider: IntegrationProvider): Promise<void>;
+  getSyncState(accountId: string, provider: IntegrationProvider, resourceKey: string): Promise<IntegrationSyncState | null>;
+  saveSyncState(state: IntegrationSyncState): Promise<void>;
+  upsertItems(items: IntegrationItem[]): Promise<void>;
+  listItems(accountId: string, provider: IntegrationProvider, filter?: ListItemsFilter): Promise<IntegrationItem[]>;
+  deleteItem(accountId: string, provider: IntegrationProvider, itemType: string, externalId: string): Promise<void>;
+  createAction(action: IntegrationAction): Promise<{ action: IntegrationAction; deduplicated: boolean }>;
+  getAction(accountId: string, actionId: string): Promise<IntegrationAction | null>;
+  listActions(accountId: string, filter?: ListActionsFilter): Promise<IntegrationAction[]>;
+  updateAction(action: IntegrationAction): Promise<void>;
+  addAudit(entry: IntegrationAuditEntry): Promise<void>;
+  listAudit(accountId: string, limit?: number): Promise<IntegrationAuditEntry[]>;
+  recordUsage(input: {
+    accountId: string;
+    provider: IntegrationProvider;
+    dateKey: string;
+    calls?: number;
+    units?: number;
+    costUsd?: number;
+  }): Promise<void>;
+  getUsage(accountId: string, provider: IntegrationProvider, filter: { dateKey?: string; monthKey?: string }): Promise<IntegrationUsage[]>;
+  saveOAuthState(record: OAuthStateRecord): Promise<void>;
+  consumeOAuthState(state: string): Promise<OAuthStateRecord | null>;
+  admitWebhook(provider: IntegrationProvider, deliveryId: string): Promise<boolean>;
+  /** Removes cached provider data and sync cursors (used on disconnect/revocation). */
+  purgeProviderData(accountId: string, provider: IntegrationProvider): Promise<void>;
+}
+
+const INTEGRATION_SCHEMA = V3_VERSIONED_MIGRATIONS.find((m) => m.version === 4)?.statements ?? [];
+
+export function deriveIntegrationVaultKey(secretMaterial: string): Buffer {
+  return crypto.createHash('sha256').update(`meta-integration-vault-v1:${secretMaterial}`).digest();
+}
+
+export function resolveIntegrationVaultSecret(env: NodeJS.ProcessEnv): string {
+  const explicit = (env.INTEGRATION_TOKEN_KEY || '').trim();
+  if (explicit) return explicit;
+  const google = (env.GOOGLE_OAUTH_SESSION_SECRET || '').trim();
+  if (google) return google;
+  const api = (env.META_API_KEY || '').trim();
+  if (api) return api;
+  return '';
+}
+
+export function encryptIntegrationCredentials(
+  key: Buffer,
+  accountId: string,
+  provider: IntegrationProvider,
+  credentials: IntegrationCredentials,
+): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`meta-integration-v1:${accountId}:${provider}`, 'utf8'));
+  const plaintext = Buffer.from(JSON.stringify(credentials), 'utf8');
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
+}
+
+export function decryptIntegrationCredentials(
+  key: Buffer,
+  accountId: string,
+  provider: IntegrationProvider,
+  envelope: string | undefined,
+): IntegrationCredentials | undefined {
+  if (!envelope) return undefined;
+  const parts = envelope.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') return undefined;
+  try {
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const ciphertext = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) return undefined;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(Buffer.from(`meta-integration-v1:${accountId}:${provider}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain) as IntegrationCredentials;
+    return parsed && typeof parsed === 'object' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (raw == null) return fallback;
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw) as T; } catch { return fallback; }
+  }
+  if (typeof raw === 'object') return raw as T;
+  return fallback;
+}
+
+function toIso(value: unknown): string | undefined {
+  if (!value) return undefined;
+  if (value instanceof Date) return value.toISOString();
+  const text = String(value).trim();
+  return text ? new Date(text).toISOString() : undefined;
+}
+
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+type StoredConnection = Omit<IntegrationConnection, 'credentials'> & { credentialsEncrypted?: string };
+
+export class InMemoryIntegrationStore implements IntegrationStore {
+  private connections = new Map<string, StoredConnection>();
+  private syncStates = new Map<string, IntegrationSyncState>();
+  private items = new Map<string, IntegrationItem>();
+  private actions = new Map<string, IntegrationAction>();
+  private audits: IntegrationAuditEntry[] = [];
+  private usage = new Map<string, IntegrationUsage>();
+  private oauthStates = new Map<string, OAuthStateRecord>();
+  private webhookDeliveries = new Set<string>();
+  private readonly vaultKey: Buffer;
+
+  constructor(vaultKey?: Buffer) {
+    this.vaultKey = vaultKey ?? crypto.randomBytes(32);
+  }
+
+  async init(): Promise<void> {}
+  async close(): Promise<void> {}
+
+  private connKey(accountId: string, provider: string): string {
+    return `${accountId}::${provider}`;
+  }
+  private syncKey(accountId: string, provider: string, resourceKey: string): string {
+    return `${accountId}::${provider}::${resourceKey}`;
+  }
+  private itemKey(accountId: string, provider: string, itemType: string, externalId: string): string {
+    return `${accountId}::${provider}::${itemType}::${externalId}`;
+  }
+
+  async getConnection(accountId: string, provider: IntegrationProvider): Promise<IntegrationConnection | null> {
+    const conn = this.connections.get(this.connKey(accountId, provider));
+    if (!conn) return null;
+    const { credentialsEncrypted, ...rest } = clone(conn);
+    const credentials = credentialsEncrypted && this.vaultKey
+      ? decryptIntegrationCredentials(this.vaultKey, accountId, provider, credentialsEncrypted)
+      : undefined;
+    return { ...rest, ...(credentials ? { credentials } : {}) };
+  }
+
+  async saveConnection(connection: IntegrationConnection): Promise<void> {
+    const { credentials, ...rest } = clone(connection);
+    const stored: StoredConnection = { ...rest };
+    if (credentials) {
+      if (this.vaultKey) {
+        stored.credentialsEncrypted = encryptIntegrationCredentials(
+          this.vaultKey,
+          connection.accountId,
+          connection.provider,
+          credentials,
+        );
+      } else {
+        // Only reachable in explicit unit tests without a vault key; never used by the server factory.
+        stored.credentialsEncrypted = Buffer.from(JSON.stringify(credentials), 'utf8').toString('base64');
+      }
+    }
+    this.connections.set(this.connKey(connection.accountId, connection.provider), stored);
+  }
+
+  async deleteConnection(accountId: string, provider: IntegrationProvider): Promise<void> {
+    this.connections.delete(this.connKey(accountId, provider));
+  }
+
+  async getSyncState(accountId: string, provider: IntegrationProvider, resourceKey: string): Promise<IntegrationSyncState | null> {
+    const state = this.syncStates.get(this.syncKey(accountId, provider, resourceKey));
+    return state ? clone(state) : null;
+  }
+
+  async saveSyncState(state: IntegrationSyncState): Promise<void> {
+    this.syncStates.set(this.syncKey(state.accountId, state.provider, state.resourceKey), clone(state));
+  }
+
+  async upsertItems(items: IntegrationItem[]): Promise<void> {
+    for (const item of items) {
+      this.items.set(this.itemKey(item.accountId, item.provider, item.itemType, item.externalId), clone(item));
+    }
+  }
+
+  async listItems(accountId: string, provider: IntegrationProvider, filter: ListItemsFilter = {}): Promise<IntegrationItem[]> {
+    const types = filter.types ? new Set(filter.types) : null;
+    const ids = filter.externalIds ? new Set(filter.externalIds) : null;
+    const rows = [...this.items.values()]
+      .filter((item) => item.accountId === accountId && item.provider === provider)
+      .filter((item) => (!types || types.has(item.itemType)) && (!ids || ids.has(item.externalId)))
+      .sort((a, b) => (b.fetchedAt || '').localeCompare(a.fetchedAt || ''));
+    const offset = Math.max(0, filter.offset ?? 0);
+    const limit = Math.min(500, Math.max(1, filter.limit ?? 100));
+    return rows.slice(offset, offset + limit).map(clone);
+  }
+
+  async deleteItem(accountId: string, provider: IntegrationProvider, itemType: string, externalId: string): Promise<void> {
+    this.items.delete(this.itemKey(accountId, provider, itemType, externalId));
+  }
+
+  async createAction(action: IntegrationAction): Promise<{ action: IntegrationAction; deduplicated: boolean }> {
+    for (const existing of this.actions.values()) {
+      if (
+        existing.accountId === action.accountId &&
+        existing.provider === action.provider &&
+        existing.idempotencyKey === action.idempotencyKey
+      ) {
+        return { action: clone(existing), deduplicated: true };
+      }
+    }
+    this.actions.set(action.id, clone(action));
+    return { action: clone(action), deduplicated: false };
+  }
+
+  async getAction(accountId: string, actionId: string): Promise<IntegrationAction | null> {
+    const action = this.actions.get(actionId);
+    return action && action.accountId === accountId ? clone(action) : null;
+  }
+
+  async listActions(accountId: string, filter: ListActionsFilter = {}): Promise<IntegrationAction[]> {
+    const rows = [...this.actions.values()]
+      .filter((a) => a.accountId === accountId)
+      .filter((a) => !filter.provider || a.provider === filter.provider)
+      .filter((a) => !filter.status || a.status === filter.status)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return rows.slice(0, Math.min(200, filter.limit ?? 100)).map(clone);
+  }
+
+  async updateAction(action: IntegrationAction): Promise<void> {
+    this.actions.set(action.id, clone(action));
+  }
+
+  async addAudit(entry: IntegrationAuditEntry): Promise<void> {
+    this.audits.unshift(clone(entry));
+    if (this.audits.length > 2000) this.audits.length = 2000;
+  }
+
+  async listAudit(accountId: string, limit = 100): Promise<IntegrationAuditEntry[]> {
+    return this.audits.filter((a) => a.accountId === accountId).slice(0, Math.min(300, limit)).map(clone);
+  }
+
+  async recordUsage(input: {
+    accountId: string;
+    provider: IntegrationProvider;
+    dateKey: string;
+    calls?: number;
+    units?: number;
+    costUsd?: number;
+  }): Promise<void> {
+    const key = `${input.accountId}::${input.provider}::${input.dateKey}`;
+    const prev = this.usage.get(key) ?? {
+      accountId: input.accountId,
+      provider: input.provider,
+      dateKey: input.dateKey,
+      calls: 0,
+      units: 0,
+      costUsd: 0,
+    };
+    prev.calls += input.calls ?? 0;
+    prev.units += input.units ?? 0;
+    prev.costUsd += input.costUsd ?? 0;
+    this.usage.set(key, prev);
+  }
+
+  async getUsage(accountId: string, provider: IntegrationProvider, filter: { dateKey?: string; monthKey?: string }): Promise<IntegrationUsage[]> {
+    return [...this.usage.values()]
+      .filter((u) => u.accountId === accountId && u.provider === provider)
+      .filter((u) => (filter.dateKey ? u.dateKey === filter.dateKey : true))
+      .filter((u) => (filter.monthKey ? u.dateKey.startsWith(`${filter.monthKey}-`) : true))
+      .map(clone);
+  }
+
+  async saveOAuthState(record: OAuthStateRecord): Promise<void> {
+    this.oauthStates.set(record.state, clone(record));
+  }
+
+  async consumeOAuthState(state: string): Promise<OAuthStateRecord | null> {
+    const found = this.oauthStates.get(state);
+    if (!found) return null;
+    this.oauthStates.delete(state);
+    return clone(found);
+  }
+
+  async admitWebhook(provider: IntegrationProvider, deliveryId: string): Promise<boolean> {
+    const key = `${provider}::${deliveryId}`;
+    if (this.webhookDeliveries.has(key)) return false;
+    this.webhookDeliveries.add(key);
+    return true;
+  }
+
+  async purgeProviderData(accountId: string, provider: IntegrationProvider): Promise<void> {
+    for (const key of [...this.syncStates.keys()]) {
+      const state = this.syncStates.get(key);
+      if (state && state.accountId === accountId && state.provider === provider) this.syncStates.delete(key);
+    }
+    for (const key of [...this.items.keys()]) {
+      const item = this.items.get(key);
+      if (item && item.accountId === accountId && item.provider === provider) this.items.delete(key);
+    }
+    for (const key of [...this.oauthStates.keys()]) {
+      const state = this.oauthStates.get(key);
+      if (state && state.accountId === accountId && state.provider === provider) this.oauthStates.delete(key);
+    }
+  }
+}
+
+interface RawConnectionRow {
+  account_id: string;
+  provider: string;
+  status: string;
+  auth_kind: string;
+  external_account_id: string | null;
+  external_account_label: string | null;
+  scopes_json: unknown;
+  credentials_encrypted: string | null;
+  token_expires_at: unknown;
+  settings_json: unknown;
+  last_sync_at: unknown;
+  last_error: string | null;
+  last_error_code: string | null;
+  created_at: unknown;
+  updated_at: unknown;
+}
+
+interface RawItemRow {
+  account_id: string;
+  provider: string;
+  item_type: string;
+  external_id: string;
+  payload_json: unknown;
+  source_updated_at: unknown;
+  fetched_at: unknown;
+}
+
+interface RawActionRow {
+  id: string;
+  account_id: string;
+  provider: string;
+  action_type: string;
+  target_key: string | null;
+  idempotency_key: string;
+  status: string;
+  request_json: unknown;
+  preview_json: unknown;
+  result_json: unknown;
+  error: string | null;
+  created_at: unknown;
+  decided_at: unknown;
+  executed_at: unknown;
+  expires_at: unknown;
+}
+
+export class PostgresIntegrationStore implements IntegrationStore {
+  private readonly pool: PgPoolLike;
+  private readonly ownsPool: boolean;
+  private readonly vaultKey: Buffer;
+
+  constructor(options: { pool?: PgPoolLike; connectionString?: string; env?: NodeJS.ProcessEnv; vaultKey: Buffer }) {
+    this.vaultKey = options.vaultKey;
+    if (options.pool) {
+      this.pool = options.pool;
+      this.ownsPool = false;
+    } else {
+      const env = options.env ?? process.env;
+      const url = (options.connectionString || env.DATABASE_URL || '').trim();
+      if (!url) throw new Error('DATABASE_URL is required for PostgresIntegrationStore.');
+      this.pool = new Pool(buildSafePgPoolConfig(url, env)) as unknown as PgPoolLike;
+      this.ownsPool = true;
+    }
+  }
+
+  async init(): Promise<void> {
+    for (const statement of INTEGRATION_SCHEMA) {
+      await withNeonRetry(() => this.pool.query(statement));
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.ownsPool) await this.pool.end();
+  }
+
+  private mapConnection(row: RawConnectionRow): IntegrationConnection {
+    const credentials = decryptIntegrationCredentials(
+      this.vaultKey,
+      row.account_id,
+      row.provider as IntegrationProvider,
+      row.credentials_encrypted || undefined,
+    );
+    return {
+      accountId: row.account_id,
+      provider: row.provider as IntegrationProvider,
+      status: row.status as IntegrationConnection['status'],
+      authKind: row.auth_kind as IntegrationConnection['authKind'],
+      externalAccountId: row.external_account_id || undefined,
+      externalAccountLabel: row.external_account_label || undefined,
+      scopes: parseJson<string[]>(row.scopes_json, []),
+      ...(credentials ? { credentials } : {}),
+      tokenExpiresAt: toIso(row.token_expires_at),
+      settings: parseJson<Record<string, unknown>>(row.settings_json, {}),
+      lastSyncAt: toIso(row.last_sync_at),
+      lastError: row.last_error || undefined,
+      lastErrorCode: row.last_error_code || undefined,
+      createdAt: toIso(row.created_at) || new Date().toISOString(),
+      updatedAt: toIso(row.updated_at) || new Date().toISOString(),
+    };
+  }
+
+  async getConnection(accountId: string, provider: IntegrationProvider): Promise<IntegrationConnection | null> {
+    const res = await withNeonRetry(() =>
+      this.pool.query<RawConnectionRow>(
+        `SELECT * FROM integration_connections WHERE account_id = $1 AND provider = $2 LIMIT 1`,
+        [accountId, provider],
+      ),
+    );
+    return res.rows[0] ? this.mapConnection(res.rows[0]) : null;
+  }
+
+  async saveConnection(connection: IntegrationConnection): Promise<void> {
+    const encrypted = connection.credentials
+      ? encryptIntegrationCredentials(this.vaultKey, connection.accountId, connection.provider, connection.credentials)
+      : null;
+    await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_connections (
+           account_id, provider, status, auth_kind, external_account_id, external_account_label,
+           scopes_json, credentials_encrypted, token_expires_at, settings_json, last_sync_at,
+           last_error, last_error_code, created_at, updated_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$14,$15)
+         ON CONFLICT (account_id, provider) DO UPDATE SET
+           status = EXCLUDED.status,
+           auth_kind = EXCLUDED.auth_kind,
+           external_account_id = EXCLUDED.external_account_id,
+           external_account_label = EXCLUDED.external_account_label,
+           scopes_json = EXCLUDED.scopes_json,
+           credentials_encrypted = EXCLUDED.credentials_encrypted,
+           token_expires_at = EXCLUDED.token_expires_at,
+           settings_json = EXCLUDED.settings_json,
+           last_sync_at = EXCLUDED.last_sync_at,
+           last_error = EXCLUDED.last_error,
+           last_error_code = EXCLUDED.last_error_code,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          connection.accountId,
+          connection.provider,
+          connection.status,
+          connection.authKind,
+          connection.externalAccountId ?? null,
+          connection.externalAccountLabel ?? null,
+          JSON.stringify(connection.scopes ?? []),
+          encrypted,
+          connection.tokenExpiresAt ?? null,
+          JSON.stringify(connection.settings ?? {}),
+          connection.lastSyncAt ?? null,
+          connection.lastError ?? null,
+          connection.lastErrorCode ?? null,
+          connection.createdAt,
+          connection.updatedAt,
+        ],
+      ),
+    );
+  }
+
+  async deleteConnection(accountId: string, provider: IntegrationProvider): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(`DELETE FROM integration_oauth_states WHERE account_id = $1 AND provider = $2`, [accountId, provider]),
+    );
+    await withNeonRetry(() =>
+      this.pool.query(`DELETE FROM integration_connections WHERE account_id = $1 AND provider = $2`, [accountId, provider]),
+    );
+  }
+
+  async getSyncState(accountId: string, provider: IntegrationProvider, resourceKey: string): Promise<IntegrationSyncState | null> {
+    const res = await withNeonRetry(() =>
+      this.pool.query(
+        `SELECT * FROM integration_sync_state WHERE account_id = $1 AND provider = $2 AND resource_key = $3 LIMIT 1`,
+        [accountId, provider, resourceKey],
+      ),
+    );
+    const row = res.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      accountId: String(row.account_id),
+      provider: String(row.provider) as IntegrationProvider,
+      resourceKey: String(row.resource_key),
+      cursor: row.cursor == null ? undefined : String(row.cursor),
+      metadata: parseJson<Record<string, unknown>>(row.metadata_json, {}),
+      lastSyncedAt: toIso(row.last_synced_at),
+      updatedAt: toIso(row.updated_at) || new Date().toISOString(),
+    };
+  }
+
+  async saveSyncState(state: IntegrationSyncState): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_sync_state (account_id, provider, resource_key, cursor, metadata_json, last_synced_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)
+         ON CONFLICT (account_id, provider, resource_key) DO UPDATE SET
+           cursor = EXCLUDED.cursor,
+           metadata_json = EXCLUDED.metadata_json,
+           last_synced_at = EXCLUDED.last_synced_at,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          state.accountId,
+          state.provider,
+          state.resourceKey,
+          state.cursor ?? null,
+          JSON.stringify(state.metadata ?? {}),
+          state.lastSyncedAt ?? null,
+          state.updatedAt,
+        ],
+      ),
+    );
+  }
+
+  async upsertItems(items: IntegrationItem[]): Promise<void> {
+    const chunkSize = 25;
+    for (let start = 0; start < items.length; start += chunkSize) {
+      const chunk = items.slice(start, start + chunkSize);
+      const values: unknown[] = [];
+      const tuples: string[] = [];
+      chunk.forEach((item, idx) => {
+        const base = idx * 7;
+        tuples.push(`($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5}::jsonb,$${base + 6},$${base + 7})`);
+        values.push(
+          item.accountId,
+          item.provider,
+          item.itemType,
+          item.externalId,
+          JSON.stringify(item.payload),
+          item.sourceUpdatedAt ?? null,
+          item.fetchedAt,
+        );
+      });
+      await withNeonRetry(() =>
+        this.pool.query(
+          `INSERT INTO integration_items (account_id, provider, item_type, external_id, payload_json, source_updated_at, fetched_at)
+           VALUES ${tuples.join(',')}
+           ON CONFLICT (account_id, provider, item_type, external_id) DO UPDATE SET
+             payload_json = EXCLUDED.payload_json,
+             source_updated_at = EXCLUDED.source_updated_at,
+             fetched_at = EXCLUDED.fetched_at`,
+          values,
+        ),
+      );
+    }
+  }
+
+  async listItems(accountId: string, provider: IntegrationProvider, filter: ListItemsFilter = {}): Promise<IntegrationItem[]> {
+    const params: unknown[] = [accountId, provider];
+    const clauses = ['account_id = $1', 'provider = $2'];
+    if (filter.types && filter.types.length > 0) {
+      params.push(filter.types);
+      clauses.push(`item_type = ANY($${params.length}::text[])`);
+    }
+    if (filter.externalIds && filter.externalIds.length > 0) {
+      params.push(filter.externalIds);
+      clauses.push(`external_id = ANY($${params.length}::text[])`);
+    }
+    const limit = Math.min(500, Math.max(1, filter.limit ?? 100));
+    const offset = Math.max(0, filter.offset ?? 0);
+    params.push(limit, offset);
+    const res = await withNeonRetry(() =>
+      this.pool.query<RawItemRow>(
+        `SELECT account_id, provider, item_type, external_id, payload_json, source_updated_at, fetched_at
+         FROM integration_items
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY fetched_at DESC
+         LIMIT $${params.length - 1} OFFSET $${params.length}`,
+        params,
+      ),
+    );
+    return res.rows.map((row) => ({
+      accountId: row.account_id,
+      provider: row.provider as IntegrationProvider,
+      itemType: row.item_type,
+      externalId: row.external_id,
+      payload: parseJson<Record<string, unknown>>(row.payload_json, {}),
+      sourceUpdatedAt: toIso(row.source_updated_at),
+      fetchedAt: toIso(row.fetched_at) || new Date().toISOString(),
+    }));
+  }
+
+  async deleteItem(accountId: string, provider: IntegrationProvider, itemType: string, externalId: string): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `DELETE FROM integration_items WHERE account_id = $1 AND provider = $2 AND item_type = $3 AND external_id = $4`,
+        [accountId, provider, itemType, externalId],
+      ),
+    );
+  }
+
+  private mapAction(row: RawActionRow): IntegrationAction {
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      provider: row.provider as IntegrationProvider,
+      actionType: row.action_type,
+      targetKey: row.target_key || undefined,
+      idempotencyKey: row.idempotency_key,
+      status: row.status as IntegrationAction['status'],
+      request: parseJson<Record<string, unknown>>(row.request_json, {}),
+      preview: parseJson<Record<string, unknown>>(row.preview_json, {}),
+      result: row.result_json == null ? undefined : parseJson<Record<string, unknown>>(row.result_json, {}),
+      error: row.error || undefined,
+      createdAt: toIso(row.created_at) || new Date().toISOString(),
+      decidedAt: toIso(row.decided_at),
+      executedAt: toIso(row.executed_at),
+      expiresAt: toIso(row.expires_at),
+    };
+  }
+
+  async createAction(action: IntegrationAction): Promise<{ action: IntegrationAction; deduplicated: boolean }> {
+    const inserted = await withNeonRetry(() =>
+      this.pool.query<RawActionRow>(
+        `INSERT INTO integration_actions (
+           id, account_id, provider, action_type, target_key, idempotency_key, status,
+           request_json, preview_json, result_json, error, created_at, decided_at, executed_at, expires_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15)
+         ON CONFLICT (account_id, provider, idempotency_key) DO NOTHING
+         RETURNING *`,
+        [
+          action.id,
+          action.accountId,
+          action.provider,
+          action.actionType,
+          action.targetKey ?? null,
+          action.idempotencyKey,
+          action.status,
+          JSON.stringify(action.request),
+          JSON.stringify(action.preview),
+          action.result ? JSON.stringify(action.result) : null,
+          action.error ?? null,
+          action.createdAt,
+          action.decidedAt ?? null,
+          action.executedAt ?? null,
+          action.expiresAt ?? null,
+        ],
+      ),
+    );
+    if (inserted.rows[0]) return { action: this.mapAction(inserted.rows[0]), deduplicated: false };
+    const existing = await withNeonRetry(() =>
+      this.pool.query<RawActionRow>(
+        `SELECT * FROM integration_actions WHERE account_id = $1 AND provider = $2 AND idempotency_key = $3 LIMIT 1`,
+        [action.accountId, action.provider, action.idempotencyKey],
+      ),
+    );
+    if (!existing.rows[0]) throw new Error('Failed to persist integration action.');
+    return { action: this.mapAction(existing.rows[0]), deduplicated: true };
+  }
+
+  async getAction(accountId: string, actionId: string): Promise<IntegrationAction | null> {
+    const res = await withNeonRetry(() =>
+      this.pool.query<RawActionRow>(
+        `SELECT * FROM integration_actions WHERE account_id = $1 AND id = $2 LIMIT 1`,
+        [accountId, actionId],
+      ),
+    );
+    return res.rows[0] ? this.mapAction(res.rows[0]) : null;
+  }
+
+  async listActions(accountId: string, filter: ListActionsFilter = {}): Promise<IntegrationAction[]> {
+    const params: unknown[] = [accountId];
+    const clauses = ['account_id = $1'];
+    if (filter.provider) {
+      params.push(filter.provider);
+      clauses.push(`provider = $${params.length}`);
+    }
+    if (filter.status) {
+      params.push(filter.status);
+      clauses.push(`status = $${params.length}`);
+    }
+    params.push(Math.min(200, Math.max(1, filter.limit ?? 100)));
+    const res = await withNeonRetry(() =>
+      this.pool.query<RawActionRow>(
+        `SELECT * FROM integration_actions WHERE ${clauses.join(' AND ')}
+         ORDER BY created_at DESC LIMIT $${params.length}`,
+        params,
+      ),
+    );
+    return res.rows.map((row) => this.mapAction(row));
+  }
+
+  async updateAction(action: IntegrationAction): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `UPDATE integration_actions SET
+           status = $3, preview_json = $4::jsonb, result_json = $5::jsonb, error = $6,
+           decided_at = $7, executed_at = $8, expires_at = $9
+         WHERE account_id = $1 AND id = $2`,
+        [
+          action.accountId,
+          action.id,
+          action.status,
+          JSON.stringify(action.preview ?? {}),
+          action.result ? JSON.stringify(action.result) : null,
+          action.error ?? null,
+          action.decidedAt ?? null,
+          action.executedAt ?? null,
+          action.expiresAt ?? null,
+        ],
+      ),
+    );
+  }
+
+  async addAudit(entry: IntegrationAuditEntry): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_audit (id, account_id, provider, action, status, detail, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [entry.id, entry.accountId, entry.provider, entry.action, entry.status, entry.detail.slice(0, 500), entry.createdAt],
+      ),
+    );
+  }
+
+  async listAudit(accountId: string, limit = 100): Promise<IntegrationAuditEntry[]> {
+    const res = await withNeonRetry(() =>
+      this.pool.query(
+        `SELECT * FROM integration_audit WHERE account_id = $1 ORDER BY created_at DESC LIMIT $2`,
+        [accountId, Math.min(300, Math.max(1, limit))],
+      ),
+    );
+    return res.rows.map((row) => {
+      const r = row as Record<string, unknown>;
+      return {
+        id: String(r.id),
+        accountId: String(r.account_id),
+        provider: String(r.provider) as IntegrationProvider,
+        action: String(r.action),
+        status: String(r.status),
+        detail: String(r.detail || ''),
+        createdAt: toIso(r.created_at) || new Date().toISOString(),
+      };
+    });
+  }
+
+  async recordUsage(input: {
+    accountId: string;
+    provider: IntegrationProvider;
+    dateKey: string;
+    calls?: number;
+    units?: number;
+    costUsd?: number;
+  }): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_usage (account_id, provider, date_key, calls, units, cost_usd, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,NOW())
+         ON CONFLICT (account_id, provider, date_key) DO UPDATE SET
+           calls = integration_usage.calls + EXCLUDED.calls,
+           units = integration_usage.units + EXCLUDED.units,
+           cost_usd = integration_usage.cost_usd + EXCLUDED.cost_usd,
+           updated_at = NOW()`,
+        [input.accountId, input.provider, input.dateKey, input.calls ?? 0, input.units ?? 0, input.costUsd ?? 0],
+      ),
+    );
+  }
+
+  async getUsage(accountId: string, provider: IntegrationProvider, filter: { dateKey?: string; monthKey?: string }): Promise<IntegrationUsage[]> {
+    const params: unknown[] = [accountId, provider];
+    const clauses = ['account_id = $1', 'provider = $2'];
+    if (filter.dateKey) {
+      params.push(filter.dateKey);
+      clauses.push(`date_key = $${params.length}`);
+    }
+    if (filter.monthKey) {
+      params.push(`${filter.monthKey}-%`);
+      clauses.push(`date_key LIKE $${params.length}`);
+    }
+    const res = await withNeonRetry(() =>
+      this.pool.query(
+        `SELECT * FROM integration_usage WHERE ${clauses.join(' AND ')} ORDER BY date_key ASC`,
+        params,
+      ),
+    );
+    return res.rows.map((row) => {
+      const r = row as Record<string, unknown>;
+      return {
+        accountId: String(r.account_id),
+        provider: String(r.provider) as IntegrationProvider,
+        dateKey: String(r.date_key),
+        calls: Number(r.calls || 0),
+        units: Number(r.units || 0),
+        costUsd: Number(r.cost_usd || 0),
+      };
+    });
+  }
+
+  async saveOAuthState(record: OAuthStateRecord): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_oauth_states
+           (state, account_id, provider, level, code_verifier, redirect_uri, scopes_json, expires_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`,
+        [
+          record.state,
+          record.accountId,
+          record.provider,
+          record.level,
+          record.codeVerifier,
+          record.redirectUri,
+          JSON.stringify(record.scopes),
+          record.expiresAt,
+          record.createdAt,
+        ],
+      ),
+    );
+  }
+
+  async consumeOAuthState(state: string): Promise<OAuthStateRecord | null> {
+    const res = await withNeonRetry(() =>
+      this.pool.query(
+        `DELETE FROM integration_oauth_states WHERE state = $1
+         RETURNING state, account_id, provider, level, code_verifier, redirect_uri, scopes_json, expires_at, created_at`,
+        [state],
+      ),
+    );
+    const row = res.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      state: String(row.state),
+      accountId: String(row.account_id),
+      provider: String(row.provider) as IntegrationProvider,
+      level: String(row.level),
+      codeVerifier: String(row.code_verifier),
+      redirectUri: String(row.redirect_uri),
+      scopes: parseJson<string[]>(row.scopes_json, []),
+      expiresAt: toIso(row.expires_at) || new Date().toISOString(),
+      createdAt: toIso(row.created_at) || new Date().toISOString(),
+    };
+  }
+
+  async admitWebhook(provider: IntegrationProvider, deliveryId: string): Promise<boolean> {
+    const res = await withNeonRetry(() =>
+      this.pool.query(
+        `INSERT INTO integration_webhook_events (provider, delivery_id, status)
+         VALUES ($1,$2,'received') ON CONFLICT (provider, delivery_id) DO NOTHING`,
+        [provider, deliveryId],
+      ),
+    );
+    return Number(res.rowCount ?? 0) > 0;
+  }
+
+  async purgeProviderData(accountId: string, provider: IntegrationProvider): Promise<void> {
+    await withNeonRetry(() => this.pool.query(`DELETE FROM integration_sync_state WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
+    await withNeonRetry(() => this.pool.query(`DELETE FROM integration_items WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
+    await withNeonRetry(() => this.pool.query(`DELETE FROM integration_oauth_states WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
+  }
+}
+
+export function createIntegrationStore(options: {
+  env?: NodeJS.ProcessEnv;
+  pool?: PgPoolLike;
+  connectionString?: string;
+  vaultKey?: Buffer;
+} = {}): { store: IntegrationStore; persistent: boolean } {
+  const env = options.env ?? process.env;
+  const secret = resolveIntegrationVaultSecret(env);
+  const vaultKey = options.vaultKey ?? (secret ? deriveIntegrationVaultKey(secret) : crypto.randomBytes(32));
+  const url = (options.connectionString || env.DATABASE_URL || '').trim();
+  if (options.pool || url) {
+    try {
+      const store = new PostgresIntegrationStore({
+        pool: options.pool,
+        connectionString: url || undefined,
+        env,
+        vaultKey,
+      });
+      return { store, persistent: true };
+    } catch {
+      if ((env.NODE_ENV || '').toLowerCase() === 'production') throw new Error('Integration store unavailable in production.');
+    }
+  }
+  return { store: new InMemoryIntegrationStore(vaultKey), persistent: false };
+}

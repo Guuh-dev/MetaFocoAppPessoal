@@ -14,18 +14,12 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
-  connectWhatsAppSocket,
-  disconnectWhatsAppSocket,
   fetchGitHubPortfolioSummary,
-  getWhatsAppMessages,
-  getWhatsAppStatus,
   buildOrionSearchQueries,
   runFreeWebSearch,
   runFreeWebSearchWithStatus,
-  sendWhatsAppText,
   shouldFetchGitHubPortfolioContext,
   shouldTriggerOrionWebSearch,
-  tryRestoreWhatsAppOnBoot,
 } from './serverIntegrations.ts';
 import { META_APP_VERSION } from './src/constants/release.ts';
 import { createMcpSubsystem } from './server/mcp/index.ts';
@@ -69,6 +63,9 @@ import { buildTemporalAnchor } from './server/orion/timeEngine.ts';
 import { buildMcpCapabilitiesManifest } from './server/mcp/capabilitiesRegistry.ts';
 import { createOrionIntelligenceRouter } from './server/orion/intelligence/runtimeBridge.ts';
 import { createIntegrationHubRouter } from './server/integrations/integrationHub.ts';
+import { IntegrationsEngine } from './server/integrations/engine.ts';
+import { createIntegrationsRouter } from './server/integrations/router.ts';
+import { IntegrationHttpError } from './server/integrations/httpClient.ts';
 import { createFinanceRouter } from './server/finance/financeEngine.ts';
 import { createStudyRouter } from './server/study/studyEngine.ts';
 import { createDevRouter } from './server/dev/devEngine.ts';
@@ -701,7 +698,6 @@ import {
 } from './server/proactivity/executor';
 import { validateAutomationRulePayload } from './server/proactivity/validation';
 import { createV3PostgresRepository } from './server/persistence/v3Schema';
-import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
 
 export {
   DEFAULT_CORS_ORIGINS,
@@ -734,6 +730,11 @@ export function createApiAuthMiddleware(options?: {
         normalizedPath === '/api/auth/google/callback' ||
         normalizedPath === '/api/auth/session/config')
     ) {
+      next();
+      return;
+    }
+    // Official WhatsApp Cloud API webhook: authenticated by HMAC (X-Hub-Signature-256) or verify token in the route itself.
+    if (normalizedPath === '/api/integrations/whatsapp/webhook' && (req.method === 'GET' || req.method === 'POST')) {
       next();
       return;
     }
@@ -1743,7 +1744,15 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       }
     }
   }
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      // Preserve exact bytes only for the HMAC-authenticated WhatsApp webhook.
+      if ((req as express.Request).originalUrl.startsWith('/api/integrations/whatsapp/webhook')) {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      }
+    },
+  }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
       res.status(413).json({ error: 'Payload excede o limite máximo de 1MB.' });
@@ -1877,6 +1886,31 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
   }
 
+  // META 3.0 Integration Engine (GitHub, Google Calendar, Gmail, WhatsApp Cloud API, Tavily).
+  // All provider tokens are encrypted at rest in dedicated tables that are excluded from backups.
+  const integrationsEngine = new IntegrationsEngine({
+    env,
+    fetchImpl,
+    nowFn: options.nowFn,
+    bridge: v3UnifiedBridge,
+    pool: options.v3PgPool,
+    connectionString: options.v3DatabaseUrl,
+    dataDir: options.mcpDataDir,
+  });
+  let integrationsStorageReady = false;
+  try {
+    await integrationsEngine.init();
+    integrationsStorageReady = true;
+  } catch (err) {
+    console.error(
+      formatStructuredLog('error', 'integrations_engine_init_failed', {
+        error: err instanceof Error ? err.message : 'unknown_error',
+      }),
+    );
+  }
+  app.locals.integrationsEngine = integrationsEngine;
+  app.locals.integrationsStorageReady = integrationsStorageReady;
+
   const healthHandler: express.RequestHandler = (_req, res) => {
     const orionAvailability = getOrionRuntimeStatus(env);
     res.json({
@@ -1889,6 +1923,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
       v3PostgresStorage: v3StorageMode,
+      integrationsStorage: integrationsEngine.persistentStore ? 'postgres' : 'memory',
+      integrationsStorageReady,
       version: META_APP_VERSION,
     });
   };
@@ -1923,10 +1959,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     });
   });
 
-  if (options.restoreWhatsApp !== false) {
-    tryRestoreWhatsAppOnBoot();
-  }
-
+  // Legacy unofficial WhatsApp Web/Baileys session is permanently retired.
+  // Official WhatsApp integration lives under /api/integrations/whatsapp (Cloud API).
   app.get('/api/orion/budget', async (_req, res) => {
     const billingTier = env.GEMINI_BILLING_TIER === 'paid' ? 'paid' : 'free';
     const budget = await orionBudgetTracker.hydrate();
@@ -2360,57 +2394,15 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ query: q, results });
   });
 
-  app.get('/api/whatsapp/status', (_req, res) => {
-    res.json(getWhatsAppStatus());
-  });
-
-  app.post('/api/whatsapp/connect', async (req, res) => {
-    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined;
-    const snapshot = await connectWhatsAppSocket(phoneNumber);
-    res.json(snapshot);
-  });
-
-  app.post('/api/whatsapp/disconnect', async (_req, res) => {
-    await disconnectWhatsAppSocket();
-    res.json({ ok: true });
-  });
-
-  app.get('/api/whatsapp/messages', (_req, res) => {
-    res.json({ messages: getWhatsAppMessages() });
-  });
-
-  const whatsappOutboundTimestamps: number[] = [];
-
-  app.post('/api/whatsapp/send', async (req, res) => {
-    const { to, text, optInConfirmed } = req.body ?? {};
-    if (typeof to !== 'string' || typeof text !== 'string') {
-      res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
-      return;
-    }
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
-      whatsappOutboundTimestamps.shift();
-    }
-    const guard = evaluateOutboundWhatsAppGuard({
-      recipient: to,
-      text,
-      recentCountLastHour: whatsappOutboundTimestamps.length,
-      optInConfirmed: optInConfirmed !== false,
+  // Legacy unofficial WhatsApp routes are disabled (HTTP 410).
+  // Use the official Cloud API integration endpoints under /api/integrations/whatsapp.
+  app.all('/api/whatsapp/*', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      code: 'UNOFFICIAL_WHATSAPP_RETIRED',
+      error: 'Integração WhatsApp não oficial (Baileys/WhatsApp Web) foi desativada. Use a integração oficial WhatsApp Cloud API em /api/integrations/whatsapp.',
+      officialEndpoint: '/api/integrations/whatsapp',
     });
-    if (!guard.allowed) {
-      const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
-      res.status(status).json({ error: guard.message, code: guard.code });
-      return;
-    }
-    try {
-      await sendWhatsAppText(guard.normalizedRecipient, text);
-      whatsappOutboundTimestamps.push(Date.now());
-      res.json({ ok: true, warning: guard.warning });
-    } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Erro ao enviar mensagem no WhatsApp.',
-      });
-    }
   });
 
   // F06: OTA GitHub Release Proxy Routes (mounted BEFORE /api/ai/plan)
@@ -2537,7 +2529,32 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     nowFn: options.nowFn,
   });
   app.post('/api/auth/google/start', googleOAuthBridge.handleStart);
-  app.get('/api/auth/google/callback', googleOAuthBridge.handleCallback);
+  app.get('/api/auth/google/callback', (req, res, next) => {
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    // Integration Engine OAuth states are prefixed with `int_`; native PKCE bridge handles the rest.
+    if (!state.startsWith('int_')) {
+      return googleOAuthBridge.handleCallback(req, res, next);
+    }
+    const baseUrl = (
+      (env.APP_URL || env.META_BACKEND_URL || env.META_OWNER_ORIGIN || '').trim() ||
+      (req.get('origin') || `${req.protocol}://${req.get('host')}`)
+    ).replace(/\/+$/, '');
+    void (async () => {
+      try {
+        const result = await integrationsEngine.handleGoogleOAuthCallback({
+          state,
+          code: typeof req.query.code === 'string' ? req.query.code : undefined,
+          error: typeof req.query.error === 'string' ? req.query.error : undefined,
+        });
+        const target = `${baseUrl}/#v3-integrations?oauth=connected&provider=${encodeURIComponent(result.provider)}&connected=${result.connected ? '1' : '0'}`;
+        res.redirect(302, target);
+      } catch (err) {
+        const code = err instanceof IntegrationHttpError ? err.code : 'OAUTH_FAILED';
+        const target = `${baseUrl}/#v3-integrations?oauth=error&code=${encodeURIComponent(code)}`;
+        res.redirect(302, target);
+      }
+    })();
+  });
   app.post('/api/auth/google/exchange', googleOAuthBridge.handleExchange);
   app.post('/api/auth/google/refresh', googleOAuthBridge.handleRefresh);
 
@@ -2632,6 +2649,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     if (v3UnifiedBridge) {
       await v3UnifiedBridge.close();
     }
+    await integrationsEngine.close().catch(() => {});
   };
   app.use('/mcp', mcpSubsystem.mcpRouter);
   app.get('/api/mcp/capabilities', (_req, res) => {
@@ -2639,6 +2657,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   });
   app.use('/api/mcp', mcpSubsystem.adminRouter);
   app.use('/api/orion/intelligence', createOrionIntelligenceRouter({ observability: observabilityEngine }));
+  app.use('/api/integrations', createIntegrationsRouter(integrationsEngine));
   app.use('/api/integrations', createIntegrationHubRouter());
   const v3DomainRouterOptions = { bridge: v3UnifiedBridge, env };
   app.use('/api/finance', createFinanceRouter(v3DomainRouterOptions));
@@ -2649,7 +2668,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   app.use('/api/objectives', createObjectivesRouter(v3DomainRouterOptions));
   app.use('/api/orion/discovery', createDiscoveryRouter(v3DomainRouterOptions));
   app.use('/api/rpg', createRpgRouter(v3DomainRouterOptions));
-  app.use('/api/command-center', createCommandCenterRouter(v3DomainRouterOptions));
+  app.use('/api/command-center', createCommandCenterRouter({ ...v3DomainRouterOptions, integrations: integrationsEngine }));
 
   app.post('/api/ai/plan', async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
@@ -3556,9 +3575,20 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
     const googleCalendarSkill = loadSkillMarkdown('google-calendar');
     const integrationsSkill = loadSkillMarkdown('integrations');
 
-    const waStatusNow = getWhatsAppStatus();
-    const whatsappConnected = waStatusNow.status === 'connected';
-    const waRecent = waStatusNow.recentMessages || [];
+    // Official WhatsApp Cloud API lives in the Integration Hub; legacy Baileys session is retired.
+    const waStatusNow: {
+      status: string;
+      recentMessages: Array<{ chatJid: string; senderName: string; text: string; timestamp: string; fromMe?: boolean }>;
+      knownContacts: Array<{ name: string; jid: string }>;
+      name?: string;
+      phoneNumber?: string;
+    } = {
+      status: 'disconnected',
+      recentMessages: [],
+      knownContacts: [],
+    };
+    const whatsappConnected = false;
+    const waRecent = waStatusNow.recentMessages;
 
     const lastUserMessage = [...messages]
       .reverse()

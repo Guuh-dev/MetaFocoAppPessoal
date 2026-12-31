@@ -37,6 +37,11 @@ export interface BusinessLead {
   nextAction?: string;
   lossReason?: string;
   linkedDevProjectId?: string;
+  /** Source metadata when a lead/follow-up is created from Gmail or WhatsApp. */
+  sourceIntegration?: 'gmail' | 'whatsapp';
+  sourceExternalId?: string;
+  sourceUrl?: string;
+  lastFollowUpAt?: string;
   createdAt: string;
   updatedAt: string;
 }

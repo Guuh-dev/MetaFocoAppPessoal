@@ -82,6 +82,14 @@ async function applySchema(databaseUrl, seed = true) {
       VALUES ('00000000-0000-4000-8000-000000000001', 'synthetic-owner', $1, NOW() + INTERVAL '1 hour')`, [syntheticTokenHash]);
     await client.query(`INSERT INTO mcp_tokens (id, label, prefix, token_hash, scopes)
       VALUES ('mcp-synthetic-token', 'Synthetic token', 'meta_mcp_', $1, '["read"]'::jsonb)`, ['c'.repeat(64)]);
+    await client.query(`INSERT INTO integration_connections
+      (account_id, provider, status, auth_kind, external_account_label, scopes_json, credentials_encrypted, settings_json)
+      VALUES ('synthetic-account', 'gmail', 'connected', 'oauth2', 'synthetic@example.test', '["https://www.googleapis.com/auth/gmail.readonly"]'::jsonb,
+              'synthetic-integration-refresh-token', '{"authorizedRepos":["owner/repo"]}'::jsonb)`);
+    await client.query(`INSERT INTO integration_oauth_states
+      (state, account_id, provider, level, code_verifier, redirect_uri, scopes_json, expires_at)
+      VALUES ('int_synthetic_state', 'synthetic-account', 'gmail', 'gmail_read', 'synthetic-code-verifier',
+              'https://staging.example.test/api/auth/google/callback', '["https://www.googleapis.com/auth/gmail.readonly"]'::jsonb, NOW() + INTERVAL '10 minutes')`);
   } finally {
     await client.end();
   }
@@ -141,17 +149,17 @@ try {
 
   const decryptedPayload = decryptPgEnvelope(envelope, passphrase);
   const serializedPayload = JSON.stringify(decryptedPayload);
-  if (decryptedPayload.tables.some((table) => table.name === 'meta_owner_sessions' || table.name === 'mcp_tokens')) {
-    throw new Error('auth/session tables leaked into backup payload');
+  if (decryptedPayload.tables.some((table) => ['meta_owner_sessions', 'mcp_tokens', 'integration_connections', 'integration_oauth_states'].includes(table.name))) {
+    throw new Error('auth/session/integration credential tables leaked into backup payload');
   }
-  if (serializedPayload.includes('synthetic-api-secret') || serializedPayload.includes('synthetic-refresh-token') || serializedPayload.includes('b'.repeat(64)) || serializedPayload.includes('c'.repeat(64))) {
+  if (serializedPayload.includes('synthetic-api-secret') || serializedPayload.includes('synthetic-refresh-token') || serializedPayload.includes('synthetic-integration-refresh-token') || serializedPayload.includes('synthetic-code-verifier') || serializedPayload.includes('b'.repeat(64)) || serializedPayload.includes('c'.repeat(64))) {
     throw new Error('sensitive JSON credentials leaked into backup payload');
   }
   const sanitizedRule = JSON.parse(decryptedPayload.tables.find((table) => table.name === 'automation_rules').rowsJson)[0]?.config_json || {};
   if ('apiKey' in sanitizedRule || 'refresh_token' in (sanitizedRule.nested || {})) {
     throw new Error('sensitive JSON keys were not stripped from automation rule');
   }
-  check('Sessões, tokens MCP e chaves sensíveis em JSONB excluídos/sanitizados do backup', 'meta_owner_sessions/mcp_tokens ausentes; apiKey e refresh_token removidos de config_json');
+  check('Sessions, MCP tokens, OAuth connections and sensitive JSON keys excluded/sanitized', 'meta_owner_sessions/mcp_tokens/integration_connections/integration_oauth_states absent; apiKey and refresh_token removed from config_json');
 
   let wrongPassRejected = false;
   try { decryptPgEnvelope(envelope, 'Wrong-Passphrase-2026!'); } catch { wrongPassRejected = true; }
@@ -183,16 +191,18 @@ try {
   try {
     const sessionCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM meta_owner_sessions');
     const tokenCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM mcp_tokens');
+    const connectionCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM integration_connections');
+    const oauthStateCount = await targetClient.query('SELECT COUNT(*)::int AS count FROM integration_oauth_states');
     const rawSessionToken = `meta_session_${'x'.repeat(43)}`;
     const authRepo = new OwnerSessionRepository(targetClient);
     const authenticated = await authRepo.authenticate(rawSessionToken);
-    if (sessionCount.rows[0].count !== 0 || tokenCount.rows[0].count !== 0 || authenticated !== null) {
-      throw new Error(`auth state was restored unexpectedly: sessions=${sessionCount.rows[0].count}, tokens=${tokenCount.rows[0].count}`);
+    if (sessionCount.rows[0].count !== 0 || tokenCount.rows[0].count !== 0 || connectionCount.rows[0].count !== 0 || oauthStateCount.rows[0].count !== 0 || authenticated !== null) {
+      throw new Error(`auth state was restored unexpectedly: sessions=${sessionCount.rows[0].count}, tokens=${tokenCount.rows[0].count}, integrations=${connectionCount.rows[0].count}, oauthStates=${oauthStateCount.rows[0].count}`);
     }
   } finally {
     await targetClient.end();
   }
-  check('Restauração não reativa sessões nem tokens MCP antigos', 'meta_owner_sessions=0, mcp_tokens=0, authenticate(token)=null');
+  check('Restore does not reactivate old sessions, MCP tokens or OAuth connections', 'meta_owner_sessions=0, mcp_tokens=0, integration_connections=0, integration_oauth_states=0, authenticate(token)=null');
 
   let nonEmptyRejected = false;
   try { await restorePgBackup({ databaseUrl: targetUrl, passphrase, inputFile: backupFile }); } catch (error) {

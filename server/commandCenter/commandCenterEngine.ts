@@ -43,9 +43,19 @@ export const COMMAND_PALETTE_ITEMS: readonly CommandPaletteItem[] = [
   { id: 'ws_command', label: 'Command Center', category: 'workspace', hashTarget: '#v3-command', requiresApproval: false },
 ];
 
-export function createCommandCenterRouter(options?: DomainRouterInput): express.Router {
+export interface CommandCenterIntegrationSource {
+  getCommandCenterSummary(accountId: string): Promise<Record<string, unknown>>;
+}
+
+export function createCommandCenterRouter(
+  options?: DomainRouterInput & { integrations?: CommandCenterIntegrationSource },
+): express.Router {
   const router = express.Router();
   const opts = normalizeDomainRouterOptions(options);
+  const integrationSource =
+    options && typeof options === 'object' && 'integrations' in options
+      ? (options as { integrations?: CommandCenterIntegrationSource }).integrations
+      : undefined;
 
   const financeAccessor = createDomainStateAccessor<FinanceStoreState>(
     'finance',
@@ -160,12 +170,64 @@ export function createCommandCenterRouter(options?: DomainRouterInput): express.
         ? discProfile.entries.filter((e) => !e.confirmedByUser).length
         : 0;
 
-      const searchConfigured = Boolean(process.env.TAVILY_API_KEY);
+      const integrationBriefing = integrationSource
+        ? await integrationSource.getCommandCenterSummary(accountId).catch(() => null)
+        : null;
+      const searchConfigured = Boolean(process.env.TAVILY_INTEGRATION_API_KEY);
       const prioritiesCount =
         highPriorityDevTasks.length +
         highPriorityObjectives.length +
         highPriorityOpenLeads.length +
         highPriorityFinanceGoals.length;
+      const integrationNextActions: Array<{ id: string; title: string; subtitle: string; hashTarget: string }> = [];
+      const ib = integrationBriefing as Record<string, any> | null;
+      if (ib) {
+        const unread = Number(ib.gmail?.cachedUnread || 0);
+        if (unread > 0) {
+          integrationNextActions.push({
+            id: 'int_gmail_unread',
+            title: `Revisar ${unread} e-mail${unread > 1 ? 's' : ''} não lido${unread > 1 ? 's' : ''} no Gmail`,
+            subtitle: 'Integrações • Communication Center',
+            hashTarget: '#v3-integrations',
+          });
+        }
+        const nextEvent = Array.isArray(ib.upcomingEvents) ? ib.upcomingEvents[0] : null;
+        if (nextEvent?.summary) {
+          integrationNextActions.push({
+            id: 'int_calendar_next',
+            title: `Próximo evento: ${String(nextEvent.summary).slice(0, 60)}`,
+            subtitle: 'Google Calendar • Agenda sincronizada',
+            hashTarget: '#v3-integrations',
+          });
+        }
+        const failedRuns = Number(ib.github?.failedRuns || 0);
+        if (failedRuns > 0) {
+          integrationNextActions.push({
+            id: 'int_github_failed',
+            title: `${failedRuns} build${failedRuns > 1 ? 's' : ''} com falha no GitHub Actions`,
+            subtitle: 'GitHub • Developer Intelligence',
+            hashTarget: '#v3-integrations',
+          });
+        }
+        const missionsOpen = Number(ib.openMissionsCount || 0);
+        if (missionsOpen > 0) {
+          integrationNextActions.push({
+            id: 'int_missions',
+            title: `Acompanhar ${missionsOpen} missão${missionsOpen > 1 ? 'ões' : ''} de integração`,
+            subtitle: 'Missões vinculadas a Gmail, GitHub e WhatsApp',
+            hashTarget: '#v3-integrations',
+          });
+        }
+        const pending = Number(ib.pendingActionsCount || 0);
+        if (pending > 0) {
+          integrationNextActions.push({
+            id: 'int_pending_actions',
+            title: `${pending} ação${pending > 1 ? 'ões' : ''} externa${pending > 1 ? 's' : ''} aguardando aprovação`,
+            subtitle: 'Integrações • Controle humano (HITL)',
+            hashTarget: '#v3-integrations',
+          });
+        }
+      }
 
       return res.json({
         ok: true,
@@ -189,9 +251,13 @@ export function createCommandCenterRouter(options?: DomainRouterInput): express.
           workoutsRecordedCount: workoutsCount,
           todayHydrationMl: healthAnalytics.todayHydrationMl,
           searchProviderConfigured: searchConfigured,
-          externalIntegrationsConnected: 0,
+          externalIntegrationsConnected: Number(ib?.connectedCount || 0),
+          integrationPendingActions: Number(ib?.pendingActionsCount || 0),
+          integrationOpenMissions: Number(ib?.openMissionsCount || 0),
         },
+        integrationBriefing,
         nextActions: [
+          ...integrationNextActions,
           ...(dueFlashcardsCount > 0
             ? [{
                 id: 'act_due_cards',

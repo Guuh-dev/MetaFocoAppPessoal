@@ -33,7 +33,13 @@ const MIGRATIONS_TABLE = { schema: 'public', name: 'v3_schema_migrations' };
  * Authentication/session stores are intentionally never exported or restored.
  * Restoring an old backup must not reactivate previously issued sessions or MCP tokens.
  */
-const EXCLUDED_AUTH_TABLES = new Set(['public.meta_owner_sessions', 'public.mcp_tokens']);
+const EXCLUDED_AUTH_TABLES = new Set([
+  'public.meta_owner_sessions',
+  'public.mcp_tokens',
+  // OAuth connections and in-flight PKCE states are credentials; never restore them.
+  'public.integration_connections',
+  'public.integration_oauth_states',
+]);
 const SENSITIVE_JSON_KEY_RE =
   /(^|_)(authorization|access_token|refresh_token|id_token|session_token|token_hash|api_key|apikey|client_secret|private_key|secret|password|passphrase|credential|cookie)($|_)|^token$/i;
 

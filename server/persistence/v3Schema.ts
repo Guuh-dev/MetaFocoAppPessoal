@@ -111,6 +111,113 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_backup_snapshots_account_created ON backup_snapshots_meta (account_id, created_at DESC)`,
     ],
   },
+  {
+    version: 4,
+    name: 'v3_integration_engine_tables',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS integration_connections (
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'disconnected',
+        auth_kind TEXT NOT NULL DEFAULT 'oauth2',
+        external_account_id TEXT NULL,
+        external_account_label TEXT NULL,
+        scopes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        credentials_encrypted TEXT NULL,
+        token_expires_at TIMESTAMPTZ NULL,
+        settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        last_sync_at TIMESTAMPTZ NULL,
+        last_error TEXT NULL,
+        last_error_code TEXT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, provider)
+      )`,
+      `CREATE TABLE IF NOT EXISTS integration_sync_state (
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        cursor TEXT NULL,
+        metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        last_synced_at TIMESTAMPTZ NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, provider, resource_key)
+      )`,
+      `CREATE TABLE IF NOT EXISTS integration_items (
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        item_type TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        payload_json JSONB NOT NULL,
+        source_updated_at TIMESTAMPTZ NULL,
+        fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, provider, item_type, external_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_integration_items_account_provider_fetched
+        ON integration_items (account_id, provider, item_type, fetched_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS integration_actions (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        action_type TEXT NOT NULL,
+        target_key TEXT NULL,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        request_json JSONB NOT NULL,
+        preview_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        result_json JSONB NULL,
+        error TEXT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        decided_at TIMESTAMPTZ NULL,
+        executed_at TIMESTAMPTZ NULL,
+        expires_at TIMESTAMPTZ NULL,
+        UNIQUE (account_id, provider, idempotency_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_integration_actions_account_provider_status
+        ON integration_actions (account_id, provider, status, created_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS integration_audit (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_integration_audit_account_created
+        ON integration_audit (account_id, created_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS integration_usage (
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        date_key TEXT NOT NULL,
+        calls INT NOT NULL DEFAULT 0,
+        units DOUBLE PRECISION NOT NULL DEFAULT 0,
+        cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, provider, date_key)
+      )`,
+      `CREATE TABLE IF NOT EXISTS integration_oauth_states (
+        state TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        level TEXT NOT NULL DEFAULT 'read',
+        code_verifier TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scopes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_integration_oauth_states_expires
+        ON integration_oauth_states (expires_at)`,
+      `CREATE TABLE IF NOT EXISTS integration_webhook_events (
+        provider TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'received',
+        received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (provider, delivery_id)
+      )`,
+    ],
+  },
 ];
 
 export const V3_POSTGRES_MIGRATIONS: readonly string[] = V3_VERSIONED_MIGRATIONS.flatMap(

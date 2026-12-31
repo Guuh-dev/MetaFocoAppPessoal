@@ -161,7 +161,7 @@ export async function fetchGitHubPortfolioWithCache(params: {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'MetaFoco-Orion-v2.3.0',
   };
-  const ghToken = process.env.GITHUB_TOKEN || process.env.GITHUB_OTA_TOKEN;
+  const ghToken = process.env.GITHUB_INTEGRATION_TOKEN;
   if (ghToken) {
     headers.Authorization = `Bearer ${ghToken}`;
   }
@@ -202,20 +202,8 @@ export async function fetchGitHubPortfolioWithCache(params: {
     return { ...cached.profile, fromCache: true };
   }
 
-  const fallbackRepos: GitHubRepoRaw[] = [
-    {
-      name: 'MetaFocoAppPessoal',
-      description: 'App gamificado de rotina, missões diárias, foco e assistente Orion',
-      language: 'TypeScript',
-      topics: ['productivity', 'habit-tracker', 'react', 'capacitor'],
-    },
-  ];
-  const fallbackProfile = analyzeGitHubRepos(
-    username,
-    fallbackRepos,
-    undefined,
-    false
-  );
+  // Never fabricate repository data when GitHub is unavailable or unauthenticated.
+  const fallbackProfile = analyzeGitHubRepos(username, [], undefined, false);
   githubPortfolioCache.set(cacheKey, {
     profile: fallbackProfile,
     expiresAt: now + GITHUB_CACHE_TTL_MS,
@@ -318,7 +306,7 @@ export async function executeCleanTavilySearch(params: {
     n.toLowerCase()
   );
 
-  const apiKey = (process.env.TAVILY_API_KEY || '').trim();
+  const apiKey = (process.env.TAVILY_INTEGRATION_API_KEY || '').trim();
   const fetcher = params.fetchImpl || globalThis.fetch;
 
   let rawResults: Array<{ title: string; url: string; snippet: string }> = [];

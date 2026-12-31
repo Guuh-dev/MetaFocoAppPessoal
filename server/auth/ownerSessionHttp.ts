@@ -114,6 +114,9 @@ export function createOwnerSessionMiddleware(options: {
     if (path === '/auth/session' || path === '/auth/session/config') res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') return next();
     if (req.method === 'GET' && (path === '/health' || path === '/auth/google/callback' || path === '/auth/session/config')) return next();
+    // WhatsApp Cloud API webhook is unauthenticated at the session layer on purpose:
+    // GET verifies hub.verify_token and POST verifies X-Hub-Signature-256 inside the route.
+    if (path === '/integrations/whatsapp/webhook' && (req.method === 'GET' || req.method === 'POST')) return next();
     if (!req.secure) {
       res.status(403).json({ error: 'HTTPS obrigatório.' });
       return;
