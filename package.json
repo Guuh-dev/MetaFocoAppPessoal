@@ -31,6 +31,7 @@
     "staging:verify-owner-session": "tsx scripts/ops/verify-owner-session-e2e.mjs",
     "staging:offsite-backup": "node scripts/ops/offsite-backup.mjs",
     "staging:daily-backup": "node scripts/ops/daily-offsite-backup.mjs",
+    "staging:stability": "node scripts/ops/stability-tracker.mjs",
     "staging:verify-offsite": "tsx scripts/ops/verify-offsite-restore.mjs",
     "staging:crud-smoke": "node scripts/ops/staging-crud-smoke.mjs",
     "security:secrets": "node scripts/scan-secrets.mjs",

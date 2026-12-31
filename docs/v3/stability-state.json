@@ -1,0 +1,25 @@
+{
+  "format": "META_STABILITY_TRACKER_V1",
+  "started": false,
+  "startDate": null,
+  "completed": false,
+  "completedAt": null,
+  "currentStreak": 0,
+  "requiredDays": 14,
+  "lastEvaluatedDay": null,
+  "entryCriteria": {
+    "preflightPass": { "proven": true, "evidence": "staging-preflight.txt (2026-12-31)" },
+    "smokeTwice": { "proven": true, "evidence": "staging-smoke-owner-session.json + staging-smoke-owner-session-final.json" },
+    "neonStorageAndIsolation": { "proven": true, "evidence": "staging CRUD smoke + Neon staging health (2026-12-31)" },
+    "firebaseIsolation": { "proven": true, "evidence": "Firebase project meta-v3-staging Spark; prod project differs" },
+    "authE2E": { "proven": true, "evidence": "real Google owner_session login/logout + local E2E 6/6" },
+    "backupOffsiteRestore": { "proven": true, "evidence": "Google Drive download + clean PG restore 4/4 + local-state harness 10/10" },
+    "credentialsRotated": { "proven": false, "evidence": "production consumers not modified; owner authorization required" },
+    "observabilityActive": { "proven": true, "evidence": "UptimeRobot HTTP 5 min Up + Render logs" },
+    "cronIdempotencyKillSwitch": { "proven": true, "evidence": "real scheduled Cloudflare tick 2026-12-31 22:30 UTC + kill switch staged test" },
+    "integrationsDecided": { "proven": false, "evidence": "optional integrations intentionally not activated yet" },
+    "physicalA16": { "proven": false, "evidence": "pending physical Galaxy A16 homologation checklist" },
+    "noCriticalIncidentsAndBudget": { "proven": true, "evidence": "no critical incident; Orion disabled and no paid provider" }
+  },
+  "days": []
+}

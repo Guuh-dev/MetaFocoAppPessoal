@@ -3,7 +3,7 @@
 **Branch:** `recovery/v3-foundation-gate`  
 **HEAD (base antes do commit de estabilização):** `74cd4d6`  
 **Preserved commits:** `70b5537`, `e99b13a`, `dacf8f0`, `b5fd926`, `5b6daa6`, `74cd4d6`  
-**Author:** `Guuh-dev <guzinpro1137@gmail.com>` — zero `Co-authored-by:` trailers  
+**Author:** `Guuh-dev` — zero `Co-authored-by:` trailers  
 **Cut-off:** All validation performed on **isolated local infrastructure only**. No remote publication, no production credentials, no billing, no external services activated, no push/PR/deploy.
 
 ### Gate Decision for Round 5 (P8/P9) — 2026-12-26 (Atualizado pós-P6–P9 locais)

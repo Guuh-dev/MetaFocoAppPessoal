@@ -53,4 +53,4 @@ Verified via headless browser at desktop (`1280x800`) and mobile (`390x844`) wit
 
 ## 6. Figma Integration Note
 
-Figma MCP is authenticated (`Gustavo Araújo`, Starter team, **`View` seat**). Because the current seat is read-only (`View`), no new editable Figma file was created remotely; this document serves as the canonical token reference until an editable seat or local export is used.
+Figma MCP is authenticated with a read-only (**`View`**) seat on the owner's Starter team. Because the current seat is read-only, no new editable Figma file was created remotely; this document serves as the canonical token reference until an editable seat or local export is used.
