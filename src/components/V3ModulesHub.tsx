@@ -21,6 +21,7 @@ import {
   ORION_SHEET_TRANSITION,
   SPRING_SNAPPY,
 } from './MotionPrimitives';
+import { buildApiHeaders, resolveApiUrl } from '../services/apiClient';
 
 export type V3ModuleTab =
   | 'finance'
@@ -259,7 +260,11 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
   const trySyncBackend = async () => {
     try {
-      const res = await fetch('/api/integrations', { credentials: 'include' });
+      const res = await fetch(resolveApiUrl('/api/integrations'), {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: buildApiHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.connectors)) setConnectors(data.connectors);
@@ -480,6 +485,8 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
               <button
                 type="button"
                 data-testid="v3-open-sheet"
+                aria-label="Novo registro"
+                title="Novo registro"
                 onClick={() => { setFormError(''); setSheetOpen(true); }}
                 className="inline-flex min-h-[44px] items-center gap-1.5 px-4 rounded-full text-xs font-medium transition-opacity hover:opacity-90"
                 style={{
@@ -514,6 +521,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
         {/* Native Animated Pill Strip */}
         <nav
+          role="tablist"
           aria-label="Módulos META 3.0"
           className="mx-auto max-w-6xl mt-4 flex items-center gap-1 overflow-x-auto pb-0.5"
           style={{ scrollbarWidth: 'none' }}
@@ -552,7 +560,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(var(--sab)+7rem)] sm:px-8">
+      <main tabIndex={0} className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(var(--sab)+7rem)] sm:px-8">
         <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait">
             <motion.div
