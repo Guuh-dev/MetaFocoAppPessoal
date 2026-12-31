@@ -51,7 +51,8 @@ describe('Tier 2 — Area 1: Capacitor 8, Android & Repo Hygiene Boundaries (F01
     assert.equal(allTrackedRes.status, 0);
     const tracked = allTrackedRes.stdout.split(/\r?\n/).filter(Boolean);
     const forbiddenTrackedPatterns = [
-      /^\.env($|\.(?!example$))/,
+      // Allow only the sanitized local templates; forbid real env files and any other .env.*.
+      /^\.env($|\.(?!example$|staging\.example$))/,
       /^\.whatsapp-auth\//,
       /\.(jks|keystore|p12)$/i,
       /^PROJECT\.md$/,
