@@ -215,6 +215,7 @@ const WhatsAppConnectModal = lazy(() =>
   import('./components/WhatsAppConnectModal').then((m) => ({ default: m.WhatsAppConnectModal })),
 );
 import { fetchWhatsAppStatus } from './services/whatsappService';
+import { getCalendarAgenda } from './services/integrationsApi';
 import {
   McpApiError,
   type McpClientPendingOp,
@@ -538,7 +539,9 @@ function MetaApp({ initialState }: { initialState: AppState }) {
 
   useEffect(() => {
     const syncHash = () => {
-      const hash = window.location.hash.toLowerCase();
+      // OAuth callbacks append query params to the hash (#v3-integrations?oauth=...);
+      // route on the path portion and let the Integration Hub read the result.
+      const hash = window.location.hash.split('?')[0].toLowerCase();
       const spaceMap: Record<string, SpaceId> = {
         '#v3-finance': 'finance',
         '#v3-study': 'study',
@@ -720,6 +723,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
     return () => window.removeEventListener('online', retry);
   }, [cloudUser?.uid]);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [integrationCalendarEvents, setIntegrationCalendarEvents] = useState<GoogleCalendarEvent[]>([]);
   const [googleCalendarDiagnostics, setGoogleCalendarDiagnostics] =
     useState<GoogleCalendarSyncDiagnostics | null>(null);
   const [loadingGoogleEvents, setLoadingGoogleEvents] = useState(false);
@@ -735,6 +739,57 @@ function MetaApp({ initialState }: { initialState: AppState }) {
   const mcpSyncInFlightRef = useRef(false);
   const mcpAuthBlockedRef = useRef(false);
   const pendingMcpAckIdsRef = useRef<Set<string>>(new Set());
+  // Server-synced Google Calendar agenda (Integration Engine) feeds Home + Week without duplicating
+  // the legacy client-side sync flow. Content is displayed as external data only.
+  useEffect(() => {
+    let cancelled = false;
+    const partsInZone = (iso: string, timeZone: string) => {
+      try {
+        const dtf = new Intl.DateTimeFormat('en-CA', {
+          timeZone: timeZone || 'America/Sao_Paulo',
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        });
+        const p: Record<string, string> = {};
+        for (const part of dtf.formatToParts(new Date(iso))) if (part.type !== 'literal') p[part.type] = part.value;
+        return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+      } catch {
+        return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+      }
+    };
+    void getCalendarAgenda(30)
+      .then((res) => {
+        if (cancelled || !res.connected) return;
+        const tz = res.timeZone || 'America/Sao_Paulo';
+        const mapped: GoogleCalendarEvent[] = res.events
+          .filter((ev) => ev.status !== 'cancelled')
+          .map((ev) => {
+            const start = partsInZone(ev.startIso, ev.timeZone || tz);
+            const end = partsInZone(ev.endIso, ev.timeZone || tz);
+            return {
+              id: `int_${ev.calendarId}_${ev.eventId}`,
+              summary: ev.summary,
+              date: ev.allDay ? ev.startIso.slice(0, 10) : start.date,
+              startTime: ev.allDay ? undefined : start.time,
+              endTime: ev.allDay ? undefined : end.time,
+              allDay: ev.allDay,
+              htmlLink: ev.htmlLink,
+              description: ev.description,
+              location: ev.location,
+              calendarId: ev.calendarId,
+              calendarName: 'Google Calendar (Integração)',
+              calendarPrimary: false,
+              fromMeta: false,
+              canEdit: false,
+              eventType: ev.recurringEventId ? 'recurring' : 'default',
+            };
+          })
+          .slice(0, 80);
+        setIntegrationCalendarEvents(mapped);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const latestGoogleEventsRef = useRef<GoogleCalendarEvent[]>(googleEvents);
   latestGoogleEventsRef.current = googleEvents;
   const latestGoogleUserRef = useRef<GoogleCalendarUser | null>(googleUser);
@@ -2806,6 +2861,7 @@ function MetaApp({ initialState }: { initialState: AppState }) {
               <RetainedTab key={`home-${workspaceRevision}`} visible={activeTab === 'home'} direction={tabDirection}>
                 <HomeView
                   state={state}
+                  upcomingCalendarEvents={integrationCalendarEvents}
                   todayStr={todayStr}
                   now={now}
                   isDarkMode={isDarkMode}
@@ -2882,8 +2938,8 @@ function MetaApp({ initialState }: { initialState: AppState }) {
                   <WeekView
                   state={state}
                   todayStr={todayStr}
-                  googleConnected={Boolean(googleUser)}
-                  googleEvents={googleEvents}
+                  googleConnected={Boolean(googleUser) || integrationCalendarEvents.length > 0}
+                  googleEvents={integrationCalendarEvents.length > 0 ? [...googleEvents, ...integrationCalendarEvents] : googleEvents}
                   onOpenFreeWindows={() => {
                     setProfileSection('windows');
                     setProfileModalOpen(true);

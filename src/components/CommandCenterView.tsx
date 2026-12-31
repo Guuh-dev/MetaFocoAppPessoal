@@ -4,14 +4,17 @@ import {
   AlertCircle,
   BookOpen,
   Briefcase,
+  CalendarDays,
   ChevronRight,
   Code2,
   Compass,
+  Github,
   GraduationCap,
   HeartPulse,
   LayoutGrid,
   ListChecks,
   Loader2,
+  Mail,
   Plug,
   RefreshCw,
   Search,
@@ -335,6 +338,84 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             </button>
           </div>
         </motion.section>
+
+        {/* Integrações reais — briefing diário alimentado pelo Integration Engine */}
+        {briefing?.integrationBriefing && (
+          <motion.section
+            aria-label="Integrações conectadas"
+            data-testid="command-center-integrations"
+            initial={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.22, ease: META_EASE }}
+            className="meta-glass-card p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+                <Plug size={14} />
+                <span>Integrações reais</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}>
+                  {briefing.integrationBriefing.connectedCount}/5 conectadas
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateHash('#v3-integrations')}
+                className="text-xs font-medium underline-offset-2 hover:underline"
+                style={{ color: 'var(--accent)' }}
+              >
+                Abrir Integration Hub
+              </button>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <CalendarDays size={13} /> Calendar
+                </div>
+                <p className="text-xs mt-1 leading-snug">
+                  {briefing.integrationBriefing.upcomingEvents[0]
+                    ? `Próximo: ${briefing.integrationBriefing.upcomingEvents[0].summary}`
+                    : briefing.integrationBriefing.connectedProviders.includes('google_calendar')
+                      ? 'Agenda sincronizada sem próximos eventos'
+                      : 'Não conectado'}
+                </p>
+              </div>
+              <div className="rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <Mail size={13} /> Gmail
+                </div>
+                <p className="text-xs mt-1 leading-snug">
+                  {briefing.integrationBriefing.gmail.connected
+                    ? `${briefing.integrationBriefing.gmail.cachedUnread} não lido(s) em cache`
+                    : 'Não conectado'}
+                </p>
+              </div>
+              <div className="rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <Github size={13} /> GitHub
+                </div>
+                <p className="text-xs mt-1 leading-snug">
+                  {briefing.integrationBriefing.github.connected
+                    ? `${briefing.integrationBriefing.github.openIssues} issue(s) aberta(s) · ${briefing.integrationBriefing.github.failedRuns} build(s) com falha`
+                    : 'Não conectado'}
+                </p>
+              </div>
+              <div className="rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-card-soft)' }}>
+                <div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <Sparkles size={13} /> Tavily / HITL
+                </div>
+                <p className="text-xs mt-1 leading-snug">
+                  {briefing.integrationBriefing.pendingActionsCount} aprovação(ões) · {briefing.integrationBriefing.openMissionsCount} missão(ões) aberta(s)
+                </p>
+              </div>
+            </div>
+            {briefing.integrationBriefing.gmail.unreadPreview && briefing.integrationBriefing.gmail.unreadPreview.length > 0 && (
+              <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                <strong>E-mails não lidos (dado externo):</strong>{' '}
+                {briefing.integrationBriefing.gmail.unreadPreview.slice(0, 2).map((m) => `${m.from} — ${m.subject}`).join(' · ')}
+              </div>
+            )}
+          </motion.section>
+        )}
 
         {/* Responsive KPI Grid (2x2 mobile, 4 columns desktop) */}
         <section aria-label="Resumo dos espaços" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">

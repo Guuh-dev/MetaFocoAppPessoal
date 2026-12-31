@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Bell,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,7 +17,7 @@ import {
   Sunrise,
   X,
 } from 'lucide-react';
-import type { AppState, Habit, Mission } from '../types/meta';
+import type { AppState, GoogleCalendarEvent, Habit, Mission } from '../types/meta';
 import {
   HABIT_REWARD,
   calculateHabitStreak,
@@ -91,6 +92,7 @@ interface HomeViewProps {
   onDismissDeviationAlert: () => void;
   onOpenOrionChatWithGoal?: (goalText: string) => void;
   onDismissWelcomeGoal?: () => void;
+  upcomingCalendarEvents?: GoogleCalendarEvent[];
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -113,6 +115,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onDismissDeviationAlert,
   onOpenOrionChatWithGoal,
   onDismissWelcomeGoal,
+  upcomingCalendarEvents = [],
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [showCompletedToday, setShowCompletedToday] = useState(false);
@@ -540,6 +543,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
           Loja
         </motion.button>
       </motion.div>
+
+      {upcomingCalendarEvents.length > 0 && (
+        <motion.section
+          aria-label="Próximo evento do Google Calendar"
+          data-testid="home-calendar-briefing"
+          initial={prefersReducedMotion ? undefined : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0.01 : 0.32, ease: META_EASE }}
+          className="meta-glass-surface rounded-[20px] p-3.5 border flex items-center gap-3"
+          style={GLASS_SURFACE_STYLE}
+        >
+          <span className="w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0" style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }} aria-hidden="true">
+            <CalendarDays size={17} />
+          </span>
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--text-muted)' }}>Agenda Google · dado externo</p>
+            <p className="text-[13px] font-semibold truncate mt-0.5">{upcomingCalendarEvents[0].summary}</p>
+            <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+              {upcomingCalendarEvents[0].date}{upcomingCalendarEvents[0].startTime ? ` · ${upcomingCalendarEvents[0].startTime}${upcomingCalendarEvents[0].endTime ? `–${upcomingCalendarEvents[0].endTime}` : ''}` : ' · dia inteiro'}
+              {upcomingCalendarEvents.length > 1 ? ` · +${upcomingCalendarEvents.length - 1} evento(s)` : ''}
+            </p>
+          </div>
+          <button type="button" onClick={onGoToWeek} className="text-[11px] font-semibold px-3 py-2 rounded-full shrink-0" style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--accent)' }}>
+            Ver semana
+          </button>
+        </motion.section>
+      )}
 
       {/* Post-Onboarding 30-Day Goal Welcome Card */}
       <AnimatePresence initial={false}>

@@ -1206,7 +1206,23 @@ export interface CommandCenterBriefing {
     workoutsRecordedCount: number;
     searchProviderConfigured: boolean;
     externalIntegrationsConnected: number;
+    integrationPendingActions?: number;
+    integrationOpenMissions?: number;
   };
+  integrationBriefing?: {
+    connectedCount: number;
+    configuredCount: number;
+    pendingActionsCount: number;
+    connectedProviders: string[];
+    upcomingEvents: Array<{ summary: string; startIso: string; endIso: string; allDay?: boolean; htmlLink?: string; calendarId?: string; eventId?: string }>;
+    gmail: { connected: boolean; cachedUnread: number; unreadPreview?: Array<{ id: string; from: string; subject: string; dateIso?: string }> };
+    github: { connected: boolean; failedRuns: number; openIssues: number; failedRunsPreview?: Array<{ repo: string; name: string; htmlUrl?: string }> };
+    whatsapp: { configured: boolean; connected: boolean; pendingDrafts: number };
+    tavily: { configured: boolean; connected: boolean; history: number; library: number; budget?: { remainingUnits?: number; monthlyUnits?: number } };
+    openMissionsCount: number;
+    openMissions: Array<Record<string, any>>;
+    generatedAt: string;
+  } | null;
   nextActions: Array<{
     id: string;
     title: string;

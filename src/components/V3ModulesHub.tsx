@@ -22,6 +22,7 @@ import {
   SPRING_SNAPPY,
 } from './MotionPrimitives';
 import { buildApiHeaders, resolveApiUrl } from '../services/apiClient';
+import { IntegrationHubPanel } from './IntegrationHubPanel';
 
 export type V3ModuleTab =
   | 'finance'
@@ -184,17 +185,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
   const [objHorizon, setObjHorizon] = useState<ObjectiveItem['horizon']>('quarterly');
   const [objModule, setObjModule] = useState('finance');
 
-  const [connectors, setConnectors] = useState<IntegrationItem[]>([
-    { id: 'google_calendar', name: 'Google Calendar', status: 'implemented', configured: false, platformNote: 'Preserva fluxo HITL. Aguarda OAuth HTTPS staging.' },
-    { id: 'gmail', name: 'Gmail', status: 'unavailable', configured: false, platformNote: 'Envio real bloqueado sem OAuth staging.' },
-    { id: 'google_drive', name: 'Google Drive', status: 'unavailable', configured: false, platformNote: 'Aguarda OAuth HTTPS staging.' },
-    { id: 'google_tasks', name: 'Google Tasks', status: 'unavailable', configured: false, platformNote: 'Aguarda OAuth HTTPS staging.' },
-    { id: 'github', name: 'GitHub', status: 'implemented', configured: false, platformNote: 'Leitura pronta; requer token válido para sincronizar.' },
-    { id: 'telegram', name: 'Telegram', status: 'unavailable', configured: false, platformNote: 'Sem token configurado.' },
-    { id: 'whatsapp', name: 'WhatsApp', status: 'implemented', configured: false, platformNote: 'Rota /api/whatsapp/send preservada.' },
-    { id: 'health_connect', name: 'Health Connect', status: 'unavailable', configured: false, platformNote: 'Dependente da fase Android (P26).' },
-    { id: 'home_assistant', name: 'Home Assistant', status: 'unavailable', configured: false, platformNote: 'Comandos exigem aprovação explícita.' },
-  ]);
+  const [connectors, setConnectors] = useState<IntegrationItem[]>([]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -260,14 +251,14 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
 
   const trySyncBackend = async () => {
     try {
-      const res = await fetch(resolveApiUrl('/api/integrations'), {
+      const res = await fetch(resolveApiUrl('/api/integrations/overview'), {
         credentials: 'include',
         cache: 'no-store',
         headers: buildApiHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.connectors)) setConnectors(data.connectors);
+        if (Array.isArray(data.integrations)) setConnectors(data.integrations);
         setSyncBadge('synced');
       } else {
         setSyncBadge('local');
@@ -900,30 +891,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
               )}
 
               {tab === 'integrations' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {connectors.map((c) => {
-                    const isReady = c.status === 'implemented' || c.status === 'configurable';
-                    return (
-                      <div key={c.id} className="p-4 space-y-2" style={surfaceStyle}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold">{c.name}</span>
-                          <span
-                            className="text-[11px] px-2.5 py-0.5 rounded-full font-medium"
-                            style={{
-                              backgroundColor: isReady ? 'var(--pastel-sage-bg)' : 'var(--bg-card-soft)',
-                              color: isReady ? 'var(--pastel-sage-fg)' : 'var(--text-muted)',
-                            }}
-                          >
-                            {STATUS_LABEL[c.status] ?? c.status}
-                          </span>
-                        </div>
-                        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                          {c.platformNote}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
+                <IntegrationHubPanel />
               )}
             </motion.div>
           </AnimatePresence>
