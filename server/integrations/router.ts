@@ -155,8 +155,7 @@ export function createIntegrationsRouter(engine: IntegrationsEngine): express.Ro
     const accountId = accountOf(req);
     const provider = req.params.provider === 'google_calendar' || req.params.provider === 'gmail' ? req.params.provider : null;
     if (!provider) throw new IntegrationHttpError({ message: 'OAuth disponível para google_calendar e gmail.', status: 404, code: 'PROVIDER_NOT_FOUND' });
-    const fallbackOrigin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
-    res.json(await engine.startGoogleOAuth(accountId, provider, req.body?.level, fallbackOrigin));
+    res.json(await engine.startGoogleOAuth(accountId, provider, req.body?.level));
   }));
 
   // ── Google Calendar ───────────────────────────────────────────────────────

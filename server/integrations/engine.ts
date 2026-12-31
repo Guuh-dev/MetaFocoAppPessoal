@@ -276,8 +276,15 @@ export class IntegrationsEngine {
     accountId: string,
     provider: 'google_calendar' | 'gmail',
     levelInput: unknown,
-    fallbackOrigin?: string,
   ) {
+    const redirectUri = resolveIntegrationOAuthRedirectUri(this.env);
+    if (!redirectUri) {
+      throw new IntegrationHttpError({
+        message: 'Origem canônica HTTPS de redirecionamento OAuth ausente ou não permitida.',
+        status: 503,
+        code: 'OAUTH_REDIRECT_ORIGIN_NOT_ALLOWED',
+      });
+    }
     const cfg = getIntegrationGoogleConfig(this.env);
     if (!cfg.configured) {
       throw new IntegrationHttpError({
@@ -301,7 +308,6 @@ export class IntegrationsEngine {
     }
     const { codeVerifier, codeChallenge } = createGooglePkcePair();
     const state = `int_${crypto.randomBytes(24).toString('base64url')}`;
-    const redirectUri = resolveIntegrationOAuthRedirectUri(this.env, fallbackOrigin);
     const now = this.nowFn();
     const record: OAuthStateRecord = {
       state,

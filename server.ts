@@ -66,6 +66,7 @@ import { createIntegrationHubRouter } from './server/integrations/integrationHub
 import { IntegrationsEngine } from './server/integrations/engine.ts';
 import { createIntegrationsRouter } from './server/integrations/router.ts';
 import { IntegrationHttpError } from './server/integrations/httpClient.ts';
+import { resolveTrustedOAuthRedirectOrigin } from './server/integrations/googleOAuth.ts';
 import { createFinanceRouter } from './server/finance/financeEngine.ts';
 import { createStudyRouter } from './server/study/studyEngine.ts';
 import { createDevRouter } from './server/dev/devEngine.ts';
@@ -2573,10 +2574,19 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     if (!state.startsWith('int_')) {
       return googleOAuthBridge.handleCallback(req, res, next);
     }
-    const baseUrl = (
-      (env.APP_URL || env.META_BACKEND_URL || env.META_OWNER_ORIGIN || '').trim() ||
-      (req.get('origin') || `${req.protocol}://${req.get('host')}`)
-    ).replace(/\/+$/, '');
+    // OAuth return URLs must come from deployment configuration, never request headers.
+    // Origin/Host are attacker-controlled and can turn this callback into an open redirect.
+    const baseUrl = resolveTrustedOAuthRedirectOrigin(env);
+    if (!baseUrl) {
+      res.status(503);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: false,
+        error: 'Origem canônica HTTPS de redirecionamento OAuth ausente ou não permitida.',
+        code: 'OAUTH_REDIRECT_ORIGIN_NOT_ALLOWED',
+      });
+      return;
+    }
     void (async () => {
       try {
         const result = await integrationsEngine.handleGoogleOAuthCallback({

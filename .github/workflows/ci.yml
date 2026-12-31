@@ -94,3 +94,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile --ignore-scripts --cwd tools/firestore-emulator
       - run: npm run test:firestore:emulator
+
+  docker-build:
+    name: META Docker Production Image Build (No Push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build the production Docker image from Dockerfile
+        run: docker build --tag meta-ci:local .

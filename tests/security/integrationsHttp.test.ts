@@ -159,9 +159,10 @@ test('Integration Hub HTTP enforces owner auth, retires legacy WhatsApp, verifie
 
     // Callback exchanges code using already-registered callback URI, stores connection and redirects back to hub.
     const callback = await fetch(`${url}/api/auth/google/callback?state=${encodeURIComponent(state)}&code=auth-code-test`, {
-      headers: FORWARDED, redirect: 'manual',
+      headers: { ...FORWARDED, Origin: 'https://evil.example' }, redirect: 'manual',
     });
     assert.equal(callback.status, 302);
+    assert.equal(new URL(callback.headers.get('location') || '').origin, ORIGIN);
     assert.match(callback.headers.get('location') || '', /#v3-integrations\?oauth=connected&provider=gmail&connected=1/);
 
     const after = (await (await fetch(`${url}/api/integrations/overview`, { headers: { ...FORWARDED, Cookie: cookie } })).json()) as {
@@ -197,4 +198,25 @@ test('Integration Hub HTTP enforces owner auth, retires legacy WhatsApp, verifie
     assert.equal(contractsBody.orionEnabled, false);
     assert.equal(contractsBody.contracts.every((c) => c.executesExternalWrites === false), true);
   });
+});
+
+test('Integration OAuth callback fails closed when redirect origin is absent or not allowed', async () => {
+  const invalidEnvs: NodeJS.ProcessEnv[] = [
+    { APP_URL: '', META_BACKEND_URL: '', META_OWNER_ORIGIN: '' },
+    { APP_URL: 'http://meta.example', META_OWNER_ORIGIN: '' },
+    { APP_URL: 'https://user:pass@meta.example', META_OWNER_ORIGIN: '' },
+    { APP_URL: '<SET_IN_RENDER>', META_BACKEND_URL: '', META_OWNER_ORIGIN: '' },
+    { APP_URL: 'http://localhost:3000', META_ENV: 'staging', META_OWNER_ORIGIN: '' },
+  ];
+  for (const env of invalidEnvs) {
+    await runServer({ env }, async (url) => {
+      const response = await fetch(`${url}/api/auth/google/callback?state=int_untrusted&error=access_denied`, {
+        headers: { ...FORWARDED, Origin: 'https://evil.example' },
+        redirect: 'manual',
+      });
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('location'), null);
+      assert.equal((await response.json()).code, 'OAUTH_REDIRECT_ORIGIN_NOT_ALLOWED');
+    });
+  }
 });

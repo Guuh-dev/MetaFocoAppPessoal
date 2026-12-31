@@ -2,6 +2,10 @@
 
 **Staging-only; not ready for production.** The core flow exists and passed local PostgreSQL 16 tests (issuance, cookie transport, restart persistence, expiry/revocation, CSRF/Origin checks, cross-account denial), but production hardening remains incomplete: distributed rate limiting across instances, device/session management UI, migration from legacy API-key mode with a tested recovery path, secret rotation, and real Google OAuth + Render proxy E2E validation.
 
+### Legacy `api_key` limitation
+
+The legacy static API-key mode is a single-owner compatibility mode, not multi-tenant authentication. When no verified `owner_session` is attached, the account resolver accepts a caller-supplied `accountId` for compatibility; a shared API key does not cryptographically bind requests to one account. Do not expose this mode to untrusted clients or use it to claim cross-account isolation. Prefer `owner_session` for staging owner flows; keep the legacy key server-side and rotate it through the documented owner process. Existing API-key clients should use one fixed account only until a separately tested migration removes this compatibility path.
+
 For an isolated test environment only:
 
 1. Use a disposable staging database/branch and apply the owner table schema (the server does not apply it automatically):

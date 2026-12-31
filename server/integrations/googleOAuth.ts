@@ -25,18 +25,42 @@ export function cleanEnv(value: string | undefined): string {
   return trimmed;
 }
 
+const LOCAL_OAUTH_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Canonical redirect origin for integration OAuth. Only configured environment values are trusted;
+ * request headers (Origin/Host) are never used. Staging/production require HTTPS, and a configured
+ * but invalid value fails closed instead of falling through to a lower-priority setting.
+ */
+export function resolveTrustedOAuthRedirectOrigin(env: NodeJS.ProcessEnv): string | null {
+  const nodeEnv = (env.NODE_ENV || '').trim().toLowerCase();
+  const metaEnv = (env.META_ENV || '').trim().toLowerCase();
+  const strict = nodeEnv === 'production' || metaEnv === 'staging' || metaEnv === 'production';
+  const raw = cleanEnv(env.APP_URL) || cleanEnv(env.META_BACKEND_URL) || cleanEnv(env.META_OWNER_ORIGIN);
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === 'https:') return parsed.origin;
+    if (parsed.protocol === 'http:' && !strict && LOCAL_OAUTH_HOSTS.has(parsed.hostname)) return parsed.origin;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function getIntegrationGoogleConfig(env: NodeJS.ProcessEnv): GoogleOAuthRuntimeConfig {
   const clientId = cleanEnv(env.GOOGLE_OAUTH_CLIENT_ID) || cleanEnv(env.GOOGLE_CLIENT_ID);
   const clientSecret = cleanEnv(env.GOOGLE_OAUTH_CLIENT_SECRET);
-  const appUrl = (cleanEnv(env.APP_URL) || cleanEnv(env.META_BACKEND_URL) || cleanEnv(env.META_OWNER_ORIGIN)).replace(/\/+$/, '');
+  const appUrl = resolveTrustedOAuthRedirectOrigin(env) || '';
   return { clientId, clientSecret, appUrl, configured: Boolean(clientId && clientSecret && appUrl) };
 }
 
-export function resolveIntegrationOAuthRedirectUri(env: NodeJS.ProcessEnv, fallbackOrigin?: string): string {
-  const cfg = getIntegrationGoogleConfig(env);
-  const base = cfg.appUrl || (fallbackOrigin || '').replace(/\/+$/, '');
+export function resolveIntegrationOAuthRedirectUri(env: NodeJS.ProcessEnv): string | null {
+  const origin = resolveTrustedOAuthRedirectOrigin(env);
+  if (!origin) return null;
   // Reuse the callback URI already registered for the staging OAuth client.
-  return `${base}/api/auth/google/callback`;
+  return `${origin}/api/auth/google/callback`;
 }
 
 export function createGooglePkcePair(): { codeVerifier: string; codeChallenge: string } {
