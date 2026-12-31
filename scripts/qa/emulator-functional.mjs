@@ -197,7 +197,7 @@ try {
   });
 
   await step('Finanças: criar conta, orçamento e meta', async () => {
-    if (!(await clickButton('^Nova conta$'))) throw new Error('botão Nova conta não encontrado');
+    if (!(await clickButton('Nova conta'))) throw new Error('botão Nova conta não encontrado');
     await waitDialog('Nova conta ou carteira');
     await fillPlaceholder('Conta principal, Reserva CDB', 'Conta QA emulador');
     await clickButton('^Confirmar$', dialogSel('Nova conta ou carteira'));
@@ -377,6 +377,11 @@ try {
     await clickTestId('space-utility-command');
     await cdp.waitFor(`!!document.querySelector('[data-testid="command-center-view"]')`, 10000, 'command center');
     await waitText('Briefing Orion', 10000);
+    // KPIs hydrate asynchronously from the synthetic backend; wait for real data.
+    await cdp.waitFor(`(() => {
+      const text = (id) => { const el = document.querySelector('[data-testid="' + id + '"]'); return el ? el.innerText : ''; };
+      return /[1-9]/.test(text('kpi_obj')) && /[1-9]/.test(text('kpi_proj'));
+    })()`, 12000, 'Command Center KPIs');
     const kpis = await cdp.evaluate(`(() => {
       const pick = (id) => { const el = document.querySelector('[data-testid="' + id + '"]'); return el ? el.innerText.replace(/\\s+/g, ' ').trim() : ''; };
       return { obj: pick('kpi_obj'), proj: pick('kpi_proj'), rev: pick('kpi_rev') };
@@ -490,6 +495,8 @@ try {
     if (body.includes('Não foi possível abrir seus dados')) throw new Error('app entrou em recuperação após preferência Serif');
     await clickButton('^Abrir perfil e configurações, Nv\\. 1$');
     await waitDialog('Perfil e Configurações');
+    await cdp.waitFor(`[...document.querySelectorAll('button')].some((b) => /Serif Newsreader/.test(b.innerText || ''))`, 8000, 'Serif button in Settings');
+    await sleep(300);
     const pressed = await cdp.evaluate(`(() => {
       const button = [...document.querySelectorAll('button')].find((b) => /Serif Newsreader/.test(b.innerText || ''));
       return button ? button.getAttribute('aria-pressed') : null;

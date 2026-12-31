@@ -56,7 +56,23 @@ async function runAttempt() {
       return true;
     })()`);
     assert.ok(clicked, 'save/test button not found');
-    await sleep(4000);
+    await sleep(1800);
+
+    // The diagnostics panel auto-runs when Settings opens (before the new key is
+    // saved), so trigger an explicit re-run and wait for both HTTP 200 probes.
+    await cdp.evaluate(`(() => {
+      const button = [...document.querySelectorAll('button')].find((candidate) => /Executar diagn/.test(candidate.getAttribute('aria-label') || ''));
+      if (button) button.click();
+      return Boolean(button);
+    })()`);
+    await cdp.waitFor(`(() => {
+      const dialog = document.querySelector(${JSON.stringify(SETTINGS)});
+      if (!dialog) return false;
+      const text = dialog.innerText || '';
+      const normalized = text.replace(/\\n+/g, ' | ');
+      return (text.match(/HTTP 200/g) || []).length >= 2 && /API key configurada \\| sim/.test(normalized);
+    })()`, 15000, 'diagnostics with HTTP 200 x2 and native key');
+    await sleep(400);
 
     const stored = await cdp.evaluate(`(() => {
       try {

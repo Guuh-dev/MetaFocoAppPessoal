@@ -7,10 +7,13 @@ appId: app.metafoco.android.v3debug
 - takeScreenshot: "orion-00-entry"
 - tapOn: "Pergunte ao Orion"
 - inputText: "Rascunho QA emulador"
+# The soft keyboard covers the bottom contextual dock; hide it before tapping return.
+- hideKeyboard
 - takeScreenshot: "orion-01-draft"
 - tapOn: "Voltar para a tela anterior"
 - assertVisible: "Hoje"
 - tapOn: "Chat"
 - assertVisible: "Rascunho QA emulador"
 - takeScreenshot: "orion-02-draft-restored"
+- hideKeyboard
 - tapOn: "Voltar para a tela anterior"

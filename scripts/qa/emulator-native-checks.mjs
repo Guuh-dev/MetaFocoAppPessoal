@@ -57,9 +57,22 @@ try {
   const layout = await cdp.evaluate(readLayout);
   const sat = px(layout.sat);
   const sab = px(layout.sab);
-  record('Insetes reais do sistema lidos pelo WebView', sat > 0 && sab > 0 ? 'PASS' : 'FAIL', JSON.stringify({ sat: layout.sat, sab: layout.sab, innerHeight: layout.innerHeight, innerWidth: layout.innerWidth }));
-  assert.ok(sat > 0, 'status-bar inset must be greater than zero on the emulator');
-  assert.ok(sab > 0, 'navigation-bar inset must be greater than zero on the emulator');
+  const wmSize = adb('shell', 'wm', 'size');
+  const physicalMatch = /Physical size:\s*(\d+)x(\d+)/.exec(wmSize);
+  const screenCssHeight = physicalMatch ? Number(physicalMatch[2]) / layout.dpr : 0;
+  if (sat > 0 || sab > 0) {
+    // Edge-to-edge devices (Android 15+/16, e.g. Galaxy A16): CSS safe-area insets are populated.
+    record('Insetes reais do sistema lidos pelo WebView', sat > 0 && sab > 0 ? 'PASS' : 'FAIL', JSON.stringify({ sat: layout.sat, sab: layout.sab, innerHeight: layout.innerHeight, innerWidth: layout.innerWidth }));
+    assert.ok(sat > 0, 'status-bar inset must be greater than zero in edge-to-edge mode');
+    assert.ok(sab > 0, 'navigation-bar inset must be greater than zero in edge-to-edge mode');
+  } else {
+    // Android 14 (API 34): the system lays the WebView out between the status and
+    // navigation bars, so env()/Capacitor CSS insets are legitimately 0. Verify the
+    // WebView viewport is smaller than the physical display instead.
+    const windowInset = screenCssHeight > 0 && layout.innerHeight < screenCssHeight - 20;
+    record('Safe areas tratadas pela janela nativa (API 34, sem edge-to-edge)', windowInset ? 'PASS' : 'FAIL', `CSS sat/sab=0; viewport=${layout.innerHeight} CSS px; tela=${screenCssHeight.toFixed(1)} CSS px`);
+    assert.ok(windowInset, 'CSS insets are zero and the WebView appears full-screen; safe areas unverified');
+  }
 
   assert.ok(layout.track, 'dock track must have a bounding box');
   const dockClearance = layout.innerHeight - sab - (layout.track.y + layout.track.height);
