@@ -1,32 +1,31 @@
 name: META 3.0 Staging Operations (smoke + encrypted backup)
 
 on:
+  push:
+    tags:
+      - "ops-smoke-*"
+      - "ops-backup-*"
   workflow_dispatch:
     inputs:
       job:
-        description: "Operation to run"
+        description: "Operation to run (only usable once this workflow is on the default branch)"
         required: true
         default: "smoke"
         type: choice
         options:
           - smoke
           - backup
-      reason:
-        description: "Trigger source / reason"
-        required: false
-        default: "manual"
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: meta-staging-ops-${{ inputs.job }}
+  group: meta-staging-ops-${{ (contains(github.ref_name, 'ops-backup-') || github.event.inputs.job == 'backup') && 'backup' || 'smoke' }}
   cancel-in-progress: false
 
 jobs:
   smoke:
-    if: ${{ inputs.job == 'smoke' }}
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref_name, 'ops-smoke-')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'smoke') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,7 +50,7 @@ jobs:
           if-no-files-found: ignore
 
   backup:
-    if: ${{ inputs.job == 'backup' }}
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref_name, 'ops-backup-')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'backup') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

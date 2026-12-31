@@ -128,9 +128,10 @@ test('does not retry on 401 unauthorized and never logs secret', async () => {
   assert.ok(logs.every((entry) => !entry.includes(VALID_SECRET)));
 });
 
-test('twice-daily ops cron dispatches smoke and backup workflows on the QA branch', async () => {
+test('twice-daily ops cron dispatches smoke and backup via ephemeral tags on the QA branch', async () => {
   const calls: Array<{ url: string; method: string; headers: Headers; body: Record<string, unknown> }> = [];
   const logs: string[] = [];
+  const SHA = 'a'.repeat(40);
   const env = {
     META_ENV: 'staging',
     META_BACKEND_URL: STAGING_URL,
@@ -142,13 +143,21 @@ test('twice-daily ops cron dispatches smoke and backup workflows on the QA branc
   const options = {
     retryDelayMs: 0,
     fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({
-        url: String(input),
-        method: String(init?.method || 'GET'),
-        headers: new Headers(init?.headers),
-        body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
-      });
-      return new Response(null, { status: 204 });
+      const url = String(input);
+      const method = String(init?.method || 'GET');
+      if (url.endsWith('/git/ref/heads/recovery/v3-termux-qa') && method === 'GET') {
+        return new Response(JSON.stringify({ object: { sha: SHA } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/git/refs') && method === 'POST') {
+        calls.push({
+          url,
+          method,
+          headers: new Headers(init?.headers),
+          body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ ref: 'refs/tags/created' }), { status: 201 });
+      }
+      return new Response('unexpected', { status: 500 });
     },
     logger: { log: (m: unknown) => logs.push(String(m)), warn: (m: unknown) => logs.push(String(m)), error: (m: unknown) => logs.push(String(m)) },
   };
@@ -156,32 +165,38 @@ test('twice-daily ops cron dispatches smoke and backup workflows on the QA branc
   assert.equal(OPS_DISPATCH_CRON, '0 6,18 * * *');
   assert.equal(calls.length, 2);
   for (const call of calls) {
-    assert.equal(call.url, 'https://api.github.com/repos/Guuh-dev/MetaFocoAppPessoal/actions/workflows/staging-ops.yml/dispatches');
+    assert.equal(call.url, 'https://api.github.com/repos/Guuh-dev/MetaFocoAppPessoal/git/refs');
     assert.equal(call.method, 'POST');
     assert.equal(call.headers.get('authorization'), `Bearer ${VALID_SECRET}`);
-    assert.equal(call.body.ref, 'recovery/v3-termux-qa');
+    assert.equal(call.body.sha, SHA);
+    assert.match(String(call.body.ref), /^refs\/tags\/ops-(smoke|backup)-/);
   }
-  assert.deepEqual(calls.map((call) => (call.body.inputs as { job?: string }).job).sort(), ['backup', 'smoke']);
+  assert.ok(calls.some((call) => String(call.body.ref).startsWith('refs/tags/ops-smoke-')));
+  assert.ok(calls.some((call) => String(call.body.ref).startsWith('refs/tags/ops-backup-')));
   assert.ok(logs.every((entry) => !entry.includes(VALID_SECRET)));
 });
 
-test('workflow dispatch retries 5xx and fails fast on 403 without leaking token', async () => {
+test('tag dispatch retries 5xx and fails fast on 403 without leaking token', async () => {
   const logs: string[] = [];
   const logger = { log: (m: unknown) => logs.push(String(m)), warn: (m: unknown) => logs.push(String(m)), error: (m: unknown) => logs.push(String(m)) };
-  let attempts = 0;
+  const SHA = 'b'.repeat(40);
+  let postAttempts = 0;
   await dispatchGithubWorkflow(
     'backup',
     { META_ENV: 'staging', META_BACKEND_URL: STAGING_URL, META_CRON_SECRET: VALID_SECRET, GITHUB_DISPATCH_TOKEN: VALID_SECRET },
     {
       retryDelayMs: 0,
-      fetchImpl: async () => {
-        attempts += 1;
-        return attempts === 1 ? new Response('busy', { status: 503 }) : new Response(null, { status: 204 });
+      fetchImpl: async (input, init) => {
+        if (String(init?.method || 'GET') === 'GET') {
+          return new Response(JSON.stringify({ object: { sha: SHA } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        postAttempts += 1;
+        return postAttempts === 1 ? new Response('busy', { status: 503 }) : new Response('{}', { status: 201 });
       },
       logger,
     },
   );
-  assert.equal(attempts, 2);
+  assert.equal(postAttempts, 2);
 
   let forbiddenAttempts = 0;
   await assert.rejects(
@@ -191,7 +206,10 @@ test('workflow dispatch retries 5xx and fails fast on 403 without leaking token'
         { META_ENV: 'staging', META_BACKEND_URL: STAGING_URL, META_CRON_SECRET: VALID_SECRET, GITHUB_DISPATCH_TOKEN: VALID_SECRET },
         {
           retryDelayMs: 0,
-          fetchImpl: async () => {
+          fetchImpl: async (input, init) => {
+            if (String(init?.method || 'GET') === 'GET') {
+              return new Response(JSON.stringify({ object: { sha: SHA } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
             forbiddenAttempts += 1;
             return new Response('forbidden', { status: 403 });
           },

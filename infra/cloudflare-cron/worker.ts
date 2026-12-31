@@ -22,7 +22,6 @@ export interface Env {
 export const OPS_DISPATCH_CRON = '0 6,18 * * *';
 const DEFAULT_GITHUB_REPO = 'Guuh-dev/MetaFocoAppPessoal';
 const DEFAULT_GITHUB_REF = 'recovery/v3-termux-qa';
-const GITHUB_WORKFLOW_FILE = 'staging-ops.yml';
 
 export interface CronTickOptions {
   timeoutMs?: number;
@@ -203,8 +202,11 @@ export interface OpsDispatchOptions {
 }
 
 /**
- * Dispatches the staging-ops workflow on the QA branch. Only a token with
- * Actions write access can do this; the token is never logged or returned.
+ * Triggers the staging-ops workflow on the QA branch by creating an ephemeral
+ * `ops-<job>-<timestamp>` tag pointing at the QA branch HEAD. This avoids relying
+ * on workflow_dispatch (which only lists workflows present on the default branch)
+ * and never creates commits or touches the default branch.
+ * Only a token with repo contents write access can do this; the token is never logged.
  */
 export async function dispatchGithubWorkflow(
   job: 'backup' | 'smoke',
@@ -222,49 +224,62 @@ export async function dispatchGithubWorkflow(
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 300);
   const fetchImpl = options.fetchImpl ?? fetch;
   const logger = options.logger ?? console;
-  const url = `https://api.github.com/repos/${repo}/actions/workflows/${GITHUB_WORKFLOW_FILE}/dispatches`;
-  const body = JSON.stringify({ ref, inputs: { job, reason: 'cloudflare-cron' } });
-  let lastError: Error | null = null;
-  for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error(`dispatch timeout after ${timeoutMs}ms`)), timeoutMs);
-    try {
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'Content-Type': 'application/json',
-          'User-Agent': 'meta-staging-cron',
-        },
-        body,
-        signal: abort.signal,
-      });
-      if (res.status === 204 || res.ok) {
-        logger.log(JSON.stringify({ event: 'cf_ops_dispatch_ok', job, ref, attempt, status: res.status }));
-        return;
+  const apiBase = `https://api.github.com/repos/${repo}`;
+
+  const request = async (url: string, init: RequestInit, label: string): Promise<Response> => {
+    let lastError: Error | null = null;
+    for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(new Error(`${label} timeout after ${timeoutMs}ms`)), timeoutMs);
+      try {
+        const res = await fetchImpl(url, {
+          ...init,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json',
+            'User-Agent': 'meta-staging-cron',
+            ...(init.headers || {}),
+          },
+          signal: abort.signal,
+        });
+        if (res.ok) return res;
+        const msg = `${label} failed: HTTP ${res.status}`;
+        if (res.status >= 400 && res.status < 500) {
+          logger.error(JSON.stringify({ event: 'cf_ops_dispatch_client_error', job, step: label, attempt, status: res.status }));
+          throw new Error(msg);
+        }
+        lastError = new Error(msg);
+        logger.warn(JSON.stringify({ event: 'cf_ops_dispatch_retry', job, step: label, attempt, status: res.status }));
+      } catch (error) {
+        if (error instanceof Error && new RegExp(`^${label} failed: HTTP 4\\d\\d$`).test(error.message)) {
+          throw error;
+        }
+        const raw = error instanceof Error ? error.message : String(error);
+        lastError = new Error(`${label} error: ${raw.split(token).join('[REDACTED]')}`);
+        logger.warn(JSON.stringify({ event: 'cf_ops_dispatch_network_error', job, step: label, attempt, error: lastError.message }));
+      } finally {
+        clearTimeout(timer);
       }
-      const msg = `GitHub workflow dispatch failed: HTTP ${res.status}`;
-      if (res.status >= 400 && res.status < 500) {
-        logger.error(JSON.stringify({ event: 'cf_ops_dispatch_client_error', job, attempt, status: res.status }));
-        throw new Error(msg);
-      }
-      lastError = new Error(msg);
-      logger.warn(JSON.stringify({ event: 'cf_ops_dispatch_retry', job, attempt, status: res.status }));
-    } catch (error) {
-      if (error instanceof Error && /^GitHub workflow dispatch failed: HTTP 4\d\d$/.test(error.message)) {
-        throw error;
-      }
-      const raw = error instanceof Error ? error.message : String(error);
-      lastError = new Error(`GitHub workflow dispatch error: ${raw.split(token).join('[REDACTED]')}`);
-      logger.warn(JSON.stringify({ event: 'cf_ops_dispatch_network_error', job, attempt, error: lastError.message }));
-    } finally {
-      clearTimeout(timer);
+      if (attempt <= maxRetries && retryDelayMs > 0) await sleep(retryDelayMs * attempt);
     }
-    if (attempt <= maxRetries && retryDelayMs > 0) await sleep(retryDelayMs * attempt);
-  }
-  throw lastError ?? new Error('GitHub workflow dispatch failed after retries.');
+    throw lastError ?? new Error(`${label} failed after retries.`);
+  };
+
+  const refPath = ref.replace(/^\/+|\/+$/g, '').split('/').map(encodeURIComponent).join('/');
+  const refRes = await request(`${apiBase}/git/ref/heads/${refPath}`, { method: 'GET' }, 'GitHub ref lookup');
+  const refJson = (await refRes.json().catch(() => null)) as { object?: { sha?: string } } | null;
+  const sha = typeof refJson?.object?.sha === 'string' ? refJson.object.sha.trim() : '';
+  if (!/^[0-9a-f]{40}$/i.test(sha)) throw new Error('GitHub ref lookup returned no commit SHA.');
+
+  const tag = `ops-${job}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const createRes = await request(
+    `${apiBase}/git/refs`,
+    { method: 'POST', body: JSON.stringify({ ref: `refs/tags/${tag}`, sha }) },
+    'GitHub tag dispatch',
+  );
+  logger.log(JSON.stringify({ event: 'cf_ops_dispatch_ok', job, ref, tag, sha: sha.slice(0, 12), status: createRes.status }));
 }
 
 export default {
