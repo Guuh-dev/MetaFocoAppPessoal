@@ -2144,11 +2144,11 @@ test('v2.0.0: enforceOrionResponseTruthContract catches partial hallucination wh
 
 test('v2.1.0: Tavily + Exa search cascade runs in parallel, caches 15 min, and falls back cleanly on failure/timeout', async () => {
   clearOrionWebSearchCache();
-  const prevTavily = process.env.TAVILY_API_KEY;
+  const prevTavily = process.env.TAVILY_INTEGRATION_API_KEY;
   const prevExa = process.env.EXA_API_KEY;
   const prevFetch = globalThis.fetch;
 
-  process.env.TAVILY_API_KEY = 'tvly-test-key';
+  process.env.TAVILY_INTEGRATION_API_KEY = 'tvly-test-key';
   process.env.EXA_API_KEY = 'exa-test-key';
 
   let tavilyCalls = 0;
@@ -2204,8 +2204,8 @@ test('v2.1.0: Tavily + Exa search cascade runs in parallel, caches 15 min, and f
     assert.equal(second.results.length, first.results.length);
   } finally {
     globalThis.fetch = prevFetch;
-    if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
-    else process.env.TAVILY_API_KEY = prevTavily;
+    if (prevTavily === undefined) delete process.env.TAVILY_INTEGRATION_API_KEY;
+    else process.env.TAVILY_INTEGRATION_API_KEY = prevTavily;
     if (prevExa === undefined) delete process.env.EXA_API_KEY;
     else process.env.EXA_API_KEY = prevExa;
     clearOrionWebSearchCache();
@@ -2362,10 +2362,10 @@ test('v2.1.0: surgical Tavily query strips sleep/skincare noise and filters Clim
   assert.equal(shouldFetchGitHubPortfolioContext('Muda o horário do último lembrete de hidratação pra 01:30'), false);
 
   clearOrionWebSearchCache();
-  const prevTavily = process.env.TAVILY_API_KEY;
+  const prevTavily = process.env.TAVILY_INTEGRATION_API_KEY;
   const prevExa = process.env.EXA_API_KEY;
   const prevFetch = globalThis.fetch;
-  process.env.TAVILY_API_KEY = 'tvly-test-key';
+  process.env.TAVILY_INTEGRATION_API_KEY = 'tvly-test-key';
   delete process.env.EXA_API_KEY;
 
   globalThis.fetch = (async (input: string | URL | Request) => {
@@ -2415,8 +2415,8 @@ test('v2.1.0: surgical Tavily query strips sleep/skincare noise and filters Clim
     assert.ok(status.results.every((r) => !/climatempo|homeopatia|implaorto/i.test(`${r.title} ${r.url}`)));
   } finally {
     globalThis.fetch = prevFetch;
-    if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
-    else process.env.TAVILY_API_KEY = prevTavily;
+    if (prevTavily === undefined) delete process.env.TAVILY_INTEGRATION_API_KEY;
+    else process.env.TAVILY_INTEGRATION_API_KEY = prevTavily;
     if (prevExa === undefined) delete process.env.EXA_API_KEY;
     else process.env.EXA_API_KEY = prevExa;
     clearOrionWebSearchCache();

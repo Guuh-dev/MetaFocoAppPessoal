@@ -186,7 +186,7 @@ test('CORS middleware runs before auth middleware, auth enforces timing-safe key
       assert.equal(healthJson.version, '2.0.0');
 
       // 4. Protected routes return 401 + WWW-Authenticate without auth (and ignore query param apiKey)
-      const unauthRes = await fetch(`${baseUrl}/api/whatsapp/status?apiKey=super-secret-meta-key`);
+      const unauthRes = await fetch(`${baseUrl}/api/orion/budget?apiKey=super-secret-meta-key`);
       assert.equal(unauthRes.status, 401);
       assert.equal(unauthRes.headers.get('www-authenticate'), 'Bearer realm="META API"');
 
@@ -197,7 +197,7 @@ test('CORS middleware runs before auth middleware, auth enforces timing-safe key
         { 'X-API-Key': 'super-secret-meta-key' },
       ];
       for (const headers of authHeaderVariants) {
-        const authed = await fetch(`${baseUrl}/api/whatsapp/status`, { headers });
+        const authed = await fetch(`${baseUrl}/api/orion/budget`, { headers });
         assert.equal(authed.status, 200);
       }
 
@@ -225,7 +225,7 @@ test('Development open mode (META_API_KEY unset) keeps /api/* open and reports a
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.authRequired, false);
 
-    const statusRes = await fetch(`${baseUrl}/api/whatsapp/status`);
+    const statusRes = await fetch(`${baseUrl}/api/orion/budget`);
     assert.equal(statusRes.status, 200);
   });
 });
