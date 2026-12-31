@@ -28,9 +28,12 @@ test('production without an API key blocks private routes while health remains p
       assert.deepEqual(await response.json(), { error: 'Serviço temporariamente indisponível.' });
     }
     const health = await fetch(`${url}/api/health`);
-    assert.equal(health.status, 200);
-    assert.equal((await health.json() as { authRequired: boolean }).authRequired, true);
-    assert.equal((await fetch(`${url}/healthz`)).status, 200);
+    assert.equal(health.status, 503);
+    const healthBody = await health.json() as { ok: boolean; status: string; authRequired: boolean };
+    assert.equal(healthBody.ok, false);
+    assert.equal(healthBody.status, 'unhealthy');
+    assert.equal(healthBody.authRequired, true);
+    assert.equal((await fetch(`${url}/healthz`)).status, 503);
     // The OAuth callback is public because Google redirects the browser to it;
     // it must reach its own validation instead of the API-key middleware.
     assert.notEqual((await fetch(`${url}/api/auth/google/callback`, { redirect: 'manual' })).status, 503);

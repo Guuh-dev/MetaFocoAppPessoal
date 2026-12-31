@@ -62,18 +62,52 @@ export interface IntegrationStore {
 
 const INTEGRATION_SCHEMA = V3_VERSIONED_MIGRATIONS.find((m) => m.version === 4)?.statements ?? [];
 
+export const MIN_INTEGRATION_TOKEN_KEY_LENGTH = 32;
+const VAULT_PLACEHOLDER_RE = /^<.*>$|^SET_IN_|^YOUR_|^REPLACE_ME/i;
+
+export type IntegrationVaultErrorCode =
+  | 'INTEGRATION_TOKEN_KEY_MISSING'
+  | 'INTEGRATION_TOKEN_KEY_INVALID'
+  | 'INTEGRATION_VAULT_KEY_MISMATCH';
+
+export class IntegrationVaultError extends Error {
+  readonly code: IntegrationVaultErrorCode;
+
+  constructor(code: IntegrationVaultErrorCode, message: string) {
+    super(message);
+    this.name = 'IntegrationVaultError';
+    this.code = code;
+  }
+}
+
 export function deriveIntegrationVaultKey(secretMaterial: string): Buffer {
   return crypto.createHash('sha256').update(`meta-integration-vault-v1:${secretMaterial}`).digest();
 }
 
+/** Only the dedicated vault secret can derive the active key; no borrowed credentials. */
 export function resolveIntegrationVaultSecret(env: NodeJS.ProcessEnv): string {
-  const explicit = (env.INTEGRATION_TOKEN_KEY || '').trim();
-  if (explicit) return explicit;
-  const google = (env.GOOGLE_OAUTH_SESSION_SECRET || '').trim();
-  if (google) return google;
-  const api = (env.META_API_KEY || '').trim();
-  if (api) return api;
-  return '';
+  return (env.INTEGRATION_TOKEN_KEY || '').trim();
+}
+
+/** Explicit, temporary secrets used only to decrypt and re-encrypt legacy vault envelopes. */
+export function resolveLegacyIntegrationVaultSecrets(env: NodeJS.ProcessEnv): string[] {
+  return (env.INTEGRATION_TOKEN_LEGACY_KEYS || '')
+    .split(/[,\r\n]+/)
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+export function isStrictIntegrationVaultEnvironment(env: NodeJS.ProcessEnv): boolean {
+  const nodeEnv = (env.NODE_ENV || '').trim().toLowerCase();
+  const metaEnv = (env.META_ENV || '').trim().toLowerCase();
+  return nodeEnv === 'production' || metaEnv === 'staging' || metaEnv === 'production';
+}
+
+export function validateIntegrationVaultSecret(secret: string): 'ok' | 'missing' | 'invalid' {
+  const trimmed = secret.trim();
+  if (!trimmed) return 'missing';
+  if (VAULT_PLACEHOLDER_RE.test(trimmed) || trimmed.length < MIN_INTEGRATION_TOKEN_KEY_LENGTH) return 'invalid';
+  return 'ok';
 }
 
 export function encryptIntegrationCredentials(
@@ -147,10 +181,12 @@ export class InMemoryIntegrationStore implements IntegrationStore {
   private usage = new Map<string, IntegrationUsage>();
   private oauthStates = new Map<string, OAuthStateRecord>();
   private webhookDeliveries = new Set<string>();
-  private readonly vaultKey: Buffer;
+  private readonly vaultKey?: Buffer;
 
   constructor(vaultKey?: Buffer) {
-    this.vaultKey = vaultKey ?? crypto.randomBytes(32);
+    // An absent key is only valid for non-sensitive unit tests that never store credentials.
+    // The server factory supplies a persistent key, or an explicitly non-production ephemeral key.
+    this.vaultKey = vaultKey;
   }
 
   async init(): Promise<void> {}
@@ -170,27 +206,39 @@ export class InMemoryIntegrationStore implements IntegrationStore {
     const conn = this.connections.get(this.connKey(accountId, provider));
     if (!conn) return null;
     const { credentialsEncrypted, ...rest } = clone(conn);
-    const credentials = credentialsEncrypted && this.vaultKey
-      ? decryptIntegrationCredentials(this.vaultKey, accountId, provider, credentialsEncrypted)
-      : undefined;
-    return { ...rest, ...(credentials ? { credentials } : {}) };
+    if (!credentialsEncrypted) return rest;
+    if (!this.vaultKey) {
+      throw new IntegrationVaultError(
+        'INTEGRATION_TOKEN_KEY_MISSING',
+        'INTEGRATION_TOKEN_KEY é obrigatória para ler credenciais de integração.',
+      );
+    }
+    const credentials = decryptIntegrationCredentials(this.vaultKey, accountId, provider, credentialsEncrypted);
+    if (!credentials) {
+      throw new IntegrationVaultError(
+        'INTEGRATION_VAULT_KEY_MISMATCH',
+        `Não foi possível decifrar as credenciais de ${provider} com a chave atual.`,
+      );
+    }
+    return { ...rest, credentials };
   }
 
   async saveConnection(connection: IntegrationConnection): Promise<void> {
     const { credentials, ...rest } = clone(connection);
     const stored: StoredConnection = { ...rest };
     if (credentials) {
-      if (this.vaultKey) {
-        stored.credentialsEncrypted = encryptIntegrationCredentials(
-          this.vaultKey,
-          connection.accountId,
-          connection.provider,
-          credentials,
+      if (!this.vaultKey) {
+        throw new IntegrationVaultError(
+          'INTEGRATION_TOKEN_KEY_MISSING',
+          'INTEGRATION_TOKEN_KEY é obrigatória para gravar credenciais de integração.',
         );
-      } else {
-        // Only reachable in explicit unit tests without a vault key; never used by the server factory.
-        stored.credentialsEncrypted = Buffer.from(JSON.stringify(credentials), 'utf8').toString('base64');
       }
+      stored.credentialsEncrypted = encryptIntegrationCredentials(
+        this.vaultKey,
+        connection.accountId,
+        connection.provider,
+        credentials,
+      );
     }
     this.connections.set(this.connKey(connection.accountId, connection.provider), stored);
   }
@@ -386,9 +434,17 @@ export class PostgresIntegrationStore implements IntegrationStore {
   private readonly pool: PgPoolLike;
   private readonly ownsPool: boolean;
   private readonly vaultKey: Buffer;
+  private readonly legacyVaultKeys: Buffer[];
 
-  constructor(options: { pool?: PgPoolLike; connectionString?: string; env?: NodeJS.ProcessEnv; vaultKey: Buffer }) {
+  constructor(options: {
+    pool?: PgPoolLike;
+    connectionString?: string;
+    env?: NodeJS.ProcessEnv;
+    vaultKey: Buffer;
+    legacyVaultKeys?: Buffer[];
+  }) {
     this.vaultKey = options.vaultKey;
+    this.legacyVaultKeys = options.legacyVaultKeys ?? [];
     if (options.pool) {
       this.pool = options.pool;
       this.ownsPool = false;
@@ -405,19 +461,85 @@ export class PostgresIntegrationStore implements IntegrationStore {
     for (const statement of INTEGRATION_SCHEMA) {
       await withNeonRetry(() => this.pool.query(statement));
     }
+    await this.migrateLegacyVaultEnvelopes();
   }
 
   async close(): Promise<void> {
     if (this.ownsPool) await this.pool.end();
   }
 
-  private mapConnection(row: RawConnectionRow): IntegrationConnection {
-    const credentials = decryptIntegrationCredentials(
-      this.vaultKey,
-      row.account_id,
-      row.provider as IntegrationProvider,
-      row.credentials_encrypted || undefined,
+  private decryptEnvelope(
+    accountId: string,
+    provider: IntegrationProvider,
+    envelope: string | undefined,
+  ): IntegrationCredentials | undefined {
+    if (!envelope) return undefined;
+    const primary = decryptIntegrationCredentials(this.vaultKey, accountId, provider, envelope);
+    if (primary) return primary;
+    for (const legacyKey of this.legacyVaultKeys) {
+      const legacy = decryptIntegrationCredentials(legacyKey, accountId, provider, envelope);
+      if (legacy) return legacy;
+    }
+    return undefined;
+  }
+
+  /**
+   * Loads every stored credential envelope with the active key, or with an explicitly configured
+   * legacy key. Legacy envelopes are rotated to the active key in place. If any envelope cannot
+   * be opened, startup fails loudly and no ciphertext is overwritten or silently discarded.
+   */
+  private async migrateLegacyVaultEnvelopes(): Promise<void> {
+    const res = await withNeonRetry(() =>
+      this.pool.query<{ account_id: string; provider: string; credentials_encrypted: string }>(
+        `SELECT account_id, provider, credentials_encrypted
+         FROM integration_connections
+         WHERE credentials_encrypted IS NOT NULL AND credentials_encrypted <> ''`,
+      ),
     );
+    for (const row of res.rows) {
+      const accountId = String(row.account_id);
+      const provider = row.provider as IntegrationProvider;
+      const envelope = row.credentials_encrypted;
+      if (decryptIntegrationCredentials(this.vaultKey, accountId, provider, envelope)) continue;
+      let legacyCredentials: IntegrationCredentials | undefined;
+      for (const legacyKey of this.legacyVaultKeys) {
+        legacyCredentials = decryptIntegrationCredentials(legacyKey, accountId, provider, envelope);
+        if (legacyCredentials) break;
+      }
+      if (!legacyCredentials) {
+        throw new IntegrationVaultError(
+          'INTEGRATION_VAULT_KEY_MISMATCH',
+          `Não foi possível decifrar as credenciais armazenadas de ${provider} com INTEGRATION_TOKEN_KEY. ` +
+            'Configure INTEGRATION_TOKEN_LEGACY_KEYS temporariamente para migrar envelopes antigos; nenhum token foi apagado.',
+        );
+      }
+      const rotated = encryptIntegrationCredentials(this.vaultKey, accountId, provider, legacyCredentials);
+      await withNeonRetry(() =>
+        this.pool.query(
+          `UPDATE integration_connections
+           SET credentials_encrypted = $1, updated_at = NOW()
+           WHERE account_id = $2 AND provider = $3 AND credentials_encrypted = $4`,
+          [rotated, accountId, provider, envelope],
+        ),
+      );
+    }
+  }
+
+  private mapConnection(row: RawConnectionRow): IntegrationConnection {
+    let credentials: IntegrationCredentials | undefined;
+    if (row.credentials_encrypted) {
+      credentials = this.decryptEnvelope(
+        row.account_id,
+        row.provider as IntegrationProvider,
+        row.credentials_encrypted,
+      );
+      if (!credentials) {
+        throw new IntegrationVaultError(
+          'INTEGRATION_VAULT_KEY_MISMATCH',
+          `Não foi possível decifrar as credenciais de ${row.provider} com a chave atual.`,
+        );
+      }
+    }
     return {
       accountId: row.account_id,
       provider: row.provider as IntegrationProvider,
@@ -879,28 +1001,69 @@ export class PostgresIntegrationStore implements IntegrationStore {
   }
 }
 
+export interface IntegrationStoreFactoryResult {
+  store: IntegrationStore;
+  persistent: boolean;
+  vaultReady: boolean;
+  vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID';
+  volatileVaultKey?: boolean;
+}
+
 export function createIntegrationStore(options: {
   env?: NodeJS.ProcessEnv;
   pool?: PgPoolLike;
   connectionString?: string;
   vaultKey?: Buffer;
-} = {}): { store: IntegrationStore; persistent: boolean } {
+} = {}): IntegrationStoreFactoryResult {
   const env = options.env ?? process.env;
-  const secret = resolveIntegrationVaultSecret(env);
-  const vaultKey = options.vaultKey ?? (secret ? deriveIntegrationVaultKey(secret) : crypto.randomBytes(32));
+  const strictVault = isStrictIntegrationVaultEnvironment(env);
   const url = (options.connectionString || env.DATABASE_URL || '').trim();
-  if (options.pool || url) {
-    try {
-      const store = new PostgresIntegrationStore({
-        pool: options.pool,
-        connectionString: url || undefined,
-        env,
-        vaultKey,
-      });
-      return { store, persistent: true };
-    } catch {
-      if ((env.NODE_ENV || '').toLowerCase() === 'production') throw new Error('Integration store unavailable in production.');
+  const wantsPersistent = Boolean(options.pool || url);
+
+  let vaultKey: Buffer;
+  let volatileVaultKey = false;
+  if (options.vaultKey) {
+    vaultKey = options.vaultKey;
+  } else {
+    const secret = resolveIntegrationVaultSecret(env);
+    const validation = validateIntegrationVaultSecret(secret);
+    if (validation !== 'ok') {
+      const issue = validation === 'missing' ? 'INTEGRATION_TOKEN_KEY_MISSING' : 'INTEGRATION_TOKEN_KEY_INVALID';
+      if (validation === 'invalid' || strictVault || wantsPersistent) {
+        // Keep the HTTP process alive so health can report the exact failure, but do not create
+        // an ephemeral key or allow credential storage before the operator fixes configuration.
+        return {
+          store: new InMemoryIntegrationStore(undefined),
+          persistent: false,
+          vaultReady: false,
+          vaultIssue: issue,
+        };
+      }
+      volatileVaultKey = true;
+      vaultKey = crypto.randomBytes(32);
+    } else {
+      vaultKey = deriveIntegrationVaultKey(secret);
     }
   }
-  return { store: new InMemoryIntegrationStore(vaultKey), persistent: false };
+
+  const legacyVaultKeys = resolveLegacyIntegrationVaultSecrets(env)
+    .filter((value) => value !== resolveIntegrationVaultSecret(env))
+    .map((value) => deriveIntegrationVaultKey(value));
+
+  if (wantsPersistent) {
+    const store = new PostgresIntegrationStore({
+      pool: options.pool,
+      connectionString: url || undefined,
+      env,
+      vaultKey,
+      legacyVaultKeys,
+    });
+    return { store, persistent: true, vaultReady: true };
+  }
+  return {
+    store: new InMemoryIntegrationStore(vaultKey),
+    persistent: false,
+    vaultReady: true,
+    ...(volatileVaultKey ? { volatileVaultKey: true } : {}),
+  };
 }

@@ -143,6 +143,7 @@ test(
         env: {
           NODE_ENV: 'production',
           META_API_KEY: API_KEY,
+          INTEGRATION_TOKEN_KEY: 'pg16-e2e-integration-vault-key-0123456789',
         },
       });
       const srv1 = await startHttpApp(app1);
@@ -798,6 +799,7 @@ test(
         env: {
           NODE_ENV: 'production',
           META_API_KEY: API_KEY,
+          INTEGRATION_TOKEN_KEY: 'pg16-e2e-integration-vault-key-0123456789',
         },
       });
       const srv2 = await startHttpApp(app2);

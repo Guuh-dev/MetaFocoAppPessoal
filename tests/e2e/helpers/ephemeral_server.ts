@@ -106,6 +106,14 @@ export async function startEphemeralServer(options?: {
   };
   if (requestedMode === 'production') {
     env.NODE_ENV = 'production';
+    // Contract tests run with production auth semantics. Point them at the disposable local
+    // PostgreSQL supplied by CI/QA so the honest production health check can become ready.
+    if (!(env.DATABASE_URL || '').trim() && (process.env.MCP_TEST_DATABASE_URL || '').trim()) {
+      env.DATABASE_URL = process.env.MCP_TEST_DATABASE_URL;
+    }
+    if (!(env.INTEGRATION_TOKEN_KEY || '').trim()) {
+      env.INTEGRATION_TOKEN_KEY = 'e2e-contract-only-vault-key-0123456789abcdef';
+    }
   } else {
     env.NODE_ENV = 'development';
   }

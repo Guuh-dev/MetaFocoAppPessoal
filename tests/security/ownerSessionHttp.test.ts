@@ -91,7 +91,9 @@ test('opt-in owner mode verifies identity, protects mutation origin and revokes 
 test('misconfigured owner mode is fail closed and never falls back to API key', async () => {
   await runServer({ ...baseEnv, META_OWNER_GOOGLE_SUB: '', META_API_KEY: 'legacy-key' }, async (url) => {
     assert.equal((await fetch(`${url}/api/orion/budget`, { headers: { ...forwarded, Authorization: 'Bearer legacy-key' } })).status, 503);
-    assert.equal((await fetch(`${url}/api/health`)).status, 200);
+    const health = await fetch(`${url}/api/health`);
+    assert.equal(health.status, 503);
+    assert.equal((await health.json() as { status: string }).status, 'unhealthy');
   });
 });
 

@@ -31,6 +31,17 @@ function requireProvider(value: unknown): IntegrationProvider {
 
 export function createIntegrationsRouter(engine: IntegrationsEngine): express.Router {
   const router = express.Router();
+  router.use((_req, res, next) => {
+    if (!engine.isReady()) {
+      res.status(503).json({
+        ok: false,
+        error: 'Integrações indisponíveis: armazenamento ou cofre de credenciais não inicializado.',
+        code: 'INTEGRATIONS_UNAVAILABLE',
+      });
+      return;
+    }
+    next();
+  });
   const accountOf = (req: express.Request): string => {
     const acct = resolveAuthenticatedAccountId(req);
     if (!acct.ok) throw new IntegrationHttpError({ message: acct.error, status: 403, code: 'ACCOUNT_FORBIDDEN' });

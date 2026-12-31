@@ -1,19 +1,9 @@
-import { withNeonRetry } from './v3Schema';
+import { V3_DOMAIN_RECORD_STATEMENTS, withNeonRetry } from './v3Schema';
 import type { PgPoolLike } from '../mcp/pgBackend';
 
-export const V3_DOMAIN_PG_MIGRATIONS: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS v3_domain_records (
-    account_id TEXT NOT NULL,
-    domain TEXT NOT NULL,
-    record_id TEXT NOT NULL,
-    payload JSONB NOT NULL,
-    revision INT NOT NULL DEFAULT 1,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (account_id, domain, record_id)
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_v3_domain_records_account_domain_updated
-    ON v3_domain_records (account_id, domain, updated_at DESC)`,
-];
+// Kept as an exported alias for callers that apply the idempotent DDL directly.
+// The same statements are tracked by versioned migration 5 in v3Schema.ts.
+export const V3_DOMAIN_PG_MIGRATIONS: readonly string[] = V3_DOMAIN_RECORD_STATEMENTS;
 
 export interface V3DomainRecord<T = Record<string, unknown>> {
   accountId: string;
@@ -176,6 +166,22 @@ export class V3DomainPgRepository {
 
   public isMigrated(): boolean {
     return this.migrated;
+  }
+
+  /** Single-attempt liveness check bounded by a timeout, suitable for health endpoints. */
+  public async ping(timeoutMs = 2000): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), Math.max(50, timeoutMs));
+    });
+    const probe = withNeonRetry(() => this.pool.query('SELECT 1 AS ok'), { maxAttempts: 1 })
+      .then(() => true)
+      .catch(() => false);
+    try {
+      return await Promise.race([probe, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**

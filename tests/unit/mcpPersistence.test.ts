@@ -100,6 +100,20 @@ class FakePostgresPool implements PgPoolLike {
       return { rows: [], rowCount: 0 };
     }
 
+    // Minimal V3 schema/runtime responses so the server health check runs against this same pool.
+    if (/^SELECT 1 AS ok$/i.test(normalized)) {
+      return { rows: [{ ok: 1 } as Row], rowCount: 1 };
+    }
+    if (/^(INSERT INTO|UPDATE) (v3_schema_migrations|mcp_idempotency_keys)/i.test(normalized)) {
+      return { rows: [], rowCount: 1 };
+    }
+    if (/^DELETE FROM mcp_idempotency_keys/i.test(normalized)) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (/^SELECT .* FROM (v3_schema_migrations|orion_token_usage_daily|automation_rules|automation_runs|automation_control|automation_notifications|integration_connections|mcp_idempotency_keys)\b/i.test(normalized)) {
+      return { rows: [], rowCount: 0 };
+    }
+
     if (/^INSERT INTO mcp_snapshot_revision/i.test(normalized)) {
       return { rows: [], rowCount: 0 };
     }
@@ -268,6 +282,7 @@ test('HTTP mutation fails closed after a database disconnect', async () => {
     enableViteDev: false,
     restoreWhatsApp: false,
     mcpPgPool: pool,
+    v3PgPool: pool,
   });
   const server = await startTestServer(app);
   try {
@@ -719,6 +734,7 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
     NODE_ENV: 'test',
     META_API_KEY: apiKey,
     DATABASE_URL: fakeDbUrl,
+    INTEGRATION_TOKEN_KEY: 'mcp-persistence-test-vault-key-0123456789abcdef',
   };
 
   // Boot Instance #1
@@ -727,6 +743,7 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
     enableViteDev: false,
     restoreWhatsApp: false,
     mcpPgPool: pool,
+    v3PgPool: pool,
     nowFn: () => Date.parse('2026-12-11T15:00:00Z'),
   });
   const srv1 = await startTestServer(app1);
@@ -807,6 +824,7 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
     enableViteDev: false,
     restoreWhatsApp: false,
     mcpPgPool: pool,
+    v3PgPool: pool,
     nowFn: () => Date.parse('2026-12-11T15:02:00Z'),
   });
   const srv2 = await startTestServer(app2);
@@ -848,6 +866,7 @@ test('End-to-end HTTP server persists tokens, HITL approvals, executed receipts,
     enableViteDev: false,
     restoreWhatsApp: false,
     mcpPgPool: pool,
+    v3PgPool: pool,
     nowFn: () => Date.parse('2026-12-11T15:05:00Z'),
   });
   const srv3 = await startTestServer(app3);

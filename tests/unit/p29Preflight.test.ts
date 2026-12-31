@@ -102,6 +102,7 @@ test('runPreflight accepts explicit ORION_ENABLED=false without any AI key or fi
       GOOGLE_OAUTH_CLIENT_ID: '123.apps.googleusercontent.com',
       GOOGLE_OAUTH_CLIENT_SECRET: 'y'.repeat(24),
       GOOGLE_OAUTH_SESSION_SECRET: 'z'.repeat(32),
+      INTEGRATION_TOKEN_KEY: 'v'.repeat(32),
       META_CRON_SECRET: 'c'.repeat(24),
       META_BACKEND_URL: 'https://meta-staging.onrender.com',
       MCP_STATIC_TOKEN_HASH: validSha256,
@@ -136,6 +137,46 @@ test('runPreflight rejects invalid ORION_ENABLED instead of weakening validation
   assert.equal(report.summary.hasFailures, true);
 });
 
+test('runPreflight requires a dedicated strong INTEGRATION_TOKEN_KEY and never leaks vault secrets', () => {
+  const validKey = 'vault-dedicated-secret-value-0123456789abcdef';
+  const legacyKey = 'legacy-vault-secret-value-0123456789abcdef';
+  const reportFor = (key?: string) => runPreflight({
+    envName: 'staging',
+    env: {
+      ...(key === undefined ? {} : { INTEGRATION_TOKEN_KEY: key }),
+      INTEGRATION_TOKEN_LEGACY_KEYS: legacyKey,
+      GITHUB_INTEGRATION_TOKEN: 'gh-integration-secret-value',
+      TAVILY_INTEGRATION_API_KEY: 'tvly-integration-secret-value',
+    },
+    prodFirebaseProjectId: 'prod-project-xyz',
+    checkLocalDeps: false,
+  });
+
+  const missing = reportFor();
+  const missingKey = missing.checks.find((c) => c.name === 'INTEGRATION_TOKEN_KEY');
+  assert.equal(missingKey?.required, true);
+  assert.equal(missingKey?.state, 'ausente');
+
+  const placeholder = reportFor('<SET_IN_RENDER_INTEGRATION_TOKEN_KEY>');
+  assert.equal(placeholder.checks.find((c) => c.name === 'INTEGRATION_TOKEN_KEY')?.state, 'ausente');
+
+  const short = reportFor('short-key');
+  assert.equal(short.checks.find((c) => c.name === 'INTEGRATION_TOKEN_KEY')?.state, 'inválido');
+
+  const valid = reportFor(validKey);
+  const validKeyCheck = valid.checks.find((c) => c.name === 'INTEGRATION_TOKEN_KEY');
+  assert.equal(validKeyCheck?.required, true);
+  assert.equal(validKeyCheck?.state, 'configurado');
+
+  const serialized = JSON.stringify(valid);
+  for (const secret of [validKey, legacyKey, 'gh-integration-secret-value', 'tvly-integration-secret-value']) {
+    assert.equal(serialized.includes(secret), false, 'preflight report must not leak secret values');
+  }
+  for (const name of ['GITHUB_INTEGRATION_TOKEN', 'TAVILY_INTEGRATION_API_KEY', 'WHATSAPP_APP_SECRET']) {
+    assert.equal(valid.checks.some((c) => c.name === name), true, `preflight must report ${name}`);
+  }
+});
+
 test('runPreflight reports configurado (never validado) for well-formed staging env vars', () => {
   const validSha256 = 'a'.repeat(64);
   const report = runPreflight({
@@ -149,6 +190,7 @@ test('runPreflight reports configurado (never validado) for well-formed staging 
       GOOGLE_OAUTH_CLIENT_ID: '123.apps.googleusercontent.com',
       GOOGLE_OAUTH_CLIENT_SECRET: 'y'.repeat(24),
       GOOGLE_OAUTH_SESSION_SECRET: 'z'.repeat(32),
+      INTEGRATION_TOKEN_KEY: 'v'.repeat(32),
       META_CRON_SECRET: 'c'.repeat(24),
       META_BACKEND_URL: 'https://meta-staging.onrender.com',
       GEMINI_API_KEY: 'g'.repeat(24),

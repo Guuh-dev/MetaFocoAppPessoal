@@ -7,7 +7,23 @@ export interface VersionedPostgresMigration {
   version: number;
   name: string;
   statements: readonly string[];
+  /** Checksums emitted by earlier runtime versions for the exact same schema migration. */
+  legacyChecksums?: readonly string[];
 }
+
+export const V3_DOMAIN_RECORD_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS v3_domain_records (
+    account_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    revision INT NOT NULL DEFAULT 1,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (account_id, domain, record_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_v3_domain_records_account_domain_updated
+    ON v3_domain_records (account_id, domain, updated_at DESC)`,
+];
 
 export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
   {
@@ -109,6 +125,74 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
       `ALTER TABLE backup_snapshots_meta ADD COLUMN IF NOT EXISTS integrity_status TEXT NOT NULL DEFAULT 'verified'`,
       `ALTER TABLE backup_snapshots_meta ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ NULL`,
       `CREATE INDEX IF NOT EXISTS idx_backup_snapshots_account_created ON backup_snapshots_meta (account_id, created_at DESC)`,
+    ],
+  },
+  {
+    version: 3,
+    name: 'v3_p6_p7_orion_intelligence_and_router',
+    // Staging applied this migration before it was restored to the versioned source.
+    legacyChecksums: ['333d194c4db32eca'],
+    statements: [
+      `CREATE TABLE IF NOT EXISTS orion_budget_limits (
+        account_id TEXT PRIMARY KEY,
+        daily_token_limit BIGINT,
+        monthly_token_limit BIGINT,
+        daily_usd_limit DOUBLE PRECISION,
+        monthly_usd_limit DOUBLE PRECISION,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS orion_memories_v3 (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        project_id TEXT,
+        category TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        content TEXT NOT NULL,
+        normalized_content TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        occurred_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ,
+        confidence REAL NOT NULL DEFAULT 0.85,
+        relevance REAL NOT NULL DEFAULT 0.8,
+        sensitivity TEXT NOT NULL DEFAULT 'personal',
+        validity_state TEXT NOT NULL DEFAULT 'active',
+        pinned BOOLEAN NOT NULL DEFAULT FALSE,
+        source_ref TEXT,
+        embedding_model TEXT,
+        embedding_dim INTEGER,
+        embedding_json JSONB,
+        embedding_status TEXT NOT NULL DEFAULT 'pending',
+        superseded_by_id TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS orion_memory_preferences (
+        account_id TEXT PRIMARY KEY,
+        auto_capture_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        retention_days INTEGER DEFAULT 180,
+        enabled_categories_json JSONB NOT NULL DEFAULT '["semantic","episodic","temporal","preference","objective","project","decision","routine","operational_context"]'::jsonb,
+        allow_external_embeddings_on_paid BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
+      `CREATE TABLE IF NOT EXISTS orion_usage_ledger (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        date_key TEXT NOT NULL,
+        month_key TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        session_id TEXT,
+        project_id TEXT,
+        automation_id TEXT,
+        prompt_tokens BIGINT NOT NULL DEFAULT 0,
+        output_tokens BIGINT NOT NULL DEFAULT 0,
+        cached_tokens BIGINT NOT NULL DEFAULT 0,
+        estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+        measured BOOLEAN NOT NULL DEFAULT FALSE,
+        status TEXT NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`,
     ],
   },
   {
@@ -217,6 +301,11 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
         PRIMARY KEY (provider, delivery_id)
       )`,
     ],
+  },
+  {
+    version: 5,
+    name: 'v3_domain_records_versioned',
+    statements: V3_DOMAIN_RECORD_STATEMENTS,
   },
 ];
 
@@ -378,12 +467,26 @@ function toMs(value: unknown, fallback = Date.now()): number {
   return fallback;
 }
 
-function computeMigrationChecksum(migration: VersionedPostgresMigration): string {
+export function computeV3MigrationChecksum(migration: VersionedPostgresMigration): string {
   return crypto
     .createHash('sha256')
     .update(`${migration.version}:${migration.name}:${migration.statements.join(';')}`, 'utf8')
     .digest('hex')
     .slice(0, 16);
+}
+
+export class V3SchemaChecksumMismatchError extends Error {
+  public readonly code = 'V3_SCHEMA_CHECKSUM_MISMATCH';
+  public readonly version: number;
+
+  constructor(version: number, name: string, expected: string, actual: string) {
+    super(
+      `Applied migration ${version} (${name}) has checksum ${actual || 'missing'}, expected ${expected}. ` +
+        'Refusing to start with a diverged schema.',
+    );
+    this.name = 'V3SchemaChecksumMismatchError';
+    this.version = version;
+  }
 }
 
 export class V3PostgresRepository {
@@ -431,52 +534,83 @@ export class V3PostgresRepository {
    * Versioned migration runner backed by `v3_schema_migrations` (version + SHA-256 checksum).
    * Skips already-applied versions idempotently and retries transient Neon pooler errors.
    */
-  public async migrateVersioned(): Promise<{ appliedVersions: number[]; currentVersion: number }> {
-    const existingVersions = new Set<number>();
+  public async migrateVersioned(): Promise<{ appliedVersions: number[]; normalizedVersions: number[]; currentVersion: number }> {
+    const appliedByVersion = new Map<number, { name: string; checksum: string }>();
     try {
       const res = await withNeonRetry(() =>
-        this.pool.query('SELECT version FROM v3_schema_migrations'),
+        this.pool.query('SELECT version, name, checksum FROM v3_schema_migrations'),
       );
-      for (const row of res.rows as Array<{ version?: unknown }>) {
+      for (const row of res.rows as Array<{ version?: unknown; name?: unknown; checksum?: unknown }>) {
         const ver = Number(row?.version);
         if (Number.isFinite(ver) && ver > 0) {
-          existingVersions.add(ver);
+          appliedByVersion.set(ver, {
+            name: typeof row.name === 'string' ? row.name : '',
+            checksum: typeof row.checksum === 'string' ? row.checksum : '',
+          });
           this.schemaVersion = Math.max(this.schemaVersion, ver);
         }
       }
     } catch {
-      // First-time boot before v3_schema_migrations exists
+      // First-time boot before v3_schema_migrations exists.
+    }
+
+    // Validate every already-applied migration before mutating any schema state.
+    for (const migration of V3_VERSIONED_MIGRATIONS) {
+      const applied = appliedByVersion.get(migration.version);
+      if (!applied) continue;
+      const expected = computeV3MigrationChecksum(migration);
+      const accepted = new Set([expected, ...(migration.legacyChecksums ?? [])]);
+      if (!accepted.has(applied.checksum) || (applied.name && applied.name !== migration.name)) {
+        throw new V3SchemaChecksumMismatchError(
+          migration.version,
+          migration.name,
+          expected,
+          applied.checksum,
+        );
+      }
     }
 
     const appliedVersions: number[] = [];
+    const normalizedVersions: number[] = [];
     for (const migration of V3_VERSIONED_MIGRATIONS) {
-      if (existingVersions.has(migration.version)) {
+      const checksum = computeV3MigrationChecksum(migration);
+      const applied = appliedByVersion.get(migration.version);
+      if (applied) {
+        if (applied.checksum !== checksum) {
+          // Known legacy checksum (e.g. staging migration 3): idempotently ensure its objects
+          // exist, then normalize the tracking row to the current checksum.
+          for (const sql of migration.statements) {
+            await withNeonRetry(() => this.pool.query(sql));
+          }
+          await withNeonRetry(() =>
+            this.pool.query(
+              `UPDATE v3_schema_migrations SET name = $2, checksum = $3 WHERE version = $1`,
+              [migration.version, migration.name, checksum],
+            ),
+          );
+          normalizedVersions.push(migration.version);
+        }
         this.schemaVersion = Math.max(this.schemaVersion, migration.version);
         continue;
       }
       for (const sql of migration.statements) {
         await withNeonRetry(() => this.pool.query(sql));
       }
-      const checksum = computeMigrationChecksum(migration);
-      try {
-        await withNeonRetry(() =>
-          this.pool.query(
-            `INSERT INTO v3_schema_migrations (version, name, checksum, applied_at)
-             VALUES ($1, $2, $3, NOW())
-             ON CONFLICT (version) DO UPDATE SET
-               name = EXCLUDED.name,
-               checksum = EXCLUDED.checksum`,
-            [migration.version, migration.name, checksum],
-          ),
-        );
-      } catch {
-        // Minimal mock pools in unit tests may ignore tracking table inserts
-      }
+      await withNeonRetry(() =>
+        this.pool.query(
+          `INSERT INTO v3_schema_migrations (version, name, checksum, applied_at)
+           VALUES ($1, $2, $3, NOW())
+           ON CONFLICT (version) DO UPDATE SET
+             name = EXCLUDED.name,
+             checksum = EXCLUDED.checksum`,
+          [migration.version, migration.name, checksum],
+        ),
+      );
       appliedVersions.push(migration.version);
       this.schemaVersion = Math.max(this.schemaVersion, migration.version);
     }
     this.migrated = true;
-    return { appliedVersions, currentVersion: this.schemaVersion };
+    return { appliedVersions, normalizedVersions, currentVersion: this.schemaVersion };
   }
 
   public async close(): Promise<void> {

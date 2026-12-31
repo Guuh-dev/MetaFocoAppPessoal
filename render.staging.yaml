@@ -48,6 +48,13 @@ services:
         sync: false
       - key: GOOGLE_OAUTH_SESSION_SECRET
         sync: false
+      # Dedicated 32+ character key for the integration credential vault (required).
+      # Tokens encrypted under the former fallback secret can be rotated once via
+      # INTEGRATION_TOKEN_LEGACY_KEYS, then that temporary variable must be removed.
+      - key: INTEGRATION_TOKEN_KEY
+        sync: false
+      - key: INTEGRATION_TOKEN_LEGACY_KEYS
+        sync: false
       - key: ORION_ENABLED
         value: "false"
       - key: GEMINI_API_KEY
@@ -68,6 +75,35 @@ services:
         sync: false
       - key: GITHUB_USERNAME
         sync: false
+      # Integration Engine provider variables (dedicated names; do not reuse legacy tokens).
+      - key: GITHUB_INTEGRATION_TOKEN
+        sync: false
+      - key: GITHUB_INTEGRATION_USERNAME
+        sync: false
+      - key: GITHUB_INTEGRATION_REPOS
+        sync: false
+      - key: TAVILY_INTEGRATION_API_KEY
+        sync: false
+      - key: TAVILY_MONTHLY_CREDIT_BUDGET
+        sync: false
+      - key: WHATSAPP_CLOUD_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_GRAPH_API_VERSION
+        value: v23.0
+      - key: WHATSAPP_ALLOW_TEMPLATE_SENDS
+        value: "false"
+      - key: WHATSAPP_MONTHLY_MESSAGE_BUDGET
+        value: "100"
+      - key: WHATSAPP_ESTIMATED_COST_PER_MESSAGE_USD
+        value: "0"
       - key: MCP_ALLOWED_ORIGINS
         sync: false
       - key: MCP_STATIC_TOKEN_HASH

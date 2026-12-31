@@ -218,19 +218,26 @@ test('P1 hardening: manual OIDC token diagnostic is disabled on production hosts
 });
 
 test('P2 hardening: versioned Postgres migrations apply cleanly and withNeonRetry recovers from transient errors', async () => {
-  const appliedVersions = new Set<number>();
+  const applied = new Map<number, { version: number; name: string; checksum: string }>();
 
   const fakePool = {
     async query(sql: string, params?: unknown[]) {
-      if (sql.includes('SELECT version FROM v3_schema_migrations')) {
+      if (sql.includes('SELECT version, name, checksum FROM v3_schema_migrations')) {
         return {
-          rows: Array.from(appliedVersions).map((v) => ({ version: v })),
-          rowCount: appliedVersions.size,
+          rows: Array.from(applied.values()).map((row) => ({ ...row })),
+          rowCount: applied.size,
         };
       }
       if (sql.includes('INSERT INTO v3_schema_migrations')) {
-        appliedVersions.add(Number(params?.[0]));
+        const version = Number(params?.[0]);
+        applied.set(version, { version, name: String(params?.[1]), checksum: String(params?.[2]) });
         return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE v3_schema_migrations')) {
+        const version = Number(params?.[0]);
+        const row = applied.get(version);
+        if (row) applied.set(version, { ...row, name: String(params?.[1]), checksum: String(params?.[2]) });
+        return { rows: [], rowCount: row ? 1 : 0 };
       }
       return { rows: [{ ok: 1 }], rowCount: 1 };
     },

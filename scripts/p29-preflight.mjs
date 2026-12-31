@@ -370,6 +370,28 @@ export function runPreflight(options = {}) {
   checks.push(checkPresenceVar(env, 'github', 'GITHUB_OTA_TOKEN', { required: false }));
   checks.push(checkPresenceVar(env, 'github', 'GITHUB_OTA_REPO', { required: false }));
 
+  // 6.1 Integration Engine vault and provider configuration
+  checks.push(checkSecretMinLen(env, 'integrations', 'INTEGRATION_TOKEN_KEY', { required: isStrictRemote, minLength: 32 }));
+  checks.push(checkPresenceVar(env, 'integrations', 'INTEGRATION_TOKEN_LEGACY_KEYS', { required: false }));
+  for (const name of [
+    'GITHUB_INTEGRATION_TOKEN',
+    'GITHUB_INTEGRATION_USERNAME',
+    'GITHUB_INTEGRATION_REPOS',
+    'TAVILY_INTEGRATION_API_KEY',
+    'TAVILY_MONTHLY_CREDIT_BUDGET',
+    'WHATSAPP_CLOUD_ACCESS_TOKEN',
+    'WHATSAPP_PHONE_NUMBER_ID',
+    'WHATSAPP_BUSINESS_ACCOUNT_ID',
+    'WHATSAPP_APP_SECRET',
+    'WHATSAPP_WEBHOOK_VERIFY_TOKEN',
+    'WHATSAPP_GRAPH_API_VERSION',
+    'WHATSAPP_ALLOW_TEMPLATE_SENDS',
+    'WHATSAPP_MONTHLY_MESSAGE_BUDGET',
+    'WHATSAPP_ESTIMATED_COST_PER_MESSAGE_USD',
+  ]) {
+    checks.push(checkPresenceVar(env, 'integrations', name, { required: false }));
+  }
+
   // 7. MCP
   checks.push(checkOriginListVar(env, 'mcp', 'MCP_ALLOWED_ORIGINS', { required: false, allowHttpLocalhost }));
   checks.push(checkPresenceVar(env, 'mcp', 'MCP_DATA_DIR', { required: false }));

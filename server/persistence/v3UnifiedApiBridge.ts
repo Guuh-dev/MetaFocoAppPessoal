@@ -171,6 +171,11 @@ export class V3UnifiedApiBridge {
     return this.repo.isMigrated();
   }
 
+  /** Lightweight liveness probe used by the health endpoint. */
+  public async ping(timeoutMs = 2000): Promise<boolean> {
+    return this.repo.ping(timeoutMs);
+  }
+
   /**
    * Builds a `V3UnifiedApiBridge` backed by PostgreSQL.
    * Never silently falls back to temporary JSON storage in production.

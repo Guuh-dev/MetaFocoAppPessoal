@@ -24,6 +24,7 @@ import {
 } from './engineTypes.ts';
 import {
   createIntegrationStore,
+  IntegrationVaultError,
   type IntegrationStore,
 } from './engineStore.ts';
 import {
@@ -83,6 +84,9 @@ export class IntegrationsEngine {
   readonly fetchImpl: typeof fetch;
   readonly nowFn: () => number;
   readonly persistentStore: boolean;
+  readonly vaultReady: boolean;
+  readonly vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID';
+  readonly volatileVaultKey: boolean;
   readonly github: GitHubIntegrationService;
   readonly calendar: GoogleCalendarIntegrationService;
   readonly gmail: GmailIntegrationService;
@@ -98,6 +102,8 @@ export class IntegrationsEngine {
     if (options.store) {
       this.store = options.store;
       this.persistentStore = true;
+      this.vaultReady = true;
+      this.volatileVaultKey = false;
     } else {
       const created = createIntegrationStore({
         env: this.env,
@@ -106,6 +112,9 @@ export class IntegrationsEngine {
       });
       this.store = created.store;
       this.persistentStore = created.persistent;
+      this.vaultReady = created.vaultReady;
+      this.vaultIssue = created.vaultIssue;
+      this.volatileVaultKey = Boolean(created.volatileVaultKey);
     }
     this.http = options.http ?? new IntegrationHttpClient({
       fetchImpl: this.fetchImpl,
@@ -144,8 +153,18 @@ export class IntegrationsEngine {
     this.whatsapp = new WhatsAppIntegrationService(this.runtime);
   }
 
+  isReady(): boolean {
+    return this.initialized;
+  }
+
   async init(): Promise<void> {
     if (this.initialized) return;
+    if (!this.vaultReady) {
+      throw new IntegrationVaultError(
+        this.vaultIssue ?? 'INTEGRATION_TOKEN_KEY_MISSING',
+        'INTEGRATION_TOKEN_KEY ausente ou inválida (mínimo de 32 caracteres). O cofre de integrações está indisponível.',
+      );
+    }
     await this.store.init();
     this.initialized = true;
   }

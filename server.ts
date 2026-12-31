@@ -1819,7 +1819,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   });
 
   let mcpStorageMode: string = options.mcpInMemory ? 'memory' : 'file';
-  let v3StorageMode: 'postgres' | 'memory' = 'memory';
+  let v3StorageMode: 'postgres' | 'memory' | 'unavailable' = 'memory';
+  let v3CoreStorageReady = false;
+  const strictRuntimeHealth =
+    (env.NODE_ENV || '').trim().toLowerCase() === 'production' ||
+    ['staging', 'production'].includes((env.META_ENV || '').trim().toLowerCase());
 
   // P2: Initialize Neon/PostgreSQL V3 operational repository (budget, MCP dedup, proactivity)
   // Without creating conflicting sources of truth with Firestore/IndexedDB user productivity state.
@@ -1847,6 +1851,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       await orionBudgetTracker.hydrate();
       automationExecutor.attachPersistence(createPostgresAutomationPersistenceAdapter(v3Repo));
       await automationExecutor.hydrate();
+      v3CoreStorageReady = true;
       v3StorageMode = 'postgres';
     } catch (err) {
       console.error(
@@ -1858,6 +1863,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   }
 
   let v3UnifiedBridge: V3UnifiedApiBridge | null = null;
+  let v3UnifiedBridgeReady = false;
   const hasV3UnifiedPgConfig = Boolean(
     options.v3PgPool ||
     (options.v3DatabaseUrl && options.v3DatabaseUrl.trim()) ||
@@ -1873,6 +1879,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       });
       await candidateBridge.migrate();
       v3UnifiedBridge = candidateBridge;
+      v3UnifiedBridgeReady = true;
       v3StorageMode = 'postgres';
     } catch (err) {
       if (candidateBridge) {
@@ -1910,11 +1917,37 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   }
   app.locals.integrationsEngine = integrationsEngine;
   app.locals.integrationsStorageReady = integrationsStorageReady;
+  app.locals.healthState = {
+    get v3CoreStorageReady() { return v3CoreStorageReady; },
+    get v3UnifiedBridgeReady() { return v3UnifiedBridgeReady; },
+    get integrationsStorageReady() { return integrationsStorageReady; },
+  };
+  if (strictRuntimeHealth && !v3CoreStorageReady && !v3UnifiedBridgeReady && v3StorageMode === 'memory') {
+    v3StorageMode = 'unavailable';
+  }
 
-  const healthHandler: express.RequestHandler = (_req, res) => {
+  const healthHandler: express.RequestHandler = async (_req, res) => {
     const orionAvailability = getOrionRuntimeStatus(env);
+    const bridgeReachable = v3UnifiedBridge ? await v3UnifiedBridge.ping(1500) : false;
+    const reasons: string[] = [];
+    if ((strictRuntimeHealth || Boolean(v3Repo)) && !v3CoreStorageReady) {
+      reasons.push('V3_CORE_STORAGE_UNAVAILABLE');
+    }
+    if ((strictRuntimeHealth || hasV3UnifiedPgConfig) && !v3UnifiedBridgeReady) {
+      reasons.push('V3_UNIFIED_BRIDGE_UNAVAILABLE');
+    } else if (v3UnifiedBridge && !bridgeReachable) {
+      reasons.push('V3_UNIFIED_BRIDGE_UNREACHABLE');
+    }
+    if (!integrationsStorageReady) {
+      reasons.push('INTEGRATIONS_STORAGE_UNAVAILABLE');
+    }
+    const healthy = reasons.length === 0;
+    res.status(healthy ? 200 : 503);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
-      ok: true,
+      ok: healthy,
+      status: healthy ? 'ok' : 'unhealthy',
+      unhealthyReasons: reasons,
       aiConfigured: orionAvailability.configured,
       orionEnabled: orionAvailability.enabled,
       orionStatus: orionAvailability.status,
@@ -1923,8 +1956,13 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
       v3PostgresStorage: v3StorageMode,
+      v3CorePostgresReady: v3CoreStorageReady,
+      v3UnifiedBridgeReady,
+      v3UnifiedBridgeReachable: bridgeReachable,
       integrationsStorage: integrationsEngine.persistentStore ? 'postgres' : 'memory',
       integrationsStorageReady,
+      integrationsVaultReady: integrationsEngine.vaultReady,
+      integrationsVaultVolatile: integrationsEngine.volatileVaultKey,
       version: META_APP_VERSION,
     });
   };

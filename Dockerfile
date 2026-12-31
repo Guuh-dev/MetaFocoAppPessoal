@@ -1,9 +1,19 @@
+# Stage 0: Reproducible dependency install from the official lockfile (matches CI).
+FROM oven/bun:1.4.0-slim AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+
+FROM oven/bun:1.4.0-slim AS prod-deps
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
 # Stage 1: Build frontend (dist/) and bundle production server (server.mjs)
 FROM node:22-slim AS builder
 WORKDIR /app
-
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json bun.lock ./
 
 COPY . .
 
@@ -34,13 +44,6 @@ ENV VITE_FIREBASE_ENV=$VITE_FIREBASE_ENV \
 RUN node --input-type=module -e "import fs from 'node:fs'; if ((process.env.VITE_FIREBASE_ENV || '').trim().toLowerCase() === 'staging') { const req = ['VITE_FIREBASE_PROJECT_ID','VITE_FIREBASE_API_KEY','VITE_FIREBASE_AUTH_DOMAIN','VITE_FIREBASE_APP_ID']; const missing = req.filter((k) => !(process.env[k] || '').trim()); if (missing.length) { console.error('FIREBASE_STAGING_CONFIG_MISSING:', missing.join(', ')); process.exit(1); } const prod = JSON.parse(fs.readFileSync('firebase-applet-config.json', 'utf8')); if ((process.env.VITE_FIREBASE_PROJECT_ID || '').trim() === String(prod.projectId || '').trim()) { console.error('FIREBASE_STAGING_MUST_BE_ISOLATED'); process.exit(1); } }"
 
 RUN npm run build:prod
-
-# Stage 2: Install production runtime dependencies only
-FROM node:22-slim AS prod-deps
-WORKDIR /app
-
-COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
 
 # Stage 3: Minimal non-root runtime image
 FROM node:22-slim AS runner
