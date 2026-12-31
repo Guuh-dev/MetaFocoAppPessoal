@@ -17,10 +17,12 @@ const record = (name, status, detail) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let connection = await connectEmulator();
-let { page } = connection;
+let connection = null;
+let page = null;
 
 try {
+  connection = await connectEmulator();
+  page = connection.page;
   const dock = page.locator('nav[aria-label="Navegação principal"]');
   await dock.waitFor({ timeout: 10000 });
 
@@ -174,12 +176,12 @@ try {
   record('Native checks', 'FAIL', error.message.split('\n')[0]);
   await screenshot('native-FAIL').catch(() => {});
   fs.writeFileSync(artifactPath('native-checks.json'), JSON.stringify({ results, error: error.message }, null, 2));
-  await connection.browser.close().catch(() => {});
+  await connection?.browser.close().catch(() => {});
   process.exit(1);
 }
 
 fs.writeFileSync(artifactPath('native-checks.json'), JSON.stringify({ results }, null, 2));
 const failed = results.filter((entry) => entry.status === 'FAIL');
 console.log(`Native checks: ${results.length - failed.length}/${results.length} passed`);
-await connection.browser.close();
+await connection?.browser.close().catch(() => {});
 process.exit(failed.length ? 1 : 0);

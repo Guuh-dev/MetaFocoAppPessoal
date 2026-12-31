@@ -1,4 +1,4 @@
-name: META 3.0 QA - Android Emulator (Manual, Isolated)
+﻿name: META 3.0 QA - Android Emulator (Manual, Isolated)
 
 # Device-independent Android QA: boots a hardware-accelerated Android emulator on
 # a GitHub-hosted Linux runner, installs the isolated QA APK (v3debug), runs the
@@ -261,7 +261,7 @@ jobs:
             const brace = ota.indexOf('{', start);
             ota =
               ota.slice(0, brace + 1) +
-              "\n  throw new Error('OTA_DISABLED_IN_QA_BUILD: este APK de QA isolado não consulta nem aplica OTA.');\n" +
+              "\n  throw new Error('OTA_DISABLED_IN_QA_BUILD: este APK de QA isolado nÃ£o consulta nem aplica OTA.');\n" +
               ota.slice(brace + 1);
           }
           fs.writeFileSync('src/services/otaService.ts', ota);
@@ -374,6 +374,12 @@ jobs:
           cat "$RUNNER_TEMP/qa-backend.log" >&2 || true
           exit 1
 
+      - name: Stop Gradle daemons and free runner memory before emulator
+        run: |
+          cd android && ./gradlew --stop || true
+          cd ..
+          free -m | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Boot emulator, configure app and run Maestro
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -383,8 +389,11 @@ jobs:
           profile: pixel_6
           cores: 2
           disable-animations: true
-          emulator-options: "-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none"
-          script: bash scripts/qa/android-emulator-qa.sh ${{ (inputs.run_maestro == false) && '--no-maestro' || '' }}
+          # Emulator 37.x SwiftShader GLES crashes headless WebView rendering; pin the
+          # stable 36.1.9 build and render through ANGLE (swangle_indirect).
+          emulator-build: 13823996
+          emulator-options: "-no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none"
+          script: bash scripts/qa/android-emulator-qa.sh ${{ (github.event_name == 'workflow_dispatch' && inputs.run_maestro == false) && '--no-maestro' || '' }}
 
       - name: Upload emulator QA evidence
         if: always()

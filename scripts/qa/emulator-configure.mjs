@@ -88,6 +88,10 @@ for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     assert.ok(keyConfigured, 'native secure credential was not detected by the app');
     assert.ok(http200 >= 2, `expected public + authenticated probes to return HTTP 200, got ${http200}`);
 
+    // Leave the app on Home so subsequent Maestro flows start from a clean surface.
+    await page.locator('button[aria-label*="Fechar configura"]').first().click().catch(() => {});
+    await page.waitForTimeout(600).catch(() => {});
+
     await browser.close();
     console.log('[configure] PASS');
     process.exit(0);
