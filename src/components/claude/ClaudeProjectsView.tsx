@@ -325,7 +325,7 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
     >
       {/* Outer #000000 Header */}
       {!hideShellHeader && (
-        <header className="relative z-20 shrink-0 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5">
+        <header className="relative z-20 shrink-0 px-3.5 pt-[calc(var(--sat)+0.65rem)] pb-2.5">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -1105,7 +1105,7 @@ const ClaudeProjectsViewInner: React.FC<ClaudeProjectsViewProps> = ({
                   </div>
 
                   {/* Bottom Sticky Submit Pill */}
-                  <div className="px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t" style={{ borderColor: 'var(--glass-rim-side, var(--border-subtle, rgba(255,255,255,0.08)))' }}>
+                  <div className="px-5 pt-3 pb-[calc(var(--sab)+1.25rem)] border-t" style={{ borderColor: 'var(--glass-rim-side, var(--border-subtle, rgba(255,255,255,0.08)))' }}>
                     <button
                       type="submit"
                       disabled={!draftName.trim()}

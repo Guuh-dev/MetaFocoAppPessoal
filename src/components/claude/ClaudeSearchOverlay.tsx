@@ -205,7 +205,7 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
           className="fixed inset-0 z-50 flex flex-col"
         >
           {/* Top Search Bar: [←] + Glass Search Capsule */}
-          <div className="px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 flex items-center gap-2 shrink-0">
+          <div className="px-3 pt-[calc(var(--sat)+0.75rem)] pb-2.5 flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -374,7 +374,7 @@ const ClaudeSearchOverlayInner: React.FC<ClaudeSearchOverlayProps> = ({
               boxShadow:
                 'inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 24px -4px rgba(0, 0, 0, 0.48)',
             }}
-            className="fixed right-5 bottom-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] w-[52px] h-[52px] rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
+            className="fixed right-5 bottom-[max(1.25rem,calc(var(--sab)+0.75rem))] w-[52px] h-[52px] rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
           >
             <Plus size={24} strokeWidth={2.2} />
           </button>

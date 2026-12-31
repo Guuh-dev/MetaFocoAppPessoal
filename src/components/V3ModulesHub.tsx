@@ -201,6 +201,31 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
     setFormError('');
   }, [initialTab]);
 
+  useEffect(() => {
+    if (!sheetOpen || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const current = Number(root.dataset.metaSheetCount || '0');
+    root.dataset.metaSheetCount = String(current + 1);
+    root.dataset.metaSheetOpen = 'true';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      const next = Math.max(0, Number(root.dataset.metaSheetCount || '1') - 1);
+      if (next <= 0) {
+        delete root.dataset.metaSheetCount;
+        delete root.dataset.metaSheetOpen;
+      } else {
+        root.dataset.metaSheetCount = String(next);
+      }
+    };
+  }, [sheetOpen]);
+
   // Hydrate persisted local state
   useEffect(() => {
     try {
@@ -417,6 +442,9 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
         backgroundImage: 'radial-gradient(ellipse 80% 45% at 50% -10%, var(--accent-soft), transparent 70%)',
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
+        paddingTop: 'var(--sat)',
+        paddingLeft: 'var(--sal)',
+        paddingRight: 'var(--sar)',
       }}
     >
       {/* Editorial Top Bar */}
@@ -453,7 +481,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
                 type="button"
                 data-testid="v3-open-sheet"
                 onClick={() => { setFormError(''); setSheetOpen(true); }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium transition-opacity hover:opacity-90"
+                className="inline-flex min-h-[44px] items-center gap-1.5 px-4 rounded-full text-xs font-medium transition-opacity hover:opacity-90"
                 style={{
                   backgroundColor: 'var(--accent)',
                   color: 'var(--accent-fg)',
@@ -467,7 +495,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
               type="button"
               onClick={() => void trySyncBackend()}
               aria-label="Sincronizar"
-              className="p-2 rounded-full transition-opacity hover:opacity-80"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-80"
               style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)' }}
             >
               <RefreshCw size={15} />
@@ -476,7 +504,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar"
-              className="p-2 rounded-full transition-opacity hover:opacity-80"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-80"
               style={{ backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-primary)' }}
             >
               <X size={16} />
@@ -500,7 +528,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
                 aria-selected={active}
                 data-testid={`v3-tab-${t.id}`}
                 onClick={() => { setTab(t.id); setSheetOpen(false); }}
-                className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0"
+                className="relative flex min-h-[44px] items-center gap-1.5 px-4 rounded-full text-xs font-medium whitespace-nowrap shrink-0"
                 style={{
                   color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
                 }}
@@ -524,7 +552,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <main className="flex-1 overflow-y-auto px-4 pt-5 pb-[calc(var(--sab)+7rem)] sm:px-8">
         <div className="mx-auto max-w-6xl">
           <AnimatePresence mode="wait">
             <motion.div
@@ -902,7 +930,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
             animate={{ opacity: 1 }}
             exit={prefersReducedMotion ? undefined : { opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 pb-[var(--sab)] sm:p-4"
             style={{ backgroundColor: 'rgba(0, 0, 0, 0.45)' }}
             onClick={() => setSheetOpen(false)}
           >
@@ -913,7 +941,7 @@ export const V3ModulesHub: React.FC<V3ModulesHubProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: 20 }}
               transition={prefersReducedMotion ? { duration: 0.08 } : ORION_SHEET_TRANSITION}
-              className="w-full sm:max-w-md p-6 rounded-t-3xl sm:rounded-3xl space-y-4"
+              className="w-full sm:max-w-md max-h-[88dvh] overflow-y-auto p-6 rounded-t-3xl sm:rounded-3xl space-y-4"
               style={{
                 backgroundColor: 'var(--bg-card)',
                 border: '1px solid var(--border-strong)',

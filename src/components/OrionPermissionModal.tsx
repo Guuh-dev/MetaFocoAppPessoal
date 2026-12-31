@@ -506,7 +506,7 @@ export const OrionPermissionModal: React.FC<OrionPermissionModalProps> = ({
             )}
 
             {/* Pinned Footer */}
-            <div className="shrink-0 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2.5">
+            <div className="shrink-0 px-5 pt-3 pb-[calc(var(--sab)+1rem)] space-y-2.5">
               {!isAppScope && !isWhatsAppScope && !googleConnected && (
                 <p
                   className="text-[12px] text-center leading-snug px-1"

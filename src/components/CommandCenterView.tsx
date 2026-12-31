@@ -219,9 +219,12 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       style={{
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
+        paddingTop: 'var(--sat)',
+        paddingLeft: 'var(--sal)',
+        paddingRight: 'var(--sar)',
       }}
     >
-      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10 space-y-6">
+      <div className="mx-auto max-w-5xl px-4 pt-4 pb-[calc(var(--sab)+7rem)] sm:px-8 sm:pt-6 space-y-6">
         {/* Header */}
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -244,7 +247,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               onClick={() => void loadBriefing()}
               disabled={loading}
               aria-label="Atualizar briefing"
-              className="meta-glass-pill w-9 h-9 sm:w-10 sm:h-10 inline-flex items-center justify-center transition-opacity hover:opacity-85 disabled:opacity-50"
+              className="meta-glass-pill w-11 h-11 inline-flex items-center justify-center transition-opacity hover:opacity-85 disabled:opacity-50"
               style={{ color: 'var(--text-secondary)' }}
             >
               {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
@@ -254,7 +257,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               data-testid="open-command-palette-btn"
               onClick={onOpenPalette}
               aria-label="Abrir Command Palette (Ctrl+K)"
-              className="meta-glass-pill inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:h-10 sm:px-3.5 text-xs font-medium"
+              className="meta-glass-pill inline-flex items-center justify-center gap-1.5 h-11 px-3 sm:px-3.5 text-xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
               <Search size={14} />
@@ -264,7 +267,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar Command Center"
-              className="meta-glass-pill w-9 h-9 sm:w-10 sm:h-10 inline-flex items-center justify-center"
+              className="meta-glass-pill w-11 h-11 inline-flex items-center justify-center"
               style={{ color: 'var(--text-primary)' }}
             >
               <X size={16} />

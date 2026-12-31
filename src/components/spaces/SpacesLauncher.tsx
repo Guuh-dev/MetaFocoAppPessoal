@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowUpRight,
   BookOpen,
+  ChevronRight,
   Command as CommandIcon,
   Plug,
   RefreshCw,
@@ -12,7 +12,6 @@ import {
 import {
   META_EASE,
   ORION_SHEET_TRANSITION,
-  SPRING_SNAPPY,
 } from '../MotionPrimitives';
 import {
   formatApiError,
@@ -223,7 +222,15 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
       next.discovery = { headline: '—', detail: 'Indisponível no momento', available: false };
     }
 
-    setMetrics(next);
+    setMetrics((prev) => {
+      const merged = { ...next };
+      for (const id of Object.keys(next) as SpaceId[]) {
+        if (!next[id].available && prev[id].available) {
+          merged[id] = prev[id];
+        }
+      }
+      return merged;
+    });
     if (successCount === 0 && firstError) {
       setErrorMessage(formatApiError(firstError));
     }
@@ -239,6 +246,35 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
   if (!open) return null;
 
   const favoriteDefs = SPACE_DEFINITIONS.filter((s) => activeFavorites.includes(s.id));
+  const utilityItems = [
+    {
+      id: 'command',
+      label: 'Command Center',
+      description: 'Briefing, prioridades e visão geral',
+      hash: '#v3-command',
+      icon: <CommandIcon size={15} />,
+      bg: 'var(--accent-soft)',
+      fg: 'var(--accent)',
+    },
+    {
+      id: 'integrations',
+      label: 'Integrações',
+      description: 'Conectores, permissões e serviços',
+      hash: '#v3-integrations',
+      icon: <Plug size={15} />,
+      bg: 'var(--pastel-sage-bg)',
+      fg: 'var(--pastel-sage-fg)',
+    },
+    {
+      id: 'library',
+      label: 'Biblioteca de Conhecimento',
+      description: 'Knowledge Library · memórias e referências',
+      hash: '#v3-library',
+      icon: <BookOpen size={15} />,
+      bg: 'var(--pastel-lavender-bg)',
+      fg: 'var(--pastel-lavender-fg)',
+    },
+  ] as const;
 
   return (
     <motion.div
@@ -253,51 +289,58 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
       style={{
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
+        paddingTop: 'var(--sat)',
+        paddingLeft: 'var(--sal)',
+        paddingRight: 'var(--sar)',
       }}
     >
-      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10 space-y-8 pb-16">
-        {/* Editorial Header */}
+      <div className="mx-auto w-full max-w-5xl space-y-6 px-4 pt-4 pb-[calc(var(--sab)+7rem)] sm:px-8 sm:pt-6">
+        {/* A. Compact editorial header */}
         <header className="flex items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <p
-              className="text-[11px] font-semibold uppercase tracking-[0.16em]"
+              className="text-[10px] font-semibold uppercase tracking-[0.14em]"
               style={{ color: 'var(--text-muted)' }}
             >
-              SEU UNIVERSO
+              Seu universo
             </p>
             <h1
-              className="text-3xl sm:text-4xl font-normal tracking-tight mt-1"
+              className="mt-1 text-[30px] font-normal leading-none tracking-tight sm:text-[34px]"
               style={{ fontFamily: 'var(--font-editorial)' }}
             >
               Espaços
             </h1>
-            <p className="text-xs sm:text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>
+            <p className="mt-1.5 text-[12px] leading-snug sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
               Ambientes independentes conectados aos seus dados reais.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 pt-1">
+          <div className="flex shrink-0 items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => void loadLiveMetrics()}
               disabled={loading}
               aria-label="Atualizar métricas"
-              className="meta-glass-pill inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 transition-opacity hover:opacity-80 disabled:opacity-50"
+              className="inline-flex h-12 w-12 items-center justify-center rounded-full border transition-opacity hover:opacity-80 active:scale-[0.96] disabled:opacity-50"
               style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
                 color: 'var(--text-secondary)',
               }}
             >
-              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Fechar Espaços"
-              className="meta-glass-pill inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 transition-opacity hover:opacity-80"
+              className="inline-flex h-12 w-12 items-center justify-center rounded-full border transition-opacity hover:opacity-80 active:scale-[0.96]"
               style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
             >
-              <X size={16} />
+              <X size={17} />
             </button>
           </div>
         </header>
@@ -306,251 +349,197 @@ export const SpacesLauncher: React.FC<SpacesLauncherProps> = ({
           <WorkspaceErrorBanner message={errorMessage} onRetry={() => void loadLiveMetrics()} />
         )}
 
-        {onNavigateHash && (
-          <section aria-label="Central e integrações" className="space-y-3">
-            <div className="flex items-center justify-between px-0.5">
-              <h2 className="text-sm font-semibold">Central &amp; Integrações</h2>
-              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Acesso rápido
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <button
-                type="button"
-                data-testid="space-utility-command"
-                onClick={() => onNavigateHash('#v3-command')}
-                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
-              >
-                <span
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
-                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-8">
+          <div className="min-w-0 space-y-6">
+            {/* B. Favorites — compact 2-column mobile grid */}
+            <section aria-label="Espaços favoritos" className="space-y-3">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="text-[15px] font-semibold">Favoritos</h2>
+                <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {pluralizePt(favoriteDefs.length, 'espaço fixado', 'espaços fixados')}
+                </span>
+              </div>
+
+              {favoriteDefs.length === 0 ? (
+                <div
+                  className="rounded-[18px] border p-4"
+                  style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
                 >
-                  <CommandIcon size={16} />
-                </span>
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="text-sm font-semibold flex items-center gap-1.5">
-                    Command Center
-                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
-                  </span>
-                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    Briefing, prioridades e visão geral
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="space-utility-integrations"
-                onClick={() => onNavigateHash('#v3-integrations')}
-                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
-              >
-                <span
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
-                  style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}
-                >
-                  <Plug size={16} />
-                </span>
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="text-sm font-semibold flex items-center gap-1.5">
-                    Integrações
-                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
-                  </span>
-                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    Conectores, permissões e serviços
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="space-utility-library"
-                onClick={() => onNavigateHash('#v3-library')}
-                className="meta-glass-card group p-4 text-left flex items-start gap-3 active:scale-[0.985]"
-              >
-                <span
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
-                  style={{ backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' }}
-                >
-                  <BookOpen size={16} />
-                </span>
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="text-sm font-semibold flex items-center gap-1.5">
-                    Biblioteca de Conhecimento
-                    <ArrowUpRight size={13} style={{ color: 'var(--text-muted)' }} />
-                  </span>
-                  <span className="block text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    Knowledge Library · memórias e referências
-                  </span>
-                </span>
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* Favoritos Grid */}
-        <section aria-label="Espaços favoritos" className="space-y-3">
-          <div className="flex items-center justify-between px-0.5">
-            <h2 className="text-sm font-semibold">Favoritos</h2>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {pluralizePt(favoriteDefs.length, 'espaço fixado', 'espaços fixados')}
-            </span>
-          </div>
-
-          {favoriteDefs.length === 0 ? (
-            <div className="meta-glass-card p-6 text-center">
-              <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-                Toque na estrela em qualquer espaço abaixo para fixá-lo nos seus favoritos.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {favoriteDefs.map((space, index) => {
-                const metric = metrics[space.id];
-                return (
-                  <motion.button
-                    key={space.id}
-                    type="button"
-                    data-testid={`space-favorite-${space.id}`}
-                    onClick={() => onSelectSpace(space.id)}
-                    initial={prefersReducedMotion ? undefined : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0.06 }
-                        : { ...SPRING_SNAPPY, delay: index * 0.03 }
-                    }
-                    className="meta-glass-card group p-5 text-left flex flex-col justify-between gap-4 active:scale-[0.985]"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-2xl shrink-0"
-                        style={{ backgroundColor: space.badgeBg, color: space.badgeFg }}
-                      >
-                        {space.icon}
-                      </span>
-                      <span
-                        className="inline-flex items-center justify-center w-8 h-8 rounded-full transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                  <p className="text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Toque na estrela em qualquer espaço abaixo para fixá-lo nos seus favoritos.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  {favoriteDefs.map((space) => {
+                    const metric = metrics[space.id];
+                    return (
+                      <button
+                        key={space.id}
+                        type="button"
+                        data-testid={`space-favorite-${space.id}`}
+                        onClick={() => onSelectSpace(space.id)}
+                        className="group flex min-h-[132px] flex-col justify-between gap-3 rounded-[20px] border p-3.5 text-left transition-transform active:scale-[0.985] sm:p-4"
                         style={{
-                          backgroundColor: 'var(--bg-card-soft)',
-                          color: 'var(--text-secondary)',
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-subtle)',
                         }}
                       >
-                        <ArrowUpRight size={15} />
-                      </span>
-                    </div>
+                        <span
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-[12px] shrink-0"
+                          style={{ backgroundColor: space.badgeBg, color: space.badgeFg }}
+                        >
+                          {space.icon}
+                        </span>
+                        <span className="min-w-0 space-y-0.5">
+                          <span className="block truncate text-[13.5px] font-semibold leading-tight">
+                            {space.label}
+                          </span>
+                          <span
+                            className="block truncate text-[19px] font-normal leading-tight tracking-tight tabular-nums sm:text-[21px]"
+                            style={{ fontFamily: 'var(--font-editorial)' }}
+                          >
+                            {loading && !metric.available ? (
+                              <span
+                                className="inline-block h-4 w-14 animate-pulse rounded-md align-middle"
+                                style={{ backgroundColor: 'var(--bg-card-soft)' }}
+                              />
+                            ) : (
+                              metric.headline
+                            )}
+                          </span>
+                          <span className="block truncate text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                            {metric.detail}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-sm font-semibold">{space.label}</p>
-                      <p
-                        className="text-xl sm:text-2xl font-normal tracking-tight tabular-nums leading-snug break-words"
-                        style={{ fontFamily: 'var(--font-editorial)' }}
+            {/* C. All spaces — single grouped list, no redundant arrows */}
+            <section aria-label="Todos os espaços" className="space-y-3">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="text-[15px] font-semibold">Todos os espaços</h2>
+                <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  {pluralizePt(SPACE_DEFINITIONS.length, 'espaço', 'espaços')}
+                </span>
+              </div>
+
+              <div
+                className="overflow-hidden rounded-[20px] border"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              >
+                <ul>
+                  {SPACE_DEFINITIONS.map((space, idx) => {
+                    const isFav = activeFavorites.includes(space.id);
+                    return (
+                      <li
+                        key={space.id}
+                        className="flex items-center gap-1 pr-2 sm:pr-3"
+                        style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                       >
-                        {loading && !metric.available ? 'Carregando...' : metric.headline}
-                      </p>
-                      <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                        {metric.detail}
-                      </p>
-                    </div>
-                  </motion.button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                        <button
+                          type="button"
+                          data-testid={`space-row-${space.id}`}
+                          onClick={() => onSelectSpace(space.id)}
+                          className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left transition-opacity hover:opacity-85"
+                        >
+                          <span
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                            style={{ backgroundColor: space.badgeBg, color: space.badgeFg }}
+                          >
+                            {space.icon}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[14px] font-semibold leading-snug">
+                              {space.label}
+                            </span>
+                            <span
+                              className="mt-0.5 block truncate text-[11.5px] leading-snug"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {space.subtitle}
+                            </span>
+                          </span>
+                        </button>
 
-        {/* Todos os espaços List */}
-        <section aria-label="Todos os espaços" className="space-y-3">
-          <div className="flex items-center justify-between px-0.5">
-            <h2 className="text-sm font-semibold">Todos os espaços</h2>
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {pluralizePt(SPACE_DEFINITIONS.length, 'espaço', 'espaços')}
-            </span>
+                        <button
+                          type="button"
+                          data-testid={`space-star-${space.id}`}
+                          onClick={() => handleToggleFavorite(space.id)}
+                          aria-label={
+                            isFav
+                              ? `Remover ${space.label} dos favoritos`
+                              : `Adicionar ${space.label} aos favoritos`
+                          }
+                          aria-pressed={isFav}
+                          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-colors active:scale-[0.94]"
+                          style={{
+                            color: isFav ? 'var(--accent)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Star size={17} fill={isFav ? 'currentColor' : 'none'} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </section>
           </div>
 
-          <div className="meta-glass-card overflow-hidden">
-            <ul>
-              {SPACE_DEFINITIONS.map((space, idx) => {
-                const isFav = activeFavorites.includes(space.id);
-                const metric = metrics[space.id];
-                return (
-                  <li
-                    key={space.id}
-                    className="flex items-center justify-between gap-2 px-4 py-3 sm:px-5"
+          {/* D. Quick access — one compact grouped card */}
+          {onNavigateHash && (
+            <aside className="space-y-3 lg:sticky lg:top-4" aria-label="Acesso rápido">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="text-[15px] font-semibold">Acesso rápido</h2>
+                <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                  Ferramentas
+                </span>
+              </div>
+              <div
+                className="overflow-hidden rounded-[20px] border"
+                style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
+              >
+                {utilityItems.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`space-utility-${item.id}`}
+                    onClick={() => onNavigateHash(item.hash)}
+                    className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2 text-left transition-opacity hover:opacity-85 active:scale-[0.995]"
                     style={idx > 0 ? { borderTop: '1px solid var(--border-subtle)' } : undefined}
                   >
-                    <button
-                      type="button"
-                      data-testid={`space-row-${space.id}`}
-                      onClick={() => onSelectSpace(space.id)}
-                      className="flex-1 min-w-0 flex items-center gap-3.5 text-left min-h-[44px] py-1 transition-opacity hover:opacity-85"
+                    <span
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
+                      style={{ backgroundColor: item.bg, color: item.fg }}
                     >
-                      <span
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-xl shrink-0"
-                        style={{ backgroundColor: space.badgeBg, color: space.badgeFg }}
-                      >
-                        {space.icon}
+                      {item.icon}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-semibold leading-snug">
+                        {item.label}
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-semibold">{space.label}</span>
-                          {metric.available && (
-                            <span
-                              className="hidden sm:inline text-xs tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              · {metric.headline}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs leading-snug mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                          {space.subtitle}
-                        </p>
-                      </div>
-                    </button>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        data-testid={`space-star-${space.id}`}
-                        onClick={() => handleToggleFavorite(space.id)}
-                        aria-label={
-                          isFav
-                            ? `Remover ${space.label} dos favoritos`
-                            : `Adicionar ${space.label} aos favoritos`
-                        }
-                        aria-pressed={isFav}
-                        className="inline-flex items-center justify-center w-11 h-11 rounded-full transition-colors"
-                        style={{
-                          color: isFav ? 'var(--accent)' : 'var(--text-muted)',
-                        }}
-                      >
-                        <Star size={16} fill={isFav ? 'currentColor' : 'none'} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSelectSpace(space.id)}
-                        aria-label={`Abrir ${space.label}`}
-                        className="inline-flex items-center justify-center w-9 h-9 rounded-full"
-                        style={{
-                          backgroundColor: 'var(--bg-card-soft)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        <ArrowUpRight size={15} />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </section>
+                      <span className="mt-0.5 block truncate text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                        {item.description}
+                      </span>
+                    </span>
+                    <ChevronRight size={15} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  </button>
+                ))}
+              </div>
+            </aside>
+          )}
+        </div>
 
         <motion.p
           initial={prefersReducedMotion ? undefined : { opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.25, ease: META_EASE }}
-          className="text-center text-xs"
+          className="pb-1 text-center text-[11px]"
           style={{ color: 'var(--text-muted)' }}
         >
           Todos os números exibidos vêm exclusivamente dos seus registros salvos.

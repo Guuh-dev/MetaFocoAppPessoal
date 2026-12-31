@@ -138,6 +138,9 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
       style={{
         color: 'var(--text-primary)',
         fontFamily: 'var(--font-interface)',
+        paddingTop: 'var(--sat)',
+        paddingLeft: 'var(--sal)',
+        paddingRight: 'var(--sar)',
       }}
     >
       <header className="px-4 pt-4 pb-3 sm:px-8" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -159,7 +162,7 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
               onClick={() => void loadProfile()}
               disabled={loading}
               aria-label="Atualizar RPG"
-              className="meta-glass-pill w-9 h-9 inline-flex items-center justify-center"
+              className="meta-glass-pill w-11 h-11 inline-flex items-center justify-center"
               style={{ color: 'var(--text-secondary)' }}
             >
               {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
@@ -168,7 +171,7 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Fechar"
-              className="meta-glass-pill w-9 h-9 inline-flex items-center justify-center"
+              className="meta-glass-pill w-11 h-11 inline-flex items-center justify-center"
               style={{ color: 'var(--text-primary)' }}
             >
               <X size={16} />
@@ -177,7 +180,7 @@ export const V3CommandOverlay: React.FC<V3CommandOverlayProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <main className="flex-1 overflow-y-auto px-4 pt-4 pb-[calc(var(--sab)+7rem)] sm:px-8">
         <div className="mx-auto max-w-4xl space-y-5">
           {errorMessage && (
             <div

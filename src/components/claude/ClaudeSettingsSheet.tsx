@@ -695,7 +695,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
           }}
         >
           {/* Top Navigation Bar (00:51-01:19) */}
-          <header className="px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3 shrink-0">
+          <header className="px-4 pt-[calc(var(--sat)+0.9rem)] pb-3 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3.5 min-w-0">
               <button
                 type="button"
@@ -749,7 +749,7 @@ const ClaudeSettingsSheetComponent: React.FC<ClaudeSettingsSheetProps> = ({
                     ? { duration: 0.05 }
                     : ORION_FAST_TRANSITION
                 }
-                className="absolute inset-0 overflow-y-auto no-scrollbar px-4 pb-[max(2rem,env(safe-area-inset-bottom))]"
+                className="absolute inset-0 overflow-y-auto no-scrollbar px-4 pb-[calc(var(--sab)+2rem)]"
               >
                 <div className="max-w-[640px] w-full mx-auto space-y-3.5">
                   {/* ================= ROOT SCREEN (00:51-00:52) ================= */}

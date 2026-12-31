@@ -546,7 +546,7 @@ const ClaudeMoreBottomSheetInner: React.FC<ClaudeMoreBottomSheetProps> = ({
                   'inset 0 1px 0 var(--glass-specular, rgba(255, 255, 255, 0.16)), 0 -16px 40px -12px rgba(0, 0, 0, 0.55)',
                 color: 'var(--text-primary, #F2F0EA)',
               }}
-              className="w-full max-w-[520px] rounded-t-[24px] border-t px-4 pt-3.5 pb-[max(1.75rem,env(safe-area-inset-bottom))] meta-glass-surface"
+              className="w-full max-w-[520px] rounded-t-[24px] border-t px-4 pt-3.5 pb-[calc(var(--sab)+1.75rem)] meta-glass-surface"
             >
               {/* Header: [✕] left, "Mais" centered (00:05) */}
               <div className="relative flex items-center justify-center min-h-[38px] mb-3">

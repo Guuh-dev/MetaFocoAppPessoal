@@ -655,7 +655,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
     >
       {/* Outer #000000 Header (00:35 normal / 00:42 search) */}
       {!hideShellHeader && (
-        <header className="relative z-20 shrink-0 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5">
+        <header className="relative z-20 shrink-0 px-3.5 pt-[calc(var(--sat)+0.65rem)] pb-2.5">
           {searchMode ? (
             /* Search Bar Header (00:42) */
             <div className="flex items-center gap-2.5 py-0.5">
@@ -1725,7 +1725,7 @@ const ClaudeArtifactsViewInner: React.FC<ClaudeArtifactsViewProps> = ({
               {!isEditingArtifact &&
                 (activeArtifact.sourceThreadId || onSendArtifactPrompt) && (
                   <div
-                    className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 py-3 pb-[max(0.9rem,env(safe-area-inset-bottom))]"
+                    className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 py-3 pb-[calc(var(--sab)+0.9rem)]"
                     style={{
                       borderTop:
                         '1px solid var(--claude-border, rgba(255,255,255,0.08))',

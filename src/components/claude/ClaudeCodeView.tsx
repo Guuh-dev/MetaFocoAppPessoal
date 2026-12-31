@@ -218,7 +218,7 @@ const ClaudeCodeViewInner: React.FC<ClaudeCodeViewProps> = ({
     >
       {/* Outer Header */}
       {!hideShellHeader && (
-        <header className="shrink-0 px-3.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2.5">
+        <header className="shrink-0 px-3.5 pt-[calc(var(--sat)+0.65rem)] pb-2.5">
           <div className="flex items-center justify-between">
             <button
               type="button"

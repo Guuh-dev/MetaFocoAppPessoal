@@ -294,7 +294,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
           }}
         >
           {/* Top Bar (00:45-00:47, 01:11) */}
-          <header className="px-4 pt-[max(0.9rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-3">
+          <header className="px-4 pt-[calc(var(--sat)+0.9rem)] pb-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
               <button
                 type="button"
@@ -342,7 +342,7 @@ const ClaudeConnectorsSheetComponent: React.FC<ClaudeConnectorsSheetProps> = ({
           </header>
 
           {/* Scrollable Body */}
-          <div className="flex-1 overflow-y-auto no-scrollbar px-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] space-y-4 max-w-[640px] w-full mx-auto">
+          <div className="flex-1 overflow-y-auto no-scrollbar px-4 pb-[calc(var(--sab)+1.75rem)] space-y-4 max-w-[640px] w-full mx-auto">
             {directoryHint && (
               <motion.div
                 initial={{ opacity: 0, y: -6 }}
