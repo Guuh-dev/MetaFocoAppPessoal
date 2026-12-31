@@ -41,6 +41,11 @@ on:
       - "scripts/qa/emulator-native-checks.mjs"
       - "scripts/qa/run-qa-backend.mjs"
       - "maestro/qa/**"
+      # Native visual/theme changes affect the emulator checks; product-only
+      # commits do not trigger this workflow.
+      - "src/services/nativeBridge.ts"
+      - "src/utils/themeHelpers.ts"
+      - "src/index.css"
 
 permissions:
   contents: read

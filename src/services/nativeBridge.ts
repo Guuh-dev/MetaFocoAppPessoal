@@ -1,4 +1,5 @@
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { StatusBar } from '@capacitor/status-bar';
 import { App as CapacitorApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import type { ResolvedThemeId } from '../types/meta';
@@ -38,6 +39,15 @@ export async function syncNativeTheme(resolved: ResolvedThemeId): Promise<void> 
     await SystemBars.setStyle({
       style: isDarkResolvedTheme(resolved) ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
     });
+    // Android 14 and older are not edge-to-edge: the WebView starts below the
+    // status bar, so setting only the icon style leaves light icons over the
+    // default white window background in dark themes. Match the bar background
+    // to the active theme; on Android 15+ edge-to-edge this call is a no-op.
+    try {
+      await StatusBar.setBackgroundColor({ color: THEME_META_COLORS[resolved] });
+    } catch {
+      /* status bar background unavailable (edge-to-edge / unsupported) */
+    }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', THEME_META_COLORS[resolved]);
   } catch {
