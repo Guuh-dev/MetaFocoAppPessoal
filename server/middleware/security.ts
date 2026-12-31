@@ -156,7 +156,6 @@ export function isOriginAllowed(
 export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): express.RequestHandler {
   const env = options?.env ?? process.env;
   const allowedOrigins = parseAllowedOrigins(env);
-  const allowCredentials = env.META_AUTH_MODE === 'owner_session';
 
   return (req, res, next) => {
     const originHeader = req.headers.origin;
@@ -167,9 +166,10 @@ export function createCorsMiddleware(options?: { env?: NodeJS.ProcessEnv }): exp
       res.vary('Origin');
       if (isOriginAllowed(origin, hostHeader, allowedOrigins)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
-        if (allowCredentials) {
-          res.setHeader('Access-Control-Allow-Credentials', 'true');
-        }
+        // The browser client always sends `credentials: 'include'` (apiClient/v3ApiClient),
+        // so credentialed CORS requires this header in every auth mode. It is emitted
+        // strictly for allowlisted origins; untrusted origins receive nothing.
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader(
           'Access-Control-Allow-Headers',

@@ -45,6 +45,47 @@ test('owner_session CORS emits Access-Control-Allow-Credentials strictly for all
   }
 });
 
+test('api_key CORS also allows credentialed requests from the Capacitor WebView origin, never from untrusted origins', async () => {
+  const app = express();
+  app.use(
+    createCorsMiddleware({
+      env: {
+        META_API_KEY: 'qa-cors-key',
+        CORS_ALLOWED_ORIGINS: 'http://localhost:4406',
+      },
+    }),
+  );
+  app.get('/api/ping', (_req, res) => res.json({ ok: true }));
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Bind failed');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    for (const allowed of ['http://localhost', 'capacitor://localhost', 'http://localhost:4406']) {
+      const res = await fetch(`${baseUrl}/api/ping`, {
+        headers: { Origin: allowed, Authorization: 'Bearer qa-cors-key' },
+      });
+      assert.equal(res.headers.get('access-control-allow-origin'), allowed);
+      assert.equal(
+        res.headers.get('access-control-allow-credentials'),
+        'true',
+        `Credentialed WebView fetches from ${allowed} require Access-Control-Allow-Credentials`,
+      );
+    }
+
+    const blocked = await fetch(`${baseUrl}/api/ping`, {
+      headers: { Origin: 'https://evil.example.net', Authorization: 'Bearer qa-cors-key' },
+    });
+    assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+    assert.equal(blocked.headers.get('access-control-allow-credentials'), null);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('owner session client helpers enforce HTTPS for remote backends and send credentials: include without writing localStorage', async () => {
   await assert.rejects(
     () => createOwnerSession('fake-id-token', { backendUrl: 'http://remote-meta.example.com' }),
