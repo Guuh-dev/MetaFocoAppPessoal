@@ -15,5 +15,6 @@ appId: app.metafoco.android.v3debug
 - tapOn: "Chat"
 - assertVisible: "Rascunho QA emulador"
 - takeScreenshot: "orion-02-draft-restored"
-- hideKeyboard
+# No hideKeyboard here: the composer is already expanded and Maestro would send
+# a BACK key, which the app correctly interprets as "leave Orion".
 - tapOn: "Voltar para a tela anterior"

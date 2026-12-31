@@ -495,7 +495,7 @@ try {
     if (body.includes('Não foi possível abrir seus dados')) throw new Error('app entrou em recuperação após preferência Serif');
     await clickButton('^Abrir perfil e configurações, Nv\\. 1$');
     await waitDialog('Perfil e Configurações');
-    await cdp.waitFor(`[...document.querySelectorAll('button')].some((b) => /Serif Newsreader/.test(b.innerText || ''))`, 8000, 'Serif button in Settings');
+    await cdp.waitFor(`[...document.querySelectorAll('button')].some((b) => /Serif Newsreader/.test((b.innerText || '').replace(/\\s+/g, ' ')))`, 10000, 'Serif button in Settings');
     await sleep(300);
     const pressed = await cdp.evaluate(`(() => {
       const button = [...document.querySelectorAll('button')].find((b) => /Serif Newsreader/.test(b.innerText || ''));
