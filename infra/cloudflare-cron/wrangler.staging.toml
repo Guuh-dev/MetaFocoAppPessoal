@@ -1,6 +1,9 @@
 name = "meta-v3-cron-staging"
 main = "worker.ts"
 compatibility_date = "2026-12-01"
+# Staging worker only runs on schedule; do not expose a public HTTP route.
+workers_dev = false
+preview_urls = false
 
 [triggers]
 # Runs every 30 minutes (free tier supports up to 3 triggers per Worker)
@@ -8,7 +11,7 @@ crons = ["*/30 * * * *"]
 
 [vars]
 META_ENV = "staging"
-META_BACKEND_URL = "https://REPLACE-WITH-STAGING-RENDER-URL.onrender.com"
+META_BACKEND_URL = "https://meta-v3-staging.onrender.com"
 
 # Set secret via CLI (never commit):
 # wrangler secret put META_CRON_SECRET --config infra/cloudflare-cron/wrangler.staging.toml
