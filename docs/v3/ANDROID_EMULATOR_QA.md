@@ -71,6 +71,22 @@ o aparelho.
 - O APK QA é `debuggable` (necessário para CDP); não representa o build de release.
 - Sem provedor de IA configurado, os fluxos de geração do Orion usam estados honestos
   de indisponibilidade.
+- **Limitação conhecida (API 34 / Android 14):** nos temas escuros a faixa da status bar
+  permanece clara com ícones claros (relógio/bateria ilegíveis) porque o WebView não é
+  edge-to-edge e o `SystemBars` mantém o fundo da janela claro. Chamadas a
+  `StatusBar.setBackgroundColor`/`setOverlaysWebView` não alteraram o resultado no
+  emulador. No Galaxy A16 (Android 16, edge-to-edge) o comportamento foi validado
+  correto na sessão física. Correção nativa para Android 14 segue pendente.
+
+## Último run verde verificado
+
+- Workflow run `53029635932` (commit de código `6227105`): conclusão **success**.
+- Maestro: `00-onboarding`, `01-navigation`, `02-orion`, `05-keyboard` — 4/4.
+- Diagnóstico QA autenticado: `/api/health` e `/api/finance/summary` HTTP 200; chave nativa detectada.
+- Jornadas funcionais CDP: **17/17**; verificações nativas: **10/10** (safe areas por janela
+  no API 34, teclado `adjustResize`, lifecycle, 5 temas sem sobreposição).
+- Artefato: `meta-android-emulator-qa-10`; logs e capturas locais em
+  `C:\Users\Gusta\meta-qa-web\artifacts\android-emulator\final`.
 
 ## Pendências exclusivamente físicas
 
