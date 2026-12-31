@@ -1,5 +1,7 @@
 # META 3.0 — Operational Bootstrap (staging isolado, zero billing por padrão)
 
+> **Status de ativação real (2026-12-31):** [`OPERATIONAL_ACTIVATION.md`](./OPERATIONAL_ACTIVATION.md) — Neon, Render, Firebase, OAuth, Worker Cron, UptimeRobot e backup no Google Drive ativos/verificados; 14 dias **não iniciados**; rotação de credenciais de produção ainda depende de autorização específica.
+
 > **Natureza:** plano operacional executável, não aprovação de produção.
 > **Baseline Git:** `recovery/v3-termux-qa` @ `c117502` (Final Reliability Gate).
 > **Pesquisa e preços verificados em:** 2026-12-31, nas páginas oficiais linkadas abaixo.
