@@ -240,6 +240,33 @@ test('vault key is dedicated: borrowed secrets are ignored and production withou
   assert.deepEqual((await local.store.getConnection('owner-sub', 'gmail'))?.credentials, connection.credentials);
 });
 
+test('production/staging with a valid vault key but no persistent database fails closed instead of using memory', async () => {
+  for (const env of [
+    { NODE_ENV: 'production', INTEGRATION_TOKEN_KEY: ACTIVE_KEY },
+    { NODE_ENV: 'development', META_ENV: 'staging', INTEGRATION_TOKEN_KEY: ACTIVE_KEY },
+  ] satisfies NodeJS.ProcessEnv[]) {
+    const created = createIntegrationStore({ env });
+    assert.equal(created.persistent, false);
+    assert.equal(created.vaultReady, false);
+    assert.equal(created.vaultIssue, 'INTEGRATION_STORAGE_REQUIRES_POSTGRES');
+
+    const engine = new IntegrationsEngine({ env });
+    assert.equal(engine.persistentStore, false);
+    assert.equal(engine.vaultReady, false);
+    await assert.rejects(
+      () => engine.init(),
+      (err: unknown) => err instanceof IntegrationVaultError && err.code === 'INTEGRATION_STORAGE_REQUIRES_POSTGRES',
+    );
+    assert.equal(engine.isReady(), false);
+  }
+
+  // Non-strict local usage with an explicit key may still use the in-memory store.
+  const local = createIntegrationStore({ env: { NODE_ENV: 'test', INTEGRATION_TOKEN_KEY: ACTIVE_KEY } });
+  assert.equal(local.persistent, false);
+  assert.equal(local.vaultReady, true);
+  assert.equal(local.vaultIssue, undefined);
+});
+
 test('vault migrates legacy envelopes only through explicit legacy keys and fails loudly without deleting ciphertext', async () => {
   const legacyEnvelope = encryptIntegrationCredentials(
     deriveIntegrationVaultKey(LEGACY_SECRET),

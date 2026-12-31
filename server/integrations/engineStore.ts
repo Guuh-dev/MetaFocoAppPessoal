@@ -68,7 +68,8 @@ const VAULT_PLACEHOLDER_RE = /^<.*>$|^SET_IN_|^YOUR_|^REPLACE_ME/i;
 export type IntegrationVaultErrorCode =
   | 'INTEGRATION_TOKEN_KEY_MISSING'
   | 'INTEGRATION_TOKEN_KEY_INVALID'
-  | 'INTEGRATION_VAULT_KEY_MISMATCH';
+  | 'INTEGRATION_VAULT_KEY_MISMATCH'
+  | 'INTEGRATION_STORAGE_REQUIRES_POSTGRES';
 
 export class IntegrationVaultError extends Error {
   readonly code: IntegrationVaultErrorCode;
@@ -1005,7 +1006,7 @@ export interface IntegrationStoreFactoryResult {
   store: IntegrationStore;
   persistent: boolean;
   vaultReady: boolean;
-  vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID';
+  vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID' | 'INTEGRATION_STORAGE_REQUIRES_POSTGRES';
   volatileVaultKey?: boolean;
 }
 
@@ -1049,6 +1050,17 @@ export function createIntegrationStore(options: {
   const legacyVaultKeys = resolveLegacyIntegrationVaultSecrets(env)
     .filter((value) => value !== resolveIntegrationVaultSecret(env))
     .map((value) => deriveIntegrationVaultKey(value));
+
+  if (strictVault && !wantsPersistent) {
+    // Staging/production must never keep integration tokens in process memory: a restart would
+    // silently drop them. Keep the process alive for an honest 503 health report, but fail closed.
+    return {
+      store: new InMemoryIntegrationStore(undefined),
+      persistent: false,
+      vaultReady: false,
+      vaultIssue: 'INTEGRATION_STORAGE_REQUIRES_POSTGRES',
+    };
+  }
 
   if (wantsPersistent) {
     const store = new PostgresIntegrationStore({

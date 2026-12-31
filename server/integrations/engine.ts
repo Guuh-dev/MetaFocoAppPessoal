@@ -85,7 +85,7 @@ export class IntegrationsEngine {
   readonly nowFn: () => number;
   readonly persistentStore: boolean;
   readonly vaultReady: boolean;
-  readonly vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID';
+  readonly vaultIssue?: 'INTEGRATION_TOKEN_KEY_MISSING' | 'INTEGRATION_TOKEN_KEY_INVALID' | 'INTEGRATION_STORAGE_REQUIRES_POSTGRES';
   readonly volatileVaultKey: boolean;
   readonly github: GitHubIntegrationService;
   readonly calendar: GoogleCalendarIntegrationService;
@@ -160,9 +160,12 @@ export class IntegrationsEngine {
   async init(): Promise<void> {
     if (this.initialized) return;
     if (!this.vaultReady) {
+      const code = this.vaultIssue ?? 'INTEGRATION_TOKEN_KEY_MISSING';
       throw new IntegrationVaultError(
-        this.vaultIssue ?? 'INTEGRATION_TOKEN_KEY_MISSING',
-        'INTEGRATION_TOKEN_KEY ausente ou inválida (mínimo de 32 caracteres). O cofre de integrações está indisponível.',
+        code,
+        code === 'INTEGRATION_STORAGE_REQUIRES_POSTGRES'
+          ? 'Armazenamento persistente de integrações indisponível: configure DATABASE_URL ou pool PostgreSQL em produção/staging.'
+          : 'INTEGRATION_TOKEN_KEY ausente ou inválida (mínimo de 32 caracteres). O cofre de integrações está indisponível.',
       );
     }
     await this.store.init();
