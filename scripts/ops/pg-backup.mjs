@@ -51,6 +51,21 @@ function deriveKey(passphrase, salt, iterations) {
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+  }
+  return value;
+}
+/**
+ * Logical row digest computed in Node so it is independent of PostgreSQL
+ * jsonb text formatting/key ordering and session timezone differences.
+ */
+function canonicalRowsDigest(rows) {
+  const lines = rows.map((row) => JSON.stringify(canonicalize(row))).sort();
+  return crypto.createHash('md5').update(lines.join('\n')).digest('hex');
+}
 
 export function encryptPgPayload(payload, passphrase) {
   const secret = assertPassphrase(passphrase);
@@ -144,17 +159,14 @@ async function readTableSnapshot(client, table) {
   const rowsResult = await client.query(
     `SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text AS rows_json FROM ${qual} t`,
   );
-  const digestResult = await client.query(
-    `SELECT COUNT(*)::int AS row_count,
-            COALESCE(md5(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY to_jsonb(t)::text)), '') AS digest
-       FROM ${qual} t`,
-  );
+  const rowsJson = String(rowsResult.rows[0]?.rows_json ?? '[]');
+  const rows = JSON.parse(rowsJson);
   return {
     schema: table.schema,
     name: table.name,
-    rowCount: Number(digestResult.rows[0]?.row_count ?? 0),
-    digest: String(digestResult.rows[0]?.digest ?? ''),
-    rowsJson: String(rowsResult.rows[0]?.rows_json ?? '[]'),
+    rowCount: rows.length,
+    digest: canonicalRowsDigest(rows),
+    rowsJson,
   };
 }
 
@@ -228,6 +240,8 @@ export async function createPgBackup({ databaseUrl, passphrase, outputFile, labe
   const client = new Client({ connectionString, connectionTimeoutMillis: 15_000 });
   await client.connect();
   try {
+    // Digest/JSON timestamp text must be independent of the server/session timezone.
+    await client.query("SET TIME ZONE 'UTC'");
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const allTables = await listTables(client);
     const migrations = await readSchemaMigrations(client, allTables);
@@ -289,14 +303,11 @@ export function inspectPgBackupFile(inputFile) {
 
 async function verifyDigest(client, table) {
   const qual = qualified(table.schema, table.name);
-  const result = await client.query(
-    `SELECT COUNT(*)::int AS row_count,
-            COALESCE(md5(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY to_jsonb(t)::text)), '') AS digest
-       FROM ${qual} t`,
-  );
+  const result = await client.query(`SELECT to_jsonb(t) AS row_json FROM ${qual} t`);
+  const rows = result.rows.map((row) => row.row_json);
   return {
-    rowCount: Number(result.rows[0]?.row_count ?? 0),
-    digest: String(result.rows[0]?.digest ?? ''),
+    rowCount: rows.length,
+    digest: canonicalRowsDigest(rows),
   };
 }
 
@@ -308,6 +319,7 @@ export async function restorePgBackup({ databaseUrl, passphrase, inputFile, allo
   const client = new Client({ connectionString, connectionTimeoutMillis: 15_000 });
   await client.connect();
   try {
+    await client.query("SET TIME ZONE 'UTC'");
     const targetTables = await listTables(client);
     const targetKeys = new Set(targetTables.map(tableKey));
     for (const table of payload.tables || []) {
