@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import dotenv from 'dotenv';
 
 const PRODUCTION_RENDER_HOST = 'metafocoapppessoal.onrender.com';
 const SHA256_HEX_RE = /^[a-fA-F0-9]{64}$/;
@@ -540,6 +541,7 @@ function formatTextReport(report) {
 function parseCliArgs(argv) {
   let envName = 'staging';
   let json = false;
+  let envFile = '';
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') {
@@ -549,17 +551,47 @@ function parseCliArgs(argv) {
       i += 1;
     } else if (arg.startsWith('--env=')) {
       envName = arg.slice('--env='.length);
+    } else if (arg === '--env-file' && argv[i + 1]) {
+      envFile = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith('--env-file=')) {
+      envFile = arg.slice('--env-file='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      console.log('Usage: node scripts/p29-preflight.mjs [--env staging|dev|production] [--env-file <path>] [--json]');
+      console.log('--env-file loads KEY=VALUE pairs without printing values; existing process env variables take precedence.');
+      process.exit(0);
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return { envName, json };
+  return { envName, json, envFile };
 }
 
 const isCli =
   process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isCli) {
-  const { envName, json } = parseCliArgs(process.argv.slice(2));
-  const report = runPreflight({ envName });
+  let cli;
+  try {
+    cli = parseCliArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+  const { envName, json, envFile } = cli;
+  let env = process.env;
+  if (envFile) {
+    let parsedFile;
+    try {
+      parsedFile = dotenv.parse(fs.readFileSync(envFile));
+    } catch (error) {
+      console.error(`Unable to read --env-file: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(2);
+    }
+    // Existing process environment takes precedence over file values.
+    env = { ...parsedFile, ...process.env };
+  }
+  const report = runPreflight({ envName, env });
   if (json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
