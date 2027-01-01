@@ -129,6 +129,14 @@ export class TavilyIntegrationService {
   constructor(private readonly rt: IntegrationRuntime) {}
 
   private readonly minuteHits = new Map<string, number[]>();
+  /** Credits reserved by in-flight calls, so concurrent requests cannot overspend the monthly cap. */
+  private readonly reservedCredits = new Map<string, number>();
+
+  private releaseBudget(accountId: string, credits: number): void {
+    const next = (this.reservedCredits.get(accountId) ?? 0) - credits;
+    if (next > 0) this.reservedCredits.set(accountId, next);
+    else this.reservedCredits.delete(accountId);
+  }
 
   private maxCallsPerMinute(): number {
     const raw = Number(envValue(this.rt.env, 'TAVILY_MAX_CALLS_PER_MINUTE') || INTEGRATION_LIMITS.TAVILY_DEFAULT_MAX_CALLS_PER_MINUTE);
@@ -201,13 +209,17 @@ export class TavilyIntegrationService {
 
   private async ensureBudget(accountId: string, estimatedCredits: number): Promise<void> {
     const budget = await this.getBudget(accountId);
-    if (estimatedCredits > budget.remainingUnits) {
+    const reserved = this.reservedCredits.get(accountId) ?? 0;
+    const available = Math.max(0, budget.remainingUnits - reserved);
+    if (estimatedCredits > available) {
       throw new IntegrationHttpError({
         message: `Orçamento mensal de créditos Tavily insuficiente (restam ${budget.remainingUnits}/${budget.monthlyUnits}; necessário ${estimatedCredits}). Nenhuma cobrança será feita.`,
         status: 429,
         code: 'TAVILY_BUDGET_EXCEEDED',
       });
     }
+    // Reserve synchronously right after the check (no await between) so parallel calls queue against the same cap.
+    this.reservedCredits.set(accountId, reserved + estimatedCredits);
   }
 
   private cacheGet<T>(key: string): T | null {
@@ -436,13 +448,24 @@ export class TavilyIntegrationService {
     const estimatedCredits = params.searchDepth === 'advanced' ? 2 : 1;
     await this.ensureBudget(accountId, estimatedCredits);
     const requestBody = this.buildSearchBody(params);
-    const data = await this.callTavily<{
+    let data: {
       query?: string;
       answer?: string;
       results?: Array<Record<string, unknown>>;
       response_time?: number;
       usage?: { credits?: number };
-    }>(accountId, '/search', requestBody, { units: estimatedCredits });
+    };
+    try {
+      data = await this.callTavily<{
+        query?: string;
+        answer?: string;
+        results?: Array<Record<string, unknown>>;
+        response_time?: number;
+        usage?: { credits?: number };
+      }>(accountId, '/search', requestBody, { units: estimatedCredits });
+    } finally {
+      this.releaseBudget(accountId, estimatedCredits);
+    }
     const successCredits = Number(data?.usage?.credits);
     const creditsUsed = Number.isFinite(successCredits) && successCredits > 0 ? successCredits : estimatedCredits;
     if (creditsUsed !== estimatedCredits) {
@@ -565,11 +588,20 @@ export class TavilyIntegrationService {
       const chunks = Number(input.chunksPerSource ?? input.chunks_per_source ?? 3);
       body.chunks_per_source = Math.min(5, Math.max(1, Number.isFinite(chunks) ? Math.floor(chunks) : 3));
     }
-    const data = await this.callTavily<{
+    let data: {
       results?: Array<Record<string, unknown>>;
       failed_results?: Array<Record<string, unknown>>;
       usage?: { credits?: number };
-    }>(accountId, '/extract', body, { units: estimatedCredits });
+    };
+    try {
+      data = await this.callTavily<{
+        results?: Array<Record<string, unknown>>;
+        failed_results?: Array<Record<string, unknown>>;
+        usage?: { credits?: number };
+      }>(accountId, '/extract', body, { units: estimatedCredits });
+    } finally {
+      this.releaseBudget(accountId, estimatedCredits);
+    }
     await this.markConnected(accountId);
     const results = (Array.isArray(data?.results) ? data.results : []).map((r) => {
       const url = canonicalUrl(String(r.url || '')) || String(r.url || '');
