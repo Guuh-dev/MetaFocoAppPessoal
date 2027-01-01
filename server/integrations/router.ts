@@ -149,6 +149,18 @@ export function createIntegrationsRouter(engine: IntegrationsEngine): express.Ro
     const accountId = accountOf(req);
     res.json(await engine.github.issueToMission(accountId, req.body ?? {}));
   }));
+  router.get('/github/branches', wrap(async (req, res) => {
+    const accountId = accountOf(req);
+    res.json(await engine.github.listBranches(accountId, req.query.repo, req.query.limit));
+  }));
+  router.get('/github/search', wrap(async (req, res) => {
+    const accountId = accountOf(req);
+    res.json(await engine.github.searchCodeAndDocs(accountId, {
+      query: req.query.q,
+      repo: req.query.repo,
+      limit: req.query.limit,
+    }));
+  }));
 
   // ── Google OAuth (Calendar + Gmail) ───────────────────────────────────────
   router.post('/:provider/oauth/start', wrap(async (req, res) => {

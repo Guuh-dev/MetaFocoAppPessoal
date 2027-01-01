@@ -936,4 +936,102 @@ export class GitHubIntegrationService {
       note: linkedProjectId ? 'Missão criada e vinculada ao Dev Workspace.' : 'Missão criada. Vincule o repositório a um projeto Dev para também gerar tarefa no backlog.',
     };
   }
+
+  async listBranches(accountId: string, repoInput: unknown, limitInput?: unknown) {
+    const repo = String(repoInput || '').trim();
+    if (!REPO_RE.test(repo)) {
+      throw new IntegrationHttpError({ message: 'Repositório inválido (use owner/repo).', status: 400, code: 'INVALID_REPO' });
+    }
+    const repos = await this.authorizedRepos(accountId);
+    if (!repos.includes(repo)) {
+      throw new IntegrationHttpError({ message: 'Repositório não está na allowlist autorizada.', status: 403, code: 'REPO_NOT_AUTHORIZED' });
+    }
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(limitInput ?? 30) || 30)));
+    const res = await this.request<Array<Record<string, unknown>>>(
+      accountId,
+      `/repos/${repo}/branches?per_page=${limit}`,
+    );
+    const branches = asArray<Record<string, unknown>>(res.data).map((b) => {
+      const commit = (b.commit && typeof b.commit === 'object') ? b.commit as Record<string, unknown> : {};
+      return {
+        name: safeText(b.name, 200),
+        sha: safeText(commit.sha, 64),
+        protected: Boolean(b.protected),
+      };
+    });
+    await this.rt.audit(accountId, 'github', 'branches_listed', 'ok', `${repo}: ${branches.length} branch(es)`);
+    return {
+      ok: true,
+      repo,
+      count: branches.length,
+      branches,
+      rateLimit: res.rateLimit,
+      readOnly: true,
+    };
+  }
+
+  async searchCodeAndDocs(
+    accountId: string,
+    input: { query?: unknown; repo?: unknown; limit?: unknown },
+  ) {
+    if (!this.token()) {
+      throw new IntegrationHttpError({
+        message: 'A pesquisa de código e documentação no GitHub exige fine-grained PAT read-only (GITHUB_INTEGRATION_TOKEN).',
+        status: 503,
+        code: 'GITHUB_TOKEN_REQUIRED_FOR_CODE_SEARCH',
+      });
+    }
+    const rawQuery = String(input.query || '').replace(/[\r\n]+/g, ' ').trim();
+    if (!rawQuery || rawQuery.length < 2 || rawQuery.length > 200) {
+      throw new IntegrationHttpError({
+        message: 'Informe um termo de busca entre 2 e 200 caracteres.',
+        status: 400,
+        code: 'INVALID_SEARCH_QUERY',
+      });
+    }
+    // Strip user-supplied repo/org qualifiers so callers cannot escape the allowlist.
+    const sanitizedTerm = rawQuery.replace(/\b(repo|org|user):[^\s]+/gi, '').trim();
+    if (!sanitizedTerm) {
+      throw new IntegrationHttpError({
+        message: 'A consulta não pode conter apenas qualificadores de repositório.',
+        status: 400,
+        code: 'INVALID_SEARCH_QUERY',
+      });
+    }
+    const repo = String(input.repo || '').trim();
+    if (!REPO_RE.test(repo)) {
+      throw new IntegrationHttpError({ message: 'Repositório inválido (use owner/repo).', status: 400, code: 'INVALID_REPO' });
+    }
+    const repos = await this.authorizedRepos(accountId);
+    if (!repos.includes(repo)) {
+      throw new IntegrationHttpError({ message: 'Repositório não está na allowlist autorizada.', status: 403, code: 'REPO_NOT_AUTHORIZED' });
+    }
+    const limit = Math.min(30, Math.max(1, Math.floor(Number(input.limit ?? 10) || 10)));
+    const q = `${sanitizedTerm} repo:${repo}`;
+    const res = await this.request<{ total_count?: number; incomplete_results?: boolean; items?: Array<Record<string, unknown>> }>(
+      accountId,
+      `/search/code?q=${encodeURIComponent(q)}&per_page=${limit}`,
+    );
+    const items = asArray<Record<string, unknown>>(res.data?.items).map((item) => {
+      const repository = (item.repository && typeof item.repository === 'object') ? item.repository as Record<string, unknown> : {};
+      return {
+        name: safeText(item.name, 200),
+        path: safeText(item.path, 400),
+        sha: safeText(item.sha, 64),
+        repo: safeText(repository.full_name || repo, 200),
+        htmlUrl: safeText(item.html_url, 400),
+      };
+    });
+    await this.rt.audit(accountId, 'github', 'code_searched', 'ok', `${repo}: ${items.length} resultado(s)`);
+    return {
+      ok: true,
+      repo,
+      totalCount: Number(res.data?.total_count ?? items.length) || 0,
+      incompleteResults: Boolean(res.data?.incomplete_results),
+      items,
+      rateLimit: res.rateLimit,
+      readOnly: true,
+      untrustedExternalContent: true,
+    };
+  }
 }
