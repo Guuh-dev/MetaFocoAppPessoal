@@ -25,6 +25,26 @@ export const V3_DOMAIN_RECORD_STATEMENTS: readonly string[] = [
     ON v3_domain_records (account_id, domain, updated_at DESC)`,
 ];
 
+/**
+ * Tavily monthly-credit reservations shared across processes. Idempotent by design:
+ * - new databases get the table from migration 6;
+ * - existing databases that already had it created by the store boot DDL (before migration 6
+ *   was versioned) are upgraded without touching data or prior migration checksums.
+ */
+export const V3_INTEGRATION_USAGE_RESERVATIONS_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS integration_usage_reservations (
+    account_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    units DOUBLE PRECISION NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (account_id, provider, reservation_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_integration_usage_reservations_expiry
+    ON integration_usage_reservations (account_id, provider, expires_at)`,
+];
+
 export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
   {
     version: 1,
@@ -306,6 +326,11 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
     version: 5,
     name: 'v3_domain_records_versioned',
     statements: V3_DOMAIN_RECORD_STATEMENTS,
+  },
+  {
+    version: 6,
+    name: 'v3_integration_usage_reservations',
+    statements: V3_INTEGRATION_USAGE_RESERVATIONS_STATEMENTS,
   },
 ];
 

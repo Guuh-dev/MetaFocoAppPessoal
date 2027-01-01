@@ -11,6 +11,11 @@ import type { DomainStateAccessor } from '../../server/persistence/v3UnifiedApiB
 import type { DevStoreState } from '../../server/dev/devEngine.ts';
 import type { BusinessStoreState } from '../../server/business/businessEngine.ts';
 import type { PgPoolLike } from '../../server/mcp/pgBackend.ts';
+import {
+  V3PostgresRepository,
+  V3_VERSIONED_MIGRATIONS,
+  computeV3MigrationChecksum,
+} from '../../server/persistence/v3Schema.ts';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -392,7 +397,7 @@ test('vault credentials are isolated per account: no cross-account read, audit o
   assert.equal(h.fetchCalls[h.fetchCalls.length - 1].authorization, 'Bearer tvly-account-b-key-0123456789');
 });
 
-test('Tavily concurrent searches cannot overspend the monthly credit budget and release reservations after failures', async () => {
+test('Tavily concurrent searches cannot overspend the monthly credit budget and ambiguous failures are charged once', async () => {
   let calls = 0;
   let failNext = false;
   const h = await engineHarness({
@@ -428,11 +433,12 @@ test('Tavily concurrent searches cannot overspend the monthly credit budget and 
   assert.equal(budget.usedUnits, 5);
   assert.equal(budget.remainingUnits, 0);
 
-  // No reservation leaks: a new month with a failed upstream call must free its reservation.
+  // A new month with a failed upstream call: a 503 after dispatch may have consumed a credit at the
+  // provider, so it is charged conservatively and billed POSTs are never retried automatically.
   h.advance(32 * 24 * 3600_000);
   const nextMonth = await engineHarness({
     env: { TAVILY_MAX_CALLS_PER_MINUTE: '50', TAVILY_MONTHLY_CREDIT_BUDGET: '1' },
-    fetchImpl: async (input, init) => {
+    fetchImpl: async (_input, init) => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       const body = JSON.parse(String(init?.body)) as { query: string };
       calls += 1;
@@ -445,11 +451,17 @@ test('Tavily concurrent searches cannot overspend the monthly credit budget and 
     },
   });
   await nextMonth.engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-concurrency-key-0123456789' });
-  await assert.rejects(() => nextMonth.engine.tavily.search('owner-a', { query: 'fails' }));
-  // Failed call consumed no credits and released its hold, so the single available credit is still usable.
-  const afterFailure = await nextMonth.engine.tavily.search('owner-a', { query: 'succeeds' });
-  assert.equal(afterFailure.creditsUsed, 1);
+  const failed = await Promise.allSettled([nextMonth.engine.tavily.search('owner-a', { query: 'fails' })]);
+  assert.equal(failed[0].status, 'rejected');
+  assert.equal(((failed[0] as PromiseRejectedResult).reason as { code?: string }).code, 'UPSTREAM_503');
+  assert.equal(nextMonth.fetchCalls.length, 1, 'billed POST is dispatched at most once (no automatic retry)');
+  assert.equal((await nextMonth.engine.tavily.getBudget('owner-a')).usedUnits, 1);
   assert.equal((await nextMonth.engine.tavily.getBudget('owner-a')).remainingUnits, 0);
+  await assert.rejects(
+    () => nextMonth.engine.tavily.search('owner-a', { query: 'succeeds' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  assert.equal(nextMonth.fetchCalls.length, 1, 'budget block happens before any provider dispatch');
 });
 
 test('Tavily concurrent requests respect the per-minute cap and mixed search/extract share the same budget', async () => {
@@ -511,13 +523,14 @@ test('Tavily concurrent requests respect the per-minute cap and mixed search/ext
   assert.equal((await mixed.engine.tavily.getBudget('owner-a')).usedUnits, 3);
 });
 
-function pgEngine(pg: ReturnType<typeof createVaultPgPool>, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch, nowMs: number) {
+function pgEngine(pg: ReturnType<typeof createVaultPgPool>, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch, now: number | (() => number)) {
+  const nowFn = typeof now === 'function' ? now : () => now;
   const store = new PostgresIntegrationStore({ pool: pg.pool, vaultKey: KEY_A });
   const engine = new IntegrationsEngine({
     env,
     store,
     fetchImpl,
-    nowFn: () => nowMs,
+    nowFn,
     sleepFn: async () => {},
     devAccessor: memoryAccessor<DevStoreState>({ projects: [], tasks: [], aiSessions: [] }),
     businessAccessor: memoryAccessor<BusinessStoreState>({ leads: [], offers: [], subscriptions: [], syncedFinanceKeys: [] }),
@@ -706,4 +719,312 @@ test('Tavily budget is enforced across processes and restarts via persisted atom
     monthlyLimit: 3, monthKey: '2026-12', ttlMs: 180_000, nowMs: nowMs + 182_000,
   });
   assert.equal(freed.ok, true);
+});
+
+function timeoutError(): Error {
+  const err = new Error('The operation was aborted due to timeout');
+  err.name = 'TimeoutError';
+  return err;
+}
+
+interface MigrationRow { version: number; name: string; checksum: string }
+
+/** PostgreSQL-shaped fake that really tracks tables/indexes, so non-idempotent DDL would throw. */
+function createMigrationSchemaPool(seed: { applied?: MigrationRow[]; tables?: string[]; indexes?: string[] } = {}) {
+  const applied = new Map<number, MigrationRow>((seed.applied ?? []).map((row) => [row.version, { ...row }]));
+  const tables = new Set(seed.tables ?? []);
+  const indexes = new Set(seed.indexes ?? []);
+  const ddl: string[] = [];
+  const pool = {
+    async query(text: string, values: unknown[] = []) {
+      const sql = text.replace(/\s+/g, ' ').trim();
+      if (sql.startsWith('SELECT version, name, checksum FROM v3_schema_migrations')) {
+        const rows = [...applied.values()].sort((a, b) => a.version - b.version).map((row) => ({ ...row }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith('INSERT INTO v3_schema_migrations')) {
+        const version = Number(values[0]);
+        applied.set(version, { version, name: String(values[1]), checksum: String(values[2]) });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('UPDATE v3_schema_migrations')) {
+        const version = Number(values[0]);
+        const row = applied.get(version);
+        if (row) applied.set(version, { ...row, name: String(values[1]), checksum: String(values[2]) });
+        return { rows: [], rowCount: row ? 1 : 0 };
+      }
+      ddl.push(sql);
+      const createTable = /^CREATE TABLE (IF NOT EXISTS )?([a-z0-9_]+)/i.exec(sql);
+      if (createTable) {
+        const name = createTable[2];
+        if (!createTable[1] && tables.has(name)) throw new Error(`relation "${name}" already exists`);
+        tables.add(name);
+      }
+      const createIndex = /^CREATE INDEX (IF NOT EXISTS )?([a-z0-9_]+)/i.exec(sql);
+      if (createIndex) {
+        const name = createIndex[2];
+        if (!createIndex[1] && indexes.has(name)) throw new Error(`relation "${name}" already exists`);
+        indexes.add(name);
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    async connect() {
+      return { query: pool.query, release() {} };
+    },
+    async end() {},
+  };
+  return { pool: pool as unknown as PgPoolLike, applied, tables, indexes, ddl };
+}
+
+test('versioned migration 6 adopts integration_usage_reservations on existing and fresh databases without changing prior checksums', async () => {
+  // Checksums frozen at bb17617: migrations 1..5 must remain byte-identical.
+  const frozenBefore6: Array<[number, string]> = [
+    [1, '065182152cc9c605'],
+    [2, 'fe63dd564aea1fc1'],
+    [3, 'ba464f8a8d2822fc'],
+    [4, '15d32c00ab7dd083'],
+    [5, '9e024ef7740a93aa'],
+  ];
+  assert.deepEqual(
+    V3_VERSIONED_MIGRATIONS.filter((migration) => migration.version <= 5)
+      .map((migration) => [migration.version, computeV3MigrationChecksum(migration)]),
+    frozenBefore6,
+  );
+  assert.deepEqual(V3_VERSIONED_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6]);
+  const migration6 = V3_VERSIONED_MIGRATIONS.find((migration) => migration.version === 6)!;
+  assert.equal(migration6.name, 'v3_integration_usage_reservations');
+  assert.equal(migration6.statements.length, 2);
+  assert.ok(migration6.statements.every((sql) => /IF NOT EXISTS/i.test(sql)), 'DDL must tolerate the table already existing');
+  assert.equal(migration6.legacyChecksums, undefined);
+
+  // Existing database from bb17617: rows 1..5 recorded and the table already created by the old store boot DDL.
+  const existing = createMigrationSchemaPool({
+    applied: frozenBefore6.map(([version, checksum]) => {
+      const migration = V3_VERSIONED_MIGRATIONS.find((m) => m.version === version)!;
+      return { version, name: migration.name, checksum };
+    }),
+    tables: ['integration_connections', 'integration_usage', 'integration_usage_reservations'],
+    indexes: ['idx_integration_usage_reservations_expiry'],
+  });
+  const upgraded = await new V3PostgresRepository(existing.pool).migrateVersioned();
+  assert.deepEqual(upgraded.appliedVersions, [6], 'only the new migration is applied on an existing database');
+  assert.deepEqual(upgraded.normalizedVersions, []);
+  assert.equal(upgraded.currentVersion, 6);
+  assert.equal(existing.applied.get(6)?.checksum, computeV3MigrationChecksum(migration6));
+  assert.equal(existing.applied.get(4)?.checksum, '15d32c00ab7dd083', 'prior tracking rows stay untouched');
+  assert.equal(existing.ddl.length, 2, 'only migration 6 statements ran on the existing database');
+  assert.equal(existing.tables.has('integration_usage_reservations'), true);
+
+  // Fresh database: all migrations apply and both the table and the expiry index are created.
+  const fresh = createMigrationSchemaPool();
+  const firstRun = await new V3PostgresRepository(fresh.pool).migrateVersioned();
+  assert.deepEqual(firstRun.appliedVersions, [1, 2, 3, 4, 5, 6]);
+  assert.equal(firstRun.currentVersion, 6);
+  assert.equal(fresh.tables.has('integration_usage_reservations'), true);
+  assert.equal(fresh.indexes.has('idx_integration_usage_reservations_expiry'), true);
+  assert.deepEqual((await new V3PostgresRepository(fresh.pool).migrateVersioned()).appliedVersions, []);
+  assert.deepEqual((await new V3PostgresRepository(existing.pool).migrateVersioned()).appliedVersions, []);
+});
+
+test('Tavily ambiguous failures after dispatch are charged once and survive restarts; clear pre-billing rejections release the hold', async () => {
+  const pg = createVaultPgPool();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://staging.example.test',
+    TAVILY_MAX_CALLS_PER_MINUTE: '50',
+    TAVILY_MONTHLY_CREDIT_BUDGET: '2',
+  };
+  const nowMs = Date.parse('2026-12-10T12:00:00.000Z');
+  const dispatched: string[] = [];
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { query: string };
+    dispatched.push(body.query);
+    if (body.query.startsWith('timeout')) throw timeoutError();
+    if (body.query.startsWith('auth')) return jsonResponse({ detail: { error: 'Unauthorized' } }, 401);
+    return jsonResponse({
+      query: body.query,
+      results: [{ title: 'Doc', url: `https://docs.example.com/${encodeURIComponent(body.query)}`, content: 'ok', score: 0.9 }],
+      usage: { credits: 1 },
+    });
+  }) as typeof fetch;
+  const boot = async () => {
+    const { store, engine } = pgEngine(pg, env, fetchImpl, nowMs);
+    await store.init();
+    await engine.init();
+    return { store, engine };
+  };
+  const a = await boot();
+  await a.engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-failure-budget-key-0123456' });
+
+  // Timeout after dispatch: single attempt (no automatic retry) and a conservative 1-credit charge.
+  await assert.rejects(
+    () => a.engine.tavily.search('owner-a', { query: 'timeout 1' }),
+    (err: unknown) => (err as { code?: string }).code === 'UPSTREAM_TIMEOUT',
+  );
+  assert.deepEqual(dispatched, ['timeout 1'], 'billed POST is never retried after an ambiguous failure');
+  assert.equal(pg.reservations.size, 0, 'charged hold is released after recording usage');
+  let budget = await a.engine.tavily.getBudget('owner-a');
+  assert.equal(budget.usedUnits, 1);
+  assert.equal(budget.remainingUnits, 1);
+
+  // Clear upstream rejection (401) is not a billed success: hold released, budget unchanged.
+  await assert.rejects(
+    () => a.engine.tavily.search('owner-a', { query: 'auth rejected' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_AUTH_FAILED',
+  );
+  assert.equal(pg.reservations.size, 0);
+  assert.equal((await a.engine.tavily.getBudget('owner-a')).usedUnits, 1);
+
+  // Second ambiguous failure consumes the last credit.
+  await assert.rejects(
+    () => a.engine.tavily.search('owner-a', { query: 'timeout 2' }),
+    (err: unknown) => (err as { code?: string }).code === 'UPSTREAM_TIMEOUT',
+  );
+  budget = await a.engine.tavily.getBudget('owner-a');
+  assert.equal(budget.usedUnits, 2);
+  assert.equal(budget.remainingUnits, 0);
+
+  // A brand-new process over the same database refuses before dispatching anything.
+  const restarted = await boot();
+  await assert.rejects(
+    () => restarted.engine.tavily.search('owner-a', { query: 'would exceed' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  assert.deepEqual(dispatched, ['timeout 1', 'auth rejected', 'timeout 2']);
+  assert.equal(pg.reservations.size, 0);
+});
+
+test('when the credit cannot be recorded, the hold stays until TTL instead of freeing possibly spent budget', async () => {
+  const pg = createVaultPgPool();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://staging.example.test',
+    TAVILY_MAX_CALLS_PER_MINUTE: '50',
+    TAVILY_MONTHLY_CREDIT_BUDGET: '1',
+  };
+  let now = Date.parse('2026-12-10T12:00:00.000Z');
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { query: string };
+    if (body.query.startsWith('timeout')) throw timeoutError();
+    return jsonResponse({
+      query: body.query,
+      results: [{ title: 'Doc', url: 'https://docs.example.com/ok', content: 'ok', score: 0.9 }],
+      usage: { credits: 1 },
+    });
+  }) as typeof fetch;
+  const { store, engine } = pgEngine(pg, env, fetchImpl, () => now);
+  await store.init();
+  await engine.init();
+  await engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-charge-failure-key-012345' });
+  await engine.saveProviderCredential('owner-b', 'tavily', { credential: 'tvly-charge-failure-key-098765' });
+
+  const originalRecordUsage = store.recordUsage.bind(store);
+  let failUsageWrites = true;
+  store.recordUsage = async (input) => {
+    if (failUsageWrites) throw new Error('usage ledger temporarily unavailable');
+    return originalRecordUsage(input);
+  };
+
+  // Account A: ambiguous timeout whose conservative charge cannot be persisted -> hold kept.
+  await assert.rejects(
+    () => engine.tavily.search('owner-a', { query: 'timeout charge fail' }),
+    (err: unknown) => (err as { code?: string }).code === 'UPSTREAM_TIMEOUT',
+  );
+  assert.equal((await engine.tavily.getBudget('owner-a')).usedUnits, 0);
+  // Account B: provider answered, but the usage write fails -> request fails closed, hold kept.
+  await assert.rejects(
+    () => engine.tavily.search('owner-b', { query: 'success but ledger down' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_USAGE_RECORD_FAILED',
+  );
+  assert.equal((await engine.tavily.getBudget('owner-b')).usedUnits, 0);
+  assert.equal(pg.reservations.size, 2, 'both credits stay reserved because neither could be recorded as used');
+
+  // While the holds are active the last credit of each account cannot be spent again.
+  failUsageWrites = false;
+  const reservationsBefore = pg.reservations.size;
+  await assert.rejects(
+    () => engine.tavily.search('owner-a', { query: 'blocked by hold a' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  await assert.rejects(
+    () => engine.tavily.search('owner-b', { query: 'blocked by hold b' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  assert.equal(pg.reservations.size, reservationsBefore);
+
+  // An ambiguous dispatch must not restore credits after the old three-minute timeout.
+  now += 180_001;
+  for (const account of ['owner-a', 'owner-b']) {
+    await assert.rejects(
+      () => engine.tavily.search(account, { query: 'blocked after timeout' }),
+      (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+    );
+  }
+  now = Date.parse('2027-01-01T00:00:00.000Z');
+  const afterTtlA = await engine.tavily.search('owner-a', { query: 'after ttl a' });
+  const afterTtlB = await engine.tavily.search('owner-b', { query: 'after ttl a' });
+  assert.equal(afterTtlA.creditsUsed, 1);
+  assert.equal(afterTtlB.creditsUsed, 1);
+  assert.equal((await engine.tavily.getBudget('owner-a')).usedUnits, 1);
+  assert.equal((await engine.tavily.getBudget('owner-b')).usedUnits, 1);
+  assert.equal(pg.reservations.size, 0);
+});
+
+test('mixed successes and post-dispatch failures across two processes never exceed the shared ceiling', async () => {
+  const pg = createVaultPgPool();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://staging.example.test',
+    TAVILY_MAX_CALLS_PER_MINUTE: '50',
+    TAVILY_MONTHLY_CREDIT_BUDGET: '4',
+  };
+  const nowMs = Date.parse('2026-12-10T12:00:00.000Z');
+  const dispatched: string[] = [];
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const body = JSON.parse(String(init?.body)) as { query: string };
+    dispatched.push(body.query);
+    if (body.query.includes('timeout')) throw timeoutError();
+    return jsonResponse({
+      query: body.query,
+      results: [{ title: 'Doc', url: `https://docs.example.com/${encodeURIComponent(body.query)}`, content: 'ok', score: 0.9 }],
+      usage: { credits: 1 },
+    });
+  }) as typeof fetch;
+  const boot = async () => {
+    const { store, engine } = pgEngine(pg, env, fetchImpl, nowMs);
+    await store.init();
+    await engine.init();
+    return { store, engine };
+  };
+  const a = await boot();
+  const b = await boot();
+  await a.engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-mixed-failure-key-0123456' });
+
+  const queries = Array.from({ length: 12 }, (_, i) => `${i % 2 === 0 ? 'timeout' : 'success'} query ${i}`);
+  const results = await Promise.allSettled([
+    ...queries.slice(0, 6).map((query) => a.engine.tavily.search('owner-a', { query })),
+    ...queries.slice(6).map((query) => b.engine.tavily.search('owner-a', { query })),
+  ]);
+  const fulfilled = results.filter((r) => r.status === 'fulfilled');
+  const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  const codes = rejected.map((r) => (r.reason as { code?: string }).code);
+  const succeeded = dispatched.filter((query) => !query.includes('timeout')).length;
+
+  assert.equal(dispatched.length, 4, 'exactly the 4 available credits reach the provider across both processes');
+  assert.equal(fulfilled.length, succeeded, 'every dispatched success is fulfilled');
+  assert.equal(codes.filter((code) => code === 'UPSTREAM_TIMEOUT').length, dispatched.length - succeeded);
+  assert.equal(codes.filter((code) => code === 'TAVILY_BUDGET_EXCEEDED').length, 12 - dispatched.length);
+  assert.equal(codes.every((code) => code === 'TAVILY_BUDGET_EXCEEDED' || code === 'UPSTREAM_TIMEOUT'), true);
+  assert.equal(pg.reservations.size, 0, 'no hold leaks after successes or ambiguous failures');
+  assert.equal((await a.engine.tavily.getBudget('owner-a')).usedUnits, 4);
+  assert.equal((await b.engine.tavily.getBudget('owner-a')).usedUnits, 4);
+  assert.equal((await a.engine.tavily.getBudget('owner-a')).remainingUnits, 0);
+
+  const after = await boot();
+  await assert.rejects(
+    () => after.engine.tavily.search('owner-a', { query: 'after restart' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  assert.equal(dispatched.length, 4);
 });

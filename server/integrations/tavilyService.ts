@@ -18,8 +18,6 @@ import type { IntegrationRuntime } from './integrationContext.ts';
 const TAVILY_HOSTS = ['api.tavily.com'];
 const CACHE_TTL_MS = 15 * 60_000;
 const MAX_CACHE_ENTRIES = 100;
-/** A crashed process stops renewing its reservations; they expire after this window. */
-const TAVILY_RESERVATION_TTL_MS = 180_000;
 
 interface CacheEntry<T> {
   value: T;
@@ -205,7 +203,10 @@ export class TavilyIntegrationService {
   }
 
   private async ensureBudget(accountId: string, estimatedCredits: number): Promise<string> {
-    const budget = await this.getBudget(accountId);
+    const nowMs = this.rt.nowFn();
+    const now = new Date(nowMs);
+    // An unconfirmed dispatch can still be billed. Keep orphaned holds through this UTC budget period.
+    const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
     const reservationId = `rsv_${crypto.randomBytes(8).toString('hex')}`;
     // Atomic in the store (advisory lock in PostgreSQL): safe across concurrent calls, processes and restarts.
     const reservation = await this.rt.store.reserveUsageBudget({
@@ -213,19 +214,97 @@ export class TavilyIntegrationService {
       provider: 'tavily',
       reservationId,
       units: estimatedCredits,
-      monthlyLimit: budget.monthlyUnits,
-      monthKey: budget.monthKey,
-      ttlMs: TAVILY_RESERVATION_TTL_MS,
-      nowMs: this.rt.nowFn(),
+      monthlyLimit: this.monthlyLimit(),
+      monthKey: now.toISOString().slice(0, 7),
+      ttlMs: nextMonth - nowMs,
+      nowMs,
     });
     if (!reservation.ok) {
       throw new IntegrationHttpError({
-        message: `Orçamento mensal de créditos Tavily insuficiente (restam ${budget.remainingUnits}/${budget.monthlyUnits}; necessário ${estimatedCredits}). Nenhuma cobrança será feita.`,
+        message: `Orçamento mensal de créditos Tavily insuficiente (restam ${reservation.remainingUnits}/${this.monthlyLimit()}; necessário ${estimatedCredits}). Nenhuma cobrança será feita.`,
         status: 429,
         code: 'TAVILY_BUDGET_EXCEEDED',
       });
     }
     return reservationId;
+  }
+
+  /**
+   * A failure is ambiguous for billing when the request may already have reached Tavily:
+   * timeout, network drop or a 5xx/408 response. Such calls are conservatively counted as spent so
+   * repeated failures cannot bypass the monthly ceiling. Clear rejections before billing (auth,
+   * validation, rate limit, circuit open, revocation) are not charged.
+   */
+  private failureMayHaveConsumedCredits(err: unknown): boolean {
+    if (!(err instanceof IntegrationHttpError)) return false;
+    if (
+      err.code === 'UPSTREAM_TIMEOUT' ||
+      err.code === 'UPSTREAM_NETWORK' ||
+      err.code === 'UPSTREAM_ERROR' ||
+      err.code === 'TAVILY_REQUEST_FAILED'
+    ) {
+      return true;
+    }
+    return /^UPSTREAM_(408|5\d\d)$/.test(err.code);
+  }
+
+  private async releaseBudgetReservation(accountId: string, reservationId: string): Promise<void> {
+    await this.rt.store.releaseUsageBudget({ accountId, provider: 'tavily', reservationId }).catch(() => {});
+  }
+
+  /**
+   * Records the credits reported by a successful billed call before releasing its hold. Tavily owns
+   * this accounting instead of the generic HTTP client (which swallows ledger errors), so a failed
+   * write keeps the reservation until TTL rather than freeing budget the provider already spent.
+   */
+  private async commitSuccessfulReservation(accountId: string, reservationId: string, creditsUsed: number): Promise<void> {
+    try {
+      await this.rt.store.recordUsage({
+        accountId,
+        provider: 'tavily',
+        dateKey: new Date(this.rt.nowFn()).toISOString().slice(0, 10),
+        calls: 1,
+        units: creditsUsed,
+        costUsd: 0,
+      });
+    } catch {
+      throw new IntegrationHttpError({
+        message: 'A consulta ao Tavily foi concluída, mas não foi possível registrar o consumo no orçamento. A reserva de créditos permanece ativa até expirar para não liberar orçamento já utilizado.',
+        status: 503,
+        code: 'TAVILY_USAGE_RECORD_FAILED',
+      });
+    }
+    await this.releaseBudgetReservation(accountId, reservationId);
+  }
+
+  /**
+   * Settles the credit hold after a billed call fails. If the charge cannot be persisted, the
+   * reservation is deliberately kept until its TTL instead of freeing budget that may have been
+   * spent at the provider.
+   */
+  private async settleFailedReservation(
+    accountId: string,
+    reservationId: string,
+    estimatedCredits: number,
+    err: unknown,
+  ): Promise<void> {
+    if (!this.failureMayHaveConsumedCredits(err)) {
+      await this.releaseBudgetReservation(accountId, reservationId);
+      return;
+    }
+    try {
+      await this.rt.store.recordUsage({
+        accountId,
+        provider: 'tavily',
+        dateKey: new Date(this.rt.nowFn()).toISOString().slice(0, 10),
+        calls: 1,
+        units: estimatedCredits,
+        costUsd: 0,
+      });
+    } catch {
+      return;
+    }
+    await this.releaseBudgetReservation(accountId, reservationId);
   }
 
   private cacheGet<T>(key: string): T | null {
@@ -374,14 +453,23 @@ export class TavilyIntegrationService {
         },
         allowedHosts: TAVILY_HOSTS,
         timeoutMs: 25_000,
-        maxAttempts: 2,
+        // GET /usage is free and idempotent. Billed POSTs (/search, /extract) are dispatched at most
+        // once: retrying after an ambiguous failure could be charged twice by the provider.
+        maxAttempts: payload === undefined ? 2 : 1,
+        // Tavily records usage in this service, atomically with releasing the credit reservation.
+        recordUsage: false,
         usage: { calls: usageEstimate.calls ?? 1, units: usageEstimate.units, costUsd: 0 },
       });
       return res.data;
     } catch (err) {
       const code = err instanceof IntegrationHttpError ? err.code : 'TAVILY_REQUEST_FAILED';
       const nowIso = new Date(this.rt.nowFn()).toISOString();
-      const existing = await this.rt.store.getConnection(accountId, 'tavily');
+      let existing: IntegrationConnection | null = null;
+      try {
+        existing = await this.rt.store.getConnection(accountId, 'tavily');
+      } catch {
+        // A secondary read failure must not hide the original upstream outcome from budget settlement.
+      }
       // An in-flight call failing after disconnect must not overwrite the revocation tombstone.
       if (isProviderCredentialRevoked(existing)) {
         throw new IntegrationHttpError({ message: 'Tavily desconectado para esta conta; reconecte para usar.', status: 409, code: 'PROVIDER_REVOKED' });
@@ -452,7 +540,7 @@ export class TavilyIntegrationService {
       await this.callTavily(accountId, '/search', {}, { units: 1 }); // throws TAVILY_NOT_CONFIGURED consistently
     }
     const protectedQuery = protectTavilyQuery(params.query);
-    const cacheKey = sha256(JSON.stringify({ ...params, q: protectedQuery.queryHash }));
+    const cacheKey = sha256(JSON.stringify({ ...params, accountId, q: protectedQuery.queryHash }));
     const cached = this.cacheGet<Record<string, unknown>>(cacheKey);
     if (cached) {
       return { ...cached, cached: true, creditsUsed: 0, budget: await this.getBudget(accountId) };
@@ -475,14 +563,13 @@ export class TavilyIntegrationService {
         response_time?: number;
         usage?: { credits?: number };
       }>(accountId, '/search', requestBody, { units: estimatedCredits });
-    } finally {
-      await this.rt.store.releaseUsageBudget({ accountId, provider: 'tavily', reservationId }).catch(() => {});
+    } catch (err) {
+      await this.settleFailedReservation(accountId, reservationId, estimatedCredits, err);
+      throw err;
     }
     const successCredits = Number(data?.usage?.credits);
     const creditsUsed = Number.isFinite(successCredits) && successCredits > 0 ? successCredits : estimatedCredits;
-    if (creditsUsed !== estimatedCredits) {
-      await this.rt.store.recordUsage({ accountId, provider: 'tavily', dateKey: new Date(this.rt.nowFn()).toISOString().slice(0, 10), units: creditsUsed - estimatedCredits });
-    }
+    await this.commitSuccessfulReservation(accountId, reservationId, creditsUsed);
     await this.markConnected(accountId);
     const rawSources = Array.isArray(data?.results) ? data.results.map((r) => ({
       title: r.title,
@@ -588,7 +675,7 @@ export class TavilyIntegrationService {
       const protectedQ = protectTavilyQuery(input.query);
       query = protectedQ.query;
     }
-    const cacheKey = sha256(JSON.stringify({ urls, extractDepth, format, query: query ? sha256(query).slice(0, 16) : null }));
+    const cacheKey = sha256(JSON.stringify({ accountId, urls, extractDepth, format, query: query ? sha256(query).slice(0, 16) : null }));
     const cached = this.cacheGet<Record<string, unknown>>(cacheKey);
     if (cached) return { ...cached, cached: true, creditsUsed: 0, budget: await this.getBudget(accountId) };
     const costPerFive = extractDepth === 'advanced' ? 2 : 1;
@@ -611,10 +698,10 @@ export class TavilyIntegrationService {
         failed_results?: Array<Record<string, unknown>>;
         usage?: { credits?: number };
       }>(accountId, '/extract', body, { units: estimatedCredits });
-    } finally {
-      await this.rt.store.releaseUsageBudget({ accountId, provider: 'tavily', reservationId }).catch(() => {});
+    } catch (err) {
+      await this.settleFailedReservation(accountId, reservationId, estimatedCredits, err);
+      throw err;
     }
-    await this.markConnected(accountId);
     const results = (Array.isArray(data?.results) ? data.results : []).map((r) => {
       const url = canonicalUrl(String(r.url || '')) || String(r.url || '');
       return {
@@ -632,9 +719,8 @@ export class TavilyIntegrationService {
     const actualCredits = successCount > 0 ? Math.ceil(successCount / 5) * costPerFive : 0;
     const reported = Number(data?.usage?.credits);
     const creditsUsed = Number.isFinite(reported) && reported >= 0 ? reported : actualCredits;
-    if (creditsUsed !== estimatedCredits) {
-      await this.rt.store.recordUsage({ accountId, provider: 'tavily', dateKey: new Date(this.rt.nowFn()).toISOString().slice(0, 10), units: creditsUsed - estimatedCredits });
-    }
+    await this.commitSuccessfulReservation(accountId, reservationId, creditsUsed);
+    await this.markConnected(accountId);
     const nowIso = new Date(this.rt.nowFn()).toISOString();
     const budget = await this.getBudget(accountId);
     const result = {

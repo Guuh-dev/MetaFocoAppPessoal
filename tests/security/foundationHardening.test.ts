@@ -315,7 +315,7 @@ test('vault migrates legacy envelopes only through explicit legacy keys and fail
 });
 
 test('versioned migrations cover 3 and 5, normalize the known legacy checksum, and reject unknown divergence before DDL', async () => {
-  assert.deepEqual(V3_VERSIONED_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual(V3_VERSIONED_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6]);
   const migration3 = V3_VERSIONED_MIGRATIONS.find((migration) => migration.version === 3);
   assert.ok(migration3);
   assert.ok(migration3.legacyChecksums?.includes('333d194c4db32eca'));
@@ -323,9 +323,9 @@ test('versioned migrations cover 3 and 5, normalize the known legacy checksum, a
   const fresh = createMigrationFakePool();
   const freshRepo = new V3PostgresRepository(fresh.pool);
   const first = await freshRepo.migrateVersioned();
-  assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5]);
+  assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(first.normalizedVersions, []);
-  assert.equal(first.currentVersion, 5);
+  assert.equal(first.currentVersion, 6);
   for (const migration of V3_VERSIONED_MIGRATIONS) {
     assert.equal(fresh.migrated.get(migration.version)?.checksum, computeV3MigrationChecksum(migration));
   }
@@ -334,7 +334,8 @@ test('versioned migrations cover 3 and 5, normalize the known legacy checksum, a
   assert.deepEqual(second.normalizedVersions, []);
 
   const legacySeeded = V3_VERSIONED_MIGRATIONS
-    .filter((migration) => migration.version !== 3 && migration.version !== 5)
+    // Emulates a database that predates versions 5 and 6 (legacy migration 3 checksum included).
+    .filter((migration) => migration.version !== 3 && migration.version !== 5 && migration.version !== 6)
     .map((migration) => ({
       version: migration.version,
       name: migration.name,
@@ -344,10 +345,11 @@ test('versioned migrations cover 3 and 5, normalize the known legacy checksum, a
   const legacy = createMigrationFakePool(legacySeeded);
   const legacyRepo = new V3PostgresRepository(legacy.pool);
   const legacyRun = await legacyRepo.migrateVersioned();
-  assert.deepEqual(legacyRun.appliedVersions, [5]);
+  assert.deepEqual(legacyRun.appliedVersions, [5, 6]);
   assert.deepEqual(legacyRun.normalizedVersions, [3]);
   assert.equal(legacy.migrated.get(3)?.checksum, computeV3MigrationChecksum(migration3));
   assert.ok(legacy.ddl.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS orion_usage_ledger')));
+  assert.ok(legacy.ddl.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS integration_usage_reservations')));
   const legacySecond = await legacyRepo.migrateVersioned();
   assert.deepEqual(legacySecond.appliedVersions, []);
   assert.deepEqual(legacySecond.normalizedVersions, []);
@@ -379,8 +381,8 @@ test(
 
       const repo = new V3PostgresRepository(pool as unknown as PgPoolLike);
       const first = await repo.migrateVersioned();
-      assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5]);
-      assert.equal(first.currentVersion, 5);
+      assert.deepEqual(first.appliedVersions, [1, 2, 3, 4, 5, 6]);
+      assert.equal(first.currentVersion, 6);
 
       const tablesRes = await pool.query<{ tablename: string }>(
         `SELECT tablename FROM pg_tables WHERE schemaname = $1`,
@@ -397,6 +399,7 @@ test(
         'integration_items',
         'integration_actions',
         'v3_domain_records',
+        'integration_usage_reservations',
       ]) {
         assert.equal(tables.has(name), true, `missing table ${name}`);
       }
@@ -409,7 +412,7 @@ test(
       const applied = await pool.query<{ version: number; checksum: string }>(
         `SELECT version, checksum FROM v3_schema_migrations ORDER BY version`,
       );
-      assert.deepEqual(applied.rows.map((row) => Number(row.version)), [1, 2, 3, 4, 5]);
+      assert.deepEqual(applied.rows.map((row) => Number(row.version)), [1, 2, 3, 4, 5, 6]);
       for (const migration of V3_VERSIONED_MIGRATIONS) {
         assert.equal(
           applied.rows.find((row) => Number(row.version) === migration.version)?.checksum,

@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import { Pool } from 'pg';
 import { buildSafePgPoolConfig, type PgPoolLike } from '../mcp/pgBackend.ts';
-import { V3_VERSIONED_MIGRATIONS, withNeonRetry } from '../persistence/v3Schema.ts';
+import {
+  V3_INTEGRATION_USAGE_RESERVATIONS_STATEMENTS,
+  V3_VERSIONED_MIGRATIONS,
+  withNeonRetry,
+} from '../persistence/v3Schema.ts';
 import type {
   IntegrationAction,
   IntegrationAuditEntry,
@@ -103,22 +107,12 @@ export interface IntegrationStore {
 const INTEGRATION_SCHEMA = V3_VERSIONED_MIGRATIONS.find((m) => m.version === 4)?.statements ?? [];
 
 /**
- * Idempotent DDL applied on every PostgresIntegrationStore.init(). Kept separate from the
- * versioned v3 migrations so their checksums stay immutable.
+ * Same idempotent DDL as versioned migration 6 (`v3_integration_usage_reservations`), which is the
+ * canonical owner of the table. `init()` re-applies it as a no-op safety net for stores initialized
+ * without the v3 migration runner (tests, standalone tooling) and for databases that predate the
+ * versioned entry. Because every statement is `IF NOT EXISTS`, both paths converge without data loss.
  */
-const INTEGRATION_BUDGET_SCHEMA: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS integration_usage_reservations (
-    account_id TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    reservation_id TEXT NOT NULL,
-    units DOUBLE PRECISION NOT NULL DEFAULT 0,
-    expires_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (account_id, provider, reservation_id)
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_integration_usage_reservations_expiry
-    ON integration_usage_reservations (account_id, provider, expires_at)`,
-];
+const INTEGRATION_BUDGET_SCHEMA: readonly string[] = V3_INTEGRATION_USAGE_RESERVATIONS_STATEMENTS;
 
 export const MIN_INTEGRATION_TOKEN_KEY_LENGTH = 32;
 const VAULT_PLACEHOLDER_RE = /^<.*>$|^SET_IN_|^YOUR_|^REPLACE_ME/i;
