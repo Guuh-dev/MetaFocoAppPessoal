@@ -91,7 +91,29 @@ import {
 } from '../services/integrationsApi';
 import { getDevDashboard, type DevProject } from '../services/v3ApiClient';
 
-const PROVIDERS: IntegrationProvider[] = ['github', 'google_calendar', 'gmail', 'whatsapp', 'tavily'];
+const PROVIDERS: IntegrationProvider[] = ['github', 'gmail', 'whatsapp', 'tavily', 'google_calendar'];
+
+const OAUTH_ERROR_LABELS: Record<string, string> = {
+  access_denied: 'Consentimento cancelado na conta Google. Nenhuma permissão foi concedida.',
+  invalid_state: 'A validação de segurança da conexão expirou ou ficou inválida. Tente conectar novamente.',
+  state_expired: 'O tempo para concluir a autorização expirou. Inicie a conexão novamente.',
+  oauth_redirect_origin_not_allowed: 'Origem de redirecionamento OAuth não autorizada neste ambiente.',
+  token_exchange_failed: 'Não foi possível concluir a troca segura de credenciais com o Google.',
+  integration_vault_key_missing: 'Chave do cofre de integrações ausente neste ambiente.',
+  integration_vault_key_mismatch: 'Não foi possível abrir as credenciais salvas com a chave atual do cofre.',
+  integration_storage_requires_postgres: 'Armazenamento persistente PostgreSQL indisponível neste ambiente.',
+};
+
+function formatOAuthErrorCode(rawCode?: string | null): string {
+  const normalized = (rawCode || '').trim().toLowerCase();
+  if (!normalized) {
+    return 'Autorização não concluída. Tente conectar novamente.';
+  }
+  return (
+    OAUTH_ERROR_LABELS[normalized] ||
+    'Não foi possível concluir a autorização externa. Tente novamente em instantes.'
+  );
+}
 
 const PROVIDER_META: Record<IntegrationProvider, { label: string; icon: React.ReactNode; accentVar: string }> = {
   github: { label: 'GitHub', icon: <Github size={17} />, accentVar: 'var(--text-primary)' },
@@ -178,12 +200,11 @@ function zonedParts(iso: string, timeZone: string): { date: string; time: string
 function Card({ children, style, className = '' }: { children: React.ReactNode; style?: React.CSSProperties; className?: string }) {
   return (
     <div
-      className={className}
+      className={`meta-glass-card ${className}`}
       style={{
         backgroundColor: 'var(--bg-card)',
         border: '1px solid var(--border-subtle)',
         borderRadius: '20px',
-        boxShadow: '0 2px 12px rgba(0, 0, 0, 0.04)',
         ...style,
       }}
     >
@@ -203,10 +224,10 @@ function Btn({
   title?: string;
 }) {
   const styles: Record<string, React.CSSProperties> = {
-    primary: { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', border: '1px solid transparent' },
-    soft: { backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' },
-    danger: { backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)', border: '1px solid var(--border-subtle)' },
-    ghost: { backgroundColor: 'transparent', color: 'var(--accent)', border: '1px solid transparent' },
+    primary: { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', border: '1px solid transparent', outlineColor: 'var(--accent)' },
+    soft: { backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)', outlineColor: 'var(--accent)' },
+    danger: { backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)', border: '1px solid var(--border-subtle)', outlineColor: 'var(--accent)' },
+    ghost: { backgroundColor: 'transparent', color: 'var(--accent)', border: '1px solid transparent', outlineColor: 'var(--accent)' },
   };
   return (
     <button
@@ -214,7 +235,7 @@ function Btn({
       title={title}
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 disabled:opacity-45"
+      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-opacity hover:opacity-85 active:scale-[0.98] disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2"
       style={styles[variant]}
     >
       {children}
@@ -267,7 +288,7 @@ export const IntegrationHubPanel: React.FC = () => {
     return null;
   });
   const [oauthError] = useState<string | null>(() => (
-    initialParams.get('oauth') === 'error' ? `OAuth não concluído (${initialParams.get('code') || 'erro'}). Tente conectar novamente.` : null
+    initialParams.get('oauth') === 'error' ? formatOAuthErrorCode(initialParams.get('code')) : null
   ));
 
   // GitHub state
@@ -515,8 +536,8 @@ export const IntegrationHubPanel: React.FC = () => {
         </div>
 
         {oauthError && (
-          <div className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-center gap-2" style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}>
-            <AlertTriangle size={14} /> {oauthError}
+          <div role="alert" className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-center gap-2" style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}>
+            <AlertTriangle size={14} className="shrink-0" /> <span>{oauthError}</span>
           </div>
         )}
         {error && (
@@ -525,12 +546,16 @@ export const IntegrationHubPanel: React.FC = () => {
           </div>
         )}
         {feedback && (
-          <div className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-start gap-2" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>
+          <div role="status" className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-start gap-2" style={{ backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' }}>
             <CheckCircle2 size={14} className="shrink-0 mt-0.5" /><span>{feedback}</span>
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 mt-4">
+        <div
+          role="tablist"
+          aria-label="Provedores de integração"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 mt-4"
+        >
           {PROVIDERS.map((provider) => {
             const item = overview.find((o) => o.id === provider);
             const meta = PROVIDER_META[provider];
@@ -540,12 +565,15 @@ export const IntegrationHubPanel: React.FC = () => {
               <button
                 key={provider}
                 type="button"
+                role="tab"
+                aria-selected={selected}
                 onClick={() => { setActive(provider); setGmailThread(null); }}
                 data-testid={`integration-card-${provider}`}
-                className="text-left p-3.5 rounded-2xl transition-all active:scale-[0.99]"
+                className="text-left p-3.5 rounded-2xl transition-all active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
                   backgroundColor: selected ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
                   border: selected ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                  outlineColor: 'var(--accent)',
                   minHeight: '104px',
                 }}
               >
@@ -560,8 +588,8 @@ export const IntegrationHubPanel: React.FC = () => {
                 <p className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text-secondary)' }}>
                   {item?.connected ? `Sincronizado ${fmtDateTime(item.lastSyncAt)}` : item?.configured ? 'Pronto para conectar/sincronizar' : 'Configuração ou consentimento pendente'}
                 </p>
-                <div className="flex items-center justify-between mt-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>{item?.pendingActions ? `${item.pendingActions} aprovação(ões)` : 'Sem pendências'}</span>
+                <div className="flex items-center justify-between gap-1 mt-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  <span>{provider === 'github' ? 'Somente leitura' : provider === 'whatsapp' ? 'Cloud API oficial' : item?.pendingActions ? `${item.pendingActions} aprovação(ões)` : 'Sem pendências'}</span>
                   {selected && <span style={{ color: 'var(--accent)' }}>Aberto</span>}
                 </div>
               </button>
@@ -572,7 +600,9 @@ export const IntegrationHubPanel: React.FC = () => {
 
       {loading && overview.length === 0 ? (
         <Card className="p-8 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-          <Loader2 size={18} className="animate-spin inline mr-2" /> Carregando integrações…
+          <span role="status" aria-busy="true" className="inline-flex items-center gap-2">
+            <Loader2 size={18} className="animate-spin" /> Carregando integrações…
+          </span>
         </Card>
       ) : activeOverview ? (
         <div className="space-y-4">
