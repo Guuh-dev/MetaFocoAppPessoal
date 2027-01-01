@@ -119,10 +119,16 @@ test('token providers store write-only credentials in the encrypted vault and pr
   assert.equal(after?.credentials?.accessToken, secret, 'credentials preserved after status-only update');
   assert.equal(after?.status, 'connected');
 
-  // Disconnect removes the envelope and purges provider data.
+  // Disconnect wipes the envelope and leaves a secret-free revocation tombstone.
   await h.engine.disconnect(ACCOUNT, 'tavily');
-  const gone = await h.store.getConnection(ACCOUNT, 'tavily');
-  assert.equal(gone, null);
+  const tombstone = await h.store.getConnection(ACCOUNT, 'tavily');
+  assert.equal(tombstone?.status, 'revoked');
+  assert.equal(tombstone?.credentials, undefined);
+  assert.equal(tombstone?.settings?.credentialRevoked, true);
+  const rawAfterDisconnect = (h.store as unknown as { connections: Map<string, { credentialsEncrypted?: string }> })
+    .connections.get(`${ACCOUNT}::tavily`);
+  assert.equal(rawAfterDisconnect?.credentialsEncrypted, undefined, 'sealed envelope is removed on disconnect');
+  assert.equal(JSON.stringify(tombstone).includes(secret), false);
 });
 
 test('credential validation rejects empty, whitespace and OAuth-only providers', async () => {

@@ -27,6 +27,39 @@ export interface ListActionsFilter {
   limit?: number;
 }
 
+export interface BudgetReservationInput {
+  accountId: string;
+  provider: IntegrationProvider;
+  reservationId: string;
+  units: number;
+  /** Monthly ceiling for this account/provider. Enforced atomically with used + active reservations. */
+  monthlyLimit: number;
+  /** YYYY-MM, matching the date_key prefix used by usage rows. */
+  monthKey: string;
+  /** Reservations older than this are ignored and cleaned up, so a crashed process cannot leak budget forever. */
+  ttlMs: number;
+  nowMs: number;
+}
+
+export interface BudgetReservationResult {
+  ok: boolean;
+  usedUnits: number;
+  reservedUnits: number;
+  remainingUnits: number;
+}
+
+/**
+ * Disconnect leaves a persistent tombstone (status 'revoked' + settings.credentialRevoked).
+ * While it exists, credential resolvers must ignore both the vault and any environment fallback
+ * for this account/provider, so revocation is effective and survives restarts.
+ * Saving a new credential (or a fresh OAuth connection) replaces the tombstone and clears it.
+ */
+export function isProviderCredentialRevoked(
+  connection: Pick<IntegrationConnection, 'status' | 'settings'> | null | undefined,
+): boolean {
+  return Boolean(connection && (connection.status === 'revoked' || connection.settings?.credentialRevoked === true));
+}
+
 export interface IntegrationStore {
   init(): Promise<void>;
   close(): Promise<void>;
@@ -53,6 +86,13 @@ export interface IntegrationStore {
     costUsd?: number;
   }): Promise<void>;
   getUsage(accountId: string, provider: IntegrationProvider, filter: { dateKey?: string; monthKey?: string }): Promise<IntegrationUsage[]>;
+  /**
+   * Atomically checks used + active reservations + units against the monthly limit and records a
+   * short-lived reservation. Must be safe under concurrency within and across processes.
+   */
+  reserveUsageBudget(input: BudgetReservationInput): Promise<BudgetReservationResult>;
+  /** Releases a reservation; missing/already-expired reservations are a no-op. */
+  releaseUsageBudget(input: { accountId: string; provider: IntegrationProvider; reservationId: string }): Promise<void>;
   saveOAuthState(record: OAuthStateRecord): Promise<void>;
   consumeOAuthState(state: string): Promise<OAuthStateRecord | null>;
   admitWebhook(provider: IntegrationProvider, deliveryId: string): Promise<boolean>;
@@ -61,6 +101,24 @@ export interface IntegrationStore {
 }
 
 const INTEGRATION_SCHEMA = V3_VERSIONED_MIGRATIONS.find((m) => m.version === 4)?.statements ?? [];
+
+/**
+ * Idempotent DDL applied on every PostgresIntegrationStore.init(). Kept separate from the
+ * versioned v3 migrations so their checksums stay immutable.
+ */
+const INTEGRATION_BUDGET_SCHEMA: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS integration_usage_reservations (
+    account_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    reservation_id TEXT NOT NULL,
+    units DOUBLE PRECISION NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (account_id, provider, reservation_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_integration_usage_reservations_expiry
+    ON integration_usage_reservations (account_id, provider, expires_at)`,
+];
 
 export const MIN_INTEGRATION_TOKEN_KEY_LENGTH = 32;
 const VAULT_PLACEHOLDER_RE = /^<.*>$|^SET_IN_|^YOUR_|^REPLACE_ME/i;
@@ -180,6 +238,7 @@ export class InMemoryIntegrationStore implements IntegrationStore {
   private actions = new Map<string, IntegrationAction>();
   private audits: IntegrationAuditEntry[] = [];
   private usage = new Map<string, IntegrationUsage>();
+  private budgetReservations = new Map<string, { accountId: string; provider: IntegrationProvider; reservationId: string; units: number; expiresAtMs: number }>();
   private oauthStates = new Map<string, OAuthStateRecord>();
   private webhookDeliveries = new Set<string>();
   private readonly vaultKey?: Buffer;
@@ -356,6 +415,37 @@ export class InMemoryIntegrationStore implements IntegrationStore {
       .map(clone);
   }
 
+  async reserveUsageBudget(input: BudgetReservationInput): Promise<BudgetReservationResult> {
+    const key = `${input.accountId}::${input.provider}`;
+    for (const [reservationKey, reservation] of [...this.budgetReservations.entries()]) {
+      if (reservation.accountId === input.accountId && reservation.provider === input.provider && reservation.expiresAtMs <= input.nowMs) {
+        this.budgetReservations.delete(reservationKey);
+      }
+    }
+    const usedUnits = [...this.usage.values()]
+      .filter((u) => u.accountId === input.accountId && u.provider === input.provider && u.dateKey.startsWith(`${input.monthKey}-`))
+      .reduce((sum, u) => sum + u.units, 0);
+    const reservedUnits = [...this.budgetReservations.values()]
+      .filter((r) => r.accountId === input.accountId && r.provider === input.provider && r.expiresAtMs > input.nowMs)
+      .reduce((sum, r) => sum + r.units, 0);
+    const remainingUnits = Math.max(0, input.monthlyLimit - usedUnits - reservedUnits);
+    if (input.units > remainingUnits) {
+      return { ok: false, usedUnits, reservedUnits, remainingUnits };
+    }
+    this.budgetReservations.set(`${key}::${input.reservationId}`, {
+      accountId: input.accountId,
+      provider: input.provider,
+      reservationId: input.reservationId,
+      units: input.units,
+      expiresAtMs: input.nowMs + Math.max(1, input.ttlMs),
+    });
+    return { ok: true, usedUnits, reservedUnits: reservedUnits + input.units, remainingUnits: Math.max(0, remainingUnits - input.units) };
+  }
+
+  async releaseUsageBudget(input: { accountId: string; provider: IntegrationProvider; reservationId: string }): Promise<void> {
+    this.budgetReservations.delete(`${input.accountId}::${input.provider}::${input.reservationId}`);
+  }
+
   async saveOAuthState(record: OAuthStateRecord): Promise<void> {
     this.oauthStates.set(record.state, clone(record));
   }
@@ -386,6 +476,9 @@ export class InMemoryIntegrationStore implements IntegrationStore {
     for (const key of [...this.oauthStates.keys()]) {
       const state = this.oauthStates.get(key);
       if (state && state.accountId === accountId && state.provider === provider) this.oauthStates.delete(key);
+    }
+    for (const [key, reservation] of [...this.budgetReservations.entries()]) {
+      if (reservation.accountId === accountId && reservation.provider === provider) this.budgetReservations.delete(key);
     }
   }
 }
@@ -465,6 +558,9 @@ export class PostgresIntegrationStore implements IntegrationStore {
 
   async init(): Promise<void> {
     for (const statement of INTEGRATION_SCHEMA) {
+      await withNeonRetry(() => this.pool.query(statement));
+    }
+    for (const statement of INTEGRATION_BUDGET_SCHEMA) {
       await withNeonRetry(() => this.pool.query(statement));
     }
     await this.migrateLegacyVaultEnvelopes();
@@ -946,6 +1042,66 @@ export class PostgresIntegrationStore implements IntegrationStore {
     });
   }
 
+  async reserveUsageBudget(input: BudgetReservationInput): Promise<BudgetReservationResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Serialises budget decisions per account+provider across every process sharing this database.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`integration_budget:${input.accountId}:${input.provider}`]);
+      const nowIso = new Date(input.nowMs).toISOString();
+      await client.query(
+        `DELETE FROM integration_usage_reservations
+         WHERE account_id = $1 AND provider = $2 AND expires_at <= $3`,
+        [input.accountId, input.provider, nowIso],
+      );
+      const usedRes = await client.query<{ units: string | number | null }>(
+        `SELECT COALESCE(SUM(units), 0)::text AS units FROM integration_usage
+         WHERE account_id = $1 AND provider = $2 AND date_key LIKE $3`,
+        [input.accountId, input.provider, `${input.monthKey}-%`],
+      );
+      const reservedRes = await client.query<{ units: string | number | null }>(
+        `SELECT COALESCE(SUM(units), 0)::text AS units FROM integration_usage_reservations
+         WHERE account_id = $1 AND provider = $2 AND expires_at > $3`,
+        [input.accountId, input.provider, nowIso],
+      );
+      const usedUnits = Number(usedRes.rows[0]?.units ?? 0) || 0;
+      const reservedUnits = Number(reservedRes.rows[0]?.units ?? 0) || 0;
+      const remainingUnits = Math.max(0, input.monthlyLimit - usedUnits - reservedUnits);
+      if (input.units > remainingUnits) {
+        await client.query('ROLLBACK');
+        return { ok: false, usedUnits, reservedUnits, remainingUnits };
+      }
+      const expiresAt = new Date(input.nowMs + Math.max(1, input.ttlMs)).toISOString();
+      await client.query(
+        `INSERT INTO integration_usage_reservations (account_id, provider, reservation_id, units, expires_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,NOW())
+         ON CONFLICT (account_id, provider, reservation_id) DO UPDATE SET units = EXCLUDED.units, expires_at = EXCLUDED.expires_at`,
+        [input.accountId, input.provider, input.reservationId, input.units, expiresAt],
+      );
+      await client.query('COMMIT');
+      return {
+        ok: true,
+        usedUnits,
+        reservedUnits: reservedUnits + input.units,
+        remainingUnits: Math.max(0, remainingUnits - input.units),
+      };
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { /* connection may already be gone */ }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async releaseUsageBudget(input: { accountId: string; provider: IntegrationProvider; reservationId: string }): Promise<void> {
+    await withNeonRetry(() =>
+      this.pool.query(
+        `DELETE FROM integration_usage_reservations WHERE account_id = $1 AND provider = $2 AND reservation_id = $3`,
+        [input.accountId, input.provider, input.reservationId],
+      ),
+    );
+  }
+
   async saveOAuthState(record: OAuthStateRecord): Promise<void> {
     await withNeonRetry(() =>
       this.pool.query(
@@ -1005,6 +1161,7 @@ export class PostgresIntegrationStore implements IntegrationStore {
     await withNeonRetry(() => this.pool.query(`DELETE FROM integration_sync_state WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
     await withNeonRetry(() => this.pool.query(`DELETE FROM integration_items WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
     await withNeonRetry(() => this.pool.query(`DELETE FROM integration_oauth_states WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
+    await withNeonRetry(() => this.pool.query(`DELETE FROM integration_usage_reservations WHERE account_id = $1 AND provider = $2`, [accountId, provider]));
   }
 }
 

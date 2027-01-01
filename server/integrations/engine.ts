@@ -25,6 +25,7 @@ import {
 import {
   createIntegrationStore,
   IntegrationVaultError,
+  isProviderCredentialRevoked,
   type IntegrationStore,
 } from './engineStore.ts';
 import {
@@ -381,6 +382,10 @@ export class IntegrationsEngine {
     const nowMs = this.nowFn();
     const granted = parseGrantedScopes(token.scope, record.scopes);
     const refreshToken = token.refresh_token?.trim() || existing?.credentials?.refreshToken;
+    // A fresh OAuth consent lifts any previous account-level revocation tombstone.
+    const freshSettings: Record<string, unknown> = { ...(existing?.settings ?? {}) };
+    delete freshSettings.credentialRevoked;
+    delete freshSettings.credentialRevokedAt;
     const connection: IntegrationConnection = {
       accountId: record.accountId,
       provider: record.provider,
@@ -397,7 +402,7 @@ export class IntegrationsEngine {
         grantedScopes: granted.join(' '),
       },
       tokenExpiresAt: new Date(nowMs + Math.max(30, (token.expires_in ?? 3600) - 30) * 1000).toISOString(),
-      settings: existing?.settings ?? {},
+      settings: freshSettings,
       lastError: undefined,
       lastErrorCode: undefined,
       createdAt: existing?.createdAt || new Date(nowMs).toISOString(),
@@ -456,6 +461,10 @@ export class IntegrationsEngine {
       : provider === 'whatsapp'
         ? ['whatsapp_business_messaging', 'whatsapp_business_management']
         : ['api_key'];
+    // A fresh credential lifts a previous account-level revocation.
+    const nextSettings: Record<string, unknown> = { ...(existing?.settings ?? {}) };
+    delete nextSettings.credentialRevoked;
+    delete nextSettings.credentialRevokedAt;
     await this.store.saveConnection({
       accountId,
       provider,
@@ -464,7 +473,7 @@ export class IntegrationsEngine {
       externalAccountLabel: label,
       scopes: existing?.scopes?.length ? existing.scopes : defaultScopes,
       credentials: { accessToken: credential, tokenType: provider === 'tavily' ? 'api_key' : 'bearer' },
-      settings: { ...(existing?.settings ?? {}), credentialSource: 'vault', credentialUpdatedAt: nowIso },
+      settings: { ...nextSettings, credentialSource: 'vault', credentialUpdatedAt: nowIso },
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     });
@@ -488,8 +497,24 @@ export class IntegrationsEngine {
       await this.store.updateAction({ ...action, status: 'rejected', decidedAt: nowIso, error: 'provider_disconnected' });
     }
     await this.store.purgeProviderData(accountId, provider);
+    // Removes the sealed envelope (and OAuth state) for good.
     await this.store.deleteConnection(accountId, provider);
-    await this.audit(accountId, provider, 'disconnected', 'ok', `revoked=${revoked}; pending_actions_rejected=${pending.length}`);
+    // Persists an account-level revocation tombstone without any secret. Credential resolvers must
+    // ignore both the vault and environment fallbacks while it exists, so disconnecting really
+    // revokes access for this account even when a deploy env var is still configured, and across
+    // restarts. Only saving a new credential (or a fresh OAuth consent) lifts it.
+    const tombstoneAt = new Date(this.nowFn()).toISOString();
+    await this.store.saveConnection({
+      accountId,
+      provider,
+      status: 'revoked',
+      authKind: conn?.authKind ?? (provider === 'whatsapp' ? 'webhook' : provider === 'gmail' || provider === 'google_calendar' ? 'oauth2' : 'token'),
+      scopes: [],
+      settings: { credentialRevoked: true, credentialRevokedAt: tombstoneAt, credentialSource: 'revoked' },
+      createdAt: conn?.createdAt || tombstoneAt,
+      updatedAt: tombstoneAt,
+    });
+    await this.audit(accountId, provider, 'disconnected', 'ok', `revoked=${revoked}; pending_actions_rejected=${pending.length}; env_fallback=suppressed`);
     return { ok: true, provider, revoked };
   }
 
@@ -505,9 +530,10 @@ export class IntegrationsEngine {
       else if (provider === 'whatsapp') partial = await this.whatsapp.getOverview(accountId);
       else partial = await this.tavily.getOverview(accountId);
       const missingConfig = partial.missingConfig ?? requiredEnvMissing(this.env, provider);
-      const configured = partial.configured ?? missingConfig.length === 0;
-      const connected = partial.connected ?? conn?.status === 'connected';
-      const status = partial.status ?? (connected ? 'connected' : configured ? 'configured' : 'blocked');
+      const revoked = isProviderCredentialRevoked(conn);
+      const configured = revoked ? false : (partial.configured ?? missingConfig.length === 0);
+      const connected = revoked ? false : (partial.connected ?? conn?.status === 'connected');
+      const status = revoked ? 'revoked' : (partial.status ?? (connected ? 'connected' : configured ? 'configured' : 'blocked'));
       const scopes = partial.scopes ?? (provider === 'github'
         ? ['metadata:read', 'contents:read', 'issues:read', 'pull_requests:read', 'actions:read']
         : provider === 'whatsapp'

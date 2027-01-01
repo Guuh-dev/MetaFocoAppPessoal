@@ -12,11 +12,14 @@ import type {
   IntegrationOverview,
 } from './engineTypes.ts';
 import { IntegrationHttpError } from './httpClient.ts';
+import { isProviderCredentialRevoked } from './engineStore.ts';
 import type { IntegrationRuntime } from './integrationContext.ts';
 
 const TAVILY_HOSTS = ['api.tavily.com'];
 const CACHE_TTL_MS = 15 * 60_000;
 const MAX_CACHE_ENTRIES = 100;
+/** A crashed process stops renewing its reservations; they expire after this window. */
+const TAVILY_RESERVATION_TTL_MS = 180_000;
 
 interface CacheEntry<T> {
   value: T;
@@ -129,14 +132,6 @@ export class TavilyIntegrationService {
   constructor(private readonly rt: IntegrationRuntime) {}
 
   private readonly minuteHits = new Map<string, number[]>();
-  /** Credits reserved by in-flight calls, so concurrent requests cannot overspend the monthly cap. */
-  private readonly reservedCredits = new Map<string, number>();
-
-  private releaseBudget(accountId: string, credits: number): void {
-    const next = (this.reservedCredits.get(accountId) ?? 0) - credits;
-    if (next > 0) this.reservedCredits.set(accountId, next);
-    else this.reservedCredits.delete(accountId);
-  }
 
   private maxCallsPerMinute(): number {
     const raw = Number(envValue(this.rt.env, 'TAVILY_MAX_CALLS_PER_MINUTE') || INTEGRATION_LIMITS.TAVILY_DEFAULT_MAX_CALLS_PER_MINUTE);
@@ -148,6 +143,8 @@ export class TavilyIntegrationService {
     // The vault credential (AES-256-GCM under INTEGRATION_TOKEN_KEY) takes precedence over deploy env.
     try {
       const conn = await this.rt.store.getConnection(accountId, 'tavily');
+      // Account-level revocation suppresses both the vault (already deleted) and the env fallback.
+      if (isProviderCredentialRevoked(conn)) return { key: '', source: 'none' };
       const vaultKey = (conn?.credentials?.accessToken || '').trim();
       if (vaultKey) return { key: vaultKey, source: 'vault' };
     } catch {
@@ -207,19 +204,28 @@ export class TavilyIntegrationService {
     };
   }
 
-  private async ensureBudget(accountId: string, estimatedCredits: number): Promise<void> {
+  private async ensureBudget(accountId: string, estimatedCredits: number): Promise<string> {
     const budget = await this.getBudget(accountId);
-    const reserved = this.reservedCredits.get(accountId) ?? 0;
-    const available = Math.max(0, budget.remainingUnits - reserved);
-    if (estimatedCredits > available) {
+    const reservationId = `rsv_${crypto.randomBytes(8).toString('hex')}`;
+    // Atomic in the store (advisory lock in PostgreSQL): safe across concurrent calls, processes and restarts.
+    const reservation = await this.rt.store.reserveUsageBudget({
+      accountId,
+      provider: 'tavily',
+      reservationId,
+      units: estimatedCredits,
+      monthlyLimit: budget.monthlyUnits,
+      monthKey: budget.monthKey,
+      ttlMs: TAVILY_RESERVATION_TTL_MS,
+      nowMs: this.rt.nowFn(),
+    });
+    if (!reservation.ok) {
       throw new IntegrationHttpError({
         message: `Orçamento mensal de créditos Tavily insuficiente (restam ${budget.remainingUnits}/${budget.monthlyUnits}; necessário ${estimatedCredits}). Nenhuma cobrança será feita.`,
         status: 429,
         code: 'TAVILY_BUDGET_EXCEEDED',
       });
     }
-    // Reserve synchronously right after the check (no await between) so parallel calls queue against the same cap.
-    this.reservedCredits.set(accountId, reserved + estimatedCredits);
+    return reservationId;
   }
 
   private cacheGet<T>(key: string): T | null {
@@ -376,6 +382,10 @@ export class TavilyIntegrationService {
       const code = err instanceof IntegrationHttpError ? err.code : 'TAVILY_REQUEST_FAILED';
       const nowIso = new Date(this.rt.nowFn()).toISOString();
       const existing = await this.rt.store.getConnection(accountId, 'tavily');
+      // An in-flight call failing after disconnect must not overwrite the revocation tombstone.
+      if (isProviderCredentialRevoked(existing)) {
+        throw new IntegrationHttpError({ message: 'Tavily desconectado para esta conta; reconecte para usar.', status: 409, code: 'PROVIDER_REVOKED' });
+      }
       if (err instanceof IntegrationHttpError && (err.upstreamStatus === 401 || err.upstreamStatus === 403)) {
         await this.rt.store.saveConnection({
           accountId,
@@ -384,7 +394,7 @@ export class TavilyIntegrationService {
           authKind: 'token',
           externalAccountLabel: existing?.externalAccountLabel || 'Tavily API',
           scopes: ['api_key'],
-          settings: {},
+          settings: { ...(existing?.settings ?? {}) },
           lastError: 'Chave Tavily recusada pelo provedor. Configure uma chave nova válida.',
           lastErrorCode: 'TAVILY_AUTH_FAILED',
           createdAt: existing?.createdAt || nowIso,
@@ -407,6 +417,8 @@ export class TavilyIntegrationService {
   private async markConnected(accountId: string): Promise<void> {
     const nowIso = new Date(this.rt.nowFn()).toISOString();
     const existing = await this.rt.store.getConnection(accountId, 'tavily');
+    // An in-flight call finishing after disconnect must never resurrect a revoked account.
+    if (isProviderCredentialRevoked(existing)) return;
     const connection: IntegrationConnection = {
       accountId,
       provider: 'tavily',
@@ -414,7 +426,7 @@ export class TavilyIntegrationService {
       authKind: 'token',
       externalAccountLabel: existing?.externalAccountLabel || 'Tavily API',
       scopes: ['api_key'],
-      settings: {},
+      settings: { ...(existing?.settings ?? {}) },
       lastSyncAt: nowIso,
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
@@ -446,7 +458,7 @@ export class TavilyIntegrationService {
       return { ...cached, cached: true, creditsUsed: 0, budget: await this.getBudget(accountId) };
     }
     const estimatedCredits = params.searchDepth === 'advanced' ? 2 : 1;
-    await this.ensureBudget(accountId, estimatedCredits);
+    const reservationId = await this.ensureBudget(accountId, estimatedCredits);
     const requestBody = this.buildSearchBody(params);
     let data: {
       query?: string;
@@ -464,7 +476,7 @@ export class TavilyIntegrationService {
         usage?: { credits?: number };
       }>(accountId, '/search', requestBody, { units: estimatedCredits });
     } finally {
-      this.releaseBudget(accountId, estimatedCredits);
+      await this.rt.store.releaseUsageBudget({ accountId, provider: 'tavily', reservationId }).catch(() => {});
     }
     const successCredits = Number(data?.usage?.credits);
     const creditsUsed = Number.isFinite(successCredits) && successCredits > 0 ? successCredits : estimatedCredits;
@@ -581,7 +593,7 @@ export class TavilyIntegrationService {
     if (cached) return { ...cached, cached: true, creditsUsed: 0, budget: await this.getBudget(accountId) };
     const costPerFive = extractDepth === 'advanced' ? 2 : 1;
     const estimatedCredits = Math.ceil(urls.length / 5) * costPerFive;
-    await this.ensureBudget(accountId, estimatedCredits);
+    const reservationId = await this.ensureBudget(accountId, estimatedCredits);
     const body: Record<string, unknown> = { urls, extract_depth: extractDepth, format, include_images: false };
     if (query) {
       body.query = query;
@@ -600,7 +612,7 @@ export class TavilyIntegrationService {
         usage?: { credits?: number };
       }>(accountId, '/extract', body, { units: estimatedCredits });
     } finally {
-      this.releaseBudget(accountId, estimatedCredits);
+      await this.rt.store.releaseUsageBudget({ accountId, provider: 'tavily', reservationId }).catch(() => {});
     }
     await this.markConnected(accountId);
     const results = (Array.isArray(data?.results) ? data.results : []).map((r) => {

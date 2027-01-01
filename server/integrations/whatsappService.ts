@@ -11,6 +11,7 @@ import type {
   IntegrationOverview,
 } from './engineTypes.ts';
 import { IntegrationHttpError } from './httpClient.ts';
+import { isProviderCredentialRevoked } from './engineStore.ts';
 import type { IntegrationRuntime } from './integrationContext.ts';
 
 const GRAPH_HOSTS = ['graph.facebook.com'];
@@ -84,6 +85,8 @@ export class WhatsAppIntegrationService {
   private async resolveAccessToken(accountId: string): Promise<{ token: string; source: 'vault' | 'env' | 'none' }> {
     try {
       const conn = await this.rt.store.getConnection(accountId, 'whatsapp');
+      // Account-level revocation suppresses both the vault (already deleted) and the env fallback.
+      if (isProviderCredentialRevoked(conn)) return { token: '', source: 'none' };
       const vaultToken = (conn?.credentials?.accessToken || '').trim();
       if (vaultToken) return { token: vaultToken, source: 'vault' };
     } catch {
@@ -213,6 +216,10 @@ export class WhatsAppIntegrationService {
         `/${encodeURIComponent(cfg.phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating,platform_type,code_verification_status`,
       );
       const existing = await this.rt.store.getConnection(accountId, 'whatsapp');
+      // An in-flight validation finishing after disconnect must never resurrect a revoked account.
+      if (isProviderCredentialRevoked(existing)) {
+        throw new IntegrationHttpError({ message: 'Conta desconectada durante a validação; reconecte para usar o WhatsApp.', status: 409, code: 'PROVIDER_REVOKED' });
+      }
       await this.rt.store.saveConnection({
         accountId,
         provider: 'whatsapp',
@@ -229,7 +236,12 @@ export class WhatsAppIntegrationService {
       await this.rt.audit(accountId, 'whatsapp', 'account_verified', 'ok', 'Cloud API phone number validado');
       return { ok: true, provider: 'whatsapp' as const, verifiedName: safeText(data.verified_name, 80), displayPhoneNumber: safeText(data.display_phone_number, 40), qualityRating: data.quality_rating || null };
     } catch (err) {
+      if (err instanceof IntegrationHttpError && err.code === 'PROVIDER_REVOKED') throw err;
       const existing = await this.rt.store.getConnection(accountId, 'whatsapp');
+      // Do not overwrite a revocation tombstone with an error state from an in-flight call.
+      if (isProviderCredentialRevoked(existing)) {
+        throw new IntegrationHttpError({ message: 'Conta desconectada durante a validação; reconecte para usar o WhatsApp.', status: 409, code: 'PROVIDER_REVOKED' });
+      }
       await this.rt.store.saveConnection({
         accountId,
         provider: 'whatsapp',

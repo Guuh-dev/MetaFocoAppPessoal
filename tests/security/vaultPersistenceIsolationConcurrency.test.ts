@@ -39,8 +39,10 @@ function createVaultPgPool() {
   const audits: Array<Record<string, unknown>> = [];
   const usage = new Map<string, Record<string, unknown>>();
   let rotates = 0;
-  const pool = {
-    async query(text: string, values: unknown[] = []) {
+  const reservations = new Map<string, { account_id: string; provider: string; reservation_id: string; units: number; expires_at: number }>();
+  let txTail: Promise<void> = Promise.resolve();
+  const exec = async (text: string, values: unknown[] = []) => {
+    {
       const sql = text.replace(/\s+/g, ' ').trim();
       if (/^(CREATE|ALTER)/i.test(sql)) return { rows: [], rowCount: 0 };
       if (sql.startsWith('SELECT version, name, checksum FROM v3_schema_migrations')) return { rows: [], rowCount: 0 };
@@ -104,7 +106,7 @@ function createVaultPgPool() {
         const rows = audits.filter((a) => a.account_id === accountId).slice(0, Number(limit)).map((a) => ({ ...a }));
         return { rows, rowCount: rows.length };
       }
-      if (sql.startsWith('INSERT INTO integration_usage')) {
+      if (sql.startsWith('INSERT INTO integration_usage (')) {
         const [accountId, provider, dateKey, calls, units, costUsd] = values;
         const key = `${String(accountId)}::${String(provider)}::${String(dateKey)}`;
         const prev = usage.get(key) ?? { account_id: accountId, provider, date_key: dateKey, calls: 0, units: 0, cost_usd: 0 };
@@ -127,9 +129,82 @@ function createVaultPgPool() {
         }
         return { rows: rows.map((r) => ({ ...r })), rowCount: rows.length };
       }
+      if (sql.startsWith('DELETE FROM integration_usage_reservations WHERE account_id = $1 AND provider = $2 AND expires_at <= $3')) {
+        const [accountId, provider, cutoffIso] = values as [string, string, string];
+        const cutoff = Date.parse(cutoffIso);
+        let deleted = 0;
+        for (const [key, r] of [...reservations.entries()]) {
+          if (r.account_id === accountId && r.provider === provider && r.expires_at <= cutoff) { reservations.delete(key); deleted += 1; }
+        }
+        return { rows: [], rowCount: deleted };
+      }
+      if (sql.startsWith('SELECT COALESCE(SUM(units), 0)::text AS units FROM integration_usage WHERE')) {
+        const [accountId, provider, prefix] = values as [string, string, string];
+        const total = [...usage.values()]
+          .filter((r) => r.account_id === accountId && r.provider === provider && String(r.date_key).startsWith(prefix.replace(/%$/, '')))
+          .reduce((sum, r) => sum + Number(r.units || 0), 0);
+        return { rows: [{ units: String(total) }], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT COALESCE(SUM(units), 0)::text AS units FROM integration_usage_reservations WHERE')) {
+        const [accountId, provider, nowIso] = values as [string, string, string];
+        const nowMs = Date.parse(nowIso);
+        const total = [...reservations.values()]
+          .filter((r) => r.account_id === accountId && r.provider === provider && r.expires_at > nowMs)
+          .reduce((sum, r) => sum + r.units, 0);
+        return { rows: [{ units: String(total) }], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO integration_usage_reservations')) {
+        const [accountId, provider, reservationId, units, expiresAtIso] = values as [string, string, string, number, string];
+        reservations.set(`${accountId}::${provider}::${reservationId}`, {
+          account_id: accountId, provider, reservation_id: reservationId, units: Number(units), expires_at: Date.parse(expiresAtIso),
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM integration_usage_reservations WHERE account_id = $1 AND provider = $2 AND reservation_id = $3')) {
+        const [accountId, provider, reservationId] = values as [string, string, string];
+        const existed = reservations.delete(`${accountId}::${provider}::${reservationId}`);
+        return { rows: [], rowCount: existed ? 1 : 0 };
+      }
+      if (sql.startsWith('DELETE FROM integration_usage_reservations WHERE account_id = $1 AND provider = $2')) {
+        const [accountId, provider] = values as [string, string];
+        for (const [key, r] of [...reservations.entries()]) {
+          if (r.account_id === accountId && r.provider === provider) reservations.delete(key);
+        }
+        return { rows: [], rowCount: 1 };
+      }
       return { rows: [], rowCount: 0 };
+    }
+  };
+  const pool = {
+    async query(text: string, values: unknown[] = []) {
+      return exec(text, values);
     },
-    async connect() { return { query: pool.query, release() {} }; },
+    async connect() {
+      let releaseLock: (() => void) | null = null;
+      let inTx = false;
+      const client = {
+        async query(text: string, values: unknown[] = []) {
+          const sql = text.replace(/\s+/g, ' ').trim();
+          if (sql === 'BEGIN') {
+            // Emulates pg_advisory_xact_lock serialisation: one transaction at a time.
+            const previous = txTail;
+            txTail = new Promise<void>((resolve) => { releaseLock = resolve; });
+            await previous;
+            inTx = true;
+            return { rows: [], rowCount: 0 };
+          }
+          if (sql === 'COMMIT' || sql === 'ROLLBACK') {
+            if (inTx) { inTx = false; const release = releaseLock; releaseLock = null; release?.(); }
+            return { rows: [], rowCount: 0 };
+          }
+          return exec(text, values);
+        },
+        release() {
+          if (inTx) { inTx = false; const release = releaseLock; releaseLock = null; release?.(); }
+        },
+      };
+      return client;
+    },
     async end() {},
   };
   return {
@@ -137,6 +212,7 @@ function createVaultPgPool() {
     connections,
     audits,
     usage,
+    reservations,
     get rotates() { return rotates; },
   };
 }
@@ -305,7 +381,10 @@ test('vault credentials are isolated per account: no cross-account read, audit o
   await h.engine.disconnect('owner-a', 'tavily');
   const afterDisconnectA = await h.engine.getOverview('owner-a');
   assert.equal(afterDisconnectA.integrations.find((i) => i.id === 'tavily')?.configured, false);
-  assert.equal(await h.store.getConnection('owner-a', 'tavily'), null);
+  assert.equal(afterDisconnectA.integrations.find((i) => i.id === 'tavily')?.status, 'revoked');
+  const tombstoneA = await h.store.getConnection('owner-a', 'tavily');
+  assert.equal(tombstoneA?.status, 'revoked');
+  assert.equal(tombstoneA?.credentials, undefined);
   assert.equal((await h.store.listItems('owner-a', 'tavily', { limit: 50 })).length, 0);
   const stillB = await h.engine.getOverview('owner-b');
   assert.equal(stillB.integrations.find((i) => i.id === 'tavily')?.configured, true);
@@ -430,4 +509,201 @@ test('Tavily concurrent requests respect the per-minute cap and mixed search/ext
   assert.equal(mixedRejected.length, 1);
   assert.equal((mixedRejected[0].reason as { code?: string }).code, 'TAVILY_BUDGET_EXCEEDED');
   assert.equal((await mixed.engine.tavily.getBudget('owner-a')).usedUnits, 3);
+});
+
+function pgEngine(pg: ReturnType<typeof createVaultPgPool>, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch, nowMs: number) {
+  const store = new PostgresIntegrationStore({ pool: pg.pool, vaultKey: KEY_A });
+  const engine = new IntegrationsEngine({
+    env,
+    store,
+    fetchImpl,
+    nowFn: () => nowMs,
+    sleepFn: async () => {},
+    devAccessor: memoryAccessor<DevStoreState>({ projects: [], tasks: [], aiSessions: [] }),
+    businessAccessor: memoryAccessor<BusinessStoreState>({ leads: [], offers: [], subscriptions: [], syncedFinanceKeys: [] }),
+  });
+  return { store, engine };
+}
+
+test('disconnect is effective and persistent per account: env fallback is suppressed after revocation, across restarts, without affecting other accounts', async () => {
+  const pg = createVaultPgPool();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://staging.example.test',
+    TAVILY_INTEGRATION_API_KEY: 'tvly-env-fallback-key-0123456789',
+    TAVILY_MAX_CALLS_PER_MINUTE: '50',
+    TAVILY_MONTHLY_CREDIT_BUDGET: '50',
+    WHATSAPP_PHONE_NUMBER_ID: '1234567890',
+    WHATSAPP_BUSINESS_ACCOUNT_ID: '999000111',
+    WHATSAPP_APP_SECRET: 'app-secret-test',
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'verify-token-test',
+    WHATSAPP_CLOUD_ACCESS_TOKEN: 'EAAG-env-whatsapp-token-0123456789',
+  };
+  const nowMs = Date.parse('2026-12-10T12:00:00.000Z');
+  const authHeaders: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    authHeaders.push(new Headers(init?.headers).get('authorization') || '');
+    if (url.endsWith('/search')) {
+      const body = JSON.parse(String(init?.body)) as { query: string };
+      return jsonResponse({ query: body.query, results: [{ title: 'Doc', url: 'https://docs.example.com/a', content: 'ok', score: 0.9 }], usage: { credits: 1 } });
+    }
+    if (url.includes('graph.facebook.com')) {
+      return jsonResponse({ verified_name: 'WA', display_phone_number: '+55 11 90000-0000' });
+    }
+    return jsonResponse({ error: 'unexpected', url }, 599);
+  }) as typeof fetch;
+  const boot = async () => {
+    const { store, engine } = pgEngine(pg, env, fetchImpl, nowMs);
+    await store.init();
+    await engine.init();
+    return { store, engine };
+  };
+
+  // Baseline: the deploy env credentials authenticate before any revocation.
+  const processA = await boot();
+  await processA.engine.tavily.search('owner-a', { query: 'antes da revogacao a' });
+  await processA.engine.tavily.search('owner-b', { query: 'antes da revogacao b' });
+  assert.deepEqual(authHeaders, ['Bearer tvly-env-fallback-key-0123456789', 'Bearer tvly-env-fallback-key-0123456789']);
+
+  // Revoke Tavily and WhatsApp for owner-a only.
+  await processA.engine.disconnect('owner-a', 'tavily');
+  await processA.engine.disconnect('owner-a', 'whatsapp');
+  assert.equal(authHeaders.length, 2, 'disconnect never calls the provider');
+
+  // Same process: env fallback is suppressed for owner-a and no authenticated request leaves the server.
+  await assert.rejects(
+    () => processA.engine.tavily.search('owner-a', { query: 'depois da revogacao' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_NOT_CONFIGURED',
+  );
+  await assert.rejects(
+    () => processA.engine.whatsapp.refreshAccount('owner-a'),
+    (err: unknown) => (err as { code?: string }).code === 'WHATSAPP_NOT_CONFIGURED',
+  );
+  assert.equal(authHeaders.length, 2, 'no authenticated provider call after revocation');
+
+  // Simulated restart: a brand-new process/store over the same database still honours the revocation.
+  const processB = await boot();
+  await assert.rejects(
+    () => processB.engine.tavily.search('owner-a', { query: 'apos reinicio' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_NOT_CONFIGURED',
+  );
+  await assert.rejects(
+    () => processB.engine.whatsapp.refreshAccount('owner-a'),
+    (err: unknown) => (err as { code?: string }).code === 'WHATSAPP_NOT_CONFIGURED',
+  );
+  assert.equal(authHeaders.length, 2);
+  const overviewA = await processB.engine.getOverview('owner-a');
+  const tavilyA = overviewA.integrations.find((i) => i.id === 'tavily')!;
+  const whatsappA = overviewA.integrations.find((i) => i.id === 'whatsapp')!;
+  assert.equal(tavilyA.status, 'revoked');
+  assert.equal(tavilyA.configured, false);
+  assert.equal(tavilyA.connected, false);
+  assert.equal(whatsappA.status, 'revoked');
+  assert.equal(whatsappA.configured, false);
+  assert.equal(whatsappA.connected, false);
+
+  // Another account is unaffected by owner-a's revocation and keeps using the env credential.
+  await processB.engine.tavily.search('owner-b', { query: 'outra conta segue' });
+  await processB.engine.whatsapp.refreshAccount('owner-b');
+  assert.equal(authHeaders[2], 'Bearer tvly-env-fallback-key-0123456789');
+  assert.equal(authHeaders[3], 'Bearer EAAG-env-whatsapp-token-0123456789');
+
+  // The tombstone holds no secret and the sealed envelope is gone.
+  const tombstoneRow = pg.connections.get('owner-a::tavily');
+  assert.equal(tombstoneRow?.status, 'revoked');
+  assert.equal(tombstoneRow?.credentials_encrypted, null);
+  assert.equal(String(tombstoneRow?.settings_json).includes('tvly-'), false);
+
+  // Saving a new vault credential lifts the revocation and takes precedence over the env key.
+  await processB.engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-new-vault-key-0123456789' });
+  const afterSave = await processB.engine.getOverview('owner-a');
+  assert.equal(afterSave.integrations.find((i) => i.id === 'tavily')?.status, 'configured');
+  await processB.engine.tavily.search('owner-a', { query: 'reconectado' });
+  assert.equal(authHeaders[authHeaders.length - 1], 'Bearer tvly-new-vault-key-0123456789');
+});
+
+test('Tavily budget is enforced across processes and restarts via persisted atomic reservations, and stale reservations expire', async () => {
+  const pg = createVaultPgPool();
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    APP_URL: 'https://staging.example.test',
+    TAVILY_MAX_CALLS_PER_MINUTE: '50',
+    TAVILY_MONTHLY_CREDIT_BUDGET: '3',
+  };
+  const nowMs = Date.parse('2026-12-10T12:00:00.000Z');
+  let providerCalls = 0;
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    providerCalls += 1;
+    const body = JSON.parse(String(init?.body)) as { query: string };
+    return jsonResponse({
+      query: body.query,
+      results: [{ title: 'Doc', url: `https://docs.example.com/${encodeURIComponent(body.query)}`, content: 'ok', score: 0.9 }],
+      usage: { credits: 1 },
+    });
+  }) as typeof fetch;
+  const boot = async () => {
+    const { store, engine } = pgEngine(pg, env, fetchImpl, nowMs);
+    await store.init();
+    await engine.init();
+    return { store, engine };
+  };
+  const a = await boot();
+  const b = await boot();
+
+  // Credential written by process A is decrypted and used by process B from the shared PostgreSQL.
+  await a.engine.saveProviderCredential('owner-a', 'tavily', { credential: 'tvly-shared-across-processes-01234567' });
+  assert.equal((await b.engine.getOverview('owner-a')).integrations.find((i) => i.id === 'tavily')?.configured, true);
+
+  // 8 simultaneous searches split across two processes share one monthly ceiling of 3 credits.
+  const results = await Promise.allSettled([
+    ...Array.from({ length: 4 }, (_, i) => a.engine.tavily.search('owner-a', { query: `proc a ${i}` })),
+    ...Array.from({ length: 4 }, (_, i) => b.engine.tavily.search('owner-a', { query: `proc b ${i}` })),
+  ]);
+  const fulfilled = results.filter((r) => r.status === 'fulfilled').length;
+  const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  assert.equal(fulfilled, 3, 'both processes share the same monthly ceiling');
+  assert.equal(rejected.length, 5);
+  assert.equal(rejected.every((r) => (r.reason as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED'), true);
+  assert.equal(providerCalls, 3);
+  assert.equal(pg.reservations.size, 0, 'completed calls release their reservations');
+  assert.equal((await a.engine.tavily.getBudget('owner-a')).usedUnits, 3);
+  assert.equal((await b.engine.tavily.getBudget('owner-a')).usedUnits, 3);
+
+  // Restart: a third process sees the persisted usage and cannot spend more this month.
+  const c = await boot();
+  await assert.rejects(
+    () => c.engine.tavily.search('owner-a', { query: 'apos reinicio' }),
+    (err: unknown) => (err as { code?: string }).code === 'TAVILY_BUDGET_EXCEEDED',
+  );
+  assert.equal(providerCalls, 3);
+
+  // A reservation left behind by a crashed process blocks spend until its TTL, then expires.
+  const stale = await boot();
+  const reserved = await stale.store.reserveUsageBudget({
+    accountId: 'owner-b', provider: 'tavily', reservationId: 'crashed-process', units: 3,
+    monthlyLimit: 3, monthKey: '2026-12', ttlMs: 180_000, nowMs,
+  });
+  assert.equal(reserved.ok, true);
+  assert.equal(reserved.reservedUnits, 3);
+  assert.equal(reserved.remainingUnits, 0);
+  const blocked = await stale.store.reserveUsageBudget({
+    accountId: 'owner-b', provider: 'tavily', reservationId: 'attempt-while-held', units: 1,
+    monthlyLimit: 3, monthKey: '2026-12', ttlMs: 180_000, nowMs: nowMs + 1_000,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reservedUnits, 3);
+  const afterTtl = await stale.store.reserveUsageBudget({
+    accountId: 'owner-b', provider: 'tavily', reservationId: 'attempt-after-ttl', units: 1,
+    monthlyLimit: 3, monthKey: '2026-12', ttlMs: 180_000, nowMs: nowMs + 181_000,
+  });
+  assert.equal(afterTtl.ok, true);
+  assert.equal(afterTtl.reservedUnits, 1);
+  await stale.store.releaseUsageBudget({ accountId: 'owner-b', provider: 'tavily', reservationId: 'attempt-after-ttl' });
+  const freed = await stale.store.reserveUsageBudget({
+    accountId: 'owner-b', provider: 'tavily', reservationId: 'attempt-freed', units: 3,
+    monthlyLimit: 3, monthKey: '2026-12', ttlMs: 180_000, nowMs: nowMs + 182_000,
+  });
+  assert.equal(freed.ok, true);
 });
