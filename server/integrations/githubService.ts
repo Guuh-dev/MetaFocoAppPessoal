@@ -7,6 +7,7 @@ import type {
 import { INTEGRATION_LIMITS, PROVIDER_CATALOG, envValue } from './catalog.ts';
 import { IntegrationHttpError, type IntegrationHttpResponse } from './httpClient.ts';
 import type { IntegrationRuntime } from './integrationContext.ts';
+import { isProviderCredentialRevoked } from './engineStore.ts';
 
 const GITHUB_HOSTS = ['api.github.com'];
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -58,6 +59,33 @@ function parseLinkNext(linkHeader: string | null): string | null {
   return null;
 }
 
+export const GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY =
+  'query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){contributionsCollection(from:$from,to:$to){contributionCalendar{totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}}}}';
+
+const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+/**
+ * Only the single fixed contributions query with strictly typed variables is permitted.
+ * Arbitrary GraphQL strings are rejected outright so no mutation, subscription, or mixed
+ * operation (with whitespace, comments, semicolons, or commas) can ever reach GitHub.
+ */
+export function isAllowedContributionsGraphqlBody(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const record = body as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.some((k) => k !== 'query' && k !== 'variables')) return false;
+  if (record.query !== GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY) return false;
+  if (!record.variables || typeof record.variables !== 'object' || Array.isArray(record.variables)) return false;
+  const vars = record.variables as Record<string, unknown>;
+  const varKeys = Object.keys(vars);
+  if (varKeys.length !== 3 || !varKeys.every((k) => k === 'login' || k === 'from' || k === 'to')) return false;
+  if (typeof vars.login !== 'string' || !GITHUB_LOGIN_RE.test(vars.login)) return false;
+  if (typeof vars.from !== 'string' || !ISO_UTC_RE.test(vars.from) || Number.isNaN(Date.parse(vars.from))) return false;
+  if (typeof vars.to !== 'string' || !ISO_UTC_RE.test(vars.to) || Number.isNaN(Date.parse(vars.to))) return false;
+  return true;
+}
+
 export class GitHubIntegrationService {
   constructor(private readonly rt: IntegrationRuntime) {}
 
@@ -66,6 +94,8 @@ export class GitHubIntegrationService {
     connection?: IntegrationConnection | null,
   ): Promise<{ token: string; source: 'vault' | 'env' | 'anonymous' }> {
     const conn = connection === undefined ? await this.rt.store.getConnection(accountId, 'github') : connection;
+    // Respect persistent disconnect tombstones: do not fall back to env token after revocation.
+    if (isProviderCredentialRevoked(conn)) return { token: '', source: 'anonymous' };
     const vaultToken = typeof conn?.credentials?.accessToken === 'string' ? conn.credentials.accessToken.trim() : '';
     if (vaultToken) return { token: vaultToken, source: 'vault' };
     // Deliberately does NOT fall back to legacy GITHUB_TOKEN/GITHUB_OTA_TOKEN (previously exposed).
@@ -140,6 +170,7 @@ export class GitHubIntegrationService {
         repositoryProjects: repoProjects,
         authMode: hasToken ? 'fine_grained_token_read_only' : 'anonymous_public_only',
         credentialSource: resolved.source,
+        readOnly: true,
         username: this.username(),
         rateLimit: syncMeta?.metadata?.rateLimit ?? null,
       },
@@ -201,6 +232,15 @@ export class GitHubIntegrationService {
     pathOrUrl: string,
     options: { etag?: string; method?: string; body?: unknown; acceptedStatuses?: number[] } = {},
   ): Promise<IntegrationHttpResponse<T>> {
+    const method = (options.method || 'GET').toUpperCase();
+    const isAllowedGraphqlRead = method === 'POST' && pathOrUrl === '/graphql' && isAllowedContributionsGraphqlBody(options.body);
+    if (method !== 'GET' && !isAllowedGraphqlRead) {
+      throw new IntegrationHttpError({
+        message: 'Integração GitHub é estritamente somente leitura.',
+        status: 405,
+        code: 'GITHUB_READ_ONLY_VIOLATION',
+      });
+    }
     const url = pathOrUrl.startsWith('https://') ? pathOrUrl : `https://api.github.com${pathOrUrl}`;
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
@@ -216,7 +256,7 @@ export class GitHubIntegrationService {
         provider: 'github',
         url,
         init: {
-          method: options.method || 'GET',
+          method,
           headers,
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
         },
@@ -550,7 +590,7 @@ export class GitHubIntegrationService {
         try {
           const to = new Date(nowMs).toISOString();
           const from = new Date(nowMs - 364 * 24 * 60 * 60 * 1000).toISOString();
-          const query = `query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){contributionsCollection(from:$from,to:$to){contributionCalendar{totalContributions weeks{contributionDays{date contributionCount contributionLevel}}}}}}`;
+          const query = GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY;
           const gql = await this.request<{
             data?: { user?: { contributionsCollection?: { contributionCalendar?: { totalContributions?: number; weeks?: Array<{ contributionDays?: Array<{ date?: string; contributionCount?: number; contributionLevel?: string }> }> } } } };
             errors?: Array<{ message?: string }>;
@@ -670,7 +710,9 @@ export class GitHubIntegrationService {
 
   async getOverviewData(accountId: string) {
     const conn = await this.rt.store.getConnection(accountId, 'github');
-    const [repoItems, commitItems, issueItems, prItems, runItems, releaseItems, contributionItems] = await Promise.all([
+    const [resolved, authorizedRepos, repoItems, commitItems, issueItems, prItems, runItems, releaseItems, contributionItems] = await Promise.all([
+      this.resolveToken(accountId, conn),
+      this.authorizedRepos(accountId, conn),
       this.itemsOfType(accountId, 'github_repo'),
       this.itemsOfType(accountId, 'github_commit'),
       this.itemsOfType(accountId, 'github_issue'),
@@ -710,8 +752,10 @@ export class GitHubIntegrationService {
             note: 'Contribuições (heatmap) exigem GraphQL autenticado. Commits recentes abaixo vêm do REST e não equivalem a contribuições.',
           },
       settings: conn?.settings ?? {},
-      authMode: (await this.resolveToken(accountId, conn)).token ? 'token' : 'anonymous',
-      credentialSource: (await this.resolveToken(accountId, conn)).source,
+      authorizedRepos,
+      readOnly: true,
+      authMode: resolved.token ? 'token' : 'anonymous',
+      credentialSource: resolved.source,
     };
   }
 

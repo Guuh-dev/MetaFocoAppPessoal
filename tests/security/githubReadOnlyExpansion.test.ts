@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import test from 'node:test';
 import { IntegrationsEngine } from '../../server/integrations/engine.ts';
 import { InMemoryIntegrationStore } from '../../server/integrations/engineStore.ts';
+import { GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY } from '../../server/integrations/githubService.ts';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -162,5 +163,154 @@ test('github resolves vault token before env, reports credentialSource, and neve
   const audit = await engine.store.listAudit('owner-1', 20);
   assert.ok(!JSON.stringify(audit).includes(vaultSecret));
   assert.ok(!JSON.stringify(audit).includes(envSecret));
+});
+
+test('github getOverviewData exposes authorizedRepos and readOnly contract without duplicating token lookup', async () => {
+  const engine = createHarness(
+    { GITHUB_INTEGRATION_REPOS: 'Guuh-dev/MetaFocoAppPessoal' },
+    async () => jsonResponse([]),
+  );
+  await engine.init();
+
+  const data = await engine.github.getOverviewData('owner-1');
+  assert.equal(data.ok, true);
+  assert.equal(data.readOnly, true);
+  assert.deepEqual(data.authorizedRepos, ['Guuh-dev/MetaFocoAppPessoal']);
+  assert.equal(data.authMode, 'anonymous');
+  assert.equal(data.credentialSource, 'anonymous');
+});
+
+test('github rejects qualifier-only search and non-GET REST writes', async () => {
+  let called = false;
+  const engine = createHarness(
+    {
+      GITHUB_INTEGRATION_REPOS: 'Guuh-dev/MetaFocoAppPessoal',
+      GITHUB_INTEGRATION_TOKEN: 'ghp_test_read_only_placeholder',
+    },
+    async () => {
+      called = true;
+      return jsonResponse({});
+    },
+  );
+  await engine.init();
+
+  await assert.rejects(
+    () => engine.github.searchCodeAndDocs('owner-1', {
+      repo: 'Guuh-dev/MetaFocoAppPessoal',
+      query: 'repo:other/private org:evil',
+    }),
+    (err: { code?: string; status?: number }) => err.code === 'INVALID_SEARCH_QUERY' && err.status === 400,
+  );
+
+  const rawRequest = (engine.github as unknown as {
+    request: (accountId: string, path: string, opts?: { method?: string }) => Promise<unknown>;
+  }).request.bind(engine.github);
+
+  await assert.rejects(
+    () => rawRequest('owner-1', '/repos/Guuh-dev/MetaFocoAppPessoal/issues', { method: 'POST' }),
+    (err: { code?: string; status?: number }) => err.code === 'GITHUB_READ_ONLY_VIOLATION' && err.status === 405,
+  );
+  assert.equal(called, false);
+});
+
+test('github POST /graphql allows only the fixed contributions query with strict variables', async () => {
+  const calls: string[] = [];
+  const engine = createHarness(
+    {
+      GITHUB_INTEGRATION_REPOS: 'Guuh-dev/MetaFocoAppPessoal',
+      GITHUB_INTEGRATION_TOKEN: 'ghp_test_read_only_placeholder',
+    },
+    async (input) => {
+      calls.push(String(input));
+      return jsonResponse({ data: { user: { contributionsCollection: null } } });
+    },
+  );
+  await engine.init();
+
+  const rawRequest = (engine.github as unknown as {
+    request: (accountId: string, path: string, opts?: { method?: string; body?: unknown }) => Promise<unknown>;
+  }).request.bind(engine.github);
+
+  const validVars = {
+    login: 'Guuh-dev',
+    from: '2026-01-01T00:00:00.000Z',
+    to: '2026-12-31T00:00:00.000Z',
+  };
+
+  const blockedBodies: unknown[] = [
+    { query: 'mutation { createIssue(input:{}) { id } }' },
+    { query: 'query { viewer { login } } mutation { closeIssue { id } }' },
+    { query: 'query { viewer { login } },mutation { closeIssue { id } }' },
+    { query: 'query { viewer { login } }; mutation { closeIssue { id } }' },
+    { query: 'query { viewer { login } } # comment\nmutation { closeIssue { id } }' },
+    { query: `${GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY},mutation{x}`, variables: validVars },
+    { query: 'subscription { repoUpdated { id } }' },
+    { query: '{ viewer { login } }' },
+    { query: GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY, variables: { ...validVars, extra: '1' } },
+    { query: GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY, variables: { ...validVars, login: 'bad login!' } },
+    { query: GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY, variables: { ...validVars, from: 'not-a-date' } },
+    { query: GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY, variables: validVars, operationName: 'Other' },
+    {},
+  ];
+
+  for (const body of blockedBodies) {
+    await assert.rejects(
+      () => rawRequest('owner-1', '/graphql', { method: 'POST', body }),
+      (err: { code?: string; status?: number }) => err.code === 'GITHUB_READ_ONLY_VIOLATION' && err.status === 405,
+    );
+  }
+  assert.equal(calls.length, 0);
+
+  await rawRequest('owner-1', '/graphql', {
+    method: 'POST',
+    body: { query: GITHUB_CONTRIBUTIONS_GRAPHQL_QUERY, variables: validVars },
+  });
+  assert.equal(calls.length, 1);
+});
+
+test('github disconnect blocks env token fallback until a new vault credential is saved', async () => {
+  const envSecret = 'github_pat_env_should_not_be_used_after_revoke';
+  const newVaultSecret = 'github_pat_reconnected_vault_secret_987654';
+  const seenAuth: string[] = [];
+  const engine = createHarness(
+    {
+      GITHUB_INTEGRATION_REPOS: 'Guuh-dev/MetaFocoAppPessoal',
+      GITHUB_INTEGRATION_TOKEN: envSecret,
+    },
+    async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      seenAuth.push(headers.get('authorization') || '');
+      return jsonResponse([
+        { name: 'recovery/v3-termux-qa', protected: false, commit: { sha: 'abc123' } },
+      ]);
+    },
+  );
+  await engine.init();
+
+  const beforeOverview = await engine.github.getOverview('owner-1');
+  assert.equal((beforeOverview.settingsSummary as Record<string, unknown>).credentialSource, 'env');
+
+  await engine.disconnect('owner-1', 'github');
+
+  const revokedOverview = await engine.github.getOverview('owner-1');
+  assert.equal((revokedOverview.settingsSummary as Record<string, unknown>).credentialSource, 'anonymous');
+
+  const engineOverview = await engine.getOverview('owner-1');
+  const ghOverview = engineOverview.integrations.find((p) => p.id === 'github');
+  assert.equal(ghOverview?.status, 'revoked');
+  assert.equal(ghOverview?.configured, false);
+  assert.equal(ghOverview?.connected, false);
+
+  // Public read still works anonymously without sending the env token.
+  await engine.github.listBranches('owner-1', 'Guuh-dev/MetaFocoAppPessoal', 5);
+  assert.equal(seenAuth[0], '');
+
+  // Saving a new vault credential clears the tombstone and restores token auth.
+  await engine.saveProviderCredential('owner-1', 'github', { credential: newVaultSecret });
+  const restoredOverview = await engine.github.getOverview('owner-1');
+  assert.equal((restoredOverview.settingsSummary as Record<string, unknown>).credentialSource, 'vault');
+
+  await engine.github.listBranches('owner-1', 'Guuh-dev/MetaFocoAppPessoal', 5);
+  assert.equal(seenAuth[1], `Bearer ${newVaultSecret}`);
 });
 
