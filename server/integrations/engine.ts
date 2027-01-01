@@ -39,7 +39,9 @@ import {
   exchangeGoogleAuthorizationCode,
   fetchGoogleUserInfo,
   getIntegrationGoogleConfig,
+  parseExplicitScopes,
   parseGrantedScopes,
+  validateStrictScopes,
   refreshGoogleAccessToken,
   resolveIntegrationOAuthRedirectUri,
   revokeGoogleToken,
@@ -203,6 +205,21 @@ export class IntegrationsEngine {
         code: 'GOOGLE_NOT_CONNECTED',
       });
     }
+    if (provider === 'gmail' && connection.settings?.oauthLevel === 'gmail_read') {
+      const readScopes = GOOGLE_LEVEL_SCOPES.gmail_read;
+      const storedCheck = validateStrictScopes(connection.scopes, readScopes);
+      const tokenScopeCheck = connection.credentials?.grantedScopes
+        ? validateStrictScopes(parseExplicitScopes(connection.credentials.grantedScopes), readScopes)
+        : storedCheck;
+      if (!storedCheck.ok || !tokenScopeCheck.ok) {
+        await this.audit(accountId, provider, 'token_scope_rejected', 'blocked', 'escopos Gmail fora do modo gmail_read');
+        throw new IntegrationHttpError({
+          message: 'A conexão Gmail em modo somente leitura possui escopos inválidos ou excessivos. Desconecte e reconecte apenas com gmail.readonly.',
+          status: 403,
+          code: 'OAUTH_SCOPE_NOT_ALLOWED',
+        });
+      }
+    }
     if (requiredScopes.length > 0) {
       const missing = requiredScopes.filter((scope) => !connection.scopes.includes(scope));
       if (missing.length > 0) {
@@ -234,16 +251,35 @@ export class IntegrationsEngine {
         clientSecret: cfg.clientSecret,
         refreshToken,
       });
-      const nextScopes = refreshed.scope ? parseGrantedScopes(refreshed.scope, connection.scopes) : connection.scopes;
+      const isStrictGmailRead = provider === 'gmail' && connection.settings?.oauthLevel === 'gmail_read';
+      let nextScopes: string[];
+      if (isStrictGmailRead) {
+        const readScopes = GOOGLE_LEVEL_SCOPES.gmail_read;
+        const refreshedScopes = parseExplicitScopes(refreshed.scope);
+        const check = validateStrictScopes(refreshedScopes, readScopes);
+        if (!check.ok) {
+          await this.audit(accountId, provider, 'token_refresh', 'blocked', `escopos recusados no refresh gmail_read=${check.reason}`);
+          throw new IntegrationHttpError({
+            message: 'O token renovado do Gmail trouxe escopos inválidos ou excessivos para o modo gmail_read. Reconecte apenas com gmail.readonly.',
+            status: 403,
+            code: 'OAUTH_SCOPE_NOT_ALLOWED',
+          });
+        }
+        nextScopes = check.scopes;
+      } else {
+        const refreshedOrExisting = refreshed.scope ? parseGrantedScopes(refreshed.scope, connection.scopes) : connection.scopes;
+        nextScopes = Array.from(new Set([...connection.scopes, ...refreshedOrExisting]));
+      }
       const nextConnection: IntegrationConnection = {
         ...connection,
         status: 'connected',
-        scopes: Array.from(new Set([...connection.scopes, ...nextScopes])),
+        scopes: nextScopes,
         credentials: {
           ...connection.credentials,
           accessToken: refreshed.access_token,
           refreshToken: refreshed.refresh_token?.trim() || refreshToken,
           tokenType: refreshed.token_type || connection.credentials?.tokenType || 'Bearer',
+          ...(isStrictGmailRead ? { grantedScopes: nextScopes.join(' ') } : {}),
         },
         tokenExpiresAt: new Date(now + Math.max(30, (refreshed.expires_in ?? 3600) - 30) * 1000).toISOString(),
         lastError: undefined,
@@ -328,6 +364,7 @@ export class IntegrationsEngine {
       scopes,
       state,
       codeChallenge,
+      includeGrantedScopes: level !== 'gmail_read',
     });
     await this.audit(accountId, provider, 'oauth_start', 'ok', `nível=${level}; escopos=${scopes.length}`);
     return {
@@ -377,15 +414,46 @@ export class IntegrationsEngine {
       redirectUri: record.redirectUri,
       codeVerifier: record.codeVerifier,
     });
-    const user = await fetchGoogleUserInfo({ fetchImpl: this.fetchImpl, accessToken: token.access_token });
+    const isStrictGmailRead = record.provider === 'gmail' && record.level === 'gmail_read';
     const existing = await this.store.getConnection(record.accountId, record.provider);
     const nowMs = this.nowFn();
-    const granted = parseGrantedScopes(token.scope, record.scopes);
-    const refreshToken = token.refresh_token?.trim() || existing?.credentials?.refreshToken;
+    let granted: string[];
+    if (isStrictGmailRead) {
+      const explicitScopes = parseExplicitScopes(token.scope);
+      const check = validateStrictScopes(explicitScopes, GOOGLE_LEVEL_SCOPES.gmail_read);
+      if (!check.ok) {
+        await this.audit(
+          record.accountId,
+          record.provider,
+          'oauth_callback',
+          'blocked',
+          `nível=gmail_read; escopos rejeitados (${check.reason}); total=${explicitScopes.length}`,
+        );
+        throw new IntegrationHttpError({
+          message: check.reason === 'missing_required'
+            ? 'O Google não confirmou o escopo gmail.readonly necessário. Nenhuma credencial foi salva.'
+            : 'O Google concedeu escopos desconhecidos ou além de gmail.readonly. Nenhuma credencial foi salva; revogue o acesso anterior e reconecte.',
+          status: 403,
+          code: check.reason === 'missing_required' ? 'OAUTH_SCOPE_MISSING' : 'OAUTH_SCOPE_NOT_ALLOWED',
+        });
+      }
+      granted = check.scopes;
+    } else {
+      granted = parseGrantedScopes(token.scope, record.scopes);
+    }
+    const user = await fetchGoogleUserInfo({ fetchImpl: this.fetchImpl, accessToken: token.access_token });
+    // Only a refresh token from this consent is bound to the newly verified read-only grant.
+    const refreshToken = token.refresh_token?.trim()
+      || (isStrictGmailRead ? undefined : existing?.credentials?.refreshToken);
     // A fresh OAuth consent lifts any previous account-level revocation tombstone.
     const freshSettings: Record<string, unknown> = { ...(existing?.settings ?? {}) };
     delete freshSettings.credentialRevoked;
     delete freshSettings.credentialRevokedAt;
+    if (isStrictGmailRead) {
+      freshSettings.oauthLevel = 'gmail_read';
+    } else if (record.provider === 'gmail') {
+      freshSettings.oauthLevel = record.level;
+    }
     const connection: IntegrationConnection = {
       accountId: record.accountId,
       provider: record.provider,
@@ -393,8 +461,10 @@ export class IntegrationsEngine {
       authKind: 'oauth2',
       externalAccountId: user?.sub || existing?.externalAccountId,
       externalAccountLabel: user?.email || existing?.externalAccountLabel,
-      // Preserve previously granted scopes when doing incremental consent.
-      scopes: Array.from(new Set([...(existing?.scopes ?? []), ...granted])),
+      // gmail_read replaces scopes strictly; never accumulate old send/modify permissions.
+      scopes: isStrictGmailRead
+        ? [...granted]
+        : Array.from(new Set([...(existing?.scopes ?? []), ...granted])),
       credentials: {
         accessToken: token.access_token,
         ...(refreshToken ? { refreshToken } : {}),

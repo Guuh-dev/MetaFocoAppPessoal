@@ -75,6 +75,7 @@ export function buildGoogleOAuthUrl(params: {
   scopes: string[];
   state: string;
   codeChallenge: string;
+  includeGrantedScopes?: boolean;
 }): string {
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id', params.clientId);
@@ -87,7 +88,7 @@ export function buildGoogleOAuthUrl(params: {
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('access_type', 'offline');
   url.searchParams.set('prompt', 'consent');
-  url.searchParams.set('include_granted_scopes', 'true');
+  url.searchParams.set('include_granted_scopes', params.includeGrantedScopes ? 'true' : 'false');
   return url.toString();
 }
 
@@ -231,6 +232,31 @@ export function parseGrantedScopes(raw: string | undefined, fallback: string[]):
   return parsed.length > 0 ? parsed : [...fallback];
 }
 
+export function parseExplicitScopes(raw: string | undefined): string[] {
+  return Array.from(new Set(String(raw || '').split(/\s+/).map((s) => s.trim()).filter(Boolean)));
+}
+
+/**
+ * Validates that a set of scopes matches the strict read-only contract without
+ * unknown, missing, or broader permissions. Never includes token values in errors.
+ */
+export function validateStrictScopes(
+  grantedScopes: string[],
+  allowedScopes: string[],
+): { ok: true; scopes: string[] } | { ok: false; reason: 'missing_required' | 'excessive_or_unknown'; unexpected: string[]; missing: string[] } {
+  const uniqueGranted = Array.from(new Set(grantedScopes.map((s) => s.trim()).filter(Boolean)));
+  const allowedSet = new Set(allowedScopes);
+  const unexpected = uniqueGranted.filter((s) => !allowedSet.has(s));
+  if (unexpected.length > 0) {
+    return { ok: false, reason: 'excessive_or_unknown', unexpected, missing: [] };
+  }
+  const missing = allowedScopes.filter((s) => !uniqueGranted.includes(s));
+  if (missing.length > 0) {
+    return { ok: false, reason: 'missing_required', unexpected: [], missing };
+  }
+  return { ok: true, scopes: uniqueGranted };
+}
+
 export function applyGoogleTokenToConnection(params: {
   existing?: IntegrationConnection | null;
   accountId: string;
@@ -239,16 +265,22 @@ export function applyGoogleTokenToConnection(params: {
   requestedScopes: string[];
   user?: { sub?: string; email?: string; name?: string } | null;
   nowMs?: number;
+  replaceScopes?: boolean;
 }): IntegrationConnection {
   const now = params.nowMs ?? Date.now();
   const existing = params.existing;
   const previous: IntegrationCredentials = existing?.credentials ?? {};
-  const refreshToken = params.token.refresh_token?.trim() || previous.refreshToken;
+  const refreshToken = params.token.refresh_token?.trim() || (params.replaceScopes ? undefined : previous.refreshToken);
   const grantedScopesRaw = params.token.scope
     ? parseGrantedScopes(params.token.scope, params.requestedScopes)
-    : existing?.scopes?.length
-      ? existing.scopes
-      : params.requestedScopes;
+    : params.replaceScopes
+      ? []
+      : existing?.scopes?.length
+        ? existing.scopes
+        : params.requestedScopes;
+  const nextScopes = params.replaceScopes
+    ? Array.from(new Set(grantedScopesRaw))
+    : Array.from(new Set([...(existing?.scopes ?? []), ...grantedScopesRaw]));
   const credentials: IntegrationCredentials = {
     accessToken: params.token.access_token,
     ...(refreshToken ? { refreshToken } : {}),
@@ -263,7 +295,7 @@ export function applyGoogleTokenToConnection(params: {
     authKind: 'oauth2',
     externalAccountId: params.user?.sub || existing?.externalAccountId,
     externalAccountLabel: params.user?.email || existing?.externalAccountLabel,
-    scopes: Array.from(new Set([...(existing?.scopes ?? []), ...grantedScopesRaw])),
+    scopes: nextScopes,
     credentials,
     tokenExpiresAt: new Date(now + Math.max(30, expiresIn - 30) * 1000).toISOString(),
     settings: existing?.settings ?? {},
