@@ -18,6 +18,22 @@ export type VerifyOwnerIdentity = (idToken: string, audience: string) => Promise
 export interface OwnerSessionMiddleware extends RequestHandler {
   dispose?: () => Promise<void>;
 }
+export type OwnerSessionLoginFailureReason =
+  | 'google_verification_failed'
+  | 'google_claims_rejected'
+  | 'owner_subject_mismatch';
+
+type OwnerIdentityVerification =
+  | { ok: true; subject: string }
+  | { ok: false; reason: Extract<OwnerSessionLoginFailureReason, 'google_verification_failed' | 'google_claims_rejected'> };
+
+/**
+ * Emits a fixed, non-sensitive diagnostic label for a rejected owner login.
+ * Never include error objects, tokens, claims, e-mail addresses, subjects or client IDs.
+ */
+function logOwnerSessionLoginFailure(reason: OwnerSessionLoginFailureReason): void {
+  console.warn(JSON.stringify({ event: 'owner_session_login_failed', reason }));
+}
 
 /**
  * Strictly validates Google OIDC ID token claims beyond signature verification:
@@ -47,6 +63,19 @@ export function validateGoogleIdTokenPayload(
 export async function verifyGoogleOwnerIdentity(idToken: string, audience: string): Promise<string | null> {
   const ticket = await new OAuth2Client().verifyIdToken({ idToken, audience });
   return validateGoogleIdTokenPayload(ticket.getPayload(), audience);
+}
+
+async function verifyGoogleOwnerIdentityForLogin(idToken: string, audience: string): Promise<OwnerIdentityVerification> {
+  let payload: Partial<TokenPayload> | null | undefined;
+  try {
+    const ticket = await new OAuth2Client().verifyIdToken({ idToken, audience });
+    payload = ticket.getPayload();
+  } catch {
+    // The library error message may embed the raw token, claims or audience; discard it entirely.
+    return { ok: false, reason: 'google_verification_failed' };
+  }
+  const subject = validateGoogleIdTokenPayload(payload, audience);
+  return subject ? { ok: true, subject } : { ok: false, reason: 'google_claims_rejected' };
 }
 
 export function validOwnerSessionOrigin(value: string): boolean {
@@ -96,7 +125,16 @@ export function createOwnerSessionMiddleware(options: {
   const store = options.store || (ownedPool
     ? new OwnerSessionRepository(ownedPool as unknown as SessionQuery)
     : null);
-  const verify = options.verify || verifyGoogleOwnerIdentity;
+  const customVerify = options.verify;
+  async function verifyOwnerLogin(idToken: string): Promise<OwnerIdentityVerification> {
+    if (!customVerify) return verifyGoogleOwnerIdentityForLogin(idToken, clientId);
+    try {
+      const subject = await customVerify(idToken, clientId);
+      return subject ? { ok: true, subject } : { ok: false, reason: 'google_claims_rejected' };
+    } catch {
+      return { ok: false, reason: 'google_verification_failed' };
+    }
+  }
   // Local per-process throttle, not a substitute for a distributed edge limit.
   const attempts = new Map<string, { count: number; until: number }>();
   function loginAllowed(ip: string): boolean {
@@ -149,14 +187,18 @@ export function createOwnerSessionMiddleware(options: {
           res.status(400).json({ error: 'Solicitação inválida.' });
           return;
         }
-        let subject: string | null;
-        try { subject = await verify(req.body.idToken, clientId); }
-        catch { subject = null; }
-        if (!subject || subject !== ownerSubject) {
+        const verification = await verifyOwnerLogin(req.body.idToken);
+        if (!verification.ok) {
+          logOwnerSessionLoginFailure(verification.reason);
           res.status(401).json({ error: 'Não autorizado.' });
           return;
         }
-        const created = await store.issue(subject, TTL_SECONDS);
+        if (verification.subject !== ownerSubject) {
+          logOwnerSessionLoginFailure('owner_subject_mismatch');
+          res.status(401).json({ error: 'Não autorizado.' });
+          return;
+        }
+        const created = await store.issue(verification.subject, TTL_SECONDS);
         setSessionCookie(res, created.token, TTL_SECONDS, sameSite);
         res.setHeader('Cache-Control', 'no-store');
         res.status(200).json({ ok: true });
