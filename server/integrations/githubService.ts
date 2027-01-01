@@ -61,9 +61,17 @@ function parseLinkNext(linkHeader: string | null): string | null {
 export class GitHubIntegrationService {
   constructor(private readonly rt: IntegrationRuntime) {}
 
-  private token(): string {
+  private async resolveToken(
+    accountId: string,
+    connection?: IntegrationConnection | null,
+  ): Promise<{ token: string; source: 'vault' | 'env' | 'anonymous' }> {
+    const conn = connection === undefined ? await this.rt.store.getConnection(accountId, 'github') : connection;
+    const vaultToken = typeof conn?.credentials?.accessToken === 'string' ? conn.credentials.accessToken.trim() : '';
+    if (vaultToken) return { token: vaultToken, source: 'vault' };
     // Deliberately does NOT fall back to legacy GITHUB_TOKEN/GITHUB_OTA_TOKEN (previously exposed).
-    return envValue(this.rt.env, 'GITHUB_INTEGRATION_TOKEN');
+    const envToken = envValue(this.rt.env, 'GITHUB_INTEGRATION_TOKEN');
+    if (envToken) return { token: envToken, source: 'env' };
+    return { token: '', source: 'anonymous' };
   }
 
   private username(): string {
@@ -89,6 +97,8 @@ export class GitHubIntegrationService {
 
   async getOverview(accountId: string): Promise<Partial<IntegrationOverview>> {
     const conn = await this.rt.store.getConnection(accountId, 'github');
+    const resolved = await this.resolveToken(accountId, conn);
+    const hasToken = Boolean(resolved.token);
     const repos = await this.authorizedRepos(accountId, conn);
     const [repoItems, commitItems, issueItems, prItems, runItems, releaseItems] = await Promise.all([
       this.itemsOfType(accountId, 'github_repo'),
@@ -104,11 +114,11 @@ export class GitHubIntegrationService {
     const repoProjects = (conn?.settings?.repositoryProjects as Record<string, unknown> | undefined) || {};
     const syncMeta = await this.rt.store.getSyncState(accountId, 'github', 'github:sync');
     return {
-      configured: repos.length > 0 || Boolean(this.token()),
+      configured: repos.length > 0 || hasToken,
       connected: conn?.status === 'connected',
-      status: conn?.status === 'error' ? 'error' : conn?.status === 'connected' ? 'connected' : repos.length > 0 || this.token() ? 'configured' : 'blocked',
+      status: conn?.status === 'error' ? 'error' : conn?.status === 'connected' ? 'connected' : repos.length > 0 || hasToken ? 'configured' : 'blocked',
       missingConfig: repos.length === 0 ? ['authorizedRepositories'] : [],
-      externalAccountLabel: conn?.externalAccountLabel || (this.token() ? this.username() : undefined),
+      externalAccountLabel: conn?.externalAccountLabel || (hasToken ? this.username() : undefined),
       lastSyncAt: conn?.lastSyncAt,
       lastError: conn?.lastError,
       lastErrorCode: conn?.lastErrorCode,
@@ -128,7 +138,8 @@ export class GitHubIntegrationService {
       settingsSummary: {
         authorizedRepos: repos,
         repositoryProjects: repoProjects,
-        authMode: this.token() ? 'fine_grained_token_read_only' : 'anonymous_public_only',
+        authMode: hasToken ? 'fine_grained_token_read_only' : 'anonymous_public_only',
+        credentialSource: resolved.source,
         username: this.username(),
         rateLimit: syncMeta?.metadata?.rateLimit ?? null,
       },
@@ -162,12 +173,14 @@ export class GitHubIntegrationService {
     }
     const now = new Date(this.rt.nowFn()).toISOString();
     const existing = await this.rt.store.getConnection(accountId, 'github');
+    const resolved = await this.resolveToken(accountId, existing);
+    const hasToken = Boolean(resolved.token);
     const connection: IntegrationConnection = {
       accountId,
       provider: 'github',
-      status: repos.length > 0 ? 'configured' : this.token() ? 'configured' : 'blocked',
+      status: repos.length > 0 ? 'configured' : hasToken ? 'configured' : 'blocked',
       authKind: 'token',
-      externalAccountLabel: existing?.externalAccountLabel || (this.token() ? this.username() : undefined),
+      externalAccountLabel: existing?.externalAccountLabel || (hasToken ? this.username() : undefined),
       scopes: ['metadata:read', 'contents:read', 'issues:read', 'pull_requests:read', 'actions:read'],
       settings: {
         ...(existing?.settings ?? {}),
@@ -193,7 +206,7 @@ export class GitHubIntegrationService {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
     };
-    const token = this.token();
+    const { token } = await this.resolveToken(accountId);
     if (token) headers.Authorization = `Bearer ${token}`;
     if (options.etag) headers['If-None-Match'] = options.etag;
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -257,8 +270,9 @@ export class GitHubIntegrationService {
   }
 
   async sync(accountId: string, options: { forceFull?: boolean } = {}): Promise<GitHubSyncResult> {
-    const repos = await this.authorizedRepos(accountId);
-    const token = this.token();
+    const existing = await this.rt.store.getConnection(accountId, 'github');
+    const repos = await this.authorizedRepos(accountId, existing);
+    const { token } = await this.resolveToken(accountId, existing);
     const nowMs = this.rt.nowFn();
     const nowIso = new Date(nowMs).toISOString();
     if (repos.length === 0) {
@@ -271,7 +285,6 @@ export class GitHubIntegrationService {
       });
     }
 
-    const existing = await this.rt.store.getConnection(accountId, 'github');
     const previousSync = await this.rt.store.getSyncState(accountId, 'github', 'github:sync');
     const endpointMeta = (previousSync?.metadata?.endpoints as Record<string, Record<string, unknown>> | undefined) || {};
     const repoProjects = (existing?.settings?.repositoryProjects as Record<string, unknown> | undefined) || {};
@@ -697,7 +710,8 @@ export class GitHubIntegrationService {
             note: 'Contribuições (heatmap) exigem GraphQL autenticado. Commits recentes abaixo vêm do REST e não equivalem a contribuições.',
           },
       settings: conn?.settings ?? {},
-      authMode: this.token() ? 'token' : 'anonymous',
+      authMode: (await this.resolveToken(accountId, conn)).token ? 'token' : 'anonymous',
+      credentialSource: (await this.resolveToken(accountId, conn)).source,
     };
   }
 
@@ -974,9 +988,10 @@ export class GitHubIntegrationService {
     accountId: string,
     input: { query?: unknown; repo?: unknown; limit?: unknown },
   ) {
-    if (!this.token()) {
+    const { token } = await this.resolveToken(accountId);
+    if (!token) {
       throw new IntegrationHttpError({
-        message: 'A pesquisa de código e documentação no GitHub exige fine-grained PAT read-only (GITHUB_INTEGRATION_TOKEN).',
+        message: 'A pesquisa de código e documentação no GitHub exige fine-grained PAT read-only salvo no cofre ou em GITHUB_INTEGRATION_TOKEN.',
         status: 503,
         code: 'GITHUB_TOKEN_REQUIRED_FOR_CODE_SEARCH',
       });
