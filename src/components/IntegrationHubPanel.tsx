@@ -95,10 +95,10 @@ import {
   Card,
   fmtDateShort,
   fmtDateTime,
-  formatOAuthErrorCode,
   inputStyle,
   PanelHeader,
   PROVIDERS,
+  resolveOAuthCallbackFeedback,
   STATUS_LABEL,
   statusStyle,
 } from './integrations/ui';
@@ -194,14 +194,10 @@ export const IntegrationHubPanel: React.FC<IntegrationHubPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(() => {
-    if (initialParams.get('oauth') === 'connected') return `Autorização concluída (${initialParams.get('provider') || 'Google'}). Sincronize para começar.`;
-    if (initialParams.get('oauth') === 'error') return null;
-    return null;
-  });
-  const [oauthError] = useState<string | null>(() => (
-    initialParams.get('oauth') === 'error' ? formatOAuthErrorCode(initialParams.get('code')) : null
-  ));
+  const oauthCallback = useMemo(() => resolveOAuthCallbackFeedback(initialParams), [initialParams]);
+  const [feedback, setFeedback] = useState<string | null>(oauthCallback.feedback);
+  const [oauthError] = useState<string | null>(oauthCallback.oauthError);
+  const [oauthWarning] = useState<string | null>(oauthCallback.oauthWarning);
 
   // GitHub state
   const [gh, setGh] = useState<GithubOverviewData | null>(null);
@@ -450,6 +446,11 @@ export const IntegrationHubPanel: React.FC<IntegrationHubPanelProps> = ({
         {oauthError && (
           <div role="alert" className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-center gap-2" style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}>
             <AlertTriangle size={14} className="shrink-0" /> <span>{oauthError}</span>
+          </div>
+        )}
+        {oauthWarning && (
+          <div role="alert" className="mt-3 text-xs rounded-2xl px-3.5 py-2.5 flex items-start gap-2" style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}>
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" /> <span>{oauthWarning}</span>
           </div>
         )}
         {error && (

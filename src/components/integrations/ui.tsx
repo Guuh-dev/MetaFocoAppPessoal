@@ -30,11 +30,23 @@ export const CREDENTIAL_SOURCE_LABEL: Record<string, string> = {
   revoked: 'Revogada (fallback bloqueado)',
 };
 
+export const OAUTH_PROVIDER_LABELS: Record<string, string> = {
+  gmail: 'Gmail',
+  google_calendar: 'Google Calendar',
+};
+
 export const OAUTH_ERROR_LABELS: Record<string, string> = {
   access_denied: 'Consentimento cancelado na conta Google. Nenhuma permissão foi concedida.',
+  oauth_denied: 'Consentimento recusado na conta Google. Nenhuma permissão foi concedida.',
   invalid_state: 'A validação de segurança da conexão expirou ou ficou inválida. Tente conectar novamente.',
+  oauth_state_invalid: 'A validação de segurança da conexão expirou ou já foi usada. Inicie a conexão novamente.',
   state_expired: 'O tempo para concluir a autorização expirou. Inicie a conexão novamente.',
+  oauth_code_missing: 'Código de autorização ausente no retorno do Google. Inicie a conexão novamente.',
   oauth_redirect_origin_not_allowed: 'Origem de redirecionamento OAuth não autorizada neste ambiente.',
+  google_oauth_not_configured: 'OAuth do Google ainda não está configurado neste ambiente.',
+  oauth_scope_missing: 'O Google não confirmou a permissão de leitura necessária (gmail.readonly). Nenhuma credencial foi salva.',
+  oauth_scope_not_allowed: 'O Google retornou permissões desconhecidas ou além do modo somente leitura. Nenhuma credencial foi salva. Confira as permissões antes de reconectar.',
+  google_refresh_token_missing: 'Autorização incompleta: o Google não retornou token de renovação. Reconecte a conta e confirme as permissões no Google.',
   token_exchange_failed: 'Não foi possível concluir a troca segura de credenciais com o Google.',
   integration_vault_key_missing: 'Chave do cofre de integrações ausente neste ambiente.',
   integration_vault_key_mismatch: 'Não foi possível abrir as credenciais salvas com a chave atual do cofre.',
@@ -47,9 +59,51 @@ export function formatOAuthErrorCode(rawCode?: string | null): string {
     return 'Autorização não concluída. Tente conectar novamente.';
   }
   return (
-    OAUTH_ERROR_LABELS[normalized] ||
+    (Object.prototype.hasOwnProperty.call(OAUTH_ERROR_LABELS, normalized) && OAUTH_ERROR_LABELS[normalized]) ||
     'Não foi possível concluir a autorização externa. Tente novamente em instantes.'
   );
+}
+
+/**
+ * Resolves OAuth callback query parameters into safe PT-BR feedback without ever
+ * echoing untrusted URL values (provider, code, etc.) into the UI.
+ */
+export function resolveOAuthCallbackFeedback(params: URLSearchParams): {
+  feedback: string | null;
+  oauthError: string | null;
+  oauthWarning: string | null;
+} {
+  const status = (params.get('oauth') || '').trim().toLowerCase();
+  if (status === 'error') {
+    return {
+      feedback: null,
+      oauthError: formatOAuthErrorCode(params.get('code')),
+      oauthWarning: null,
+    };
+  }
+  if (status === 'connected') {
+    const rawProvider = (params.get('provider') || '').trim().toLowerCase();
+    const providerLabel = Object.prototype.hasOwnProperty.call(OAUTH_PROVIDER_LABELS, rawProvider)
+      ? OAUTH_PROVIDER_LABELS[rawProvider]
+      : 'Google';
+    const flags = params.getAll('connected');
+    if (flags.length !== 1 || !['0', '1'].includes(flags[0])) {
+      return { feedback: null, oauthError: formatOAuthErrorCode(null), oauthWarning: null };
+    }
+    if (flags[0] === '0') {
+      return {
+        feedback: null,
+        oauthError: null,
+        oauthWarning: `Autorização incompleta (${providerLabel}): o Google não retornou token de renovação. Reconecte a conta e confirme as permissões no Google.`,
+      };
+    }
+    return {
+      feedback: `Autorização concluída (${providerLabel}). Sincronize para começar.`,
+      oauthError: null,
+      oauthWarning: null,
+    };
+  }
+  return { feedback: null, oauthError: null, oauthWarning: null };
 }
 
 export function statusStyle(status: string): React.CSSProperties {
