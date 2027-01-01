@@ -128,9 +128,44 @@ export class TavilyIntegrationService {
 
   constructor(private readonly rt: IntegrationRuntime) {}
 
-  private apiKey(): string {
+  private readonly minuteHits = new Map<string, number[]>();
+
+  private maxCallsPerMinute(): number {
+    const raw = Number(envValue(this.rt.env, 'TAVILY_MAX_CALLS_PER_MINUTE') || INTEGRATION_LIMITS.TAVILY_DEFAULT_MAX_CALLS_PER_MINUTE);
+    if (!Number.isFinite(raw)) return INTEGRATION_LIMITS.TAVILY_DEFAULT_MAX_CALLS_PER_MINUTE;
+    return Math.max(1, Math.min(600, Math.floor(raw)));
+  }
+
+  private async resolveApiKey(accountId: string): Promise<{ key: string; source: 'vault' | 'env' | 'none' }> {
+    // The vault credential (AES-256-GCM under INTEGRATION_TOKEN_KEY) takes precedence over deploy env.
+    try {
+      const conn = await this.rt.store.getConnection(accountId, 'tavily');
+      const vaultKey = (conn?.credentials?.accessToken || '').trim();
+      if (vaultKey) return { key: vaultKey, source: 'vault' };
+    } catch {
+      // An unreadable vault envelope fails closed; it never falls back to a differently scoped env key.
+      return { key: '', source: 'none' };
+    }
     // Deliberately does NOT reuse legacy/possibly-exposed TAVILY_API_KEY.
-    return envValue(this.rt.env, 'TAVILY_INTEGRATION_API_KEY');
+    const envKey = envValue(this.rt.env, 'TAVILY_INTEGRATION_API_KEY');
+    return envKey ? { key: envKey, source: 'env' } : { key: '', source: 'none' };
+  }
+
+  private assertMinuteBudget(accountId: string): void {
+    const now = this.rt.nowFn();
+    const windowStart = now - 60_000;
+    const hits = (this.minuteHits.get(accountId) || []).filter((t) => t > windowStart);
+    const limit = this.maxCallsPerMinute();
+    if (hits.length >= limit) {
+      this.minuteHits.set(accountId, hits);
+      throw new IntegrationHttpError({
+        message: `Limite local de ${limit} requisição(ões) Tavily por minuto atingido. Aguarde antes de tentar novamente; nenhuma cobrança foi feita.`,
+        status: 429,
+        code: 'TAVILY_RATE_LIMITED',
+      });
+    }
+    hits.push(now);
+    this.minuteHits.set(accountId, hits);
   }
 
   private monthlyLimit(): number {
@@ -194,7 +229,7 @@ export class TavilyIntegrationService {
   }
 
   async getOverview(accountId: string): Promise<Partial<IntegrationOverview>> {
-    const key = this.apiKey();
+    const { key, source } = await this.resolveApiKey(accountId);
     const conn = await this.rt.store.getConnection(accountId, 'tavily');
     const items = await this.rt.store.listItems(accountId, 'tavily', { limit: 200 });
     const budget = await this.getBudget(accountId);
@@ -212,7 +247,12 @@ export class TavilyIntegrationService {
         history: items.filter((i) => i.itemType === 'tavily_research').length,
         library: items.filter((i) => i.itemType === 'tavily_research' && i.payload.saved === true).length,
       },
-      settingsSummary: { cacheEntries: this.cache.size, cacheTtlMinutes: 15 },
+      settingsSummary: {
+        cacheEntries: this.cache.size,
+        cacheTtlMinutes: 15,
+        credentialSource: source,
+        maxCallsPerMinute: this.maxCallsPerMinute(),
+      },
       limits: {
         plan: PROVIDER_CATALOG.tavily.plan,
         notes: PROVIDER_CATALOG.tavily.limitsNote,
@@ -292,7 +332,7 @@ export class TavilyIntegrationService {
     payload: Record<string, unknown> | undefined,
     usageEstimate: { units: number; calls?: number },
   ): Promise<T> {
-    const key = this.apiKey();
+    const { key } = await this.resolveApiKey(accountId);
     if (!key) {
       throw new IntegrationHttpError({
         message: 'Tavily não configurado em staging: configure uma chave nova em TAVILY_INTEGRATION_API_KEY (a chave antiga exposta não é reutilizada).',
@@ -300,6 +340,7 @@ export class TavilyIntegrationService {
         code: 'TAVILY_NOT_CONFIGURED',
       });
     }
+    this.assertMinuteBudget(accountId);
     try {
       const res = await this.rt.http.request<T>({
         accountId,
@@ -370,7 +411,7 @@ export class TavilyIntegrationService {
   }
 
   private async getRemoteUsage(accountId: string): Promise<Record<string, unknown> | null> {
-    if (!this.apiKey()) return null;
+    if (!(await this.resolveApiKey(accountId)).key) return null;
     try {
       const data = await this.callTavily<Record<string, unknown>>(accountId, '/usage', undefined, { units: 0, calls: 0 });
       return data && typeof data === 'object' ? data : null;
@@ -383,7 +424,7 @@ export class TavilyIntegrationService {
     const merged = { ...input, ...(internal.queryOverride ? { query: internal.queryOverride } : {}), ...(internal.maxResultsOverride ? { maxResults: internal.maxResultsOverride } : {}) };
     const params = this.parseSearchParams(merged);
     if (internal.depthOverride) params.searchDepth = internal.depthOverride as TavilySearchParams['searchDepth'];
-    if (!this.apiKey()) {
+    if (!(await this.resolveApiKey(accountId)).key) {
       await this.callTavily(accountId, '/search', {}, { units: 1 }); // throws TAVILY_NOT_CONFIGURED consistently
     }
     const protectedQuery = protectTavilyQuery(params.query);
@@ -490,7 +531,7 @@ export class TavilyIntegrationService {
   }
 
   async extract(accountId: string, input: Record<string, unknown>): Promise<Record<string, any>> {
-    if (!this.apiKey()) await this.callTavily(accountId, '/extract', {}, { units: 1 });
+    if (!(await this.resolveApiKey(accountId)).key) await this.callTavily(accountId, '/extract', {}, { units: 1 });
     const rawUrls = Array.isArray(input.urls) ? input.urls : [];
     if (rawUrls.length === 0 || rawUrls.length > 10) {
       throw new IntegrationHttpError({ message: 'Informe de 1 a 10 URLs para extração.', status: 400, code: 'TAVILY_INVALID_URLS' });
@@ -595,7 +636,7 @@ export class TavilyIntegrationService {
   }
 
   async research(accountId: string, input: Record<string, unknown>): Promise<Record<string, any>> {
-    if (!this.apiKey()) await this.callTavily(accountId, '/search', {}, { units: 1 });
+    if (!(await this.resolveApiKey(accountId)).key) await this.callTavily(accountId, '/search', {}, { units: 1 });
     const query = safeText(input.query, 400).trim();
     if (!query) throw new IntegrationHttpError({ message: 'query é obrigatória.', status: 400, code: 'TAVILY_QUERY_REQUIRED' });
     const mode = input.mode === 'deep_research' ? 'deep_research' : 'research';

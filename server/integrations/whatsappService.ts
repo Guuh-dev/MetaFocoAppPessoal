@@ -81,10 +81,24 @@ export class WhatsAppIntegrationService {
     };
   }
 
-  private missingConfig(): string[] {
+  private async resolveAccessToken(accountId: string): Promise<{ token: string; source: 'vault' | 'env' | 'none' }> {
+    try {
+      const conn = await this.rt.store.getConnection(accountId, 'whatsapp');
+      const vaultToken = (conn?.credentials?.accessToken || '').trim();
+      if (vaultToken) return { token: vaultToken, source: 'vault' };
+    } catch {
+      // Unreadable vault envelope fails closed; never falls back to a different env token.
+      return { token: '', source: 'none' };
+    }
+    const envToken = envValue(this.rt.env, 'WHATSAPP_CLOUD_ACCESS_TOKEN');
+    return envToken ? { token: envToken, source: 'env' } : { token: '', source: 'none' };
+  }
+
+  private async missingConfig(accountId: string): Promise<string[]> {
     const cfg = this.config();
+    const token = await this.resolveAccessToken(accountId);
     const missing: string[] = [];
-    if (!cfg.accessToken) missing.push('WHATSAPP_CLOUD_ACCESS_TOKEN');
+    if (!token.token) missing.push('WHATSAPP_CLOUD_ACCESS_TOKEN');
     if (!cfg.phoneNumberId) missing.push('WHATSAPP_PHONE_NUMBER_ID');
     if (!cfg.appSecret) missing.push('WHATSAPP_APP_SECRET');
     if (!cfg.verifyToken) missing.push('WHATSAPP_WEBHOOK_VERIFY_TOKEN');
@@ -97,7 +111,8 @@ export class WhatsAppIntegrationService {
     options: { method?: string; body?: unknown; acceptedStatuses?: number[]; maxAttempts?: number; usageCalls?: number } = {},
   ): Promise<T> {
     const cfg = this.config();
-    if (!cfg.accessToken) {
+    const { token } = await this.resolveAccessToken(accountId);
+    if (!token) {
       throw new IntegrationHttpError({ message: 'WhatsApp Cloud API não configurado: token oficial ausente.', status: 503, code: 'WHATSAPP_NOT_CONFIGURED' });
     }
     return (await this.rt.http.request<T>({
@@ -107,7 +122,7 @@ export class WhatsAppIntegrationService {
       init: {
         method: options.method || 'GET',
         headers: {
-          Authorization: `Bearer ${cfg.accessToken}`,
+          Authorization: `Bearer ${token}`,
           ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -142,8 +157,9 @@ export class WhatsAppIntegrationService {
   }
 
   async getOverview(accountId: string): Promise<Partial<IntegrationOverview>> {
-    const missing = this.missingConfig();
+    const missing = await this.missingConfig(accountId);
     const cfg = this.config();
+    const { source: tokenSource } = await this.resolveAccessToken(accountId);
     const conn = await this.rt.store.getConnection(accountId, 'whatsapp');
     const items = await this.rt.store.listItems(accountId, 'whatsapp', { limit: 500 });
     const pending = await this.rt.store.listActions(accountId, { provider: 'whatsapp', status: 'pending_approval', limit: 50 });
@@ -173,6 +189,7 @@ export class WhatsAppIntegrationService {
         businessAccountIdConfigured: Boolean(cfg.businessAccountId),
         usage,
         officialOnly: true,
+        credentialSource: tokenSource,
         personalHistoryAvailable: false,
       },
     };
@@ -180,7 +197,7 @@ export class WhatsAppIntegrationService {
 
   async refreshAccount(accountId: string) {
     const cfg = this.config();
-    const missing = this.missingConfig();
+    const missing = await this.missingConfig(accountId);
     if (missing.length > 0) {
       throw new IntegrationHttpError({
         message: `WhatsApp Cloud API bloqueado por configuração ausente: ${missing.join(', ')}.`,
@@ -448,7 +465,8 @@ export class WhatsAppIntegrationService {
 
   async syncTemplates(accountId: string) {
     const cfg = this.config();
-    if (!cfg.accessToken || !cfg.businessAccountId) {
+    const { token } = await this.resolveAccessToken(accountId);
+    if (!token || !cfg.businessAccountId) {
       throw new IntegrationHttpError({
         message: 'WHATSAPP_BUSINESS_ACCOUNT_ID e WHATSAPP_CLOUD_ACCESS_TOKEN são necessários para listar templates oficiais.',
         status: 503,
@@ -573,7 +591,7 @@ export class WhatsAppIntegrationService {
   }
 
   async createAction(accountId: string, body: Record<string, unknown>): Promise<{ ok: true; action: IntegrationAction; deduplicated: boolean }> {
-    const missing = this.missingConfig();
+    const missing = await this.missingConfig(accountId);
     if (missing.length > 0) {
       throw new IntegrationHttpError({
         message: `WhatsApp Cloud API oficial bloqueado por configuração/elegibilidade: ${missing.join(', ')}.`,
@@ -654,7 +672,7 @@ export class WhatsAppIntegrationService {
       await this.rt.store.updateAction({ ...action, status: 'expired', decidedAt: nowIso });
       throw new IntegrationHttpError({ message: 'Rascunho expirado. Crie uma nova proposta.', status: 410, code: 'ACTION_EXPIRED' });
     }
-    const missing = this.missingConfig();
+    const missing = await this.missingConfig(action.accountId);
     if (missing.length > 0) {
       throw new IntegrationHttpError({ message: `WhatsApp Cloud API não configurado: ${missing.join(', ')}.`, status: 503, code: 'WHATSAPP_NOT_CONFIGURED' });
     }

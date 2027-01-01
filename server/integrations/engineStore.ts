@@ -226,6 +226,8 @@ export class InMemoryIntegrationStore implements IntegrationStore {
 
   async saveConnection(connection: IntegrationConnection): Promise<void> {
     const { credentials, ...rest } = clone(connection);
+    const key = this.connKey(connection.accountId, connection.provider);
+    const existing = this.connections.get(key);
     const stored: StoredConnection = { ...rest };
     if (credentials) {
       if (!this.vaultKey) {
@@ -240,8 +242,11 @@ export class InMemoryIntegrationStore implements IntegrationStore {
         connection.provider,
         credentials,
       );
+    } else if (existing?.credentialsEncrypted) {
+      // Status/metadata updates never wipe vault credentials; only disconnect/deleteConnection does.
+      stored.credentialsEncrypted = existing.credentialsEncrypted;
     }
-    this.connections.set(this.connKey(connection.accountId, connection.provider), stored);
+    this.connections.set(key, stored);
   }
 
   async deleteConnection(accountId: string, provider: IntegrationProvider): Promise<void> {
@@ -587,7 +592,8 @@ export class PostgresIntegrationStore implements IntegrationStore {
            external_account_id = EXCLUDED.external_account_id,
            external_account_label = EXCLUDED.external_account_label,
            scopes_json = EXCLUDED.scopes_json,
-           credentials_encrypted = EXCLUDED.credentials_encrypted,
+           -- Status/metadata updates that omit credentials must keep the sealed envelope already in the vault.
+           credentials_encrypted = COALESCE(EXCLUDED.credentials_encrypted, integration_connections.credentials_encrypted),
            token_expires_at = EXCLUDED.token_expires_at,
            settings_json = EXCLUDED.settings_json,
            last_sync_at = EXCLUDED.last_sync_at,

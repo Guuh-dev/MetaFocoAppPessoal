@@ -340,6 +340,18 @@ export function createIntegrationsRouter(engine: IntegrationsEngine): express.Ro
   }));
 
   // ── Disconnect / revoke ───────────────────────────────────────────────────
+  // Write-only vault credentials for token-based providers: encrypted with INTEGRATION_TOKEN_KEY
+  // (AES-256-GCM, AAD accountId:provider); the secret is never returned or audited.
+  router.put('/:provider/credentials', wrap(async (req, res) => {
+    const accountId = accountOf(req);
+    const provider = requireProvider(req.params.provider);
+    const result = await engine.saveProviderCredential(accountId, provider, {
+      credential: req.body?.credential ?? req.body?.apiKey ?? req.body?.token,
+      label: req.body?.label,
+    });
+    res.json(result);
+  }));
+
   router.post('/:provider/disconnect', wrap(async (req, res) => {
     const accountId = accountOf(req);
     const provider = requireProvider(req.params.provider);

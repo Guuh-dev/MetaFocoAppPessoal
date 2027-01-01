@@ -421,6 +421,57 @@ export class IntegrationsEngine {
     };
   }
 
+  /**
+   * Stores an operator-supplied API key/token for token-based providers in the encrypted vault.
+   * The secret is write-only: it is never returned, echoed in audit logs or stored in settings.
+   */
+  async saveProviderCredential(
+    accountId: string,
+    provider: IntegrationProvider,
+    input: { credential?: unknown; label?: unknown } = {},
+  ): Promise<{ ok: true; provider: IntegrationProvider; saved: true; storage: 'vault'; credentialSource: 'vault'; externalAccountLabel?: string }> {
+    if (provider !== 'tavily' && provider !== 'whatsapp' && provider !== 'github') {
+      throw new IntegrationHttpError({
+        message: 'Este provedor usa OAuth; inicie a conexão pelo fluxo OAuth.',
+        status: 400,
+        code: 'PROVIDER_NOT_TOKEN_BASED',
+      });
+    }
+    const credential = typeof input.credential === 'string' ? input.credential.trim() : '';
+    if (credential.length < 8 || credential.length > 4096 || /[\s\u0000-\u001F\u007F]/.test(credential)) {
+      throw new IntegrationHttpError({
+        message: 'Credencial inválida: informe um token ou chave sem espaços, com 8 a 4096 caracteres.',
+        status: 400,
+        code: 'INVALID_CREDENTIAL',
+      });
+    }
+    const nowIso = new Date(this.nowFn()).toISOString();
+    const existing = await this.store.getConnection(accountId, provider);
+    const defaultLabel = provider === 'tavily' ? 'Tavily API' : provider === 'whatsapp' ? 'WhatsApp Cloud API' : 'GitHub';
+    const label = typeof input.label === 'string' && input.label.trim()
+      ? input.label.trim().slice(0, 80)
+      : existing?.externalAccountLabel || defaultLabel;
+    const defaultScopes = provider === 'github'
+      ? ['metadata:read', 'contents:read', 'issues:read', 'pull_requests:read', 'actions:read']
+      : provider === 'whatsapp'
+        ? ['whatsapp_business_messaging', 'whatsapp_business_management']
+        : ['api_key'];
+    await this.store.saveConnection({
+      accountId,
+      provider,
+      status: 'configured',
+      authKind: provider === 'whatsapp' ? 'webhook' : 'token',
+      externalAccountLabel: label,
+      scopes: existing?.scopes?.length ? existing.scopes : defaultScopes,
+      credentials: { accessToken: credential, tokenType: provider === 'tavily' ? 'api_key' : 'bearer' },
+      settings: { ...(existing?.settings ?? {}), credentialSource: 'vault', credentialUpdatedAt: nowIso },
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+    await this.audit(accountId, provider, 'credential_saved', 'ok', 'storage=vault; source=operator; value=redacted');
+    return { ok: true, provider, saved: true, storage: 'vault', credentialSource: 'vault', externalAccountLabel: label };
+  }
+
   async disconnect(accountId: string, provider: IntegrationProvider): Promise<{ ok: true; provider: IntegrationProvider; revoked: boolean }> {
     const conn = await this.store.getConnection(accountId, provider);
     let revoked = false;
