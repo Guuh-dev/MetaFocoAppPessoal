@@ -9,6 +9,23 @@ import {
   decryptIntegrationCredentials,
   encryptIntegrationCredentials,
 } from '../../server/integrations/engineStore.ts';
+import type { DomainStateAccessor } from '../../server/persistence/v3UnifiedApiBridge.ts';
+import type { DevStoreState } from '../../server/dev/devEngine.ts';
+import type { BusinessStoreState } from '../../server/business/businessEngine.ts';
+
+function memoryAccessor<T>(initial: T): DomainStateAccessor<T> {
+  let state = structuredClone(initial);
+  return {
+    mode: 'file',
+    async load() { return structuredClone(state); },
+    async mutate(_accountId, fn) {
+      const draft = structuredClone(state);
+      const result = fn(draft);
+      state = draft;
+      return { state: structuredClone(state), result };
+    },
+  };
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -32,27 +49,14 @@ async function harness(options: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fe
     return jsonResponse({ error: 'unexpected_fetch', url: String(input) }, 599);
   }) as typeof fetch;
   const store = new InMemoryIntegrationStore(Buffer.alloc(32, 7));
-  const accessor = <T>(initial: T) => {
-    let state = structuredClone(initial);
-    return {
-      mode: 'file' as const,
-      async load() { return structuredClone(state); },
-      async mutate(_accountId: string, fn: (draft: T) => unknown) {
-        const draft = structuredClone(state);
-        const result = fn(draft);
-        state = draft;
-        return { state: structuredClone(state), result };
-      },
-    };
-  };
   const engine = new IntegrationsEngine({
     env,
     store,
     fetchImpl,
     nowFn: () => now,
     sleepFn: async () => {},
-    devAccessor: accessor({ projects: [], tasks: [], aiSessions: [] }),
-    businessAccessor: accessor({ leads: [], offers: [], subscriptions: [], syncedFinanceKeys: [] }),
+    devAccessor: memoryAccessor<DevStoreState>({ projects: [], tasks: [], aiSessions: [] }),
+    businessAccessor: memoryAccessor<BusinessStoreState>({ leads: [], offers: [], subscriptions: [], syncedFinanceKeys: [] }),
   });
   await engine.init();
   return {
