@@ -15,6 +15,7 @@ export interface IntegrationOverviewItem {
   grantedScopes: string[];
   missingConfig: string[];
   externalAccountLabel?: string;
+  credentialSource?: 'vault' | 'env' | 'anonymous' | 'none';
   lastSyncAt?: string;
   lastError?: string;
   lastErrorCode?: string;
@@ -137,6 +138,14 @@ export const rejectIntegrationAction = (id: string, reason?: string) =>
   request<{ ok: true; action: IntegrationAction }>(`/api/integrations/actions/${encodeURIComponent(id)}/reject`, { method: 'POST', body: { reason } });
 export const disconnectIntegration = (provider: IntegrationProvider) =>
   request<{ ok: true; provider: IntegrationProvider; revoked: boolean }>(`/api/integrations/${provider}/disconnect`, { method: 'POST', body: {} });
+export const saveIntegrationCredential = (
+  provider: Extract<IntegrationProvider, 'tavily' | 'whatsapp' | 'github'>,
+  body: { credential: string; label?: string },
+) =>
+  request<{ ok: true; provider: IntegrationProvider; credentialSource: 'vault'; savedAt?: string }>(
+    `/api/integrations/${provider}/credentials`,
+    { method: 'PUT', body },
+  );
 export const startIntegrationOAuth = (provider: 'google_calendar' | 'gmail', level: string) =>
   request<{ ok: true; provider: string; level: string; scopes: string[]; authUrl: string; redirectUri: string; expiresAt: string; note: string }>(
     `/api/integrations/${provider}/oauth/start`,
@@ -186,6 +195,36 @@ export const linkGithubRepository = (repo: string, devProjectId: string) =>
   request<{ ok: true; repo: string; devProjectId: string; project: Record<string, unknown> }>('/api/integrations/github/links', { method: 'POST', body: { repo, devProjectId } });
 export const githubIssueToMission = (repo: string, number: number) =>
   request<{ ok: true; deduplicated: boolean; mission: any; devTask: Record<string, unknown> | null; note: string }>('/api/integrations/github/issues/to-mission', { method: 'POST', body: { repo, number } });
+export interface GithubBranchItem {
+  name: string;
+  sha: string;
+  protected: boolean;
+}
+export interface GithubCodeSearchItem {
+  name: string;
+  path: string;
+  sha: string;
+  repo: string;
+  htmlUrl: string;
+}
+export const listGithubBranches = (repo: string, limit = 30) =>
+  request<{ ok: true; repo: string; count: number; branches: GithubBranchItem[]; rateLimit?: Record<string, unknown>; readOnly: true }>(
+    `/api/integrations/github/branches?repo=${encodeURIComponent(repo)}&limit=${encodeURIComponent(String(limit))}`,
+  );
+export const searchGithubCode = (params: { repo: string; query: string; limit?: number }) => {
+  const sp = new URLSearchParams({ repo: params.repo, q: params.query });
+  if (params.limit) sp.set('limit', String(params.limit));
+  return request<{
+    ok: true;
+    repo: string;
+    totalCount: number;
+    incompleteResults: boolean;
+    items: GithubCodeSearchItem[];
+    rateLimit?: Record<string, unknown>;
+    readOnly: true;
+    untrustedExternalContent: true;
+  }>(`/api/integrations/github/search?${sp.toString()}`);
+};
 
 // ── Google Calendar ───────────────────────────────────────────────────────
 export interface CalendarEventView {

@@ -90,69 +90,28 @@ import {
   type WhatsappMessage,
 } from '../services/integrationsApi';
 import { getDevDashboard, type DevProject } from '../services/v3ApiClient';
-
-const PROVIDERS: IntegrationProvider[] = ['github', 'gmail', 'whatsapp', 'tavily', 'google_calendar'];
-
-const OAUTH_ERROR_LABELS: Record<string, string> = {
-  access_denied: 'Consentimento cancelado na conta Google. Nenhuma permissão foi concedida.',
-  invalid_state: 'A validação de segurança da conexão expirou ou ficou inválida. Tente conectar novamente.',
-  state_expired: 'O tempo para concluir a autorização expirou. Inicie a conexão novamente.',
-  oauth_redirect_origin_not_allowed: 'Origem de redirecionamento OAuth não autorizada neste ambiente.',
-  token_exchange_failed: 'Não foi possível concluir a troca segura de credenciais com o Google.',
-  integration_vault_key_missing: 'Chave do cofre de integrações ausente neste ambiente.',
-  integration_vault_key_mismatch: 'Não foi possível abrir as credenciais salvas com a chave atual do cofre.',
-  integration_storage_requires_postgres: 'Armazenamento persistente PostgreSQL indisponível neste ambiente.',
-};
-
-function formatOAuthErrorCode(rawCode?: string | null): string {
-  const normalized = (rawCode || '').trim().toLowerCase();
-  if (!normalized) {
-    return 'Autorização não concluída. Tente conectar novamente.';
-  }
-  return (
-    OAUTH_ERROR_LABELS[normalized] ||
-    'Não foi possível concluir a autorização externa. Tente novamente em instantes.'
-  );
-}
+import {
+  Btn,
+  Card,
+  fmtDateShort,
+  fmtDateTime,
+  formatOAuthErrorCode,
+  inputStyle,
+  PanelHeader,
+  PROVIDERS,
+  STATUS_LABEL,
+  statusStyle,
+} from './integrations/ui';
+import { VaultCredentialCard } from './integrations/VaultCredentialCard';
+import { GithubReadOnlyExtras } from './integrations/GithubReadOnlyExtras';
 
 const PROVIDER_META: Record<IntegrationProvider, { label: string; icon: React.ReactNode; accentVar: string }> = {
-  github: { label: 'GitHub', icon: <Github size={17} />, accentVar: 'var(--text-primary)' },
-  google_calendar: { label: 'Google Calendar', icon: <CalendarDays size={17} />, accentVar: 'var(--accent)' },
   gmail: { label: 'Gmail', icon: <Mail size={17} />, accentVar: 'var(--pastel-rose-fg)' },
   whatsapp: { label: 'WhatsApp', icon: <MessageCircle size={17} />, accentVar: 'var(--pastel-sage-fg)' },
   tavily: { label: 'Tavily', icon: <Search size={17} />, accentVar: 'var(--pastel-lavender-fg)' },
+  github: { label: 'GitHub', icon: <Github size={17} />, accentVar: 'var(--text-primary)' },
+  google_calendar: { label: 'Google Calendar', icon: <CalendarDays size={17} />, accentVar: 'var(--accent)' },
 };
-
-const STATUS_LABEL: Record<string, string> = {
-  connected: 'Conectado',
-  configured: 'Configurado',
-  needs_auth: 'Precisa conectar',
-  blocked: 'Bloqueado',
-  error: 'Erro',
-  revoked: 'Revogado',
-};
-
-function statusStyle(status: string): React.CSSProperties {
-  if (status === 'connected') return { backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' };
-  if (status === 'configured') return { backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' };
-  if (status === 'needs_auth') return { backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' };
-  if (status === 'error' || status === 'blocked') return { backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' };
-  return { backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' };
-}
-
-function fmtDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
-function fmtDateShort(iso?: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
-}
 
 function extractEmail(raw?: string): string {
   if (!raw) return '';
@@ -197,73 +156,6 @@ function zonedParts(iso: string, timeZone: string): { date: string; time: string
   }
 }
 
-function Card({ children, style, className = '' }: { children: React.ReactNode; style?: React.CSSProperties; className?: string }) {
-  return (
-    <div
-      className={`meta-glass-card ${className}`}
-      style={{
-        backgroundColor: 'var(--bg-card)',
-        border: '1px solid var(--border-subtle)',
-        borderRadius: '20px',
-        ...style,
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function Btn({
-  children, onClick, disabled, variant = 'soft', type = 'button', title,
-}: {
-  children: React.ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-  variant?: 'primary' | 'soft' | 'danger' | 'ghost';
-  type?: 'button' | 'submit';
-  title?: string;
-}) {
-  const styles: Record<string, React.CSSProperties> = {
-    primary: { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', border: '1px solid transparent', outlineColor: 'var(--accent)' },
-    soft: { backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)', outlineColor: 'var(--accent)' },
-    danger: { backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)', border: '1px solid var(--border-subtle)', outlineColor: 'var(--accent)' },
-    ghost: { backgroundColor: 'transparent', color: 'var(--accent)', border: '1px solid transparent', outlineColor: 'var(--accent)' },
-  };
-  return (
-    <button
-      type={type}
-      title={title}
-      onClick={onClick}
-      disabled={disabled}
-      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-opacity hover:opacity-85 active:scale-[0.98] disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2"
-      style={styles[variant]}
-    >
-      {children}
-    </button>
-  );
-}
-
-const inputStyle: React.CSSProperties = {
-  backgroundColor: 'var(--bg-card-soft)',
-  border: '1px solid var(--border-strong)',
-  color: 'var(--text-primary)',
-  borderRadius: '12px',
-  padding: '9px 12px',
-  fontSize: '13px',
-  width: '100%',
-};
-
-function PanelHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {subtitle && <p className="text-[11px] mt-0.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>{subtitle}</p>}
-      </div>
-      {right}
-    </div>
-  );
-}
 
 export const IntegrationHubPanel: React.FC = () => {
   const initialParams = useMemo(() => {
@@ -273,7 +165,7 @@ export const IntegrationHubPanel: React.FC = () => {
   }, []);
   const initialProvider = initialParams.get('provider') as IntegrationProvider | null;
   const [active, setActive] = useState<IntegrationProvider>(
-    initialProvider && PROVIDERS.includes(initialProvider) ? initialProvider : 'github',
+    initialProvider && PROVIDERS.includes(initialProvider) ? initialProvider : 'gmail',
   );
   const [overview, setOverview] = useState<IntegrationOverviewItem[]>([]);
   const [actions, setActions] = useState<IntegrationAction[]>([]);
@@ -684,7 +576,20 @@ export const IntegrationHubPanel: React.FC = () => {
 
           {/* ── GitHub workspace ── */}
           {active === 'github' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="space-y-4">
+              <VaultCredentialCard
+                provider="github"
+                title="Token GitHub (somente leitura)"
+                subtitle="Salve um fine-grained PAT read-only no cofre criptografado para repositórios privados, maior cota e busca de código. Nenhuma escrita é executada."
+                placeholder="github_pat_..."
+                credentialSource={activeOverview.credentialSource || (gh?.authMode === 'token' ? 'env' : 'anonymous')}
+                disabled={Boolean(busy)}
+                onSaved={async (msg) => {
+                  setFeedback(msg);
+                  await reloadAll();
+                }}
+              />
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <Card className="p-4 sm:p-5 lg:col-span-1 space-y-3">
                 <PanelHeader title="Repositórios autorizados" subtitle="Allowlist read-only. Sem token: apenas dados públicos (60 req/h)." />
                 <textarea
@@ -821,7 +726,13 @@ export const IntegrationHubPanel: React.FC = () => {
                     ))}
                   </Card>
                 </div>
+                </div>
               </div>
+              <GithubReadOnlyExtras
+                authorizedRepos={gh?.settings?.authorizedRepos ?? []}
+                hasToken={gh?.authMode === 'token' || activeOverview.credentialSource === 'vault' || activeOverview.credentialSource === 'env'}
+                disabled={Boolean(busy)}
+              />
             </div>
           )}
 
@@ -1130,6 +1041,18 @@ export const IntegrationHubPanel: React.FC = () => {
           {/* ── WhatsApp workspace ── */}
           {active === 'whatsapp' && (
             <div className="space-y-4">
+              <VaultCredentialCard
+                provider="whatsapp"
+                title="Token da WhatsApp Business Platform (oficial)"
+                subtitle="Armazenado apenas no cofre criptografado. Nunca use Baileys, WhatsApp Web ou QR Code."
+                placeholder="EAAG..."
+                credentialSource={activeOverview.credentialSource}
+                disabled={Boolean(busy)}
+                onSaved={async (msg) => {
+                  setFeedback(msg);
+                  await reloadAll();
+                }}
+              />
               {!activeOverview.configured && (
                 <Card className="p-4 sm:p-5 space-y-2.5">
                   <PanelHeader title="WhatsApp Cloud API oficial — bloqueado por configuração/elegibilidade" subtitle="Somente API oficial da Meta. Sem Baileys, sem WhatsApp Web, sem histórico pessoal." />
@@ -1234,6 +1157,18 @@ export const IntegrationHubPanel: React.FC = () => {
           {/* ── Tavily workspace ── */}
           {active === 'tavily' && (
             <div className="space-y-4">
+              <VaultCredentialCard
+                provider="tavily"
+                title="API key Tavily (cofre server-side)"
+                subtitle="Protegida com AES-256-GCM no PostgreSQL. Limite local por minuto e teto mensal de 1.000 créditos gratuitos ativos."
+                placeholder="tvly-..."
+                credentialSource={activeOverview.credentialSource}
+                disabled={Boolean(busy)}
+                onSaved={async (msg) => {
+                  setFeedback(msg);
+                  await reloadAll();
+                }}
+              />
               {!activeOverview.configured && (
                 <Card className="p-4 sm:p-5 space-y-2">
                   <PanelHeader title="Tavily bloqueado por credencial nova" subtitle="A chave antiga exposta não é reutilizada; configure TAVILY_INTEGRATION_API_KEY em staging." />
