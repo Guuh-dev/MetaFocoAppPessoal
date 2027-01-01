@@ -150,12 +150,19 @@ test('getWhatsAppAuthDir and clearWhatsAppAuthDir respect WA_AUTH_DIR and preser
 });
 
 test('CORS middleware runs before auth middleware, auth enforces timing-safe key, and /api/* returns JSON 404', async () => {
+  // Production auth semantics require honest storage/vault configuration for health to be ready.
+  // CI supplies a disposable local PostgreSQL; without one, health must honestly report 503.
+  const testPgUrl = (process.env.MCP_TEST_DATABASE_URL || '').trim();
+  const readyStorageEnv: NodeJS.ProcessEnv = testPgUrl
+    ? { DATABASE_URL: testPgUrl, INTEGRATION_TOKEN_KEY: 'server-auth-test-vault-key-0123456789abcdef' }
+    : {};
   await withEphemeralServer(
     {
       env: {
         NODE_ENV: 'production',
         META_API_KEY: 'super-secret-meta-key',
         APP_URL: 'https://app.metafoco.test',
+        ...readyStorageEnv,
       },
     },
     async (baseUrl) => {
@@ -176,11 +183,19 @@ test('CORS middleware runs before auth middleware, auth enforces timing-safe key
       assert.equal(optBlocked.status, 204);
       assert.equal(optBlocked.headers.get('access-control-allow-origin'), null);
 
-      // 3. GET /api/health is always PUBLIC even when META_API_KEY is configured
+      // 3. GET /api/health is always PUBLIC even when META_API_KEY is configured.
+      // It is 200 only with honest storage/vault; otherwise it must report 503, never a false positive.
       const healthRes = await fetch(`${baseUrl}/api/health`);
-      assert.equal(healthRes.status, 200);
       const healthJson = (await healthRes.json()) as Record<string, unknown>;
-      assert.equal(healthJson.ok, true);
+      if (testPgUrl) {
+        assert.equal(healthRes.status, 200);
+        assert.equal(healthJson.ok, true);
+      } else {
+        assert.equal(healthRes.status, 503);
+        assert.equal(healthJson.ok, false);
+        assert.equal(healthJson.status, 'unhealthy');
+        assert.ok(Array.isArray(healthJson.unhealthyReasons) && healthJson.unhealthyReasons.length > 0);
+      }
       assert.equal(healthJson.authRequired, true);
       assert.equal(healthJson.googleOAuthConfigured, false);
       assert.equal(healthJson.version, '2.0.0');
