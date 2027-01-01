@@ -15,7 +15,7 @@ export interface IntegrationOverviewItem {
   grantedScopes: string[];
   missingConfig: string[];
   externalAccountLabel?: string;
-  credentialSource?: 'vault' | 'env' | 'anonymous' | 'none';
+  credentialSource?: 'vault' | 'env' | 'anonymous' | 'none' | 'revoked';
   lastSyncAt?: string;
   lastError?: string;
   lastErrorCode?: string;

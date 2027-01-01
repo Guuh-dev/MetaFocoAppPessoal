@@ -130,7 +130,8 @@ export interface SpaceWorkspaceProps {
 }
 
 interface WorkspaceShellProps<T extends string> {
-  spaceId: SpaceId;
+  spaceId: SpaceId | 'integrations';
+  spaceMeta?: SpaceDefinition;
   title?: string;
   subtitle?: string;
   tabs: ReadonlyArray<WorkspaceTabItem<T>>;
@@ -154,6 +155,7 @@ interface WorkspaceShellProps<T extends string> {
 
 export function WorkspaceShell<T extends string>({
   spaceId,
+  spaceMeta,
   title,
   subtitle,
   tabs,
@@ -190,10 +192,10 @@ export function WorkspaceShell<T extends string>({
     });
   }, [activeTab, prefersReducedMotion]);
 
-  const meta = getSpaceDefinition(spaceId);
+  const meta = spaceMeta ?? getSpaceDefinition(spaceId as SpaceId);
   const resolvedTitle = title ?? meta.label;
   const resolvedSubtitle = subtitle ?? meta.subtitle;
-  const isFavorite = favoriteSpaces.includes(spaceId);
+  const isFavorite = spaceId !== 'integrations' && favoriteSpaces.includes(spaceId);
 
   const pinnedDefs = SPACE_DEFINITIONS.filter((s) => favoriteSpaces.includes(s.id));
   const otherDefs = SPACE_DEFINITIONS.filter((s) => !favoriteSpaces.includes(s.id));
@@ -228,7 +230,7 @@ export function WorkspaceShell<T extends string>({
             <button
               type="button"
               onClick={onBack}
-              className="flex items-center gap-2 min-w-0 text-left rounded-xl px-2 py-1.5 transition-opacity hover:opacity-80"
+              className="flex items-center gap-2 min-w-0 min-h-[44px] text-left rounded-xl px-2 py-1.5 transition-opacity hover:opacity-80"
               style={{ color: 'var(--text-primary)' }}
             >
               <LayoutGrid size={15} style={{ color: 'var(--accent)' }} />
@@ -241,7 +243,7 @@ export function WorkspaceShell<T extends string>({
             type="button"
             onClick={() => setSidebarCollapsed((v) => !v)}
             aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-            className="p-2 rounded-xl transition-opacity hover:opacity-80 ml-auto"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-80 ml-auto"
             style={{
               backgroundColor: 'var(--bg-card-soft)',
               color: 'var(--text-secondary)',
@@ -331,7 +333,7 @@ export function WorkspaceShell<T extends string>({
                     type="button"
                     title={space.label}
                     onClick={() => onSelectSpace?.(space.id)}
-                    className={`relative w-full flex items-center gap-2.5 rounded-xl px-2.5 h-10 text-left transition-colors ${
+                    className={`relative w-full flex items-center gap-2.5 rounded-xl px-2.5 h-11 text-left transition-colors ${
                       sidebarCollapsed ? 'justify-center' : ''
                     }`}
                     style={{
@@ -382,7 +384,7 @@ export function WorkspaceShell<T extends string>({
 
       {/* Main Full-Width Workspace Canvas */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header
+        <div
           className="px-4 pt-[calc(var(--sat)+0.65rem)] pb-2.5 sm:px-7 shrink-0"
           style={{
             borderBottom: '1px solid var(--border-subtle)',
@@ -456,7 +458,7 @@ export function WorkspaceShell<T extends string>({
                 >
                   {resolvedTitle}
                 </h1>
-                {onToggleFavorite && (
+                {onToggleFavorite && spaceId !== 'integrations' && (
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(spaceId)}
@@ -509,7 +511,7 @@ export function WorkspaceShell<T extends string>({
                   >
                     {resolvedTitle}
                   </h1>
-                  {onToggleFavorite && (
+                  {onToggleFavorite && spaceId !== 'integrations' && (
                     <button
                       type="button"
                       onClick={() => onToggleFavorite(spaceId)}
@@ -588,7 +590,7 @@ export function WorkspaceShell<T extends string>({
                     aria-selected={active}
                     data-testid={`${spaceId}-tab-${tab.id}`}
                     onClick={() => onTabChange(tab.id)}
-                    className="relative inline-flex min-h-[48px] md:min-h-[42px] items-center gap-1.5 px-4 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]"
+                    className="relative inline-flex min-h-[48px] md:min-h-[44px] items-center gap-1.5 px-4 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-transform active:scale-[0.97]"
                     style={{
                       color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
                       backgroundColor: active ? 'transparent' : 'var(--bg-card-soft)',
@@ -621,7 +623,7 @@ export function WorkspaceShell<T extends string>({
               })}
             </nav>
           )}
-        </header>
+        </div>
 
         <main className="flex-1 overflow-y-auto px-4 pt-4 sm:px-7 sm:pt-5 pb-[calc(var(--sab)+7rem)]">
           <AnimatePresence mode="wait" initial={false}>

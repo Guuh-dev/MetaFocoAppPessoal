@@ -79,13 +79,17 @@ export const VaultCredentialCard: React.FC<VaultCredentialCardProps> = ({
                   ? 'var(--pastel-sage-bg)'
                   : credentialSource === 'env'
                     ? 'var(--pastel-lavender-bg)'
-                    : 'var(--bg-card-soft)',
+                    : credentialSource === 'revoked'
+                      ? 'var(--pastel-amber-bg)'
+                      : 'var(--bg-card-soft)',
               color:
                 credentialSource === 'vault'
                   ? 'var(--pastel-sage-fg)'
                   : credentialSource === 'env'
                     ? 'var(--pastel-lavender-fg)'
-                    : 'var(--text-muted)',
+                    : credentialSource === 'revoked'
+                      ? 'var(--pastel-amber-fg)'
+                      : 'var(--text-muted)',
             }}
           >
             <ShieldCheck size={11} />
@@ -141,6 +145,16 @@ export const VaultCredentialCard: React.FC<VaultCredentialCardProps> = ({
           </Btn>
         </div>
       </form>
+
+      {credentialSource === 'revoked' && (
+        <p
+          role="status"
+          className="text-[11px] rounded-xl px-3 py-2 leading-relaxed"
+          style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}
+        >
+          Credencial revogada para esta conta. O fallback por variável de ambiente permanece bloqueado até você salvar uma nova chave no cofre.
+        </p>
+      )}
 
       {localError && (
         <p

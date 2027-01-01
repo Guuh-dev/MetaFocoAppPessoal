@@ -27,6 +27,7 @@ export const CREDENTIAL_SOURCE_LABEL: Record<string, string> = {
   env: 'Variável de ambiente',
   anonymous: 'Público (anônimo)',
   none: 'Não configurada',
+  revoked: 'Revogada (fallback bloqueado)',
 };
 
 export const OAUTH_ERROR_LABELS: Record<string, string> = {
@@ -55,6 +56,13 @@ export function statusStyle(status: string): React.CSSProperties {
   if (status === 'connected') return { backgroundColor: 'var(--pastel-sage-bg)', color: 'var(--pastel-sage-fg)' };
   if (status === 'configured') return { backgroundColor: 'var(--pastel-lavender-bg)', color: 'var(--pastel-lavender-fg)' };
   if (status === 'needs_auth') return { backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' };
+  if (status === 'revoked') {
+    return {
+      backgroundColor: 'var(--bg-card-soft)',
+      color: 'var(--text-primary)',
+      border: '1px solid var(--border-strong)',
+    };
+  }
   if (status === 'error' || status === 'blocked') return { backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' };
   return { backgroundColor: 'var(--bg-card-soft)', color: 'var(--text-muted)' };
 }

@@ -162,6 +162,11 @@ const McpView = lazy(() =>
 const V3ModulesHub = lazy(() =>
   import('./components/V3ModulesHub').then((m) => ({ default: m.V3ModulesHub })),
 );
+const IntegrationsWorkspace = lazy(() =>
+  import('./components/spaces/IntegrationsWorkspace').then((m) => ({
+    default: m.IntegrationsWorkspace,
+  })),
+);
 const V3CommandOverlay = lazy(() =>
   import('./components/V3CommandOverlay').then((m) => ({ default: m.V3CommandOverlay })),
 );
@@ -3449,7 +3454,26 @@ function MetaApp({ initialState }: { initialState: AppState }) {
         />
       )}
 
-      {v3HubOpen && (
+      {v3HubOpen && v3HubTab === 'integrations' && (
+        <IntegrationsWorkspace
+          onBack={() => {
+            setV3HubOpen(false);
+            window.location.hash = '#v3-spaces';
+          }}
+          onClose={() => {
+            setV3HubOpen(false);
+            clearV3Hash();
+          }}
+          onSelectSpace={(space) => {
+            setV3HubOpen(false);
+            navigateToSpace(space);
+          }}
+          favoriteSpaces={favoriteSpaces}
+          onToggleFavorite={handleToggleFavoriteSpace}
+        />
+      )}
+
+      {v3HubOpen && v3HubTab !== 'integrations' && (
         <V3ModulesHub
           open={v3HubOpen}
           initialTab={v3HubTab}

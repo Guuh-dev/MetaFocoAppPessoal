@@ -157,16 +157,36 @@ function zonedParts(iso: string, timeZone: string): { date: string; time: string
 }
 
 
-export const IntegrationHubPanel: React.FC = () => {
+export interface IntegrationHubPanelProps {
+  activeProvider?: IntegrationProvider;
+  onActiveProviderChange?: (provider: IntegrationProvider) => void;
+  refreshSignal?: number;
+  hideProviderTabs?: boolean;
+}
+
+export const IntegrationHubPanel: React.FC<IntegrationHubPanelProps> = ({
+  activeProvider,
+  onActiveProviderChange,
+  refreshSignal = 0,
+  hideProviderTabs = false,
+}) => {
   const initialParams = useMemo(() => {
     if (typeof window === 'undefined') return new URLSearchParams();
     const idx = window.location.hash.indexOf('?');
     return new URLSearchParams(idx >= 0 ? window.location.hash.slice(idx + 1) : '');
   }, []);
   const initialProvider = initialParams.get('provider') as IntegrationProvider | null;
-  const [active, setActive] = useState<IntegrationProvider>(
+  const [internalActive, setInternalActive] = useState<IntegrationProvider>(
     initialProvider && PROVIDERS.includes(initialProvider) ? initialProvider : 'gmail',
   );
+  const active = activeProvider ?? internalActive;
+  const setActive = useCallback((next: IntegrationProvider) => {
+    if (onActiveProviderChange) {
+      onActiveProviderChange(next);
+    } else {
+      setInternalActive(next);
+    }
+  }, [onActiveProviderChange]);
   const [overview, setOverview] = useState<IntegrationOverviewItem[]>([]);
   const [actions, setActions] = useState<IntegrationAction[]>([]);
   const [missions, setMissions] = useState<IntegrationMission[]>([]);
@@ -322,7 +342,7 @@ export const IntegrationHubPanel: React.FC = () => {
       try {
         const items = await loadCommon();
         if (!cancelled) {
-          if (!items.some((i) => i.id === active)) setActive('github');
+          if (!items.some((i) => i.id === active)) setActive('gmail');
         }
         await loadProvider(active);
       } catch (err) {
@@ -332,7 +352,7 @@ export const IntegrationHubPanel: React.FC = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, [loadCommon, loadProvider, active]);
+  }, [loadCommon, loadProvider, active, refreshSignal, setActive]);
 
   const run = async (label: string, fn: () => Promise<string | void>) => {
     setBusy(label);
@@ -443,51 +463,59 @@ export const IntegrationHubPanel: React.FC = () => {
           </div>
         )}
 
-        <div
-          role="tablist"
-          aria-label="Provedores de integração"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 mt-4"
-        >
-          {PROVIDERS.map((provider) => {
-            const item = overview.find((o) => o.id === provider);
-            const meta = PROVIDER_META[provider];
-            const selected = active === provider;
-            const status = item?.status || 'configured';
-            return (
-              <button
-                key={provider}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => { setActive(provider); setGmailThread(null); }}
-                data-testid={`integration-card-${provider}`}
-                className="text-left p-3.5 rounded-2xl transition-all active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2"
-                style={{
-                  backgroundColor: selected ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
-                  border: selected ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
-                  outlineColor: 'var(--accent)',
-                  minHeight: '104px',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    <span style={{ color: meta.accentVar }}>{meta.icon}</span>{meta.label}
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap" style={statusStyle(status)}>
-                    {STATUS_LABEL[status] || status}
-                  </span>
-                </div>
-                <p className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text-secondary)' }}>
-                  {item?.connected ? `Sincronizado ${fmtDateTime(item.lastSyncAt)}` : item?.configured ? 'Pronto para conectar/sincronizar' : 'Configuração ou consentimento pendente'}
-                </p>
-                <div className="flex items-center justify-between gap-1 mt-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>{provider === 'github' ? 'Somente leitura' : provider === 'whatsapp' ? 'Cloud API oficial' : item?.pendingActions ? `${item.pendingActions} aprovação(ões)` : 'Sem pendências'}</span>
-                  {selected && <span style={{ color: 'var(--accent)' }}>Aberto</span>}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        {!hideProviderTabs && (
+          <div
+            role="tablist"
+            aria-label="Provedores de integração"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 mt-4"
+          >
+            {PROVIDERS.map((provider) => {
+              const item = overview.find((o) => o.id === provider);
+              const meta = PROVIDER_META[provider];
+              const selected = active === provider;
+              const status = item?.status || 'configured';
+              return (
+                <button
+                  key={provider}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => { setActive(provider); setGmailThread(null); }}
+                  data-testid={`integration-card-${provider}`}
+                  className="text-left p-3.5 rounded-2xl transition-all active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2"
+                  style={{
+                    backgroundColor: selected ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
+                    border: selected ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
+                    outlineColor: 'var(--accent)',
+                    minHeight: '104px',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <span style={{ color: meta.accentVar }}>{meta.icon}</span>{meta.label}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap" style={statusStyle(status)}>
+                      {STATUS_LABEL[status] || status}
+                    </span>
+                  </div>
+                  <p className="text-[11px] mt-2 leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    {status === 'revoked'
+                      ? 'Revogada — fallback bloqueado'
+                      : item?.connected
+                        ? `Sincronizado ${fmtDateTime(item.lastSyncAt)}`
+                        : item?.configured
+                          ? 'Pronto para conectar/sincronizar'
+                          : 'Configuração ou consentimento pendente'}
+                  </p>
+                  <div className="flex items-center justify-between gap-1 mt-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>{provider === 'github' ? 'Somente leitura' : provider === 'whatsapp' ? 'Cloud API oficial' : item?.pendingActions ? `${item.pendingActions} aprovação(ões)` : 'Sem pendências'}</span>
+                    {selected && <span style={{ color: 'var(--accent)' }}>Aberto</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </Card>
 
       {loading && overview.length === 0 ? (
@@ -509,6 +537,14 @@ export const IntegrationHubPanel: React.FC = () => {
                   {activeOverview.externalAccountLabel && <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{activeOverview.externalAccountLabel}</span>}
                 </div>
                 <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{activeOverview.description}</p>
+                {activeOverview.status === 'revoked' && (
+                  <p role="status" className="text-[11px] mt-2 rounded-xl px-3 py-2 inline-flex items-start gap-1.5 leading-relaxed" style={{ backgroundColor: 'var(--pastel-amber-bg)', color: 'var(--pastel-amber-fg)' }}>
+                    <Lock size={12} className="mt-0.5 shrink-0" />
+                    <span>
+                      Integração desconectada e revogada para esta conta. Credenciais do cofre e fallback por variável de ambiente permanecem bloqueados até uma nova conexão.
+                    </span>
+                  </p>
+                )}
                 {activeOverview.lastError && (
                   <p className="text-[11px] mt-1.5 rounded-xl px-2.5 py-1.5 inline-flex items-start gap-1.5" style={{ backgroundColor: 'var(--pastel-rose-bg)', color: 'var(--pastel-rose-fg)' }}>
                     <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {activeOverview.lastError}
@@ -539,8 +575,8 @@ export const IntegrationHubPanel: React.FC = () => {
                 <Btn variant="ghost" disabled={Boolean(busy) || !activeOverview.scopes.length} title={activeOverview.officialDocs[0]} onClick={() => window.open(activeOverview.officialDocs[0], '_blank', 'noopener,noreferrer')}>
                   <ExternalLink size={13} /> Docs oficiais
                 </Btn>
-                {activeOverview.connected && active !== 'github' && (
-                  <Btn variant="danger" disabled={Boolean(busy)} onClick={() => void run('disconnect', async () => { const res = await disconnectIntegration(active); return res.revoked ? 'Integração revogada no provedor e dados locais removidos.' : 'Integração desconectada e dados locais removidos.'; })}>
+                {(activeOverview.connected || (activeOverview.configured && activeOverview.credentialSource !== 'anonymous')) && activeOverview.status !== 'revoked' && (
+                  <Btn variant="danger" disabled={Boolean(busy)} onClick={() => void run('disconnect', async () => { const res = await disconnectIntegration(active); return res.revoked ? 'Integração revogada no provedor e dados locais removidos. Fallback por ambiente bloqueado.' : 'Integração desconectada e dados locais removidos. Fallback por ambiente bloqueado.'; })}>
                     <Trash2 size={13} /> Desconectar
                   </Btn>
                 )}
