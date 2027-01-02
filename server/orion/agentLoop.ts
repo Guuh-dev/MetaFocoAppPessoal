@@ -56,6 +56,43 @@ import type {
 export const ORION_MAX_TOOL_STEPS = 4;
 export const ORION_GLOBAL_TIMEOUT_MS = 25_000;
 
+function isTimeoutFailure(err: unknown): boolean {
+  return (
+    err instanceof Error && (err.name === 'TimeoutError' || /timeout/i.test(err.message))
+  );
+}
+
+/**
+ * Runs one model call with a hard per-call deadline, aborting its AbortSignal on timeout
+ * so a hung provider request can never stall the agent loop past its global deadline.
+ */
+function runModelStepWithDeadline<T>(
+  run: (abortSignal: AbortSignal, timeoutMs: number) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      controller.abort();
+      const err = new Error(`Orion model call timeout after ${timeoutMs}ms`);
+      err.name = 'TimeoutError';
+      reject(err);
+    }, timeoutMs);
+    Promise.resolve()
+      .then(() => run(controller.signal, timeoutMs))
+      .then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+  });
+}
+
 const READ_ONLY_TOOLS = new Set<OrionToolName>([
   'list_meta_items',
   'list_calendar_events',
@@ -85,6 +122,8 @@ export interface OrionAgentLoopInput {
   driver?: LLMDriver;
   apiKey?: string;
   budgetTracker?: OrionBudgetTracker;
+  /** Optional global deadline override in ms (defaults to ORION_GLOBAL_TIMEOUT_MS). */
+  globalTimeoutMs?: number;
 }
 
 export interface OrionAgentLoopOutput {
@@ -182,10 +221,17 @@ export async function runOrionAgentLoop(
 
   let finalTextFromLoop = '';
   let preSynthesizedThought = '';
-  const deadlineMs = Date.now() + ORION_GLOBAL_TIMEOUT_MS;
+  const globalTimeoutMs =
+    typeof input.globalTimeoutMs === 'number' &&
+    Number.isFinite(input.globalTimeoutMs) &&
+    input.globalTimeoutMs > 0
+      ? Math.max(1, Math.floor(input.globalTimeoutMs))
+      : ORION_GLOBAL_TIMEOUT_MS;
+  const deadlineMs = Date.now() + globalTimeoutMs;
 
   for (let step = 1; step <= ORION_MAX_TOOL_STEPS; step++) {
-    if (Date.now() > deadlineMs) {
+    const remainingBeforeStepMs = deadlineMs - Date.now();
+    if (remainingBeforeStepMs <= 0) {
       ledger.addWarning(
         'Tempo limite do loop de ferramentas atingido; sintetizando com as ações já concluídas.'
       );
@@ -215,15 +261,32 @@ export async function runOrionAgentLoop(
       },
     });
 
-    const stepOutput = await driver.generateStep({
-      lane: route.lane,
-      model: activeModel,
-      systemInstruction,
-      userPrompt: input.userPrompt,
-      conversationHistory: input.conversationHistory || [],
-      allowedTools: route.allowedTools,
-      previousSteps,
-    });
+    let stepOutput;
+    try {
+      stepOutput = await runModelStepWithDeadline(
+        (abortSignal, timeoutMs) =>
+          driver.generateStep({
+            lane: route.lane,
+            model: activeModel,
+            systemInstruction,
+            userPrompt: input.userPrompt,
+            conversationHistory: input.conversationHistory || [],
+            allowedTools: route.allowedTools,
+            previousSteps,
+            timeoutMs,
+            abortSignal,
+          }),
+        Math.max(1, deadlineMs - Date.now()),
+      );
+    } catch (err) {
+      if (isTimeoutFailure(err)) {
+        ledger.addWarning(
+          'Tempo limite do loop de ferramentas atingido; sintetizando com as ações já concluídas.'
+        );
+        break;
+      }
+      throw err;
+    }
 
     ledger.modelUsed = stepOutput.modelUsed;
     if (stepOutput.fallbackTriggered) {
@@ -372,42 +435,51 @@ export async function runOrionAgentLoop(
     }
 
     if (!finalTextFromLoop.trim()) {
-      try {
-        const currentProposal = getActiveProposal(
-          input.conversationId,
-          initialProposal
-        );
-        const synthesisSystemInstruction = buildOrionSystemInstruction({
-          lane: route.lane,
-          anchor,
-          metaItems: workingItems,
-          calendarEvents: workingEvents,
-          activeProposal: currentProposal,
-          userProfile: input.userProfile,
-          memories: [...savedMemories, ...existingMemories],
-          freeWindows: input.freeWindows,
-          appSummary: input.appSummary,
-          recentFocusSessions: input.recentFocusSessions,
-          latestSundayReview: input.latestSundayReview,
-          isSynthesisStep: true,
-          executionReceipt: receipt,
-        });
+      const synthesisRemainingMs = deadlineMs - Date.now();
+      if (synthesisRemainingMs > 0) {
+        try {
+          const currentProposal = getActiveProposal(
+            input.conversationId,
+            initialProposal
+          );
+          const synthesisSystemInstruction = buildOrionSystemInstruction({
+            lane: route.lane,
+            anchor,
+            metaItems: workingItems,
+            calendarEvents: workingEvents,
+            activeProposal: currentProposal,
+            userProfile: input.userProfile,
+            memories: [...savedMemories, ...existingMemories],
+            freeWindows: input.freeWindows,
+            appSummary: input.appSummary,
+            recentFocusSessions: input.recentFocusSessions,
+            latestSundayReview: input.latestSundayReview,
+            isSynthesisStep: true,
+            executionReceipt: receipt,
+          });
 
-        const synthesisOutput = await driver.generateStep({
-          lane: route.lane,
-          model: ledger.modelUsed,
-          systemInstruction: synthesisSystemInstruction,
-          userPrompt: input.userPrompt,
-          conversationHistory: input.conversationHistory || [],
-          allowedTools: [],
-          previousSteps,
-          isSynthesisStep: true,
-          executionReceipt: receipt,
-        });
+          const synthesisOutput = await runModelStepWithDeadline(
+            (abortSignal, timeoutMs) =>
+              driver.generateStep({
+                lane: route.lane,
+                model: ledger.modelUsed,
+                systemInstruction: synthesisSystemInstruction,
+                userPrompt: input.userPrompt,
+                conversationHistory: input.conversationHistory || [],
+                allowedTools: [],
+                previousSteps,
+                isSynthesisStep: true,
+                executionReceipt: receipt,
+                timeoutMs,
+                abortSignal,
+              }),
+            Math.max(1, synthesisRemainingMs),
+          );
 
-        finalTextFromLoop = synthesisOutput.text || '';
-      } catch {
-        // Fallback to renderReceipt summary below
+          finalTextFromLoop = synthesisOutput.text || '';
+        } catch {
+          // Fallback to renderReceipt summary below
+        }
       }
     }
   }

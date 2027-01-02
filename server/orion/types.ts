@@ -337,6 +337,10 @@ export interface LLMGenerateStepInput {
   }>;
   isSynthesisStep?: boolean;
   executionReceipt?: ExecutionReceipt;
+  /** Per-call timeout budget in ms (remaining agent-loop deadline), enforced by the driver. */
+  timeoutMs?: number;
+  /** Aborted when the per-call timeout or the agent-loop deadline elapses. */
+  abortSignal?: AbortSignal;
 }
 
 export interface LLMGenerateStepOutput {

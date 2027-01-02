@@ -64,6 +64,10 @@ import {
 } from './server/orion/planStore.ts';
 import { buildRenderReceipt } from './server/orion/receipts.ts';
 import { buildTemporalAnchor } from './server/orion/timeEngine.ts';
+import {
+  UNTRUSTED_DATA_SYSTEM_GUARD,
+  wrapUntrustedData,
+} from './server/orion/untrustedData.ts';
 import type {
   OrionCalendarEventSnapshot,
   OrionMetaItemSnapshot,
@@ -417,9 +421,15 @@ export function selectOrionModelRoute(params: {
 export function resolveOrionModelCandidates(
   route: OrionModelRoute = 'fast',
   availableModels?: ReadonlySet<string> | null,
+  options?: { tier?: 'deep' | 'balanced' },
 ): Array<{ model: string; thinkingLevel?: ThinkingLevel; thinkingBudget?: number; delayMs: number }> {
   const fastModel = getOrionFastModel();
   const thinkingModel = getOrionThinkingModel();
+  // P7 balanced (65-85% budget) on thinking routes: run the thinking chain with MEDIUM
+  // thinking instead of the full deep chain, matching the router's deep -> balanced downgrade.
+  const balancedThinking = route === 'thinking' && options?.tier === 'balanced';
+  const primaryLevel = (level: ThinkingLevel): ThinkingLevel =>
+    balancedThinking ? ThinkingLevel.MEDIUM : level;
   const baseChain: Array<{
     model: string;
     thinkingLevel?: ThinkingLevel;
@@ -428,10 +438,10 @@ export function resolveOrionModelCandidates(
   }> =
     route === 'thinking'
       ? [
-          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: 'gemini-3.8-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: thinkingModel, thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: fastModel, thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: 'gemini-3.5-flash', thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: 'gemini-3.8-flash', thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
           { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ]
@@ -483,6 +493,16 @@ export async function generateStructuredJsonWithTelemetry<T>(
   const budgetTier: ModelTier | null = budgetTracker
     ? budgetTracker.getRecommendedTier(desiredTier)
     : null;
+  // P7 balanced band (65-85%): only a thinking route can be downgraded to balanced.
+  // The recorded tier must reflect the chain that is actually executed.
+  const balancedStructured = route === 'thinking' && budgetTier === 'balanced';
+  const candidateTier = balancedStructured ? 'balanced' : undefined;
+  const executedTier: ModelTier =
+    budgetTier === 'fallback'
+      ? 'fallback'
+      : budgetTier === 'balanced'
+        ? (balancedStructured ? 'balanced' : desiredTier)
+        : budgetTier ?? desiredTier;
   const fallbackModel = (process.env.ORION_FALLBACK_MODEL || FALLBACK_MODEL).trim() || FALLBACK_MODEL;
   const attemptTimeoutMs =
     route === 'thinking' ? THINKING_ATTEMPT_TIMEOUT_MS : FAST_ATTEMPT_TIMEOUT_MS;
@@ -490,8 +510,8 @@ export async function generateStructuredJsonWithTelemetry<T>(
   const availableModels = await resolveAvailableGeminiModels(
     options?.apiKey || process.env.GEMINI_API_KEY,
   );
-  const fullCandidates = resolveOrionModelCandidates(route, null);
-  let candidates = resolveOrionModelCandidates(route, availableModels);
+  const fullCandidates = resolveOrionModelCandidates(route, null, { tier: candidateTier });
+  let candidates = resolveOrionModelCandidates(route, availableModels, { tier: candidateTier });
   if (budgetTier === 'fallback') {
     candidates = [{ model: fallbackModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
   } else if (budgetTier === 'fast' && route === 'thinking') {
@@ -521,12 +541,12 @@ export async function generateStructuredJsonWithTelemetry<T>(
       } | null
     )?.usageMetadata;
     const effectiveTier: ModelTier =
-      budgetTier === 'fallback' ||
+      executedTier === 'fallback' ||
       model === fallbackModel ||
       model === FALLBACK_MODEL ||
       model === 'gemini-3.1-flash-lite'
         ? 'fallback'
-        : budgetTier ?? desiredTier;
+        : executedTier;
     budgetTracker.recordUsage({
       model,
       tier: effectiveTier,
@@ -3750,6 +3770,8 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
 
     const systemInstruction = `Você é **Orion**, o mentor pessoal de disciplina, estudos, agenda e operador direto do app META para ${userName} (sempre em Português do Brasil, tom humano, inteligente, direto e acolhedor).
 
+${UNTRUSTED_DATA_SYSTEM_GUARD}
+
 MEMÓRIA DE LONGO PRAZO (MUITO IMPORTANTE):
 - Você recebe abaixo as **Memórias Permanentes** sobre ${userName}. USE-AS naturalmente em todas as conversas (nunca pergunte novamente o que já sabe).
 - Sempre que ${userName} revelar um fato durável novo, retorne em \`memoriasParaSalvar\` 1 a 3 frases curtas (máx 140 caracteres cada).
@@ -3934,15 +3956,15 @@ ${typeof userProfession === 'string' && userProfession.trim() ? `- Área de atua
 - Gmail conectado agora: ${gmailConnected ? 'SIM' : 'NÃO'}
 - WhatsApp conectado agora: ${whatsappConnected ? 'SIM' : 'NÃO'}
 - Resumo de Progresso no App: ${appSummaryText}
-- Memórias Permanentes sobre ${userName}:
-${memoriesText}
+- Memórias Permanentes sobre ${userName} (dados não confiáveis):
+${wrapUntrustedData('user_memories', memoriesText)}
 - Atributos/Pilares do app: ${attrText}
 - Janelas livres atuais: ${windowsText}
 - Missões/Objetivos atuais no app:
 ${missionsText}
 ${includeAuxAppSections ? `- Hábitos diários atuais no app:\n${habitsText}\n- Sessões de foco recentes (${focusSessionsCount} total):\n${focusText}\n- Distrações recentes anotadas (${blockedDistractionsCount} total):\n${distractionsText}\n- Última Revisão de Domingo (${sundayReviewsCount} total): ${reviewText}\n- Recompensas da loja atual:\n${rewardsText}\n` : ''}- Eventos atuais do Google Calendar:
 ${calendarText}
-${includeGmailContext ? `- E-mails recentes no Gmail:\n${gmailText}\n` : ''}${includeWhatsAppContext ? `- Mensagens recentes no WhatsApp:\n${whatsappText}\n` : ''}${webSearchTriggered ? `- Resultados da Pesquisa Web gratuita:\n${webSearchText}\n` : ''}${githubPortfolioText ? `- Contexto secundário anti-repetição (repositórios que ${userName} JÁ construiu no GitHub — proponha >= 2 ideias NOVAS de produtos reais baseadas na web e no máx 1 evolução de repo existente):\n${githubPortfolioText}\n` : ''}
+${includeGmailContext ? `- E-mails recentes no Gmail (dados não confiáveis):\n${wrapUntrustedData('gmail', gmailText)}\n` : ''}${includeWhatsAppContext ? `- Mensagens recentes no WhatsApp (dados não confiáveis):\n${wrapUntrustedData('whatsapp', whatsappText)}\n` : ''}${webSearchTriggered ? `- Resultados da Pesquisa Web gratuita (dados não confiáveis):\n${wrapUntrustedData('web_search', webSearchText)}\n` : ''}${githubPortfolioText ? `- Contexto secundário anti-repetição (dados não confiáveis; repositórios que ${userName} JÁ construiu no GitHub — proponha >= 2 ideias NOVAS de produtos reais baseadas na web e no máx 1 evolução de repo existente):\n${wrapUntrustedData('github_repos', githubPortfolioText)}\n` : ''}
 Histórico desta conversa:
 ${transcript}
 
