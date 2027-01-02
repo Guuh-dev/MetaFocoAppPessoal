@@ -207,7 +207,7 @@ describe('P7 security baseline: token accounting and daily budget state', () => 
     assert.equal(tracker.getRecommendedTier('fast'), 'fast');
   });
 
-  it.todo(
+  it(
     'F-01 (P7-BUD-05): snapshot recommendedTier must match getRecommendedTier at 64.999% (64999/100000)',
     () => {
       const tracker = new OrionBudgetTracker({ dailyTokenBudget: 100_000, nowFn: () => fixedNow });
