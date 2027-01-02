@@ -877,6 +877,22 @@ async function runExaSearch(
   return { ok: true, results: items };
 }
 
+/**
+ * INT-04: accept both legacy and vault-aligned env names for the Tavily key.
+ * Values are never logged or returned; only presence is used by the caller.
+ */
+export function resolveTavilyApiKey(env: NodeJS.ProcessEnv = process.env): string {
+  return env.TAVILY_API_KEY?.trim() || env.TAVILY_INTEGRATION_API_KEY?.trim() || '';
+}
+
+/**
+ * INT-05: accept both legacy and vault-aligned env names for the GitHub token.
+ * Values are never logged or returned; only presence is used by the caller.
+ */
+export function resolveGitHubToken(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GITHUB_TOKEN?.trim() || env.GITHUB_INTEGRATION_TOKEN?.trim() || '';
+}
+
 export async function runFreeWebSearchWithStatus(
   query: string,
   maxResults = 6,
@@ -887,7 +903,7 @@ export async function runFreeWebSearchWithStatus(
   if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false, provider: 'none' };
   const limit = Math.max(1, Math.min(10, maxResults));
 
-  const tavilyKey = process.env.TAVILY_API_KEY?.trim() || '';
+  const tavilyKey = resolveTavilyApiKey();
   const exaKey = process.env.EXA_API_KEY?.trim() || '';
   const hasPremiumSearch = Boolean(tavilyKey || exaKey);
   const cacheKey = `${queries.join('||').toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
@@ -1201,7 +1217,7 @@ export async function fetchGitHubPortfolioSummary(options?: {
 }): Promise<GitHubRepoSummary[]> {
   const username =
     options?.username?.trim() || process.env.GITHUB_USERNAME?.trim() || 'Guuh-dev';
-  const token = options?.token?.trim() || process.env.GITHUB_TOKEN?.trim() || '';
+  const token = options?.token?.trim() || resolveGitHubToken();
   const cacheKey = username.toLowerCase();
   const cached = githubPortfolioCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && !options?.forceRevalidate) {
