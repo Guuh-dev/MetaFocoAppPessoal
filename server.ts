@@ -2317,10 +2317,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   >();
 
   app.get('/api/backups/metadata', async (req, res) => {
-    const accountId =
-      typeof req.query.accountId === 'string' && req.query.accountId.trim()
-        ? req.query.accountId.trim().slice(0, 120)
-        : undefined;
+    // R4-SEC-16: derive the account scope from the authenticated principal, never from the client.
+    const accountId = resolveAuthenticatedOrionAccountId();
+    if (!accountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.round(rawLimit))) : 50;
     const r2Configured = Boolean(
@@ -2336,7 +2338,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
 
     const items = Array.from(inMemoryBackupMeta.values())
-      .filter((item) => (!accountId ? true : item.accountId === accountId))
+      .filter((item) => item.accountId === accountId)
       .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
       .slice(0, limit);
     res.json({ ok: true, storage: 'memory', r2Configured, items, backups: items });
@@ -2344,6 +2346,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   app.post('/api/backups/metadata', async (req, res) => {
     const body = req.body ?? {};
+    // R4-SEC-16: client-supplied accountId is ignored; writes are scoped to the principal.
+    const derivedAccountId = resolveAuthenticatedOrionAccountId();
+    if (!derivedAccountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
     const id = typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '';
     const rawSha = typeof body.sha256 === 'string' ? body.sha256 : typeof body.outerSha256 === 'string' ? body.outerSha256 : '';
     const sha256 = rawSha.trim().toLowerCase();
@@ -2355,10 +2363,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
     const record = {
       id,
-      accountId:
-        typeof body.accountId === 'string' && body.accountId.trim()
-          ? body.accountId.trim().slice(0, 120)
-          : 'local',
+      accountId: derivedAccountId,
       label: typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '',
       sha256,
       byteSize: Math.round(byteSize),
