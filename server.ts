@@ -646,6 +646,7 @@ import {
   OrionBudgetTracker,
   createPostgresOrionBudgetAdapter,
 } from './server/orion/budgetTracker';
+import { getOrionRoutingPolicy } from './server/orion/router';
 import { createPostgresMcpDedupAdapter } from './server/mcp/dedup';
 import {
   type AutomationRule,
@@ -1813,6 +1814,25 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({
       ok: true,
       budget,
+      costEstimate: budget.cost,
+      storage: v3StorageMode,
+      privacy: {
+        billingTier,
+        trainingOptOutGuaranteed: billingTier === 'paid',
+        storeStatelessDefault: true,
+      },
+    });
+  });
+
+  // P7: Read-only router/cost/cache telemetry (estimates only; never mutates budget).
+  app.get('/api/orion/routing', async (_req, res) => {
+    const billingTier = env.GEMINI_BILLING_TIER === 'paid' ? 'paid' : 'free';
+    const budget = await orionBudgetTracker.hydrate();
+    res.json({
+      ok: true,
+      routing: getOrionRoutingPolicy(),
+      budget,
+      costEstimate: budget.cost,
       storage: v3StorageMode,
       privacy: {
         billingTier,

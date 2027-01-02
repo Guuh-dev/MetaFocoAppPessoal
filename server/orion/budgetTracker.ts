@@ -1,6 +1,12 @@
-import type { PersistedDailyTokenUsage, V3PostgresRepository } from '../persistence/v3Schema';
+import type {
+  PersistedDailyTokenUsage,
+  PersistedDailyTokenUsageByTier,
+  V3PostgresRepository,
+} from '../persistence/v3Schema';
 
 export type ModelTier = 'fast' | 'balanced' | 'deep' | 'fallback';
+
+export const ORION_MODEL_TIERS: readonly ModelTier[] = ['fast', 'balanced', 'deep', 'fallback'];
 
 export interface TokenUsageEntry {
   model: string;
@@ -9,6 +15,112 @@ export interface TokenUsageEntry {
   outputTokens: number;
   cachedTokens?: number;
   timestampMs?: number;
+}
+
+/**
+ * P7 — Reference USD rates per 1M tokens used only for *estimates* in telemetry.
+ * These are not invoices; update here (single source) if provider pricing changes.
+ */
+export interface TierCostRatesUsdPerMillionTokens {
+  input: number;
+  cachedInput: number;
+  output: number;
+}
+
+export const ORION_TIER_PRICING_ESTIMATE: Record<ModelTier, TierCostRatesUsdPerMillionTokens> = {
+  fast: { input: 0.1, cachedInput: 0.025, output: 0.4 },
+  balanced: { input: 0.5, cachedInput: 0.125, output: 2.0 },
+  deep: { input: 1.25, cachedInput: 0.3125, output: 10.0 },
+  fallback: { input: 0.05, cachedInput: 0.0125, output: 0.2 },
+};
+
+export interface TierCostEstimate {
+  tier: ModelTier;
+  promptTokens: number;
+  cachedTokens: number;
+  uncachedPromptTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  estimatedCacheSavingsUsd: number;
+}
+
+function roundCost(value: number): number {
+  return Number(value.toFixed(8));
+}
+
+function normalizeTier(tier: unknown): ModelTier {
+  return tier === 'fast' || tier === 'balanced' || tier === 'deep' || tier === 'fallback'
+    ? tier
+    : 'fast';
+}
+
+export function estimateTierCostUsd(params: {
+  tier: ModelTier;
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens?: number;
+  pricing?: Record<ModelTier, TierCostRatesUsdPerMillionTokens>;
+}): TierCostEstimate {
+  const tier = normalizeTier(params.tier);
+  const rates = (params.pricing ?? ORION_TIER_PRICING_ESTIMATE)[tier];
+  const promptTokens = Math.max(0, Math.round(Number(params.promptTokens) || 0));
+  const outputTokens = Math.max(0, Math.round(Number(params.outputTokens) || 0));
+  const cachedTokens = Math.min(
+    promptTokens,
+    Math.max(0, Math.round(Number(params.cachedTokens) || 0)),
+  );
+  const uncachedPromptTokens = promptTokens - cachedTokens;
+
+  const estimatedCostUsd = roundCost(
+    (uncachedPromptTokens * rates.input +
+      cachedTokens * rates.cachedInput +
+      outputTokens * rates.output) /
+      1_000_000,
+  );
+  const estimatedCacheSavingsUsd = roundCost(
+    (cachedTokens * (rates.input - rates.cachedInput)) / 1_000_000,
+  );
+
+  return {
+    tier,
+    promptTokens,
+    cachedTokens,
+    uncachedPromptTokens,
+    outputTokens,
+    estimatedCostUsd,
+    estimatedCacheSavingsUsd,
+  };
+}
+
+export interface OrionTierUsageSummary {
+  requests: number;
+  cacheHitRequests: number;
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  estimatedCostUsd: number;
+  estimatedCacheSavingsUsd: number;
+}
+
+export interface OrionCacheMetrics {
+  cachedTokens: number;
+  cacheHitRequests: number;
+  totalRequests: number;
+  /** Share of requests that consumed at least one cached prompt token. */
+  cacheHitRate: number;
+  /** Cached share of all prompt tokens seen in the period. */
+  cachedTokenRatio: number;
+  estimatedSavingsUsd: number;
+}
+
+export interface OrionCostCacheReport {
+  estimated: true;
+  currency: 'USD';
+  totalEstimatedCostUsd: number;
+  totalEstimatedCacheSavingsUsd: number;
+  cache: OrionCacheMetrics;
+  byTier: Record<ModelTier, OrionTierUsageSummary>;
+  pricing: Record<ModelTier, TierCostRatesUsdPerMillionTokens>;
 }
 
 export interface BudgetSnapshot {
@@ -23,6 +135,14 @@ export interface BudgetSnapshot {
   byModel: Record<string, number>;
   recommendedTier: ModelTier | null;
   storage?: 'postgres' | 'memory';
+  // P7 — cost & cache telemetry (estimates, non-billable)
+  totalEstimatedCostUsd: number;
+  totalEstimatedCacheSavingsUsd: number;
+  cacheHitRequests: number;
+  cacheHitRate: number;
+  cachedTokenRatio: number;
+  byTier: Record<ModelTier, OrionTierUsageSummary>;
+  cost: OrionCostCacheReport;
 }
 
 export interface OrionBudgetPersistenceAdapter {
@@ -30,6 +150,7 @@ export interface OrionBudgetPersistenceAdapter {
   recordUsage(params: {
     dateKey: string;
     model: string;
+    tier: ModelTier;
     promptTokens: number;
     outputTokens: number;
     cachedTokens?: number;
@@ -77,17 +198,42 @@ function toUtcDateKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+interface MutableTierUsage {
+  requests: number;
+  cacheHitRequests: number;
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
+function createTierUsageMap(): Map<ModelTier, MutableTierUsage> {
+  const map = new Map<ModelTier, MutableTierUsage>();
+  for (const tier of ORION_MODEL_TIERS) {
+    map.set(tier, {
+      requests: 0,
+      cacheHitRequests: 0,
+      promptTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+    });
+  }
+  return map;
+}
+
 export class OrionBudgetTracker {
   private readonly dailyTokenBudget: number | null;
   private readonly nowFn: () => number;
+  private readonly pricing: Record<ModelTier, TierCostRatesUsdPerMillionTokens>;
   private persistence?: OrionBudgetPersistenceAdapter;
   private dateKey: string;
   private hydratedDateKey: string | null = null;
   private totalPromptTokens = 0;
   private totalOutputTokens = 0;
   private totalCachedTokens = 0;
+  private cacheHitRequests = 0;
   private requestCount = 0;
   private byModel = new Map<string, number>();
+  private byTier = createTierUsageMap();
   private pendingWriteChain: Promise<void> = Promise.resolve();
   private lastPersistenceError: string | null = null;
 
@@ -95,6 +241,7 @@ export class OrionBudgetTracker {
     dailyTokenBudget?: number | null;
     nowFn?: () => number;
     persistence?: OrionBudgetPersistenceAdapter;
+    pricing?: Partial<Record<ModelTier, TierCostRatesUsdPerMillionTokens>>;
   }) {
     const rawBudget = options?.dailyTokenBudget;
     this.dailyTokenBudget =
@@ -104,6 +251,10 @@ export class OrionBudgetTracker {
     this.nowFn = options?.nowFn ?? (() => Date.now());
     this.persistence = options?.persistence;
     this.dateKey = toUtcDateKey(this.nowFn());
+    this.pricing = {
+      ...ORION_TIER_PRICING_ESTIMATE,
+      ...(options?.pricing ?? {}),
+    };
   }
 
   public attachPersistence(adapter: OrionBudgetPersistenceAdapter): void {
@@ -127,8 +278,26 @@ export class OrionBudgetTracker {
       this.totalPromptTokens = 0;
       this.totalOutputTokens = 0;
       this.totalCachedTokens = 0;
+      this.cacheHitRequests = 0;
       this.requestCount = 0;
       this.byModel.clear();
+      this.byTier = createTierUsageMap();
+    }
+  }
+
+  private mergePersistedTierUsage(byTier: Record<string, PersistedDailyTokenUsageByTier>): void {
+    for (const [rawTier, persisted] of Object.entries(byTier)) {
+      if (!persisted) continue;
+      const tier = normalizeTier(rawTier);
+      const current = this.byTier.get(tier)!;
+      current.promptTokens = Math.max(current.promptTokens, Math.max(0, Math.round(persisted.promptTokens) || 0));
+      current.outputTokens = Math.max(current.outputTokens, Math.max(0, Math.round(persisted.outputTokens) || 0));
+      current.cachedTokens = Math.max(current.cachedTokens, Math.max(0, Math.round(persisted.cachedTokens) || 0));
+      current.requests = Math.max(current.requests, Math.max(0, Math.round(persisted.requestCount) || 0));
+      current.cacheHitRequests = Math.max(
+        current.cacheHitRequests,
+        Math.max(0, Math.round(persisted.cacheHitRequests ?? 0) || 0),
+      );
     }
   }
 
@@ -152,6 +321,14 @@ export class OrionBudgetTracker {
         for (const [model, count] of Object.entries(persisted.byModel)) {
           this.byModel.set(model, Math.max(this.byModel.get(model) ?? 0, count));
         }
+        if (persisted.byTier) {
+          this.mergePersistedTierUsage(persisted.byTier);
+        }
+        const persistedCacheHits = ORION_MODEL_TIERS.reduce(
+          (sum, tier) => sum + (this.byTier.get(tier)?.cacheHitRequests ?? 0),
+          0,
+        );
+        this.cacheHitRequests = Math.max(this.cacheHitRequests, persistedCacheHits);
         this.hydratedDateKey = targetKey;
         this.lastPersistenceError = null;
       }
@@ -169,12 +346,22 @@ export class OrionBudgetTracker {
     const output = Math.max(0, Math.round(entry.outputTokens || 0));
     const cached = Math.max(0, Math.round(entry.cachedTokens || 0));
     const billable = prompt + output;
+    const tier = normalizeTier(entry.tier);
+    const cacheHit = cached > 0;
 
     this.totalPromptTokens += prompt;
     this.totalOutputTokens += output;
     this.totalCachedTokens += cached;
     this.requestCount += 1;
+    if (cacheHit) this.cacheHitRequests += 1;
     this.byModel.set(entry.model, (this.byModel.get(entry.model) ?? 0) + billable);
+
+    const tierUsage = this.byTier.get(tier)!;
+    tierUsage.requests += 1;
+    if (cacheHit) tierUsage.cacheHitRequests += 1;
+    tierUsage.promptTokens += prompt;
+    tierUsage.outputTokens += output;
+    tierUsage.cachedTokens += cached;
 
     if (this.persistence) {
       const adapter = this.persistence;
@@ -185,6 +372,7 @@ export class OrionBudgetTracker {
           adapter.recordUsage({
             dateKey,
             model,
+            tier,
             promptTokens: prompt,
             outputTokens: output,
             cachedTokens: cached,
@@ -218,10 +406,67 @@ export class OrionBudgetTracker {
     const utilizationRatio = this.dailyTokenBudget
       ? Number((totalTokens / this.dailyTokenBudget).toFixed(4))
       : 0;
+    const utilizationExact = this.dailyTokenBudget ? totalTokens / this.dailyTokenBudget : 0;
     const byModelObj: Record<string, number> = {};
     for (const [model, count] of this.byModel.entries()) {
       byModelObj[model] = count;
     }
+
+    const byTier = {} as Record<ModelTier, OrionTierUsageSummary>;
+    let totalEstimatedCostUsd = 0;
+    let totalEstimatedCacheSavingsUsd = 0;
+
+    for (const tier of ORION_MODEL_TIERS) {
+      const usage = this.byTier.get(tier) ?? {
+        requests: 0,
+        cacheHitRequests: 0,
+        promptTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+      };
+      const estimate = estimateTierCostUsd({
+        tier,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        cachedTokens: usage.cachedTokens,
+        pricing: this.pricing,
+      });
+      byTier[tier] = {
+        requests: usage.requests,
+        cacheHitRequests: usage.cacheHitRequests,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        cachedTokens: usage.cachedTokens,
+        estimatedCostUsd: estimate.estimatedCostUsd,
+        estimatedCacheSavingsUsd: estimate.estimatedCacheSavingsUsd,
+      };
+      totalEstimatedCostUsd += estimate.estimatedCostUsd;
+      totalEstimatedCacheSavingsUsd += estimate.estimatedCacheSavingsUsd;
+    }
+
+    totalEstimatedCostUsd = roundCost(totalEstimatedCostUsd);
+    totalEstimatedCacheSavingsUsd = roundCost(totalEstimatedCacheSavingsUsd);
+    const cacheHitRate = this.requestCount > 0 ? Number((this.cacheHitRequests / this.requestCount).toFixed(4)) : 0;
+    const cachedTokenRatio =
+      this.totalPromptTokens > 0 ? Number((this.totalCachedTokens / this.totalPromptTokens).toFixed(4)) : 0;
+
+    const cache: OrionCacheMetrics = {
+      cachedTokens: this.totalCachedTokens,
+      cacheHitRequests: this.cacheHitRequests,
+      totalRequests: this.requestCount,
+      cacheHitRate,
+      cachedTokenRatio,
+      estimatedSavingsUsd: totalEstimatedCacheSavingsUsd,
+    };
+    const cost: OrionCostCacheReport = {
+      estimated: true,
+      currency: 'USD',
+      totalEstimatedCostUsd,
+      totalEstimatedCacheSavingsUsd,
+      cache,
+      byTier,
+      pricing: this.pricing,
+    };
 
     return {
       dateKey: this.dateKey,
@@ -234,9 +479,20 @@ export class OrionBudgetTracker {
       requestCount: this.requestCount,
       byModel: byModelObj,
       recommendedTier: this.dailyTokenBudget
-        ? selectTierWithBudget('deep', utilizationRatio)
+        ? selectTierWithBudget('deep', utilizationExact)
         : null,
       storage: this.persistence ? 'postgres' : 'memory',
+      totalEstimatedCostUsd,
+      totalEstimatedCacheSavingsUsd,
+      cacheHitRequests: this.cacheHitRequests,
+      cacheHitRate,
+      cachedTokenRatio,
+      byTier,
+      cost,
     };
   }
+}
+
+export function buildOrionCostCacheReport(snapshot: BudgetSnapshot): OrionCostCacheReport {
+  return snapshot.cost;
 }

@@ -166,6 +166,7 @@ export async function runOrionAgentLoop(
       fallbackModels: route.fallbackModels,
       thinkingLevel: route.thinkingLevel,
       budgetTracker: input.budgetTracker,
+      tier: route.tier,
     });
 
   const previousSteps: Array<{
