@@ -16,6 +16,12 @@ import {
   type ModelTier,
 } from './budgetTracker';
 import { getFunctionDeclarationsForTools } from './tools/schemas';
+import {
+  UNTRUSTED_DATA_GUARD_MARKER,
+  UNTRUSTED_DATA_SYSTEM_GUARD,
+  serializeUntrustedData,
+  wrapUntrustedData,
+} from './untrustedData';
 import type {
   LLMDriver,
   LLMGenerateStepInput,
@@ -167,11 +173,18 @@ export class GeminiNativeLLMDriver implements LLMDriver {
         contents.push({ role: 'model', parts: fcParts });
       }
 
+      // External tool outputs (Tavily, GitHub, web search, etc.) are untrusted:
+      // wrap the serialized response in explicit delimiters before sending it to the model.
       const frParts: Part[] = step.toolResponses.map((tr) => ({
         functionResponse: {
           ...(tr.id ? { id: tr.id } : {}),
           name: tr.name,
-          response: tr.response,
+          response: {
+            untrusted_tool_output: wrapUntrustedData(
+              `tool_output:${tr.name}`,
+              serializeUntrustedData(tr.response),
+            ),
+          },
         },
       }));
       contents.push({ role: 'user', parts: frParts });
@@ -222,8 +235,16 @@ export class GeminiNativeLLMDriver implements LLMDriver {
     for (let idx = 0; idx < candidates.length; idx++) {
       const modelName = candidates[idx];
       try {
+        const hasToolResponses = input.previousSteps.some(
+          (step) => step.toolResponses.length > 0,
+        );
+        const systemInstructionWithGuard =
+          hasToolResponses &&
+          !(input.systemInstruction || '').includes(UNTRUSTED_DATA_GUARD_MARKER)
+            ? `${input.systemInstruction || ''}\n\n${UNTRUSTED_DATA_SYSTEM_GUARD}`
+            : input.systemInstruction;
         const config: Record<string, unknown> = {
-          systemInstruction: input.systemInstruction,
+          systemInstruction: systemInstructionWithGuard,
         };
 
         if (functionDeclarations.length > 0) {
