@@ -7,7 +7,16 @@ export interface VersionedPostgresMigration {
   version: number;
   name: string;
   statements: readonly string[];
+  /**
+   * Optional migrations (e.g. pgvector-dependent DDL) may fail without downgrading the whole
+   * repository to memory: base operational tables stay in Postgres, the optional version is
+   * retried on the next boot and reported in `failedOptionalVersions`.
+   */
+  optional?: boolean;
 }
+
+/** Version that installs the pgvector-backed Orion memory table (optional dependency). */
+export const V3_ORION_PGVECTOR_MIGRATION_VERSION = 4;
 
 export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
   {
@@ -113,7 +122,25 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
   },
   {
     version: 3,
-    name: 'v3_p6_p7_orion_memory_and_tier_costs',
+    name: 'v3_p6_p7_orion_tier_costs',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS orion_token_usage_daily_tier (
+        date_key TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        prompt_tokens BIGINT NOT NULL DEFAULT 0,
+        output_tokens BIGINT NOT NULL DEFAULT 0,
+        cached_tokens BIGINT NOT NULL DEFAULT 0,
+        cache_hit_requests INT NOT NULL DEFAULT 0,
+        request_count INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (date_key, tier)
+      )`,
+    ],
+  },
+  {
+    version: V3_ORION_PGVECTOR_MIGRATION_VERSION,
+    name: 'v3_p6_p7_orion_memory_pgvector',
+    optional: true,
     statements: [
       `CREATE EXTENSION IF NOT EXISTS vector`,
       `CREATE TABLE IF NOT EXISTS orion_memory_items (
@@ -139,17 +166,6 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
         ON orion_memory_items (account_id, project_id, status, updated_at DESC)`,
       `CREATE INDEX IF NOT EXISTS idx_orion_memory_embedding_hnsw
         ON orion_memory_items USING hnsw (embedding vector_cosine_ops)`,
-      `CREATE TABLE IF NOT EXISTS orion_token_usage_daily_tier (
-        date_key TEXT NOT NULL,
-        tier TEXT NOT NULL,
-        prompt_tokens BIGINT NOT NULL DEFAULT 0,
-        output_tokens BIGINT NOT NULL DEFAULT 0,
-        cached_tokens BIGINT NOT NULL DEFAULT 0,
-        cache_hit_requests INT NOT NULL DEFAULT 0,
-        request_count INT NOT NULL DEFAULT 0,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (date_key, tier)
-      )`,
     ],
   },
 ];
@@ -333,6 +349,7 @@ export class V3PostgresRepository {
   private readonly ownsPool: boolean;
   private migrated = false;
   private schemaVersion = 0;
+  private readonly failedOptionalVersions = new Set<number>();
 
   constructor(
     private readonly pool: PgPoolLike,
@@ -343,6 +360,15 @@ export class V3PostgresRepository {
 
   public isMigrated(): boolean {
     return this.migrated;
+  }
+
+  /** Optional migrations (e.g. pgvector) that could not be applied on this boot. */
+  public getFailedOptionalVersions(): number[] {
+    return Array.from(this.failedOptionalVersions).sort((a, b) => a - b);
+  }
+
+  public isPgVectorMemoryAvailable(): boolean {
+    return !this.failedOptionalVersions.has(V3_ORION_PGVECTOR_MIGRATION_VERSION);
   }
 
   public getSchemaVersion(): number {
@@ -368,10 +394,20 @@ export class V3PostgresRepository {
    * Use `migrateVersioned()` when schema version tracking in `v3_schema_migrations` is desired.
    */
   public async migrate(): Promise<void> {
-    for (const sql of V3_POSTGRES_MIGRATIONS) {
-      await withNeonRetry(() => this.pool.query(sql));
+    for (const migration of V3_VERSIONED_MIGRATIONS) {
+      try {
+        for (const sql of migration.statements) {
+          await withNeonRetry(() => this.pool.query(sql));
+        }
+      } catch (err) {
+        if (!migration.optional) throw err;
+        this.failedOptionalVersions.add(migration.version);
+      }
     }
-    this.schemaVersion = V3_VERSIONED_MIGRATIONS[V3_VERSIONED_MIGRATIONS.length - 1]?.version ?? 1;
+    this.schemaVersion = V3_VERSIONED_MIGRATIONS.filter((m) => !m.optional).reduce(
+      (max, m) => Math.max(max, m.version),
+      1,
+    );
     this.migrated = true;
   }
 
@@ -379,7 +415,11 @@ export class V3PostgresRepository {
    * Versioned migration runner backed by `v3_schema_migrations` (version + SHA-256 checksum).
    * Skips already-applied versions idempotently and retries transient Neon pooler errors.
    */
-  public async migrateVersioned(): Promise<{ appliedVersions: number[]; currentVersion: number }> {
+  public async migrateVersioned(): Promise<{
+    appliedVersions: number[];
+    currentVersion: number;
+    failedOptionalVersions: number[];
+  }> {
     const existingVersions = new Set<number>();
     try {
       const res = await withNeonRetry(() =>
@@ -402,8 +442,21 @@ export class V3PostgresRepository {
         this.schemaVersion = Math.max(this.schemaVersion, migration.version);
         continue;
       }
-      for (const sql of migration.statements) {
-        await withNeonRetry(() => this.pool.query(sql));
+      try {
+        for (const sql of migration.statements) {
+          await withNeonRetry(() => this.pool.query(sql));
+        }
+      } catch (err) {
+        if (!migration.optional) throw err;
+        // Optional dependency (pgvector) unavailable: keep the base operational schema in
+        // Postgres, do not record the version so it is retried on the next boot.
+        this.failedOptionalVersions.add(migration.version);
+        console.warn(
+          `[META v3 migration] optional migration ${migration.version} skipped: ${
+            err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : ''
+          }`,
+        );
+        continue;
       }
       const checksum = computeMigrationChecksum(migration);
       try {
@@ -424,7 +477,11 @@ export class V3PostgresRepository {
       this.schemaVersion = Math.max(this.schemaVersion, migration.version);
     }
     this.migrated = true;
-    return { appliedVersions, currentVersion: this.schemaVersion };
+    return {
+      appliedVersions,
+      currentVersion: this.schemaVersion,
+      failedOptionalVersions: this.getFailedOptionalVersions(),
+    };
   }
 
   public async close(): Promise<void> {

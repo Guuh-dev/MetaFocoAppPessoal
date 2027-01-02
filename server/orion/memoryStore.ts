@@ -104,7 +104,7 @@ export interface OrionMemorySearchHit {
 }
 
 export interface OrionMemoryStore {
-  readonly driver: 'memory' | 'pgvector';
+  readonly driver: 'memory' | 'pgvector' | 'unavailable';
   upsert(
     input: OrionMemoryInput,
     options?: { nowMs?: number; supersedeContradictions?: boolean },
@@ -1034,6 +1034,52 @@ export class PgVectorOrionMemoryStore implements OrionMemoryStore {
       [scope.accountId, scope.projectId],
     );
     return Math.max(0, Number(res.rows[0]?.count) || 0);
+  }
+}
+
+/**
+ * Explicitly unavailable memory store used when PostgreSQL is healthy but the optional
+ * pgvector migration could not be applied. Reads/writes fail so the API answers 503 instead
+ * of silently serving a different (in-memory) source of truth.
+ */
+export class UnavailableOrionMemoryStore implements OrionMemoryStore {
+  public readonly driver = 'unavailable' as const;
+
+  private fail(): never {
+    throw new Error('orion_memory_pgvector_unavailable');
+  }
+
+  public async upsert(
+    _input: OrionMemoryInput,
+    _options?: { nowMs?: number; supersedeContradictions?: boolean },
+  ): Promise<OrionMemoryUpsertResult> {
+    this.fail();
+  }
+
+  public async get(_params: OrionMemoryScope & { id: string }): Promise<OrionMemoryRecord | null> {
+    this.fail();
+  }
+
+  public async list(
+    _params: OrionMemoryScope & {
+      kind?: OrionMemoryKind;
+      status?: OrionMemoryStatus;
+      limit?: number;
+    },
+  ): Promise<OrionMemoryRecord[]> {
+    this.fail();
+  }
+
+  public async search(_params: OrionMemorySearchParams): Promise<OrionMemorySearchHit[]> {
+    this.fail();
+  }
+
+  public async delete(_params: OrionMemoryScope & { id: string }): Promise<boolean> {
+    this.fail();
+  }
+
+  public async count(_params: OrionMemoryScope & { includeInactive?: boolean }): Promise<number> {
+    this.fail();
   }
 }
 

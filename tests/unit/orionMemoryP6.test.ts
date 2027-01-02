@@ -14,6 +14,7 @@ import {
 } from '../../server/orion/memoryStore';
 import {
   V3_VERSIONED_MIGRATIONS,
+  V3_ORION_PGVECTOR_MIGRATION_VERSION,
   V3PostgresRepository,
 } from '../../server/persistence/v3Schema';
 import type { PgPoolLike } from '../../server/mcp/pgBackend';
@@ -560,27 +561,81 @@ test('P6 pgvector driver always scopes queries by accountId and projectId', asyn
   assert.match(String(insert?.values?.[9]), /^\[/);
 });
 
-test('P6 migration v3 adds pgvector memory table, indexes, and tier usage table', async () => {
+test('P6 migration v3 adds tier costs and optional v4 adds pgvector memory table and indexes', async () => {
   const migration = V3_VERSIONED_MIGRATIONS.find((item) => item.version === 3);
   assert.ok(migration);
-  assert.equal(migration.name, 'v3_p6_p7_orion_memory_and_tier_costs');
+  assert.equal(migration.name, 'v3_p6_p7_orion_tier_costs');
+  assert.ok(!migration.optional);
   for (const sql of migration.statements) {
     assert.match(sql, /IF NOT EXISTS/i);
   }
-  const joined = migration.statements.join('\n');
+  assert.match(migration.statements.join('\n'), /orion_token_usage_daily_tier/);
+  assert.ok(!migration.statements.join('\n').includes('vector'));
+
+  const memoryMigration = V3_VERSIONED_MIGRATIONS.find(
+    (item) => item.version === V3_ORION_PGVECTOR_MIGRATION_VERSION,
+  );
+  assert.ok(memoryMigration);
+  assert.equal(memoryMigration.optional, true);
+  for (const sql of memoryMigration.statements) {
+    assert.match(sql, /IF NOT EXISTS/i);
+  }
+  const joined = memoryMigration.statements.join('\n');
   assert.match(joined, /CREATE EXTENSION IF NOT EXISTS vector/i);
   assert.match(joined, /orion_memory_items/);
   assert.match(joined, /embedding vector\(768\)/);
   assert.match(joined, /USING hnsw \(embedding vector_cosine_ops\)/);
   assert.match(joined, /PRIMARY KEY \(account_id, project_id, id\)/);
-  assert.match(joined, /orion_token_usage_daily_tier/);
 
   const { pool, queries } = createScopeAwareFakePool();
   const repo = new V3PostgresRepository(pool);
   const result = await repo.migrateVersioned();
-  assert.deepEqual(result.appliedVersions, [1, 2, 3]);
-  assert.equal(result.currentVersion, 3);
+  assert.deepEqual(result.appliedVersions, [1, 2, 3, 4]);
+  assert.equal(result.currentVersion, 4);
+  assert.deepEqual(result.failedOptionalVersions, []);
+  assert.equal(repo.isPgVectorMemoryAvailable(), true);
   assert.ok(queries.some((q) => /CREATE TABLE IF NOT EXISTS orion_memory_items/.test(q.text)));
+});
+
+test('P6 optional pgvector migration failure keeps base v3 schema in Postgres', async () => {
+  const applied: number[] = [];
+  const executed: string[] = [];
+  const queryImpl = async (text: string, values: unknown[] = []) => {
+    executed.push(text);
+    if (/CREATE EXTENSION IF NOT EXISTS vector|vector\(768\)|hnsw/i.test(text)) {
+      throw Object.assign(new Error('extension "vector" is not available'), { code: '0A000' });
+    }
+    if (text.includes('SELECT version FROM v3_schema_migrations')) {
+      return { rows: applied.map((version) => ({ version })), rowCount: applied.length };
+    }
+    if (text.includes('INSERT INTO v3_schema_migrations')) {
+      applied.push(Number(values[0]));
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+  const pool: PgPoolLike = {
+    query: queryImpl as unknown as PgPoolLike['query'],
+    async connect() {
+      return { query: queryImpl as unknown as PgPoolLike['query'], release() {} };
+    },
+    async end() {},
+  };
+
+  const repo = new V3PostgresRepository(pool);
+  const result = await repo.migrateVersioned();
+  assert.deepEqual(result.appliedVersions, [1, 2, 3]);
+  assert.deepEqual(result.failedOptionalVersions, [V3_ORION_PGVECTOR_MIGRATION_VERSION]);
+  assert.equal(result.currentVersion, 3);
+  assert.equal(repo.isMigrated(), true);
+  assert.equal(repo.isPgVectorMemoryAvailable(), false);
+  // Base tier-cost table was still applied; version 4 is not recorded so it retries next boot.
+  assert.ok(executed.some((sql) => /orion_token_usage_daily_tier/.test(sql)));
+  assert.ok(!applied.includes(V3_ORION_PGVECTOR_MIGRATION_VERSION));
+  // A second boot retries the optional migration but still keeps the base repo operational.
+  const second = await repo.migrateVersioned();
+  assert.deepEqual(second.appliedVersions, []);
+  assert.deepEqual(second.failedOptionalVersions, [V3_ORION_PGVECTOR_MIGRATION_VERSION]);
 });
 
 test('P6 factory picks memory fallback without pool and pgvector driver with pool', async () => {

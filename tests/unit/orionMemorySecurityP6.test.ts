@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createMetaApp } from '../../server';
 import {
   InMemoryOrionMemoryStore,
   PgVectorOrionMemoryStore,
@@ -291,4 +293,70 @@ test('R4-SEC-04: pgvector upsert rolls back supersession when the INSERT fails',
   assert.equal(committed.length, 1);
   assert.equal(committed[0].status, 'active');
   assert.equal(committed[0].superseded_by, null);
+});
+
+test('R4-SEC-05: without pgvector, base v3 stays on Postgres and the memory API answers 503', async () => {
+  const apiKey = 'r4_sec_05_optional_pgvector_key_123456';
+  const applied: number[] = [];
+  const queryImpl = async (text: string, values: unknown[] = []) => {
+    if (/CREATE EXTENSION IF NOT EXISTS vector|vector\(768\)|USING hnsw/i.test(text)) {
+      throw Object.assign(new Error('extension "vector" is not available'), { code: '0A000' });
+    }
+    if (text.includes('SELECT version FROM v3_schema_migrations')) {
+      return { rows: applied.map((version) => ({ version })), rowCount: applied.length };
+    }
+    if (text.includes('INSERT INTO v3_schema_migrations')) {
+      applied.push(Number(values[0]));
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+  const pool: PgPoolLike = {
+    query: queryImpl as unknown as PgPoolLike['query'],
+    async connect() {
+      return { query: queryImpl as unknown as PgPoolLike['query'], release() {} };
+    },
+    async end() {},
+  };
+
+  const app = await createMetaApp({
+    enableViteDev: false,
+    restoreWhatsApp: false,
+    mcpInMemory: true,
+    v3PgPool: pool,
+    env: { NODE_ENV: 'production', META_API_KEY: apiKey },
+    nowFn: () => NOW_MS,
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Failed to bind test server');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const headers = { Authorization: `Bearer ${apiKey}` };
+
+  try {
+    const healthRes = await fetch(`${baseUrl}/api/health`, { headers });
+    assert.equal(healthRes.status, 200);
+    const health = (await healthRes.json()) as {
+      v3PostgresStorage: string;
+      orionMemoryStorage: string;
+    };
+    assert.equal(health.v3PostgresStorage, 'postgres');
+    assert.equal(health.orionMemoryStorage, 'unavailable');
+    assert.ok(applied.includes(3));
+    assert.ok(!applied.includes(4));
+
+    const memoriesRes = await fetch(`${baseUrl}/api/orion/memories?projectId=p1`, { headers });
+    assert.equal(memoriesRes.status, 503);
+    const memoriesText = await memoriesRes.text();
+    assert.ok(!memoriesText.includes('orion_memory_pgvector_unavailable'));
+    assert.ok(!memoriesText.includes('vector'));
+
+    const budgetRes = await fetch(`${baseUrl}/api/orion/budget`, { headers });
+    assert.equal(budgetRes.status, 200);
+    const budget = (await budgetRes.json()) as { storage: string };
+    assert.equal(budget.storage, 'postgres');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

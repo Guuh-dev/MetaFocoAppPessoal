@@ -649,6 +649,7 @@ import {
 } from './server/orion/budgetTracker';
 import { getOrionRoutingPolicy } from './server/orion/router';
 import {
+  UnavailableOrionMemoryStore,
   createOrionMemoryStore,
   deriveOrionAccountId,
   type OrionMemoryKind,
@@ -1804,9 +1805,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     nowFn: options.nowFn,
   });
 
+  let orionPgvectorUnavailable = false;
   if (v3Repo) {
     try {
-      await v3Repo.migrateVersioned();
+      const migration = await v3Repo.migrateVersioned();
+      orionPgvectorUnavailable = migration.failedOptionalVersions.length > 0;
       orionBudgetTracker.attachPersistence(createPostgresOrionBudgetAdapter(v3Repo));
       await orionBudgetTracker.hydrate();
       automationExecutor.attachPersistence(createPostgresAutomationPersistenceAdapter(v3Repo));
@@ -1821,13 +1824,23 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
   }
 
-  // P6: Orion semantic/temporal memory store (pgvector when v3 Postgres is healthy,
-  // deterministic in-memory fallback otherwise). Injectable for isolation tests.
+  // P6: Orion semantic/temporal memory store. Uses pgvector when the optional migration
+  // succeeded; if Postgres is healthy but pgvector is unavailable, the memory API answers 503
+  // explicitly (never silently switching source) while budget/proactivity/MCP stay in Postgres.
+  // Without any Postgres configuration, the deterministic in-memory store is used.
   const orionMemoryStore: OrionMemoryStore =
     options.orionMemoryStore ??
-    createOrionMemoryStore({
-      pool: v3StorageMode === 'postgres' && v3Repo ? v3Repo.getPool() : null,
-    });
+    (v3StorageMode === 'postgres' && v3Repo
+      ? orionPgvectorUnavailable
+        ? new UnavailableOrionMemoryStore()
+        : createOrionMemoryStore({ pool: v3Repo.getPool() })
+      : createOrionMemoryStore({ pool: null }));
+  const orionMemoryStorage: 'pgvector' | 'memory' | 'unavailable' =
+    orionMemoryStore.driver === 'pgvector'
+      ? 'pgvector'
+      : orionMemoryStore.driver === 'unavailable'
+        ? 'unavailable'
+        : 'memory';
 
   const resolveAuthenticatedOrionAccountId = (): string | null => {
     try {
@@ -1850,6 +1863,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
       v3PostgresStorage: v3StorageMode,
+      orionMemoryStorage,
       version: META_APP_VERSION,
     });
   };
