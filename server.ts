@@ -14,6 +14,7 @@ import {
   connectWhatsAppSocket,
   disconnectWhatsAppSocket,
   fetchGitHubPortfolioSummary,
+  getWhatsAppAuthDir,
   getWhatsAppMessages,
   getWhatsAppStatus,
   buildOrionSearchQueries,
@@ -757,6 +758,10 @@ import {
 import { validateAutomationRulePayload } from './server/proactivity/validation';
 import { createV3PostgresRepository } from './server/persistence/v3Schema';
 import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
+import {
+  WhatsAppOutboundRateLimiter,
+  resolveWhatsAppOutboundRateLimitFilePath,
+} from './server/integrations/whatsappOutboundRateLimit';
 
 export {
   DEFAULT_CORS_ORIGINS,
@@ -2500,7 +2505,15 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ messages: getWhatsAppMessages() });
   });
 
-  const whatsappOutboundTimestamps: number[] = [];
+  // R4-SEC-12: persist the outbound sliding window in WA_AUTH_DIR (0600, atomic)
+  // so restarts do not reset the hourly safety cap; memory remains the safe fallback.
+  const whatsappOutboundRateLimitPath = resolveWhatsAppOutboundRateLimitFilePath(
+    env.WA_AUTH_DIR?.trim() ? path.resolve(env.WA_AUTH_DIR.trim()) : getWhatsAppAuthDir(),
+  );
+  const whatsappOutboundRateLimiter = new WhatsAppOutboundRateLimiter({
+    filePath: whatsappOutboundRateLimitPath,
+    nowFn: options.nowFn ?? (() => Date.now()),
+  });
 
   app.post('/api/whatsapp/send', async (req, res) => {
     const { to, text, optInConfirmed } = req.body ?? {};
@@ -2508,14 +2521,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
       return;
     }
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
-      whatsappOutboundTimestamps.shift();
-    }
+    const nowMs = options.nowFn ? options.nowFn() : Date.now();
     const guard = evaluateOutboundWhatsAppGuard({
       recipient: to,
       text,
-      recentCountLastHour: whatsappOutboundTimestamps.length,
+      recentCountLastHour: whatsappOutboundRateLimiter.countRecent(nowMs),
       // R4-SEC-11: fail closed — only an explicit boolean true counts as confirmed opt-in.
       optInConfirmed: optInConfirmed === true,
     });
@@ -2526,7 +2536,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
     try {
       await sendWhatsAppText(guard.normalizedRecipient, text);
-      whatsappOutboundTimestamps.push(Date.now());
+      whatsappOutboundRateLimiter.record(options.nowFn ? options.nowFn() : Date.now());
       res.json({ ok: true, warning: guard.warning });
     } catch (err) {
       res.status(400).json({

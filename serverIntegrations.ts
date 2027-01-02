@@ -10,6 +10,7 @@ import makeWASocket, {
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { resolveGitHubToken, resolveTavilyApiKey } from './server/orion/credentials';
+import { WHATSAPP_OUTBOUND_RATE_LIMIT_FILENAME } from './server/integrations/whatsappOutboundRateLimit';
 
 export { resolveGitHubToken, resolveTavilyApiKey };
 
@@ -24,6 +25,8 @@ export function clearWhatsAppAuthDir(dir: string = getWhatsAppAuthDir()): void {
   try {
     const entries = fs.readdirSync(dir);
     for (const entry of entries) {
+      // R4-SEC-12: logout/re-pairing must not reset the persisted outbound safety window.
+      if (entry === WHATSAPP_OUTBOUND_RATE_LIMIT_FILENAME) continue;
       try {
         fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
       } catch {
