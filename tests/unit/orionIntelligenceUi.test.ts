@@ -54,8 +54,22 @@ test('deriveOrionRouterStatus reflects 65%/85%/100% degradation thresholds witho
   });
   assert.equal(fast.activeTier, 'fast');
   assert.equal(fast.isCritical, true);
-  assert.equal(fast.isDowngraded, true);
-  assert.match(fast.downgradeMessage ?? '', /85%\+/);
+  // P7-CST-06: fast tier before 100%/fallback does not emit a downgrade warning unless backend flags it.
+  assert.equal(fast.isDowngraded, false);
+  assert.equal(fast.downgradeMessage, null);
+
+  const fastDowngradedByBackend = deriveOrionRouterStatus({
+    dateKey: '2027-01-02',
+    totalTokens: 90_000,
+    dailyTokenBudget: 100_000,
+    utilizationRatio: 0.9,
+    requestsCount: 19,
+    activeTier: 'fast',
+    desiredTier: 'deep',
+    budgetDowngraded: true,
+  });
+  assert.equal(fastDowngradedByBackend.isDowngraded, true);
+  assert.match(fastDowngradedByBackend.downgradeMessage ?? '', /Deep Thinking.*Fast/);
 
   const exhausted = deriveOrionRouterStatus({
     dateKey: '2027-01-02',

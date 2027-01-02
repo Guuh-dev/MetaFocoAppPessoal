@@ -80,22 +80,30 @@ export function deriveOrionRouterStatus(
 
   const isCritical = ratio >= 0.85 || activeTier === 'fallback';
   const isWarning = !isCritical && ratio >= 0.65;
-  const isDowngraded = Boolean(budget?.budgetDowngraded) || ratio >= 0.65;
+  // P7-CST-06: Only flag budget downgrade when the active tier actually suffers downgrade
+  // (do not display a downgrade alert on `fast` before 100%/fallback unless backend flags it).
+  const isExhausted = ratio >= 1.0 || activeTier === 'fallback';
+  const isDowngraded =
+    Boolean(budget?.budgetDowngraded) ||
+    isExhausted ||
+    (ratio >= 0.65 && activeTier !== 'fast');
 
   let downgradeMessage: string | null = null;
-  if (budget?.downgradeReason && budget.downgradeReason.trim()) {
-    downgradeMessage = budget.downgradeReason.trim();
-  } else if (ratio >= 1.0 || activeTier === 'fallback') {
-    downgradeMessage =
-      'Teto diário atingido (100%): roteamento automático em Fallback leve até a renovação.';
-  } else if (ratio >= 0.85) {
-    downgradeMessage =
-      'Orçamento em 85%+: requisições complexas degradadas automaticamente para Fast.';
-  } else if (ratio >= 0.65) {
-    downgradeMessage =
-      'Orçamento em 65%+: requisições Deep Thinking ajustadas automaticamente para Balanced.';
-  } else if (budget?.budgetDowngraded && budget.desiredTier) {
-    downgradeMessage = `Ajuste automático de ${ORION_TIER_META[budget.desiredTier].label} para ${ORION_TIER_META[activeTier].label}.`;
+  if (isDowngraded) {
+    if (budget?.downgradeReason && budget.downgradeReason.trim()) {
+      downgradeMessage = budget.downgradeReason.trim();
+    } else if (isExhausted) {
+      downgradeMessage =
+        'Teto diário atingido (100%): roteamento automático em Fallback leve até a renovação.';
+    } else if (budget?.budgetDowngraded && budget.desiredTier) {
+      downgradeMessage = `Ajuste automático de ${ORION_TIER_META[budget.desiredTier].label} para ${ORION_TIER_META[activeTier].label}.`;
+    } else if (ratio >= 0.85) {
+      downgradeMessage =
+        'Orçamento em 85%+: requisições complexas degradadas automaticamente para Fast.';
+    } else if (ratio >= 0.65) {
+      downgradeMessage =
+        'Orçamento em 65%+: requisições Deep Thinking ajustadas automaticamente para Balanced.';
+    }
   }
 
   const cacheHitPct =
