@@ -184,3 +184,111 @@ test('R4-SEC-03: memory upsert never persists or embeds raw secrets (in-memory a
   const insertedEmbedding = String(insertQuery.values?.[9] ?? '');
   assert.equal(insertedEmbedding, `[${expectedEmbedding.join(',')}]`);
 });
+
+test('R4-SEC-04: pgvector upsert rolls back supersession when the INSERT fails', async () => {
+  type Row = Record<string, unknown>;
+  let committed: Row[] = [
+    {
+      id: 'old',
+      account_id: 'acc-tx',
+      project_id: 'proj-tx',
+      content: 'Decisão: usar MySQL',
+      kind: 'decision',
+      subject: 'db',
+      value: 'mysql',
+      status: 'active',
+      importance: 0.5,
+      embedding: null,
+      source: 'orion',
+      metadata_json: {},
+      created_at: new Date(NOW_MS - 1000).toISOString(),
+      updated_at: new Date(NOW_MS - 1000).toISOString(),
+      expires_at: null,
+      superseded_by: null,
+    },
+  ];
+  const statements: string[] = [];
+
+  const pool: PgPoolLike = {
+    async query(text, values = []) {
+      statements.push(text);
+      if (text.includes('FROM orion_memory_items')) {
+        const [accountId, projectId] = values;
+        const scoped = committed.filter(
+          (r) => r.account_id === accountId && r.project_id === projectId,
+        );
+        return { rows: scoped.map((r) => ({ ...r })) as never[], rowCount: scoped.length };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    async connect() {
+      let working: Row[] | null = null;
+      const c = {
+        async query(text: string, values: unknown[] = []) {
+          statements.push(text);
+          if (text === 'BEGIN') {
+            working = committed.map((r) => ({ ...r }));
+            return { rows: [], rowCount: 0 };
+          }
+          if (text === 'COMMIT') {
+            if (working) committed = working;
+            working = null;
+            return { rows: [], rowCount: 0 };
+          }
+          if (text === 'ROLLBACK') {
+            working = null;
+            return { rows: [], rowCount: 0 };
+          }
+          if (text.startsWith('UPDATE orion_memory_items')) {
+            const [accountId, projectId, id, supersededBy, updatedAt] = values;
+            const rows = working ?? committed;
+            for (const row of rows) {
+              if (row.account_id === accountId && row.project_id === projectId && row.id === id) {
+                row.status = 'superseded';
+                row.superseded_by = String(supersededBy);
+                row.updated_at = updatedAt;
+              }
+            }
+            return { rows: [], rowCount: 1 };
+          }
+          if (text.startsWith('INSERT INTO orion_memory_items')) {
+            throw new Error('synthetic_insert_failure');
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release() {},
+      };
+      return c;
+    },
+    async end() {},
+  };
+
+  const store = new PgVectorOrionMemoryStore(pool);
+  await assert.rejects(
+    store.upsert(
+      {
+        accountId: 'acc-tx',
+        projectId: 'proj-tx',
+        id: 'new',
+        content: 'Decisão: usar PostgreSQL',
+        subject: 'db',
+        value: 'postgres',
+        kind: 'decision',
+      },
+      { nowMs: NOW_MS, supersedeContradictions: true },
+    ),
+    /synthetic_insert_failure/,
+  );
+
+  assert.ok(statements.includes('BEGIN'));
+  assert.ok(statements.indexOf('BEGIN') < statements.findIndex((s) => s.startsWith('UPDATE orion_memory_items')));
+  assert.ok(statements.some((s) => s.startsWith('UPDATE orion_memory_items')));
+  assert.ok(statements.some((s) => s.startsWith('INSERT INTO orion_memory_items')));
+  assert.equal(statements[statements.length - 1], 'ROLLBACK');
+  assert.ok(!statements.includes('COMMIT'));
+
+  // The old memory stayed active and unlinked after the failed transaction.
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].status, 'active');
+  assert.equal(committed[0].superseded_by, null);
+});

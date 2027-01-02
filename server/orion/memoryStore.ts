@@ -841,60 +841,78 @@ export class PgVectorOrionMemoryStore implements OrionMemoryStore {
     const others = scoped.filter((item) => item.id !== record.id);
     const contradictions = detectMemoryContradictions(record, others);
 
-    if (options?.supersedeContradictions) {
-      for (const contradiction of contradictions) {
-        await this.pool.query(
-          `UPDATE ${ORION_MEMORY_TABLE}
-           SET status = 'superseded', superseded_by = $4, updated_at = $5
-           WHERE account_id = $1 AND project_id = $2 AND id = $3`,
-          [
-            scope.accountId,
-            scope.projectId,
-            contradiction.existingId,
-            record.id,
-            new Date(nowMs).toISOString(),
-          ],
-        );
-      }
-    }
+    // R4-SEC-04: supersession UPDATEs and the UPSERT share one explicit transaction on the
+    // same client. If the insert fails, every prior supersession is rolled back atomically.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
 
-    await this.pool.query(
-      `INSERT INTO ${ORION_MEMORY_TABLE}
-        (account_id, project_id, id, content, kind, subject, value, status, importance,
-         embedding, source, metadata_json, created_at, updated_at, expires_at, superseded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector, $11, $12::jsonb, $13, $14, $15, $16)
-       ON CONFLICT (account_id, project_id, id) DO UPDATE SET
-         content = EXCLUDED.content,
-         kind = EXCLUDED.kind,
-         subject = EXCLUDED.subject,
-         value = EXCLUDED.value,
-         status = EXCLUDED.status,
-         importance = EXCLUDED.importance,
-         embedding = EXCLUDED.embedding,
-         source = EXCLUDED.source,
-         metadata_json = EXCLUDED.metadata_json,
-         updated_at = EXCLUDED.updated_at,
-         expires_at = EXCLUDED.expires_at,
-         superseded_by = EXCLUDED.superseded_by`,
-      [
-        scope.accountId,
-        scope.projectId,
-        record.id,
-        record.content,
-        record.kind,
-        record.subject,
-        record.value,
-        record.status,
-        record.importance,
-        toVectorLiteral(record.embedding ?? computeDeterministicEmbedding(record.content)),
-        record.source,
-        JSON.stringify(record.metadata),
-        new Date(record.createdAtMs).toISOString(),
-        new Date(record.updatedAtMs).toISOString(),
-        record.expiresAtMs === null ? null : new Date(record.expiresAtMs).toISOString(),
-        record.supersededBy,
-      ],
-    );
+      if (options?.supersedeContradictions) {
+        for (const contradiction of contradictions) {
+          await client.query(
+            `UPDATE ${ORION_MEMORY_TABLE}
+             SET status = 'superseded', superseded_by = $4, updated_at = $5
+             WHERE account_id = $1 AND project_id = $2 AND id = $3`,
+            [
+              scope.accountId,
+              scope.projectId,
+              contradiction.existingId,
+              record.id,
+              new Date(nowMs).toISOString(),
+            ],
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO ${ORION_MEMORY_TABLE}
+          (account_id, project_id, id, content, kind, subject, value, status, importance,
+           embedding, source, metadata_json, created_at, updated_at, expires_at, superseded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector, $11, $12::jsonb, $13, $14, $15, $16)
+         ON CONFLICT (account_id, project_id, id) DO UPDATE SET
+           content = EXCLUDED.content,
+           kind = EXCLUDED.kind,
+           subject = EXCLUDED.subject,
+           value = EXCLUDED.value,
+           status = EXCLUDED.status,
+           importance = EXCLUDED.importance,
+           embedding = EXCLUDED.embedding,
+           source = EXCLUDED.source,
+           metadata_json = EXCLUDED.metadata_json,
+           updated_at = EXCLUDED.updated_at,
+           expires_at = EXCLUDED.expires_at,
+           superseded_by = EXCLUDED.superseded_by`,
+        [
+          scope.accountId,
+          scope.projectId,
+          record.id,
+          record.content,
+          record.kind,
+          record.subject,
+          record.value,
+          record.status,
+          record.importance,
+          toVectorLiteral(record.embedding ?? computeDeterministicEmbedding(record.content)),
+          record.source,
+          JSON.stringify(record.metadata),
+          new Date(record.createdAtMs).toISOString(),
+          new Date(record.updatedAtMs).toISOString(),
+          record.expiresAtMs === null ? null : new Date(record.expiresAtMs).toISOString(),
+          record.supersededBy,
+        ],
+      );
+
+      await client.query('COMMIT');
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Preserve the original failure; the pool will discard the broken connection.
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
 
     return { memory: cloneMemoryRecord(record), contradictions };
   }
