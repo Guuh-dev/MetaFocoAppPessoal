@@ -720,6 +720,14 @@ export async function revokeOwnerSession(
   return { ok: true, authenticated: false, status: res.status };
 }
 
+export type OrionRouterTier = 'fast' | 'balanced' | 'deep' | 'fallback';
+
+export interface OrionTierBreakdownItem {
+  requests: number;
+  tokens: number;
+  estimatedCostUsd?: number;
+}
+
 export interface OrionPrivacyBudgetStatus {
   ok: boolean;
   status?: number;
@@ -729,6 +737,14 @@ export interface OrionPrivacyBudgetStatus {
     dailyTokenBudget: number | null;
     utilizationRatio: number;
     requestsCount: number;
+    activeTier?: OrionRouterTier;
+    desiredTier?: OrionRouterTier;
+    budgetDowngraded?: boolean;
+    downgradeReason?: string;
+    cacheHitRate?: number;
+    cachedTokens?: number;
+    estimatedCostUsd?: number;
+    tierBreakdown?: Partial<Record<OrionRouterTier, OrionTierBreakdownItem>>;
   };
   privacy?: {
     billingTier: 'free' | 'paid';
@@ -1227,6 +1243,124 @@ export async function deleteBackupMetadataRecord(
       : { ok: false, error: payload.error || `HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+
+export interface OrionMemoryRecordDto {
+  id: string;
+  content: string;
+  category?: string;
+  layer?: 'semantic' | 'episodic' | 'procedural';
+  projectId?: string | null;
+  source?: 'orion' | 'usuario';
+  relevanceScore?: number;
+  contradictionDetected?: boolean;
+  supersededBy?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface OrionMemoriesFetchResult {
+  ok: boolean;
+  fallback: boolean;
+  storage?: 'pgvector' | 'postgres' | 'memory' | 'local';
+  status?: number;
+  memories: OrionMemoryRecordDto[];
+  error?: string;
+}
+
+/**
+ * Read-only fetch for P6 semantic/temporal Orion memories with explicit project scoping.
+ * Gracefully signals `fallback: true` when the endpoint is unavailable so UI can render
+ * local memories without errors or silent cross-project leakage.
+ */
+export async function fetchOrionMemories(
+  params?: {
+    projectId?: string;
+    query?: string;
+    layer?: 'semantic' | 'episodic' | 'procedural';
+    limit?: number;
+  },
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OrionMemoriesFetchResult> {
+  const search = new URLSearchParams();
+  if (params?.projectId && params.projectId.trim()) {
+    search.set('projectId', params.projectId.trim());
+  }
+  if (params?.query && params.query.trim()) {
+    search.set('q', params.query.trim());
+  }
+  if (params?.layer) {
+    search.set('layer', params.layer);
+  }
+  if (typeof params?.limit === 'number' && Number.isFinite(params.limit) && params.limit > 0) {
+    search.set('limit', String(Math.min(100, Math.floor(params.limit))));
+  }
+  const qs = search.toString();
+  const path = qs ? `/api/orion/memories?${qs}` : '/api/orion/memories';
+
+  try {
+    const res = await apiFetch(
+      path,
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      storage?: OrionMemoriesFetchResult['storage'];
+      memories?: unknown;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true || !Array.isArray(payload.memories)) {
+      return {
+        ok: false,
+        fallback: true,
+        status: res.status,
+        memories: [],
+        error:
+          res.status === 404
+            ? 'Endpoint de memória semântica ainda não está ativo neste servidor.'
+            : payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    const memories: OrionMemoryRecordDto[] = payload.memories
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `remote-${idx}`,
+        content: typeof item.content === 'string' ? item.content : '',
+        category: typeof item.category === 'string' ? item.category : undefined,
+        layer:
+          item.layer === 'semantic' || item.layer === 'episodic' || item.layer === 'procedural'
+            ? item.layer
+            : undefined,
+        projectId: typeof item.projectId === 'string' && item.projectId.trim() ? item.projectId.trim() : null,
+        source: item.source === 'orion' || item.source === 'usuario' ? item.source : undefined,
+        relevanceScore:
+          typeof item.relevanceScore === 'number' && Number.isFinite(item.relevanceScore)
+            ? Math.max(0, Math.min(1, item.relevanceScore))
+            : undefined,
+        contradictionDetected: Boolean(item.contradictionDetected),
+        supersededBy:
+          typeof item.supersededBy === 'string' && item.supersededBy.trim() ? item.supersededBy.trim() : null,
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
+      }))
+      .filter((m) => m.content.trim().length > 0);
+
+    return {
+      ok: true,
+      fallback: false,
+      storage: payload.storage,
+      status: res.status,
+      memories,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      fallback: true,
+      memories: [],
+      error: err instanceof Error ? err.message : 'Servidor indisponível para leitura de memórias.',
+    };
   }
 }
 
