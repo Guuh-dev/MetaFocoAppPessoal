@@ -19,6 +19,28 @@ import { BottomSheetModal, SmoothCollapse } from './MotionPrimitives';
 const RESTRAINED_REVEAL_EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 /**
+ * Validates external URLs strictly to `http:` or `https:` schemes (R4-SEC-13).
+ * Blocks `javascript:`, `data:`, `vbscript:`, `file:`, custom schemes, and embedded credentials.
+ */
+export function sanitizeExternalHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Orion 3-dot animated indicator (accent colored in light, dark, and Liquid Glass themes).
  */
 export const ClaudeDots: React.FC<{ active?: boolean }> = ({ active = true }) => (
@@ -664,16 +686,10 @@ export const OrionTraceSummarySheet: React.FC<{
           {/* Website Sources List (exact Claude layout: title + favicon + domain) */}
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {(activeSourcesStep.sources || []).map((src, idx) => {
-              const { hostname, shortName } = extractDomainLabel(src.url);
-              return (
-                <a
-                  key={`${src.url}-${idx}`}
-                  href={src.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block py-3.5 transition-opacity active:opacity-70"
-                  style={{ borderColor: 'var(--border-subtle)' }}
-                >
+              const safeHref = sanitizeExternalHttpUrl(src.url);
+              const { hostname, shortName } = extractDomainLabel(safeHref ?? '');
+              const innerContent = (
+                <>
                   <p
                     className="text-[14.5px] font-medium leading-snug line-clamp-2"
                     style={{ color: 'var(--text-primary)' }}
@@ -692,9 +708,34 @@ export const OrionTraceSummarySheet: React.FC<{
                       <Globe size={14} className="shrink-0" style={{ color: 'var(--text-secondary)' }} />
                     )}
                     <span className="text-[12.5px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                      {shortName}
+                      {safeHref ? shortName : 'Link bloqueado (esquema não permitido)'}
                     </span>
                   </div>
+                </>
+              );
+
+              if (!safeHref) {
+                return (
+                  <div
+                    key={`blocked-${idx}`}
+                    className="block py-3.5 opacity-70"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    {innerContent}
+                  </div>
+                );
+              }
+
+              return (
+                <a
+                  key={`${safeHref}-${idx}`}
+                  href={safeHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block py-3.5 transition-opacity active:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-[8px]"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {innerContent}
                 </a>
               );
             })}
