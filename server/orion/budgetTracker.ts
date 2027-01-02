@@ -3,6 +3,7 @@ import type {
   PersistedDailyTokenUsageByTier,
   V3PostgresRepository,
 } from '../persistence/v3Schema';
+import { redactOrionMemorySecrets } from './memoryStore';
 
 export type ModelTier = 'fast' | 'balanced' | 'deep' | 'fallback';
 
@@ -138,6 +139,10 @@ export interface BudgetSnapshot {
   byModel: Record<string, number>;
   recommendedTier: ModelTier | null;
   storage?: 'postgres' | 'memory';
+  /** P7-BYP-05: true when the last persistence hydrate/write failed and budget data may be stale. */
+  persistenceDegraded: boolean;
+  /** Sanitized (no stack/secrets) last persistence error, or null when persistence is healthy. */
+  lastPersistenceError: string | null;
   // P7 — cost & cache telemetry (estimates, non-billable)
   totalEstimatedCostUsd: number;
   totalEstimatedCacheSavingsUsd: number;
@@ -201,6 +206,22 @@ function toUtcDateKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/**
+ * R4-SEC / P7-BYP-05: persistence errors exposed through telemetry must stay short,
+ * single-line, and free of credentials or stack traces.
+ */
+export function sanitizeBudgetPersistenceError(err: unknown, fallback: string): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : fallback;
+  const firstLine = raw.split(/\r?\n/)[0] ?? '';
+  const redacted = redactOrionMemorySecrets(firstLine).replace(/\s+/g, ' ').trim();
+  return (redacted || fallback).slice(0, 160);
+}
+
 interface MutableTierUsage {
   requests: number;
   cacheHitRequests: number;
@@ -227,9 +248,11 @@ export class OrionBudgetTracker {
   private readonly dailyTokenBudget: number | null;
   private readonly nowFn: () => number;
   private readonly pricing: Record<ModelTier, TierCostRatesUsdPerMillionTokens>;
+  private readonly hydrateRetryIntervalMs: number;
   private persistence?: OrionBudgetPersistenceAdapter;
   private dateKey: string;
   private hydratedDateKey: string | null = null;
+  private lastHydrationAttemptMs: number | null = null;
   private totalPromptTokens = 0;
   private totalOutputTokens = 0;
   private totalCachedTokens = 0;
@@ -245,6 +268,8 @@ export class OrionBudgetTracker {
     nowFn?: () => number;
     persistence?: OrionBudgetPersistenceAdapter;
     pricing?: Partial<Record<ModelTier, TierCostRatesUsdPerMillionTokens>>;
+    /** Retry cooldown for re-hydration after a write failure; initial hydration failures retry immediately. */
+    hydrateRetryIntervalMs?: number;
   }) {
     const rawBudget = options?.dailyTokenBudget;
     this.dailyTokenBudget =
@@ -252,6 +277,11 @@ export class OrionBudgetTracker {
         ? Math.round(rawBudget)
         : null;
     this.nowFn = options?.nowFn ?? (() => Date.now());
+    const rawRetry = options?.hydrateRetryIntervalMs;
+    this.hydrateRetryIntervalMs =
+      typeof rawRetry === 'number' && Number.isFinite(rawRetry) && rawRetry >= 0
+        ? Math.round(rawRetry)
+        : 30_000;
     this.persistence = options?.persistence;
     this.dateKey = toUtcDateKey(this.nowFn());
     this.pricing = {
@@ -263,6 +293,8 @@ export class OrionBudgetTracker {
   public attachPersistence(adapter: OrionBudgetPersistenceAdapter): void {
     this.persistence = adapter;
     this.hydratedDateKey = null;
+    this.lastHydrationAttemptMs = null;
+    this.lastPersistenceError = null;
   }
 
   public isPersistent(): boolean {
@@ -273,6 +305,10 @@ export class OrionBudgetTracker {
     return this.lastPersistenceError;
   }
 
+  public isPersistenceDegraded(): boolean {
+    return this.lastPersistenceError !== null;
+  }
+
   private rollDayIfNeeded(ms: number): void {
     const currentKey = toUtcDateKey(ms);
     // F-03: only roll forward. A backward clock jump within/behind the same period
@@ -280,6 +316,7 @@ export class OrionBudgetTracker {
     if (currentKey > this.dateKey) {
       this.dateKey = currentKey;
       this.hydratedDateKey = null;
+      this.lastHydrationAttemptMs = null;
       this.totalPromptTokens = 0;
       this.totalOutputTokens = 0;
       this.totalCachedTokens = 0;
@@ -310,11 +347,33 @@ export class OrionBudgetTracker {
    * Hydrates today's token counters from PostgreSQL so daily budget enforcement
    * survives server restarts and multi-instance deployments.
    */
-  public async hydrate(nowMs = this.nowFn()): Promise<BudgetSnapshot> {
+  public async hydrate(
+    nowMs = this.nowFn(),
+    options?: { force?: boolean },
+  ): Promise<BudgetSnapshot> {
     this.rollDayIfNeeded(nowMs);
-    if (!this.persistence || this.hydratedDateKey === this.dateKey) {
+    if (!this.persistence) {
       return this.getSnapshot();
     }
+    const alreadyHydrated = this.hydratedDateKey === this.dateKey;
+    const degraded = this.lastPersistenceError !== null;
+    if (alreadyHydrated && !degraded) {
+      return this.getSnapshot();
+    }
+    // P7-BYP-05: a failed initial hydration never sticks as a silent fail-open for the day.
+    // Subsequent hydrate() calls retry immediately; after a write failure on an already
+    // hydrated day we re-sync with a bounded cooldown (or immediately with force).
+    if (alreadyHydrated && degraded && !options?.force) {
+      const lastAttempt = this.lastHydrationAttemptMs;
+      if (
+        lastAttempt !== null &&
+        nowMs >= lastAttempt &&
+        nowMs - lastAttempt < this.hydrateRetryIntervalMs
+      ) {
+        return this.getSnapshot();
+      }
+    }
+    this.lastHydrationAttemptMs = nowMs;
     const targetKey = this.dateKey;
     try {
       const persisted = await this.persistence.loadDay(targetKey);
@@ -336,9 +395,10 @@ export class OrionBudgetTracker {
         this.cacheHitRequests = Math.max(this.cacheHitRequests, persistedCacheHits);
         this.hydratedDateKey = targetKey;
         this.lastPersistenceError = null;
+        this.lastHydrationAttemptMs = null;
       }
     } catch (err) {
-      this.lastPersistenceError = err instanceof Error ? err.message : 'budget_hydrate_error';
+      this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_hydrate_error');
     }
     return this.getSnapshot();
   }
@@ -387,7 +447,7 @@ export class OrionBudgetTracker {
           this.lastPersistenceError = null;
         })
         .catch((err) => {
-          this.lastPersistenceError = err instanceof Error ? err.message : 'budget_persist_error';
+          this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_persist_error');
         });
     }
 
@@ -488,6 +548,8 @@ export class OrionBudgetTracker {
         ? selectTierWithBudget('deep', utilizationExact)
         : null,
       storage: this.persistence ? 'postgres' : 'memory',
+      persistenceDegraded: this.lastPersistenceError !== null,
+      lastPersistenceError: this.lastPersistenceError,
       totalEstimatedCostUsd,
       totalEstimatedCacheSavingsUsd,
       cacheHitRequests: this.cacheHitRequests,

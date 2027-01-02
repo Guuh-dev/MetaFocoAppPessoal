@@ -2714,6 +2714,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       return;
     }
 
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
+
     const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
@@ -2865,6 +2868,9 @@ Regras obrigatórias:
   });
 
   app.post('/api/ai/weekly-diagnostic', async (req, res) => {
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
+
     const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
@@ -2920,6 +2926,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       res.status(400).json({ error: 'Corpo da requisição inválido.' });
       return;
     }
+
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
 
     const {
       messages = [],
