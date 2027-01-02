@@ -2441,7 +2441,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       recipient: to,
       text,
       recentCountLastHour: whatsappOutboundTimestamps.length,
-      optInConfirmed: optInConfirmed !== false,
+      // R4-SEC-11: fail closed — only an explicit boolean true counts as confirmed opt-in.
+      optInConfirmed: optInConfirmed === true,
     });
     if (!guard.allowed) {
       const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
