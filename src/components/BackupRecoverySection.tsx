@@ -718,7 +718,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
             value={backupLabel}
             onChange={(e) => setBackupLabel(e.target.value)}
             placeholder="Rótulo opcional (ex.: Antes da revisão semanal)"
-            className="w-full min-h-[38px] rounded-[12px] px-3 text-[12.5px] border outline-none"
+            className="w-full min-h-[38px] rounded-[12px] px-3 text-[12.5px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
             style={{
               backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
               borderColor: 'var(--border-subtle)',
@@ -733,7 +733,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
             placeholder={`Senha do backup (mín. ${MIN_PASSPHRASE_LENGTH} caracteres)`}
             autoComplete="new-password"
             data-testid="backup-passphrase-input"
-            className="w-full min-h-[38px] rounded-[12px] px-3 text-[12.5px] border outline-none"
+            className="w-full min-h-[38px] rounded-[12px] px-3 text-[12.5px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
             style={{
               backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
               borderColor: 'var(--border-subtle)',
@@ -878,7 +878,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
                       intervalHours: Number(e.target.value) as 6 | 12 | 24 | 168,
                     })
                   }
-                  className="w-full min-h-[34px] rounded-[10px] px-2.5 text-[12px] border outline-none"
+                  className="w-full min-h-[34px] rounded-[10px] px-2.5 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--bg-card-soft)',
                     borderColor: 'var(--border-subtle)',
@@ -901,7 +901,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
                   onChange={(e) =>
                     void handleUpdateSchedule({ retentionCount: Number(e.target.value) })
                   }
-                  className="w-full min-h-[34px] rounded-[10px] px-2.5 text-[12px] border outline-none"
+                  className="w-full min-h-[34px] rounded-[10px] px-2.5 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--bg-card-soft)',
                     borderColor: 'var(--border-subtle)',
@@ -959,7 +959,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
                 placeholder="Senha ou Chave de Recuperação (META-...)"
                 autoComplete="off"
                 data-testid="backup-unlock-secret-input"
-                className="flex-1 min-h-[36px] rounded-[12px] px-3 text-[12px] border outline-none"
+                className="flex-1 min-h-[36px] rounded-[12px] px-3 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                 style={{
                   backgroundColor: 'var(--bg-card-soft)',
                   borderColor: 'var(--border-subtle)',
