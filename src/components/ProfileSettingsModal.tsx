@@ -67,6 +67,7 @@ import { ProfessionSelector } from './ProfessionSelector';
 import { PrivacySessionSection } from './PrivacySessionSection';
 import { ProactivitySection } from './ProactivitySection';
 import { BackupRecoverySection } from './BackupRecoverySection';
+import { OrionIntelligenceSection } from './OrionIntelligenceSection';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
 
 const GLASS_THEME_ID = 'glass' as ThemeId;
@@ -753,7 +754,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     value={state.profile.name}
                     onChange={(e) => onUpdateProfile({ name: e.target.value })}
                     placeholder="Como prefere ser chamado?"
-                    className="w-full min-h-[30px] bg-transparent text-[14.5px] outline-none"
+                    className="w-full min-h-[30px] rounded-[8px] bg-transparent text-[14.5px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </span>
@@ -1439,7 +1440,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <div>
                   <p className="text-[14px] font-semibold">Servidor META (Backend & Orion IA)</p>
                   <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                    URL HTTPS e chave pessoal para usar Orion IA, WhatsApp e OTA no Android.
+                    No navegador, o padrão é a sessão HttpOnly (owner_session). Configure URL HTTPS e chave apenas para modo nativo, legado ou M2M.
                   </p>
                 </div>
               </div>
@@ -1453,7 +1454,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   value={backendUrlInput}
                   onChange={(e) => setBackendUrlInput(e.target.value)}
                   placeholder="https://seu-app.onrender.com"
-                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
                     borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -1464,21 +1465,24 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
               <label className="block space-y-1">
                 <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Chave pessoal da API (META_API_KEY)
+                  Chave pessoal da API (META_API_KEY — opcional no navegador)
                 </span>
                 <input
                   type="password"
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="Chave configurada no servidor"
+                  placeholder="Opcional (legado, nativo ou M2M)"
                   autoComplete="off"
-                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
                     borderColor: 'var(--glass-rim-side, var(--border-subtle))',
                     color: 'var(--text-primary)',
                   }}
                 />
+                <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Com sessão HttpOnly ativa no navegador, o cookie seguro tem prioridade e esta chave não é enviada automaticamente.
+                </span>
               </label>
 
               <button
@@ -1520,6 +1524,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             />
 
             <ProactivitySection />
+
+            <OrionIntelligenceSection
+              localMemories={orionMemories}
+              onDeleteMemory={onDeleteOrionMemory}
+            />
 
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
               Atualizações OTA
@@ -2031,7 +2040,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={win.start}
                         aria-label={`Início em ${DAY_NAMES_FULL[win.dayOfWeek]}`}
                         onChange={(e) => changeWindowTime(win.dayOfWeek, 'start', e.target.value)}
-                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none"
+                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                         style={{
                           backgroundColor: 'var(--bg-card-soft)',
                           borderColor: 'var(--border-subtle)',
@@ -2046,7 +2055,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={win.end}
                         aria-label={`Fim em ${DAY_NAMES_FULL[win.dayOfWeek]}`}
                         onChange={(e) => changeWindowTime(win.dayOfWeek, 'end', e.target.value)}
-                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none"
+                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                         style={{
                           backgroundColor: 'var(--bg-card-soft)',
                           borderColor: 'var(--border-subtle)',

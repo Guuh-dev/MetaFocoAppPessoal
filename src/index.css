@@ -243,19 +243,19 @@
   --nav-dock-bg: rgba(255, 253, 249, 0.92);
   --nav-dock-border: rgba(42, 30, 26, 0.1);
   --nav-dock-shadow: 0 10px 28px -6px rgba(42, 30, 26, 0.15), 0 2px 8px rgba(42, 30, 26, 0.06);
-  --nav-dock-pill: #B84A2C;
+  --nav-dock-pill: #A13E23;
   --nav-dock-pill-fg: #FFFFFF;
   --nav-dock-inactive: #756259;
   --border-subtle: rgba(42, 30, 26, 0.07);
   --border-strong: rgba(42, 30, 26, 0.14);
-  --accent: #B84A2C;
+  --accent: #A13E23;
   --accent-soft: #F6E0D6;
   --accent-fg: #FFFFFF;
   --text-primary: #2A1E1A;
   --text-secondary: #6E5B53;
   --text-muted: #756259;
   --bg-user-message: #E8EEF4;
-  --ring-track: rgba(184, 74, 44, 0.16);
+  --ring-track: rgba(161, 62, 35, 0.16);
   --chart-bar-muted: #D8BFB2;
 
   --pastel-lavender-bg: #EBE4F7;
@@ -296,11 +296,11 @@
   --glass-surface: rgba(255, 253, 249, 0.82);
   --glass-surface-strong: rgba(255, 253, 249, 0.94);
   --glass-rim-top: rgba(255, 255, 255, 0.95);
-  --glass-rim-side: rgba(184, 74, 44, 0.18);
-  --glass-inner-glow: rgba(184, 74, 44, 0.06);
+  --glass-rim-side: rgba(161, 62, 35, 0.18);
+  --glass-inner-glow: rgba(161, 62, 35, 0.06);
   --glass-shadow: 0 10px 28px -6px rgba(42, 30, 26, 0.14), 0 2px 8px rgba(42, 30, 26, 0.06);
-  --glass-accent: #B84A2C;
-  --glass-accent-soft: rgba(184, 74, 44, 0.18);
+  --glass-accent: #A13E23;
+  --glass-accent-soft: rgba(161, 62, 35, 0.18);
   --glass-accent-fg: #FFFFFF;
   --glass-specular: rgba(255, 255, 255, 0.90);
 }

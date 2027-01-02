@@ -23,6 +23,8 @@ import {
   renderOfficialGoogleSignInButton,
 } from '../services/googleIdentityService';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
+import { isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
+import { OrionRouterStatusCard } from './OrionRouterStatusCard';
 
 export interface PrivacySessionSectionProps {
   googleConnected: boolean;
@@ -148,7 +150,7 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
       try {
         const isDark =
           typeof document !== 'undefined' &&
-          document.documentElement.classList.contains('dark');
+          isDarkResolvedTheme(resolveTheme(document.documentElement.getAttribute('data-theme')));
         await renderOfficialGoogleSignInButton({
           container: gisContainerRef.current,
           clientId,
@@ -379,7 +381,7 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
                     onChange={(e) => setIdTokenInput(e.target.value)}
                     placeholder="ID token OIDC Google (somente diagnóstico staging)"
                     autoComplete="off"
-                    className="w-full min-h-[36px] rounded-[11px] px-3 text-[12px] border outline-none"
+                    className="w-full min-h-[36px] rounded-[11px] px-3 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                     style={{
                       backgroundColor: 'var(--glass-surface-strong, var(--bg-card))',
                       borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -492,15 +494,7 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
               </span>
             </div>
             {privacyStatus.budget && (
-              <div className="flex items-center justify-between gap-2">
-                <span style={{ color: 'var(--text-secondary)' }}>Tokens Orion hoje</span>
-                <span className="font-semibold tabular-nums">
-                  {privacyStatus.budget.totalTokens.toLocaleString('pt-BR')}
-                  {privacyStatus.budget.dailyTokenBudget
-                    ? ` / ${privacyStatus.budget.dailyTokenBudget.toLocaleString('pt-BR')}`
-                    : ' (sem teto)'}
-                </span>
-              </div>
+              <OrionRouterStatusCard budget={privacyStatus.budget} />
             )}
           </div>
         )}

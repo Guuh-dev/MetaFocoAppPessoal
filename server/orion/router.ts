@@ -1,9 +1,15 @@
 import {
+  ORION_TIER_PRICING_ESTIMATE,
   type ModelTier,
+  type TierCostEstimate,
+  type TierCostRatesUsdPerMillionTokens,
+  estimateTierCostUsd,
   resolveModelTierForThinking,
   selectTierWithBudget,
 } from './budgetTracker';
 import type { ActiveProposal, OrionLane, OrionToolName } from './types';
+
+export type OrionBudgetPressure = 'normal' | 'moderate' | 'high' | 'exhausted';
 
 export interface OrionRouteDecision {
   lane: OrionLane;
@@ -17,6 +23,82 @@ export interface OrionRouteDecision {
   fallbackModels: string[];
   thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
   disallowFlashLite: boolean;
+  /** P7 — reference rates for the effective tier (estimates only, never billed here). */
+  estimatedCostRates: TierCostRatesUsdPerMillionTokens;
+  /** P7 — balanced/deep routes are the ones eligible for explicit context caching. */
+  cacheCapable: boolean;
+  /** P7 — budget pressure band derived from the daily utilization ratio. */
+  budgetPressure: OrionBudgetPressure;
+}
+
+type RouteBase = Omit<
+  OrionRouteDecision,
+  | 'tier'
+  | 'desiredTier'
+  | 'budgetDowngraded'
+  | 'estimatedCostRates'
+  | 'cacheCapable'
+  | 'budgetPressure'
+>;
+
+function classifyBudgetPressure(ratio: number): OrionBudgetPressure {
+  if (ratio >= 1) return 'exhausted';
+  if (ratio >= 0.85) return 'high';
+  if (ratio >= 0.65) return 'moderate';
+  return 'normal';
+}
+
+function isCacheCapableTier(tier: ModelTier): boolean {
+  return tier === 'balanced' || tier === 'deep';
+}
+
+function withCostMetadata(
+  decision: RouteBase,
+  effectiveTier: ModelTier,
+  desiredTier: ModelTier,
+  ratio: number,
+): OrionRouteDecision {
+  return {
+    ...decision,
+    tier: effectiveTier,
+    desiredTier,
+    budgetDowngraded: effectiveTier !== desiredTier,
+    estimatedCostRates: ORION_TIER_PRICING_ESTIMATE[effectiveTier],
+    cacheCapable: isCacheCapableTier(effectiveTier),
+    budgetPressure: classifyBudgetPressure(ratio),
+  };
+}
+
+/**
+ * P7 read-only helper: estimates the USD cost of a routed request for the effective tier.
+ * `estimatedCostUsd` is an estimate for telemetry/budgeting, not an invoice.
+ */
+export function estimateOrionRouteCostUsd(
+  decision: Pick<OrionRouteDecision, 'tier' | 'estimatedCostRates'>,
+  usage: { promptTokens: number; outputTokens: number; cachedTokens?: number },
+): TierCostEstimate {
+  return estimateTierCostUsd({
+    tier: decision.tier,
+    promptTokens: usage.promptTokens,
+    outputTokens: usage.outputTokens,
+    cachedTokens: usage.cachedTokens,
+    pricing: {
+      ...ORION_TIER_PRICING_ESTIMATE,
+      [decision.tier]: decision.estimatedCostRates,
+    },
+  });
+}
+
+export function getOrionRoutingPolicy() {
+  return {
+    tiers: ['fast', 'balanced', 'deep', 'fallback'] as const,
+    degradationThresholds: {
+      deepToBalanced: 0.65,
+      toFast: 0.85,
+      toFallback: 1,
+    },
+    costEstimateRatesUsdPerMillionTokens: ORION_TIER_PRICING_ESTIMATE,
+  };
 }
 
 const CONFIRMATION_TURN_RE =
@@ -37,6 +119,8 @@ const HIGH_THINKING_RE =
 const FOLLOW_UP_DELETE_RE =
   /\b(pode\s+excluir|exclui\s+tamb[eé]m|apaga\s+tamb[eé]m|remove\s+tamb[eé]m|os\s+dos?\s+dias?\s+passados?|as\s+atrasadas?\s+tamb[eé]m|limpa\s+tudo)\b/i;
 
+export const ORION_DEFAULT_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
 export const ORION_THINKING_MODEL_CHAIN = [
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
@@ -50,11 +134,12 @@ export const ORION_FAST_MODEL_CHAIN = [
 ] as const;
 
 function applyBudgetAwareTier(
-  decision: Omit<OrionRouteDecision, 'tier' | 'desiredTier' | 'budgetDowngraded'>,
+  decision: RouteBase,
   params: {
     budgetUtilizationRatio?: number;
     fastModel: string;
     fastFallbacks: string[];
+    fallbackModel: string;
   },
 ): OrionRouteDecision {
   const desiredTier = resolveModelTierForThinking(decision.thinkingLevel, decision.lane);
@@ -66,48 +151,49 @@ function applyBudgetAwareTier(
   const budgetDowngraded = effectiveTier !== desiredTier;
 
   if (!budgetDowngraded) {
-    return {
-      ...decision,
-      tier: effectiveTier,
-      desiredTier,
-      budgetDowngraded: false,
-    };
+    return withCostMetadata(decision, effectiveTier, desiredTier, ratio);
   }
 
   if (effectiveTier === 'fallback') {
-    const lowCostModel = 'gemini-3.5-flash-lite';
-    return {
-      ...decision,
-      tier: effectiveTier,
+    const lowCostModel = params.fallbackModel.trim() || ORION_DEFAULT_FALLBACK_MODEL;
+    return withCostMetadata(
+      {
+        ...decision,
+        primaryModel: lowCostModel,
+        fallbackModels: [params.fastModel, ...params.fastFallbacks].filter((m) => m !== lowCostModel),
+        thinkingLevel: 'LOW',
+        disallowFlashLite: false,
+      },
+      effectiveTier,
       desiredTier,
-      budgetDowngraded: true,
-      primaryModel: lowCostModel,
-      fallbackModels: [params.fastModel, ...params.fastFallbacks].filter((m) => m !== lowCostModel),
-      thinkingLevel: 'LOW',
-      disallowFlashLite: false,
-    };
+      ratio,
+    );
   }
 
   if (effectiveTier === 'fast') {
-    return {
-      ...decision,
-      tier: effectiveTier,
+    return withCostMetadata(
+      {
+        ...decision,
+        primaryModel: params.fastModel,
+        fallbackModels: params.fastFallbacks,
+        thinkingLevel: 'LOW',
+      },
+      effectiveTier,
       desiredTier,
-      budgetDowngraded: true,
-      primaryModel: params.fastModel,
-      fallbackModels: params.fastFallbacks,
-      thinkingLevel: 'LOW',
-    };
+      ratio,
+    );
   }
 
   // Downgraded from deep -> balanced
-  return {
-    ...decision,
-    tier: effectiveTier,
+  return withCostMetadata(
+    {
+      ...decision,
+      thinkingLevel: 'MEDIUM',
+    },
+    effectiveTier,
     desiredTier,
-    budgetDowngraded: true,
-    thinkingLevel: 'MEDIUM',
-  };
+    ratio,
+  );
 }
 
 export function routeOrionRequest(params: {
@@ -115,6 +201,7 @@ export function routeOrionRequest(params: {
   activeProposal?: ActiveProposal | null;
   fastModelEnv?: string;
   thinkingModelEnv?: string;
+  fallbackModelEnv?: string;
   budgetUtilizationRatio?: number;
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
@@ -133,10 +220,16 @@ export function routeOrionRequest(params: {
     (m) => m !== thinkingModel
   );
   const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
+  const fallbackModel = (
+    params.fallbackModelEnv ||
+    process.env.ORION_FALLBACK_MODEL ||
+    ORION_DEFAULT_FALLBACK_MODEL
+  ).trim() || ORION_DEFAULT_FALLBACK_MODEL;
   const budgetCtx = {
     budgetUtilizationRatio: params.budgetUtilizationRatio,
     fastModel,
     fastFallbacks,
+    fallbackModel,
   };
 
   const hasActiveProposal = Boolean(

@@ -7,7 +7,16 @@ export interface VersionedPostgresMigration {
   version: number;
   name: string;
   statements: readonly string[];
+  /**
+   * Optional migrations (e.g. pgvector-dependent DDL) may fail without downgrading the whole
+   * repository to memory: base operational tables stay in Postgres, the optional version is
+   * retried on the next boot and reported in `failedOptionalVersions`.
+   */
+  optional?: boolean;
 }
+
+/** Version that installs the pgvector-backed Orion memory table (optional dependency). */
+export const V3_ORION_PGVECTOR_MIGRATION_VERSION = 4;
 
 export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
   {
@@ -111,6 +120,54 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_backup_snapshots_account_created ON backup_snapshots_meta (account_id, created_at DESC)`,
     ],
   },
+  {
+    version: 3,
+    name: 'v3_p6_p7_orion_tier_costs',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS orion_token_usage_daily_tier (
+        date_key TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        prompt_tokens BIGINT NOT NULL DEFAULT 0,
+        output_tokens BIGINT NOT NULL DEFAULT 0,
+        cached_tokens BIGINT NOT NULL DEFAULT 0,
+        cache_hit_requests INT NOT NULL DEFAULT 0,
+        request_count INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (date_key, tier)
+      )`,
+    ],
+  },
+  {
+    version: V3_ORION_PGVECTOR_MIGRATION_VERSION,
+    name: 'v3_p6_p7_orion_memory_pgvector',
+    optional: true,
+    statements: [
+      `CREATE EXTENSION IF NOT EXISTS vector`,
+      `CREATE TABLE IF NOT EXISTS orion_memory_items (
+        account_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'fact',
+        subject TEXT NOT NULL DEFAULT '',
+        value TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        importance DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+        embedding vector(768),
+        source TEXT NOT NULL DEFAULT '',
+        metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NULL,
+        superseded_by TEXT NULL,
+        PRIMARY KEY (account_id, project_id, id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_orion_memory_scope_status
+        ON orion_memory_items (account_id, project_id, status, updated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_orion_memory_embedding_hnsw
+        ON orion_memory_items USING hnsw (embedding vector_cosine_ops)`,
+    ],
+  },
 ];
 
 export const V3_POSTGRES_MIGRATIONS: readonly string[] = V3_VERSIONED_MIGRATIONS.flatMap(
@@ -171,6 +228,14 @@ export interface V3BackupMetadata {
   createdAtIso: string;
 }
 
+export interface PersistedDailyTokenUsageByTier {
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  requestCount: number;
+  cacheHitRequests?: number;
+}
+
 export interface PersistedDailyTokenUsage {
   dateKey: string;
   totalPromptTokens: number;
@@ -178,6 +243,7 @@ export interface PersistedDailyTokenUsage {
   totalCachedTokens: number;
   requestCount: number;
   byModel: Record<string, number>;
+  byTier?: Record<string, PersistedDailyTokenUsageByTier>;
 }
 
 export interface PersistedMcpIdempotencyRecord {
@@ -283,6 +349,7 @@ export class V3PostgresRepository {
   private readonly ownsPool: boolean;
   private migrated = false;
   private schemaVersion = 0;
+  private readonly failedOptionalVersions = new Set<number>();
 
   constructor(
     private readonly pool: PgPoolLike,
@@ -295,8 +362,22 @@ export class V3PostgresRepository {
     return this.migrated;
   }
 
+  /** Optional migrations (e.g. pgvector) that could not be applied on this boot. */
+  public getFailedOptionalVersions(): number[] {
+    return Array.from(this.failedOptionalVersions).sort((a, b) => a - b);
+  }
+
+  public isPgVectorMemoryAvailable(): boolean {
+    return !this.failedOptionalVersions.has(V3_ORION_PGVECTOR_MIGRATION_VERSION);
+  }
+
   public getSchemaVersion(): number {
     return this.schemaVersion;
+  }
+
+  /** Exposes the underlying pool so pgvector stores can share the same connection pool. */
+  public getPool(): PgPoolLike {
+    return this.pool;
   }
 
   public async ping(): Promise<boolean> {
@@ -313,10 +394,20 @@ export class V3PostgresRepository {
    * Use `migrateVersioned()` when schema version tracking in `v3_schema_migrations` is desired.
    */
   public async migrate(): Promise<void> {
-    for (const sql of V3_POSTGRES_MIGRATIONS) {
-      await withNeonRetry(() => this.pool.query(sql));
+    for (const migration of V3_VERSIONED_MIGRATIONS) {
+      try {
+        for (const sql of migration.statements) {
+          await withNeonRetry(() => this.pool.query(sql));
+        }
+      } catch (err) {
+        if (!migration.optional) throw err;
+        this.failedOptionalVersions.add(migration.version);
+      }
     }
-    this.schemaVersion = V3_VERSIONED_MIGRATIONS[V3_VERSIONED_MIGRATIONS.length - 1]?.version ?? 1;
+    this.schemaVersion = V3_VERSIONED_MIGRATIONS.filter((m) => !m.optional).reduce(
+      (max, m) => Math.max(max, m.version),
+      1,
+    );
     this.migrated = true;
   }
 
@@ -324,7 +415,11 @@ export class V3PostgresRepository {
    * Versioned migration runner backed by `v3_schema_migrations` (version + SHA-256 checksum).
    * Skips already-applied versions idempotently and retries transient Neon pooler errors.
    */
-  public async migrateVersioned(): Promise<{ appliedVersions: number[]; currentVersion: number }> {
+  public async migrateVersioned(): Promise<{
+    appliedVersions: number[];
+    currentVersion: number;
+    failedOptionalVersions: number[];
+  }> {
     const existingVersions = new Set<number>();
     try {
       const res = await withNeonRetry(() =>
@@ -347,8 +442,21 @@ export class V3PostgresRepository {
         this.schemaVersion = Math.max(this.schemaVersion, migration.version);
         continue;
       }
-      for (const sql of migration.statements) {
-        await withNeonRetry(() => this.pool.query(sql));
+      try {
+        for (const sql of migration.statements) {
+          await withNeonRetry(() => this.pool.query(sql));
+        }
+      } catch (err) {
+        if (!migration.optional) throw err;
+        // Optional dependency (pgvector) unavailable: keep the base operational schema in
+        // Postgres, do not record the version so it is retried on the next boot.
+        this.failedOptionalVersions.add(migration.version);
+        console.warn(
+          `[META v3 migration] optional migration ${migration.version} skipped: ${
+            err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : ''
+          }`,
+        );
+        continue;
       }
       const checksum = computeMigrationChecksum(migration);
       try {
@@ -369,7 +477,11 @@ export class V3PostgresRepository {
       this.schemaVersion = Math.max(this.schemaVersion, migration.version);
     }
     this.migrated = true;
-    return { appliedVersions, currentVersion: this.schemaVersion };
+    return {
+      appliedVersions,
+      currentVersion: this.schemaVersion,
+      failedOptionalVersions: this.getFailedOptionalVersions(),
+    };
   }
 
   public async close(): Promise<void> {
@@ -383,28 +495,57 @@ export class V3PostgresRepository {
   public async recordDailyTokenUsage(params: {
     dateKey: string;
     model: string;
+    tier?: string;
     promptTokens: number;
     outputTokens: number;
     cachedTokens?: number;
   }): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO orion_token_usage_daily
-        (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 1, NOW())
-       ON CONFLICT (date_key, model) DO UPDATE SET
-         prompt_tokens = orion_token_usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
-         output_tokens = orion_token_usage_daily.output_tokens + EXCLUDED.output_tokens,
-         cached_tokens = orion_token_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
-         request_count = orion_token_usage_daily.request_count + 1,
-         updated_at = NOW()`,
-      [
-        params.dateKey,
-        params.model,
-        Math.max(0, Math.round(params.promptTokens)),
-        Math.max(0, Math.round(params.outputTokens)),
-        Math.max(0, Math.round(params.cachedTokens ?? 0)),
-      ],
-    );
+    const prompt = Math.max(0, Math.round(params.promptTokens));
+    const output = Math.max(0, Math.round(params.outputTokens));
+    const cached = Math.max(0, Math.round(params.cachedTokens ?? 0));
+    const tier = String(params.tier ?? '').trim() || 'unknown';
+    const cacheHit = cached > 0 ? 1 : 0;
+    // P7-BYP-05: both aggregates commit atomically so an outbox retry can never double-count
+    // one table when the other insert failed.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO orion_token_usage_daily
+          (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 1, NOW())
+         ON CONFLICT (date_key, model) DO UPDATE SET
+           prompt_tokens = orion_token_usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
+           output_tokens = orion_token_usage_daily.output_tokens + EXCLUDED.output_tokens,
+           cached_tokens = orion_token_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
+           request_count = orion_token_usage_daily.request_count + 1,
+           updated_at = NOW()`,
+        [params.dateKey, params.model, prompt, output, cached],
+      );
+      await client.query(
+        `INSERT INTO orion_token_usage_daily_tier
+          (date_key, tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 1, NOW())
+         ON CONFLICT (date_key, tier) DO UPDATE SET
+           prompt_tokens = orion_token_usage_daily_tier.prompt_tokens + EXCLUDED.prompt_tokens,
+           output_tokens = orion_token_usage_daily_tier.output_tokens + EXCLUDED.output_tokens,
+           cached_tokens = orion_token_usage_daily_tier.cached_tokens + EXCLUDED.cached_tokens,
+           cache_hit_requests = orion_token_usage_daily_tier.cache_hit_requests + EXCLUDED.cache_hit_requests,
+           request_count = orion_token_usage_daily_tier.request_count + 1,
+           updated_at = NOW()`,
+        [params.dateKey, tier, prompt, output, cached, cacheHit],
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Preserve the original failure; the pool will discard the broken connection.
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   public async loadDailyTokenUsage(dateKey: string): Promise<PersistedDailyTokenUsage> {
@@ -441,6 +582,35 @@ export class V3PostgresRepository {
       }
     }
 
+    const byTier: Record<string, PersistedDailyTokenUsageByTier> = {};
+    try {
+      const tierRes = await this.pool.query<{
+        tier: string;
+        prompt_tokens: string | number;
+        output_tokens: string | number;
+        cached_tokens: string | number;
+        cache_hit_requests: string | number;
+        request_count: string | number;
+      }>(
+        `SELECT tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count
+         FROM orion_token_usage_daily_tier
+         WHERE date_key = $1`,
+        [dateKey],
+      );
+      for (const row of tierRes.rows) {
+        if (typeof row.tier !== 'string' || !row.tier) continue;
+        byTier[row.tier] = {
+          promptTokens: Math.max(0, Number(row.prompt_tokens) || 0),
+          outputTokens: Math.max(0, Number(row.output_tokens) || 0),
+          cachedTokens: Math.max(0, Number(row.cached_tokens) || 0),
+          cacheHitRequests: Math.max(0, Number(row.cache_hit_requests) || 0),
+          requestCount: Math.max(0, Number(row.request_count) || 0),
+        };
+      }
+    } catch {
+      // Table may not exist yet on very old schemas/limited mocks; token totals remain valid.
+    }
+
     return {
       dateKey,
       totalPromptTokens,
@@ -448,6 +618,7 @@ export class V3PostgresRepository {
       totalCachedTokens,
       requestCount,
       byModel,
+      ...(Object.keys(byTier).length > 0 ? { byTier } : {}),
     };
   }
 

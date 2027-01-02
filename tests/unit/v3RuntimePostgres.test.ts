@@ -54,7 +54,7 @@ export function createStatefulV3FakePool(): { pool: PgPoolLike; queryCount: () =
       }
 
       // 1. orion_token_usage_daily
-      if (sql.startsWith('INSERT INTO orion_token_usage_daily')) {
+      if (/INSERT INTO orion_token_usage_daily\s*\(/.test(sql)) {
         const [dateKey, model, prompt, output, cached] = values as [string, string, number, number, number];
         const k = `${dateKey}::${model}`;
         const prev = tokenUsage.get(k);
@@ -68,7 +68,7 @@ export function createStatefulV3FakePool(): { pool: PgPoolLike; queryCount: () =
         });
         return { rows: [] as Row[], rowCount: 1 };
       }
-      if (sql.includes('FROM orion_token_usage_daily')) {
+      if (/FROM orion_token_usage_daily\s/.test(sql)) {
         const [dateKey] = values as [string];
         const rows = Array.from(tokenUsage.values())
           .filter((r) => r.dateKey === dateKey)
