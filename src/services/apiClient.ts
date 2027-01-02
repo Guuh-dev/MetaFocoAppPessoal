@@ -1515,7 +1515,7 @@ export async function fetchOrionMemories(
     }
     const memories: OrionMemoryRecordDto[] = payload.memories
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item, idx) => ({
+      .map((item, idx): OrionMemoryRecordDto => ({
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `remote-${idx}`,
         content: typeof item.content === 'string' ? item.content : '',
         category: typeof item.category === 'string' ? item.category : undefined,

@@ -148,7 +148,7 @@ export function filterOrionMemoryItems(
       } else if (options.projectFilter !== PROJECT_FILTER_ALL) {
         if (item.projectId !== options.projectFilter) return false;
       }
-      if (options.layerFilter !== 'all' && item.layer !== options.layer) {
+      if (options.layerFilter !== 'all' && item.layer !== options.layerFilter) {
         return false;
       }
       if (normQuery) {
