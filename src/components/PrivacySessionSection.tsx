@@ -23,6 +23,7 @@ import {
   renderOfficialGoogleSignInButton,
 } from '../services/googleIdentityService';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
+import { OrionRouterStatusCard } from './OrionRouterStatusCard';
 
 export interface PrivacySessionSectionProps {
   googleConnected: boolean;
@@ -492,15 +493,7 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
               </span>
             </div>
             {privacyStatus.budget && (
-              <div className="flex items-center justify-between gap-2">
-                <span style={{ color: 'var(--text-secondary)' }}>Tokens Orion hoje</span>
-                <span className="font-semibold tabular-nums">
-                  {privacyStatus.budget.totalTokens.toLocaleString('pt-BR')}
-                  {privacyStatus.budget.dailyTokenBudget
-                    ? ` / ${privacyStatus.budget.dailyTokenBudget.toLocaleString('pt-BR')}`
-                    : ' (sem teto)'}
-                </span>
-              </div>
+              <OrionRouterStatusCard budget={privacyStatus.budget} />
             )}
           </div>
         )}
