@@ -46,7 +46,34 @@ test('R4-SEC-14: responses include nosniff, strict referrer policy, frame denial
       assert.doesNotMatch(csp, /default-src [^;]*\*/, path);
       assert.doesNotMatch(csp, /object-src [^;]*\*/, path);
       assert.doesNotMatch(csp, /script-src [^;]*'unsafe-eval'/, path);
+      // R4-SEC-14: localhost websockets are dev-only and must be absent in production.
+      assert.doesNotMatch(csp, /ws:\/\/localhost/, path);
+      assert.doesNotMatch(csp, /ws:\/\/127\.0\.0\.1/, path);
     }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('R4-SEC-14: localhost websocket sources remain available outside production (dev HMR)', async () => {
+  const app = await createMetaApp({
+    enableViteDev: false,
+    restoreWhatsApp: false,
+    mcpInMemory: true,
+    env: { NODE_ENV: 'development', META_API_KEY: 'r4_sec_14_dev_headers_key_1234567890' },
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Failed to bind test server');
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/healthz`, {
+      headers: { Authorization: 'Bearer r4_sec_14_dev_headers_key_1234567890' },
+    });
+    const csp = res.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /connect-src [^;]*ws:\/\/localhost:\*/);
+    assert.match(csp, /connect-src [^;]*ws:\/\/127\.0\.0\.1:\*/);
+    assert.match(csp, /frame-ancestors 'none'/);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
