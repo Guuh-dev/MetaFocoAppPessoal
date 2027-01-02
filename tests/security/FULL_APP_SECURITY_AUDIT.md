@@ -22,7 +22,9 @@ Se algum worktree receber commits posteriores, o diff desde o HEAD acima deve se
 >
 > **Atualização Fase 6 (histórico):** HEADs daquela rodada — Forge `d05baae`, Atlas `88938ac`, Relay `3b6f132` (`main` segue `ff60bb9`). A seção 8 registra o veredito da Fase 6.
 >
-> **Atualização Fase 7 / §9 (veredito final vigente):** HEADs confirmados — **Forge `c004800`** (7 commits desde `d05baae`), **Atlas `88938ac`** (inalterado), **Relay `3b6f132`** (inalterado); `main` segue `ff60bb9`. A **seção 9 é o veredito vigente**; as seções 1–8 permanecem como registro histórico.
+> **Atualização Fase 7 / §9 (histórico):** HEADs daquela rodada — Forge `c004800`, Atlas `88938ac`, Relay `3b6f132` (`main` segue `ff60bb9`). A seção 9 registra o veredito da Fase 7.
+>
+> **Atualização Fase 8 / §10 — Reauditoria final de Release 3.0 (veredito final vigente):** HEADs confirmados — **Forge `12badda`** (2 commits desde `c004800`: `b8debd8`, `12badda`), **Atlas `9628cbd`** (1 commit desde `88938ac`: `9628cbd`), **Relay `3b6f132`** (inalterado); `main` segue `ff60bb9`. A **seção 10 é o veredito vigente**; as seções 1–9 permanecem como registro histórico.
 
 ---
 
@@ -394,3 +396,54 @@ Com esses itens fechados e os gates verdes, P6, P7 e o app podem migrar para **A
 - [ ] **Forge (opcional):** persistir a outbox de tokens em storage durável se crash durante outage do banco precisar ser coberto.
 
 **Conclusão:** P6 backend, P6 UI, P7 backend, P7 UI e Relay estão **aprovados** (P6 backend com ressalvas apenas Baixas/informativas). A **Rodada 4 (P6+P7) está aprovada** e pronta para PR/CI após aprovação do owner. O **App** continua **REPROVADO para release no critério estrito**, exclusivamente pelo `R4-SEC-15` (Médio pré-existente, cliente → `owner_session`) e pelas Baixas/gates de CI listados; nenhum push/merge/deploy foi feito.
+
+---
+
+## 10. Fase 8 — Reauditoria final de Release 3.0
+
+- **Data:** 2026-01-02
+- **Escopo do Sentinel:** somente `tests/security/` (nenhuma edição em `src/`, `server/` ou `android/`; `main` intocada em `ff60bb9`).
+- **HEADs confirmados:** **Atlas `9628cbd`** (1 commit desde `88938ac`: `9628cbd` — R4-SEC-15), **Forge `12badda`** (2 commits desde `c004800`: `b8debd8` — R4-SEC-12, `12badda` — R4-SEC-17), **Relay `3b6f132`** (inalterado). Todos os worktrees limpos; autoria dos 3 commits exclusiva `Guuh-dev <guzinpro1137@gmail.com>`; zero `Co-authored-by`; zero diff em `android/` nos 4 worktrees; Atlas sem diff em `server/`/`server.ts`/`serverIntegrations.ts`; Forge sem diff em `src/`.
+
+### 10.1 Verificação independente dos 3 commits finais
+
+| Item (commit) | Status | Evidência e observações |
+| --- | --- | --- |
+| **R4-SEC-15** (Atlas `9628cbd`, Médio) | **CORRIGIDO (com ressalva Baixa)** | `src/services/apiClient.ts`: `apiFetch` usa `credentials: init.credentials ?? 'include'` (preservando override explícito); `shouldAttachStaticApiKeyHeader(overrideConfig)` retorna `false` no browser quando `ownerSessionActive` e sem `overrideConfig.apiKey`, mantém headers com `overrideConfig.apiKey` explícito e em Capacitor nativo (via `isCapacitorNativeRuntime()`); `createOwnerSession`/`fetchOwnerSessionStatus`/`revokeOwnerSession` atualizam o flag em memória (sem `localStorage`/logs); `canAutoAccessProtectedBackend` envia `credentials: 'include'` no probe de `/api/health`, aceita `ownerSessionActive: true` do payload e retorna `true` sem chave estática quando o flag está ativo. `ProfileSettingsModal.tsx`: textos atualizados priorizando sessão HttpOnly no navegador e indicando chave como opcional (legado/nativo/M2M). Testes `apiClientAuthR4Sec15.test.ts` (4), `externalUrlSafety` (2), `orionIntelligenceUi` (6), `src/utils/apiClient.test.ts` (18) → **30/30 pass**; `tsc --noEmit` **0 erros**.<br>**Ressalva Baixa (bootstrap/persistência do flag):** `ownerSessionActive` é estado de módulo iniciado em `false`. Após reload completo da página, até que o app chame `fetchOwnerSessionStatus`/`createOwnerSession` (ação em `PrivacySessionSection`, não automática no boot) ou receba `ownerSessionActive: true`, uma chave legada salva em `localStorage` ainda é anexada em `Authorization`/`X-META-API-Key`. O teste de `canAutoAccessProtectedBackend` simula `ownerSessionActive: true` em `/api/health`, mas o servidor real (`server.ts` healthHandler) **não** expõe esse campo, de modo que esse caminho de detecção automática é inerte contra o backend atual. Impacto prático é Baixo: em `META_AUTH_MODE=owner_session` o servidor ignora cabeçalhos de API key (usa cookie) e a chave só vai para a origem configurada pelo próprio usuário; recomenda-se (follow-up opcional) expor `ownerSessionActive` (booleano) em `/api/health` ou chamar `fetchOwnerSessionStatus` no boot e limpar chave legada ao estabelecer sessão. |
+| **R4-SEC-12** (Forge `b8debd8`, Baixa) | **CORRIGIDO** | Novo `server/integrations/whatsappOutboundRateLimit.ts`: `WhatsAppOutboundRateLimiter` persiste janela deslizante de 1 h em `whatsapp-outbound-rate-limit.json` dentro de `WA_AUTH_DIR`/`getWhatsAppAuthDir()`; escrita atômica `tmp` (`crypto.randomBytes`) + `chmod 600` + `rename` + `chmod 600`, `mkdirSync(recursive, 0700)`; `normalize()` poda expirados (`cutoff = now - 1h`), rejeita inválidos e futuros além de 60 s de skew; bound `maxPerHour` (20 por padrão — `WHATSAPP_MAX_OUTBOUND_PER_HOUR`), preservando a decisão exata da janela; construtor recarrega do disco (restart); falha de FS ativa fallback em memória (`persistenceDegraded=true`, nunca lança e não desabilita o limite). `server.ts` usa o limiter em `POST /api/whatsapp/send` (`countRecent` no guard, `record` somente após envio bem-sucedido); `clearWhatsAppAuthDir` preserva o arquivo de rate limit (logout/re-pareamento não zera a janela). Nenhuma migração v3/v4 alterada. **Probe independente:** 20 registros → arquivo com 20 timestamps, `mode 600`; nova instância recarrega 20 e bloqueia no mesmo ponto; +50 registros → persistido mantém **20** (bounded); timestamps futuro/stale rejeitados; diretório não gravável → 5 eventos em memória, `degraded=true`; `clearWhatsAppAuthDir` manteve o rate limit e apagou `creds.json`. Teste HTTP em `whatsappOutboundRateLimitR4Sec12.test.ts` confirma 429 persistente entre instâncias. Ressalva informativa: read-modify-write sem lock de arquivo — duas instâncias simultâneas no mesmo volume podem perder um evento (single-owner/instância única; fallback nunca libera). |
+| **R4-SEC-17** (Forge `12badda`, Baixa) | **CORRIGIDO** | `Dockerfile`: estágios `builder` e `prod-deps` agora `FROM oven/bun:1-slim`, `COPY package.json bun.lock ./`, `RUN bun install --frozen-lockfile` (builder) e `RUN bun install --frozen-lockfile --production` (prod-deps); builder roda `bun run build && bun run build:server` (equivalente a `build:prod`); runner mantém `FROM node:22-slim`, `USER node`, `HEALTHCHECK` e `CMD ["node", "server.mjs"]`; zero `npm install`/`npm ci` no arquivo. `bun.lock` versionado (237 KB) e teste estático `dockerfileFrozenLockfileR4Sec17.test.ts` valida estágios, comandos, runner e igualdade de `dependencies`/`devDependencies` do workspace raiz do lock com `package.json` — **passou**. Limite: sem `docker`/`bun` no host, validação apenas estática (sem build real da imagem). |
+
+### 10.2 Suítes e evidências executadas na Fase 8
+
+| Verificação | Resultado |
+| --- | --- |
+| Forge `12badda`: `npm run lint` (`tsc --noEmit`) | **exit 0, 0 erros** |
+| Forge `12badda`: `whatsappOutboundRateLimitR4Sec12` + `orion*` + `integrationEnvAliases` + `v3RuntimePostgres` + `v3Routes` + `proactivityExecutor` + `v3Persistence` + `backupRecoveryP5` + `integrationHub` + `src/utils/serverAuth.test.ts` + `tests/security/*.test.ts` | **123 pass / 0 fail / 0 todo** |
+| Forge `12badda`: `npm run test:contracts` | **81 pass / 0 fail** |
+| Probe independente R4-SEC-12 (persistência/0600/bound/fallback/clear) | **Aprovado** (20 eventos, bound 20, fallback em memória, arquivo preservado no logout) |
+| Atlas `9628cbd` (cópia `git archive HEAD` + `node_modules` do Forge): `tsc --noEmit` | **exit 0, 0 erros** |
+| Atlas `9628cbd`: `apiClientAuthR4Sec15` + `externalUrlSafety` + `orionIntelligenceUi` + `src/utils/apiClient.test.ts` | **30/30 pass** |
+| Relay `3b6f132`: `run_p6_p7_evals_live_modules.ts` contra Forge `12badda` | **22/22 pass** |
+| `node scripts/scan-secrets.mjs` nos 4 worktrees (Sentinel, Forge, Atlas, Relay) | **0 vazamentos** em todos |
+| Git: HEADs, árvore limpa, autoria e escopo | Atlas `9628cbd`, Forge `12badda`, Relay `3b6f132`, Sentinel `b73aba7`; 3/3 commits `Guuh-dev <guzinpro1137@gmail.com>`; **0 `Co-authored-by`**; **0 diff em `android/`**; Atlas sem diff em `server/`; Forge sem diff em `src/` |
+
+**Não executado / limites:** sem `docker`/`bun` no host (Dockerfile validado estaticamente); sem PostgreSQL/pgvector real e sem chamadas pagas; `build:prod` real, imagem Docker, Chromium nos 5 temas, `test:v3` completo e `release:check` continuam pendentes de execução no CI/RC.
+
+### 10.3 Veredito final vigente — Release 3.0
+
+| Alvo | Veredito | Fundamento |
+| --- | --- | --- |
+| **P6 — backend (Forge `12badda`)** | **APROVADO COM RESSALVAS** | `P6-DB-02` e `R4-SEC-06` corrigidos na Fase 7 e inalterados; `R4-SEC-12` e `R4-SEC-17` fechados sem regressão (123/123, contratos 81/81). Ressalvas apenas Baixas/informativas: `R4-SEC-10` (informativo), tie-break/collation e fake pool na paridade, lock de arquivo do rate limit em multi-instância. |
+| **P6 — UI (Atlas `9628cbd`)** | **APROVADO** | `R4-QA-01` corrigido anteriormente; 30/30 testes e `tsc` 0 nesta fase; mudança de auth não afeta memória/UI. |
+| **P7 — backend (Forge `12badda`)** | **APROVADO** | `P7-BYP-05` comprovado por probe independente na Fase 7; mudanças posteriores (rate limit WhatsApp, Dockerfile) não tocam orçamento/router; Relay live 22/22 contra `12badda`. |
+| **P7 — UI (Atlas `9628cbd`)** | **APROVADO** | `P7-CST-06` e testes P7 passam nos 30/30; `apiFetch` agora envia cookie de sessão por padrão sem afetar contrato de headers. |
+| **Relay (`3b6f132`)** | **APROVADO** | Inalterado; 22/22 módulos reais contra `12badda`, 37/37 offline na Fase 7, 0 vazamentos. |
+| **App (`ff60bb9` + Rodada 4 + fechamento 3.0)** | **APROVADO COM RESSALVAS (RC 3.0)** | Todos os itens Bloqueante/Alta/Médio estão fechados: `R4-SEC-15` corrigido com ressalva Baixa de bootstrap do flag `ownerSessionActive`/health sem o campo; `R4-SEC-12` e `R4-SEC-17` corrigidos. Permanecem apenas Baixas/informativos: bootstrap do flag de sessão no browser, CSP `'unsafe-inline'`/allowlist ampla Google/Firebase, `R4-SEC-10` informativo, `verify`/`delete` de backups por id sob auth single-owner, lock de arquivo do rate limit em multi-instância e `INT-03` (Baileys vs Cloud API oficial). Gates de CI/RC ainda não executados localmente: build real da imagem Docker com `bun.lock`, `build:prod`, Chromium nos 5 temas, PostgreSQL/pgvector real, `test:v3`, `release:check`. Sem segredo exposto, bypass de autenticação ou vazamento cruzado conhecido em aberto. |
+
+### 10.4 Pendências estritas antes de promover RC → produção
+
+- [ ] **Gates de CI/RC (obrigatórios):** `lint`, `test:contracts` (81/81), `test:security`, `test:v3`, `security:secrets`, `release:check`, `build:prod`, build real da imagem Docker com `oven/bun:1-slim` + `bun.lock`, Chromium nos 5 temas e validação com PostgreSQL/pgvector real.
+- [ ] **Follow-ups Baixos (opcionais, não bloqueiam o RC):** expor `ownerSessionActive` em `/api/health` ou checar sessão no boot e limpar chave legada do `localStorage`; endurecer CSP (`'unsafe-inline'`/allowlist); lock de arquivo no rate limit se houver mais de uma instância; `INT-03` (migrar Baileys para Cloud API oficial do WhatsApp).
+- [ ] **Decisões do owner:** aprovar PR/merge das branches e escolher a branch do Render `meta-v3-staging`.
+
+**Conclusão:** a **Rodada 4 (P6+P7) + fechamento 3.0** está **APROVADA para Release Candidate**, com o **App APROVADO COM RESSALVAS** (apenas Baixas/informativos abertos; pendente a execução dos gates pesados no CI/RC). Nenhum push, merge, PR, deploy ou chamada paga foi feito; `main` segue intacta em `ff60bb9`.
