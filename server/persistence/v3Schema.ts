@@ -111,6 +111,47 @@ export const V3_VERSIONED_MIGRATIONS: readonly VersionedPostgresMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_backup_snapshots_account_created ON backup_snapshots_meta (account_id, created_at DESC)`,
     ],
   },
+  {
+    version: 3,
+    name: 'v3_p6_p7_orion_memory_and_tier_costs',
+    statements: [
+      `CREATE EXTENSION IF NOT EXISTS vector`,
+      `CREATE TABLE IF NOT EXISTS orion_memory_items (
+        account_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'fact',
+        subject TEXT NOT NULL DEFAULT '',
+        value TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        importance DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+        embedding vector(768),
+        source TEXT NOT NULL DEFAULT '',
+        metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NULL,
+        superseded_by TEXT NULL,
+        PRIMARY KEY (account_id, project_id, id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_orion_memory_scope_status
+        ON orion_memory_items (account_id, project_id, status, updated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_orion_memory_embedding_hnsw
+        ON orion_memory_items USING hnsw (embedding vector_cosine_ops)`,
+      `CREATE TABLE IF NOT EXISTS orion_token_usage_daily_tier (
+        date_key TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        prompt_tokens BIGINT NOT NULL DEFAULT 0,
+        output_tokens BIGINT NOT NULL DEFAULT 0,
+        cached_tokens BIGINT NOT NULL DEFAULT 0,
+        cache_hit_requests INT NOT NULL DEFAULT 0,
+        request_count INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (date_key, tier)
+      )`,
+    ],
+  },
 ];
 
 export const V3_POSTGRES_MIGRATIONS: readonly string[] = V3_VERSIONED_MIGRATIONS.flatMap(
@@ -171,6 +212,14 @@ export interface V3BackupMetadata {
   createdAtIso: string;
 }
 
+export interface PersistedDailyTokenUsageByTier {
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  requestCount: number;
+  cacheHitRequests?: number;
+}
+
 export interface PersistedDailyTokenUsage {
   dateKey: string;
   totalPromptTokens: number;
@@ -178,6 +227,7 @@ export interface PersistedDailyTokenUsage {
   totalCachedTokens: number;
   requestCount: number;
   byModel: Record<string, number>;
+  byTier?: Record<string, PersistedDailyTokenUsageByTier>;
 }
 
 export interface PersistedMcpIdempotencyRecord {
@@ -383,10 +433,14 @@ export class V3PostgresRepository {
   public async recordDailyTokenUsage(params: {
     dateKey: string;
     model: string;
+    tier?: string;
     promptTokens: number;
     outputTokens: number;
     cachedTokens?: number;
   }): Promise<void> {
+    const prompt = Math.max(0, Math.round(params.promptTokens));
+    const output = Math.max(0, Math.round(params.outputTokens));
+    const cached = Math.max(0, Math.round(params.cachedTokens ?? 0));
     await this.pool.query(
       `INSERT INTO orion_token_usage_daily
         (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count, updated_at)
@@ -397,13 +451,22 @@ export class V3PostgresRepository {
          cached_tokens = orion_token_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
          request_count = orion_token_usage_daily.request_count + 1,
          updated_at = NOW()`,
-      [
-        params.dateKey,
-        params.model,
-        Math.max(0, Math.round(params.promptTokens)),
-        Math.max(0, Math.round(params.outputTokens)),
-        Math.max(0, Math.round(params.cachedTokens ?? 0)),
-      ],
+      [params.dateKey, params.model, prompt, output, cached],
+    );
+    const tier = String(params.tier ?? '').trim() || 'unknown';
+    const cacheHit = cached > 0 ? 1 : 0;
+    await this.pool.query(
+      `INSERT INTO orion_token_usage_daily_tier
+        (date_key, tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, NOW())
+       ON CONFLICT (date_key, tier) DO UPDATE SET
+         prompt_tokens = orion_token_usage_daily_tier.prompt_tokens + EXCLUDED.prompt_tokens,
+         output_tokens = orion_token_usage_daily_tier.output_tokens + EXCLUDED.output_tokens,
+         cached_tokens = orion_token_usage_daily_tier.cached_tokens + EXCLUDED.cached_tokens,
+         cache_hit_requests = orion_token_usage_daily_tier.cache_hit_requests + EXCLUDED.cache_hit_requests,
+         request_count = orion_token_usage_daily_tier.request_count + 1,
+         updated_at = NOW()`,
+      [params.dateKey, tier, prompt, output, cached, cacheHit],
     );
   }
 
@@ -441,6 +504,35 @@ export class V3PostgresRepository {
       }
     }
 
+    const byTier: Record<string, PersistedDailyTokenUsageByTier> = {};
+    try {
+      const tierRes = await this.pool.query<{
+        tier: string;
+        prompt_tokens: string | number;
+        output_tokens: string | number;
+        cached_tokens: string | number;
+        cache_hit_requests: string | number;
+        request_count: string | number;
+      }>(
+        `SELECT tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count
+         FROM orion_token_usage_daily_tier
+         WHERE date_key = $1`,
+        [dateKey],
+      );
+      for (const row of tierRes.rows) {
+        if (typeof row.tier !== 'string' || !row.tier) continue;
+        byTier[row.tier] = {
+          promptTokens: Math.max(0, Number(row.prompt_tokens) || 0),
+          outputTokens: Math.max(0, Number(row.output_tokens) || 0),
+          cachedTokens: Math.max(0, Number(row.cached_tokens) || 0),
+          cacheHitRequests: Math.max(0, Number(row.cache_hit_requests) || 0),
+          requestCount: Math.max(0, Number(row.request_count) || 0),
+        };
+      }
+    } catch {
+      // Table may not exist yet on very old schemas/limited mocks; token totals remain valid.
+    }
+
     return {
       dateKey,
       totalPromptTokens,
@@ -448,6 +540,7 @@ export class V3PostgresRepository {
       totalCachedTokens,
       requestCount,
       byModel,
+      ...(Object.keys(byTier).length > 0 ? { byTier } : {}),
     };
   }
 

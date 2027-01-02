@@ -67,7 +67,8 @@ test('V3PostgresRepository runs idempotent migrations and parameterized SQL', as
   });
 
   const nonMigrationCalls = calls.slice(V3_POSTGRES_MIGRATIONS.length);
-  assert.equal(nonMigrationCalls.length, 4);
+  // recordDailyTokenUsage now writes the model aggregate + the P7 per-tier aggregate.
+  assert.equal(nonMigrationCalls.length, 5);
   for (const call of nonMigrationCalls) {
     assert.match(call.text, /\$1/);
   }
