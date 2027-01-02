@@ -517,6 +517,64 @@ function rankMemoryCandidates(params: RankParams): OrionMemorySearchHit[] {
   return hits.slice(0, params.limit);
 }
 
+function resolveMemorySearchCandidateLimit(limit: number): number {
+  return Math.min(ORION_MEMORY_MAX_CANDIDATES, Math.max(limit * 10, 100));
+}
+
+/**
+ * P6-DB-02: shared two-phase candidate selection. Both drivers apply the same scope filters,
+ * cap, and deterministic pre-ranking (vector similarity desc, updated_at desc, id asc) before
+ * the lexical/temporal ranking phase, so the evaluated candidate set is identical.
+ * Rows without an embedding sort last, matching PostgreSQL `NULLS LAST`.
+ */
+function selectMemorySearchCandidates(params: {
+  candidates: OrionMemoryRecord[];
+  queryEmbedding: number[];
+  kind?: OrionMemoryKind;
+  includeExpired?: boolean;
+  includeInactive?: boolean;
+  nowMs: number;
+  candidateLimit: number;
+}): OrionMemoryRecord[] {
+  const eligible: Array<{ memory: OrionMemoryRecord; similarity: number | null }> = [];
+  for (const memory of params.candidates) {
+    if (!params.includeInactive && memory.status !== 'active') continue;
+    if (params.kind && memory.kind !== params.kind) continue;
+    if (
+      !params.includeExpired &&
+      memory.expiresAtMs !== null &&
+      memory.expiresAtMs <= params.nowMs
+    ) {
+      continue;
+    }
+    const embedding =
+      memory.embedding && memory.embedding.length === ORION_MEMORY_EMBEDDING_DIM
+        ? memory.embedding
+        : null;
+    eligible.push({
+      memory,
+      similarity: embedding ? cosineSimilarity(params.queryEmbedding, embedding) : null,
+    });
+  }
+  eligible.sort((a, b) => {
+    if (a.similarity === null && b.similarity !== null) return 1;
+    if (a.similarity !== null && b.similarity === null) return -1;
+    if (
+      a.similarity !== null &&
+      b.similarity !== null &&
+      b.similarity !== a.similarity
+    ) {
+      return b.similarity - a.similarity;
+    }
+    const timeDiff =
+      (b.memory.updatedAtMs || b.memory.createdAtMs) -
+      (a.memory.updatedAtMs || a.memory.createdAtMs);
+    if (timeDiff !== 0) return timeDiff;
+    return a.memory.id.localeCompare(b.memory.id);
+  });
+  return eligible.slice(0, params.candidateLimit).map((entry) => entry.memory);
+}
+
 function cloneMemoryRecord(record: OrionMemoryRecord): OrionMemoryRecord {
   return {
     ...record,
@@ -676,15 +734,21 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
     const queryEmbedding = params.queryEmbedding
       ? assertEmbeddingDimension(params.queryEmbedding)
       : computeDeterministicEmbedding(query);
-    const candidates = Array.from(this.bucket(scope).values()).slice(
-      0,
-      ORION_MEMORY_MAX_CANDIDATES,
-    );
+    const nowMs = params.nowMs ?? Date.now();
+    const candidates = selectMemorySearchCandidates({
+      candidates: Array.from(this.bucket(scope).values()),
+      queryEmbedding,
+      kind: params.kind,
+      includeExpired: params.includeExpired,
+      includeInactive: params.includeInactive,
+      nowMs,
+      candidateLimit: resolveMemorySearchCandidateLimit(limit),
+    });
     return rankMemoryCandidates({
       query,
       queryEmbedding,
       candidates,
-      nowMs: params.nowMs ?? Date.now(),
+      nowMs,
       limit,
       kind: params.kind,
       includeExpired: params.includeExpired,
@@ -979,10 +1043,7 @@ export class PgVectorOrionMemoryStore implements OrionMemoryStore {
       ? assertEmbeddingDimension(params.queryEmbedding)
       : computeDeterministicEmbedding(query);
     const nowMs = params.nowMs ?? Date.now();
-    const candidateLimit = Math.min(
-      ORION_MEMORY_MAX_CANDIDATES,
-      Math.max(limit * 10, 100),
-    );
+    const candidateLimit = resolveMemorySearchCandidateLimit(limit);
 
     const values: unknown[] = [scope.accountId, scope.projectId];
     const filters = ['account_id = $1', 'project_id = $2'];
