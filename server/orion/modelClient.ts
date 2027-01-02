@@ -24,6 +24,38 @@ import type {
   OrionToolName,
 } from './types';
 
+export const DEFAULT_MODEL_CALL_TIMEOUT_MS = 14_000;
+export const DEFAULT_MODEL_STEP_TIMEOUT_MS = 25_000;
+
+function createModelCallTimeoutError(timeoutMs: number): Error {
+  const err = new Error(`Gemini call timeout after ${timeoutMs}ms`);
+  err.name = 'TimeoutError';
+  return err;
+}
+
+function withCallTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => void,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      onTimeout();
+      reject(createModelCallTimeoutError(timeoutMs));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function isGemini3Or4Model(modelName: string): boolean {
   return /\bgemini-[34]/i.test(modelName);
 }
@@ -49,6 +81,8 @@ export class GeminiNativeLLMDriver implements LLMDriver {
   private readonly thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
   private readonly budgetTracker?: OrionBudgetTracker;
   private readonly tier?: ModelTier;
+  private readonly perCallTimeoutMs: number;
+  private readonly clientFactory?: (apiKey: string) => Pick<GoogleGenAI, 'models'>;
 
   constructor(params: {
     apiKey: string;
@@ -57,25 +91,47 @@ export class GeminiNativeLLMDriver implements LLMDriver {
     budgetTracker?: OrionBudgetTracker;
     /** Effective routed tier (includes budget downgrades/fallback) for accurate cost telemetry. */
     tier?: ModelTier;
+    /** Maximum duration of each individual provider call in ms (defaults to 14s). */
+    perCallTimeoutMs?: number;
+    /** Test seam: injects the Gemini client instead of constructing a live SDK instance. */
+    clientFactory?: (apiKey: string) => Pick<GoogleGenAI, 'models'>;
   }) {
     this.apiKey = params.apiKey;
     this.fallbackModels = params.fallbackModels || [];
     this.thinkingLevel = params.thinkingLevel || 'LOW';
     this.budgetTracker = params.budgetTracker;
     this.tier = params.tier;
+    const rawPerCall = Number(params.perCallTimeoutMs);
+    this.perCallTimeoutMs =
+      Number.isFinite(rawPerCall) && rawPerCall > 0
+        ? Math.max(1, Math.floor(rawPerCall))
+        : DEFAULT_MODEL_CALL_TIMEOUT_MS;
+    this.clientFactory = params.clientFactory;
   }
 
   public async generateStep(
     input: LLMGenerateStepInput
   ): Promise<LLMGenerateStepOutput> {
-    const ai = new GoogleGenAI({
-      apiKey: this.apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    const ai = this.clientFactory
+      ? this.clientFactory(this.apiKey)
+      : new GoogleGenAI({
+          apiKey: this.apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+
+    // input.timeoutMs is the remaining agent-loop deadline for this step; each provider
+    // call is additionally capped by perCallTimeoutMs so a hung candidate still leaves
+    // budget for the fallback candidate.
+    const rawTimeoutMs = Number(input.timeoutMs);
+    const stepBudgetMs =
+      Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+        ? Math.max(1, Math.floor(rawTimeoutMs))
+        : DEFAULT_MODEL_STEP_TIMEOUT_MS;
+    const callDeadlineMs = Date.now() + stepBudgetMs;
     const candidates = getCandidateModelsForLane({
       lane: input.lane,
       primaryModel: input.model,
@@ -181,11 +237,33 @@ export class GeminiNativeLLMDriver implements LLMDriver {
           };
         }
 
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config,
-        });
+        // Per-call timeout: never let a hung provider call block the agent loop past its
+        // deadline. The remaining call budget shrinks across candidate fallbacks.
+        const remainingBudgetMs = callDeadlineMs - Date.now();
+        if (input.abortSignal?.aborted || remainingBudgetMs <= 0) {
+          throw createModelCallTimeoutError(this.perCallTimeoutMs);
+        }
+        const attemptTimeoutMs = Math.min(remainingBudgetMs, this.perCallTimeoutMs);
+        const callController = new AbortController();
+        const abortFromExternal = () => callController.abort();
+        input.abortSignal?.addEventListener('abort', abortFromExternal, { once: true });
+        let response;
+        try {
+          response = await withCallTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents,
+              config: {
+                ...config,
+                abortSignal: callController.signal,
+              },
+            }),
+            attemptTimeoutMs,
+            () => callController.abort(),
+          );
+        } finally {
+          input.abortSignal?.removeEventListener('abort', abortFromExternal);
+        }
 
         recordModelSuccess(modelName);
 
