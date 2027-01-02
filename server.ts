@@ -1868,16 +1868,37 @@ function toOrionMemoryDto(record: OrionMemoryRecord, relevanceScore?: number) {
   };
 }
 
+/**
+ * Resolves the Express `trust proxy` setting for owner_session deployments.
+ * - `META_OWNER_TRUST_PROXY_IPS` (comma-separated proxy IPs) always takes precedence when set.
+ * - Otherwise `META_OWNER_TRUST_PROXY_HOPS` is accepted only as a strict integer in 1..3
+ *   (Render terminates TLS in front of the app, so trusting one hop is the usual setup).
+ * - Any invalid value fails closed: no forwarding headers are trusted.
+ */
+export function resolveTrustProxySetting(
+  env: NodeJS.ProcessEnv,
+): string[] | number | null {
+  if (env.META_AUTH_MODE !== 'owner_session') return null;
+
+  const rawIps = (env.META_OWNER_TRUST_PROXY_IPS || '').trim();
+  if (rawIps) {
+    const proxies = rawIps.split(',').map((ip) => ip.trim());
+    return proxies.length > 0 && proxies.every((ip) => isIP(ip)) ? proxies : null;
+  }
+
+  const rawHops = (env.META_OWNER_TRUST_PROXY_HOPS || '').trim();
+  if (/^[1-3]$/.test(rawHops)) return Number(rawHops);
+  return null;
+}
+
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const app = express();
-  // Trust forwarding headers only from explicitly named proxy IPs.
-  if (env.META_AUTH_MODE === 'owner_session' && env.META_OWNER_TRUST_PROXY_IPS) {
-    const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
-    if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
-  }
+  // Trust forwarding headers only from explicitly configured proxy IPs or a bounded hop count.
+  const trustProxy = resolveTrustProxySetting(env);
+  if (trustProxy !== null) app.set('trust proxy', trustProxy);
   // R4-SEC-14: defensive headers for every response, including the main HTML shell.
   const mainHtmlContentSecurityPolicy = buildMainHtmlContentSecurityPolicy(env);
   app.use((_req, res, next) => {
