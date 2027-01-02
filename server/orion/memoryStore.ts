@@ -180,6 +180,111 @@ const STOPWORDS = new Set([
 const NEGATION_RE =
   /\b(nao|nunca|jamais|nenhum|nenhuma|nada|not|never|none|without|dont|doesnt|didnt|isnt|arent|wont|cant)\b/;
 
+// ── Secret redaction (P6-SAN-01 / R4-SEC-03) ───────────────────────────────
+
+export const ORION_MEMORY_REDACTED = '[REDACTED]';
+const MAX_METADATA_DEPTH = 6;
+const MAX_METADATA_KEYS = 100;
+const MAX_METADATA_ARRAY_ITEMS = 100;
+const MAX_METADATA_STRING = 2000;
+const MAX_METADATA_SERIALIZED = 32_000;
+const SECRET_METADATA_KEY_RE =
+  /^(?:password|passwd|senha|secret|token|api[_-]?key|apikey|authorization|auth|auth[_-]?header|credential|credentials|private[_-]?key|database[_-]?url|connection[_-]?string|access[_-]?token|refresh[_-]?token)$/i;
+
+/**
+ * Patterns for credentials/secret material that must never be persisted in memory rows
+ * nor embedded. Applied to every free-text field and metadata value before storage.
+ */
+const SECRET_REDACTION_PATTERNS: readonly RegExp[] = [
+  // PEM private key blocks
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
+  // Database / broker connection strings with (optional) credentials
+  /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqps?):\/\/[^\s'"`<>]+/gi,
+  // Explicit DATABASE_URL assignments
+  /\bDATABASE_URL\s*[=:]\s*["']?[^\s'"`,;]+/gi,
+  // Authorization headers
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
+  // JWT
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  // Provider API keys
+  /\bsk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{12,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{12,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\btvly-[A-Za-z0-9_-]{12,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{12,}\b/g,
+  // Key=value / key: value credential assignments (password, senha, token, api key, secret)
+  /\b(?:password|passwd|senha|secret|token|api[_-]?key)\s*[:=]\s*["']?[^\s"',;]{4,}/gi,
+];
+
+export function redactOrionMemorySecrets(input: string): string {
+  let output = String(input ?? '');
+  for (const pattern of SECRET_REDACTION_PATTERNS) {
+    output = output.replace(pattern, ORION_MEMORY_REDACTED);
+  }
+  return output;
+}
+
+function sanitizeMetadataValue(value: unknown, depth: number, seen: WeakSet<object>): unknown {
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'string') {
+    return redactOrionMemorySecrets(value).slice(0, MAX_METADATA_STRING);
+  }
+  if (depth >= MAX_METADATA_DEPTH) return '[TRUNCATED]';
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, MAX_METADATA_ARRAY_ITEMS)
+      .map((item) => sanitizeMetadataValue(item, depth + 1, seen));
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) return '[CIRCULAR]';
+    seen.add(value);
+    const output: Record<string, unknown> = {};
+    for (const [rawKey, rawValue] of Object.entries(value as Record<string, unknown>).slice(
+      0,
+      MAX_METADATA_KEYS,
+    )) {
+      const key = redactOrionMemorySecrets(rawKey).slice(0, 128);
+      // Sensitive metadata keys are redacted regardless of the value's format (e.g. "password": "...").
+      if (SECRET_METADATA_KEY_RE.test(rawKey)) {
+        output[key] = ORION_MEMORY_REDACTED;
+        continue;
+      }
+      output[key] = sanitizeMetadataValue(rawValue, depth + 1, seen);
+    }
+    seen.delete(value);
+    return output;
+  }
+  // functions/symbols/undefined are not JSON-serializable: drop them.
+  return undefined;
+}
+
+/**
+ * Recursively redacts secrets and enforces depth/key/size limits on memory metadata.
+ * Metadata is untrusted input: only JSON-safe, sanitized values are kept.
+ */
+export function sanitizeOrionMemoryMetadata(
+  metadata: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {};
+  const sanitized = sanitizeMetadataValue(metadata, 0, new WeakSet<object>());
+  if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) return {};
+  const record = sanitized as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (record[key] === undefined) delete record[key];
+  }
+  try {
+    if (JSON.stringify(record).length > MAX_METADATA_SERIALIZED) {
+      return { truncated: true, note: 'metadata excedeu o limite permitido' };
+    }
+  } catch {
+    return {};
+  }
+  return record;
+}
+
 export function normalizeMemoryText(text: string): string {
   return String(text ?? '')
     .normalize('NFD')
@@ -421,7 +526,11 @@ function buildMemoryRecord(
   existing?: OrionMemoryRecord | null,
 ): OrionMemoryRecord {
   const scope = normalizeOrionMemoryScope(input);
-  const content = String(input.content ?? '').trim();
+  // R4-SEC-03: redact secrets from every free-text field BEFORE validation/embedding/persistence.
+  const rawContent = String(input.content ?? '').trim();
+  const rawSubject = String(input.subject ?? existing?.subject ?? '').trim();
+  const rawValue = String(input.value ?? existing?.value ?? '').trim();
+  const content = redactOrionMemorySecrets(rawContent);
   if (!content || content.length > MAX_CONTENT_LENGTH) {
     throw new Error('orion_memory_invalid_content');
   }
@@ -435,19 +544,23 @@ function buildMemoryRecord(
   if (!['fact', 'preference', 'decision', 'event', 'note'].includes(kind)) {
     throw new Error('orion_memory_invalid_kind');
   }
-  const subject = String(input.subject ?? existing?.subject ?? '').trim();
-  const value = String(input.value ?? existing?.value ?? '').trim();
+  const subject = redactOrionMemorySecrets(rawSubject);
+  const value = redactOrionMemorySecrets(rawValue);
+  const sourceRedacted = content !== rawContent || subject !== rawSubject || value !== rawValue;
   const embeddingSource = `${content} ${subject} ${value}`.trim();
-  const embedding = input.embedding
-    ? assertEmbeddingDimension(input.embedding)
-    : existing?.embedding
-      ? [...existing.embedding]
-      : computeDeterministicEmbedding(embeddingSource);
+  // A caller-supplied/existing embedding is only honored when no secret was redacted;
+  // otherwise the vector is recomputed from the sanitized text so the secret cannot be embedded.
+  const embedding =
+    !sourceRedacted && input.embedding
+      ? assertEmbeddingDimension(input.embedding)
+      : !sourceRedacted && existing?.embedding
+        ? [...existing.embedding]
+        : computeDeterministicEmbedding(embeddingSource);
   const createdAtMs = existing?.createdAtMs ?? input.createdAtMs ?? nowMs;
-  const metadata: Record<string, unknown> = {
+  const metadata: Record<string, unknown> = sanitizeOrionMemoryMetadata({
     ...(existing?.metadata ?? {}),
     ...(input.metadata ?? {}),
-  };
+  });
 
   return {
     id,
@@ -460,7 +573,7 @@ function buildMemoryRecord(
     status: existing?.status ?? 'active',
     importance: clamp01(input.importance ?? existing?.importance ?? 0.5, 0.5),
     embedding,
-    source: String(input.source ?? existing?.source ?? '').trim(),
+    source: redactOrionMemorySecrets(String(input.source ?? existing?.source ?? '').trim()),
     metadata,
     createdAtMs: Math.round(createdAtMs),
     updatedAtMs: Math.round(input.updatedAtMs ?? nowMs),
