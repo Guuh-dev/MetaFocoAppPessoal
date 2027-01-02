@@ -80,6 +80,29 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const PRIMARY_MODEL = 'gemini-3.6-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+/**
+ * R4-SEC-14: main HTML shell CSP.
+ * Keeps the inline theme bootstrap and Tailwind/Vite styles working ('unsafe-inline'),
+ * while allowing Firebase Auth/Firestore and Google Identity Services endpoints.
+ * frame-ancestors/object-src/base-uri stay locked down.
+ */
+const MAIN_HTML_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://www.gstatic.com https://*.gstatic.com https://*.googleapis.com https://*.google.com https://*.firebaseapp.com https://*.firebaseio.com https://*.web.app",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://www.gstatic.com",
+  "font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://*.web.app https://api.github.com https://api.tavily.com ws://localhost:* ws://127.0.0.1:*",
+  "frame-src 'self' https://accounts.google.com https://*.google.com https://*.firebaseapp.com https://*.firebaseio.com",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 const DEFAULT_THINKING_MODEL = 'gemini-4-hydrogen';
 const FAST_ATTEMPT_TIMEOUT_MS = 14_000;
 const THINKING_ATTEMPT_TIMEOUT_MS = 24_000;
@@ -1798,6 +1821,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', MAIN_HTML_CONTENT_SECURITY_POLICY);
     next();
   });
   app.use(express.json({ limit: '1mb' }));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createMetaApp } from '../../server';
 
-test('R4-SEC-14: responses include nosniff, strict referrer policy and frame denial headers', async () => {
+test('R4-SEC-14: responses include nosniff, strict referrer policy, frame denial and safe CSP', async () => {
   const app = await createMetaApp({
     enableViteDev: false,
     restoreWhatsApp: false,
@@ -28,6 +28,24 @@ test('R4-SEC-14: responses include nosniff, strict referrer policy and frame den
         path,
       );
       assert.equal(res.headers.get('x-frame-options'), 'DENY', path);
+      const csp = res.headers.get('content-security-policy') ?? '';
+      assert.match(csp, /frame-ancestors 'none'/, path);
+      assert.match(csp, /object-src 'none'/, path);
+      assert.match(csp, /base-uri 'self'/, path);
+      // Inline shell styles/scripts, Firebase and Google Identity Services stay allowed.
+      assert.match(csp, /script-src [^;]*'unsafe-inline'/, path);
+      assert.match(csp, /script-src [^;]*https:\/\/accounts\.google\.com/, path);
+      assert.match(csp, /script-src [^;]*https:\/\/\*\.firebaseapp\.com/, path);
+      assert.match(csp, /style-src [^;]*'unsafe-inline'/, path);
+      assert.match(csp, /style-src [^;]*https:\/\/fonts\.googleapis\.com/, path);
+      assert.match(csp, /connect-src [^;]*https:\/\/\*\.googleapis\.com/, path);
+      assert.match(csp, /connect-src [^;]*wss:\/\/\*\.firebaseio\.com/, path);
+      assert.match(csp, /frame-src [^;]*https:\/\/accounts\.google\.com/, path);
+      assert.match(csp, /frame-src [^;]*https:\/\/\*\.firebaseapp\.com/, path);
+      // Never open things wide to arbitrary origins or inline plugins.
+      assert.doesNotMatch(csp, /default-src [^;]*\*/, path);
+      assert.doesNotMatch(csp, /object-src [^;]*\*/, path);
+      assert.doesNotMatch(csp, /script-src [^;]*'unsafe-eval'/, path);
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
