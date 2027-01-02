@@ -119,6 +119,8 @@ const HIGH_THINKING_RE =
 const FOLLOW_UP_DELETE_RE =
   /\b(pode\s+excluir|exclui\s+tamb[eé]m|apaga\s+tamb[eé]m|remove\s+tamb[eé]m|os\s+dos?\s+dias?\s+passados?|as\s+atrasadas?\s+tamb[eé]m|limpa\s+tudo)\b/i;
 
+export const ORION_DEFAULT_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
 export const ORION_THINKING_MODEL_CHAIN = [
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
@@ -137,6 +139,7 @@ function applyBudgetAwareTier(
     budgetUtilizationRatio?: number;
     fastModel: string;
     fastFallbacks: string[];
+    fallbackModel: string;
   },
 ): OrionRouteDecision {
   const desiredTier = resolveModelTierForThinking(decision.thinkingLevel, decision.lane);
@@ -152,7 +155,7 @@ function applyBudgetAwareTier(
   }
 
   if (effectiveTier === 'fallback') {
-    const lowCostModel = 'gemini-3.5-flash-lite';
+    const lowCostModel = params.fallbackModel.trim() || ORION_DEFAULT_FALLBACK_MODEL;
     return withCostMetadata(
       {
         ...decision,
@@ -198,6 +201,7 @@ export function routeOrionRequest(params: {
   activeProposal?: ActiveProposal | null;
   fastModelEnv?: string;
   thinkingModelEnv?: string;
+  fallbackModelEnv?: string;
   budgetUtilizationRatio?: number;
 }): OrionRouteDecision {
   const prompt = (params.userPrompt || '').trim();
@@ -216,10 +220,16 @@ export function routeOrionRequest(params: {
     (m) => m !== thinkingModel
   );
   const fastFallbacks = ORION_FAST_MODEL_CHAIN.filter((m) => m !== fastModel);
+  const fallbackModel = (
+    params.fallbackModelEnv ||
+    process.env.ORION_FALLBACK_MODEL ||
+    ORION_DEFAULT_FALLBACK_MODEL
+  ).trim() || ORION_DEFAULT_FALLBACK_MODEL;
   const budgetCtx = {
     budgetUtilizationRatio: params.budgetUtilizationRatio,
     fastModel,
     fastFallbacks,
+    fallbackModel,
   };
 
   const hasActiveProposal = Boolean(

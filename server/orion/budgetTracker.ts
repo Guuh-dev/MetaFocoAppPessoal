@@ -272,7 +272,9 @@ export class OrionBudgetTracker {
 
   private rollDayIfNeeded(ms: number): void {
     const currentKey = toUtcDateKey(ms);
-    if (currentKey !== this.dateKey) {
+    // F-03: only roll forward. A backward clock jump within/behind the same period
+    // must never wipe the counters already accumulated for the active day.
+    if (currentKey > this.dateKey) {
       this.dateKey = currentKey;
       this.hydratedDateKey = null;
       this.totalPromptTokens = 0;
