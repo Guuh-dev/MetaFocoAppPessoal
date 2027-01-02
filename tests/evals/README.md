@@ -7,6 +7,9 @@ Suite sintética e determinística para validar os contratos de **P6 (Orion Inte
 ```bash
 node tests/evals/run_p6_p7_evals.mjs
 node tests/evals/run_p6_p7_evals.mjs --json
+
+# P7-EVL-02: valida diretamente server/orion/router.ts e server/orion/budgetTracker.ts reais
+ORION_EVAL_REPO_ROOT=/caminho/para/repo npx tsx tests/evals/run_p6_p7_evals_live_modules.ts
 ```
 
 Compatível com CI via Node.js puro (zero dependências extras) e com Promptfoo (`tests/evals/promptfooconfig.yaml`).
