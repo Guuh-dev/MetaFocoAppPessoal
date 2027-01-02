@@ -9,7 +9,11 @@ import {
   PROJECT_FILTER_GENERAL,
 } from '../../src/components/OrionIntelligenceSection';
 import { deriveOrionRouterStatus } from '../../src/components/OrionRouterStatusCard';
-import { fetchOrionMemories } from '../../src/services/apiClient';
+import {
+  fetchOrionMemories,
+  fetchOrionRoutingStatus,
+  normalizeOrionBudgetPayload,
+} from '../../src/services/apiClient';
 
 test('deriveOrionRouterStatus reflects 65%/85%/100% degradation thresholds without inventing metrics', () => {
   const healthy = deriveOrionRouterStatus({
@@ -190,6 +194,56 @@ test('fetchOrionMemories gracefully falls back when backend endpoint returns 404
     assert.match(capturedUrl, /layer=semantic/);
     assert.match(capturedUrl, /q=stack/);
     assert.match(capturedUrl, /limit=10/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('normalizeOrionBudgetPayload maps Forge BudgetSnapshot schema without crashing', () => {
+  const normalized = normalizeOrionBudgetPayload(
+    {
+      dateKey: '2027-01-02',
+      dailyTokenBudget: 100_000,
+      totalTokens: 65_000,
+      totalCachedTokens: 12_000,
+      utilizationRatio: 0.65,
+      requestCount: 14,
+      recommendedTier: 'balanced',
+      cacheHitRate: 0.35,
+      totalEstimatedCostUsd: 0.0421,
+      byTier: {
+        fast: { requests: 10, promptTokens: 20_000, outputTokens: 5_000, estimatedCostUsd: 0.01 },
+        balanced: { requests: 4, promptTokens: 30_000, outputTokens: 10_000, estimatedCostUsd: 0.0321 },
+      },
+    },
+    undefined,
+  );
+  assert.ok(normalized);
+  assert.equal(normalized.requestsCount, 14);
+  assert.equal(normalized.activeTier, 'balanced');
+  assert.equal(normalized.cachedTokens, 12_000);
+  assert.equal(normalized.cacheHitRate, 0.35);
+  assert.equal(normalized.estimatedCostUsd, 0.0421);
+  assert.equal(normalized.tierBreakdown?.fast?.tokens, 25_000);
+  assert.equal(normalized.tierBreakdown?.balanced?.requests, 4);
+});
+
+test('fetchOrionRoutingStatus falls back gracefully when endpoint returns 404', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ ok: false, error: 'Not Found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    })) as typeof fetch;
+
+  try {
+    const res = await fetchOrionRoutingStatus({
+      backendUrl: 'https://staging.example.com',
+      apiKey: '',
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.fallback, true);
+    assert.equal(res.status, 404);
   } finally {
     globalThis.fetch = originalFetch;
   }
