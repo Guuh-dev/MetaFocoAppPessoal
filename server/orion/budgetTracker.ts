@@ -514,8 +514,10 @@ export interface OrionTierBreakdownFlat {
  * All values are derived from the budget snapshot (no hidden state, no mutations).
  */
 export interface OrionBudgetFlatView {
+  /** Recommended tier for a maximally expensive request (telemetry, not a per-request decision). */
   desiredTier: ModelTier;
-  activeTier: ModelTier;
+  /** Effective recommended tier, or null when no daily budget is configured (observation mode). */
+  activeTier: ModelTier | null;
   budgetDowngraded: boolean;
   downgradeReason?: string;
   cacheHitRate: number;
@@ -526,12 +528,13 @@ export interface OrionBudgetFlatView {
 
 export function buildOrionBudgetFlatView(snapshot: BudgetSnapshot): OrionBudgetFlatView {
   const desiredTier: ModelTier = 'deep';
-  const activeTier: ModelTier = snapshot.recommendedTier ?? desiredTier;
-  const budgetDowngraded = activeTier !== desiredTier;
+  // R4-SEC-08 / P7-CST-06: no configured budget means observation mode — never claim a tier is active.
+  const activeTier: ModelTier | null = snapshot.recommendedTier;
+  const budgetDowngraded = activeTier !== null && activeTier !== desiredTier;
   const ratio = snapshot.utilizationRatio;
 
   let downgradeReason: string | undefined;
-  if (budgetDowngraded) {
+  if (budgetDowngraded && activeTier !== null) {
     if (activeTier === 'fallback') {
       downgradeReason = 'Orçamento diário esgotado: modo econômico (fallback) ativado.';
     } else if (activeTier === 'fast') {

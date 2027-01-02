@@ -431,6 +431,35 @@ test('GET /api/orion/budget exposes additive flat frontend fields while preservi
   }
 });
 
+test('P7-CST-06: without a configured budget activeTier is null and no downgrade is reported', async () => {
+  const store = new InMemoryOrionMemoryStore();
+  const app = await startApp({ apiKey: KEY_A, memoryStore: store });
+  try {
+    const res = await fetch(`${app.baseUrl}/api/orion/budget`, {
+      headers: { Authorization: `Bearer ${KEY_A}` },
+    });
+    assert.equal(res.status, 200);
+    const payload = (await res.json()) as {
+      budget: {
+        dailyTokenBudget: number | null;
+        recommendedTier: string | null;
+        desiredTier: string;
+        activeTier: string | null;
+        budgetDowngraded: boolean;
+        downgradeReason?: string;
+      };
+    };
+    assert.equal(payload.budget.dailyTokenBudget, null);
+    assert.equal(payload.budget.recommendedTier, null);
+    assert.equal(payload.budget.desiredTier, 'deep');
+    assert.equal(payload.budget.activeTier, null);
+    assert.equal(payload.budget.budgetDowngraded, false);
+    assert.equal(payload.budget.downgradeReason, undefined);
+  } finally {
+    await app.close();
+  }
+});
+
 test('buildOrionBudgetFlatView maps downgrade tiers and cost/cache/tier breakdown from snapshot', () => {
   const tracker = new OrionBudgetTracker({
     dailyTokenBudget: 100_000,
