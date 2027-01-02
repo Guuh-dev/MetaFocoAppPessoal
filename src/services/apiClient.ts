@@ -14,6 +14,7 @@ export interface ServerHealthPayload {
   ok: boolean;
   aiConfigured?: boolean;
   authRequired?: boolean;
+  ownerSessionActive?: boolean;
   googleOAuthConfigured?: boolean;
   version?: string;
 }
@@ -273,18 +274,20 @@ export function buildApiHeaders(
     }
   }
 
-  const rawApiKey =
-    overrideConfig && overrideConfig.apiKey !== undefined
-      ? overrideConfig.apiKey
-      : getServerConnectionConfig().apiKey;
-  const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+  if (shouldAttachStaticApiKeyHeader(overrideConfig)) {
+    const rawApiKey =
+      overrideConfig && overrideConfig.apiKey !== undefined
+        ? overrideConfig.apiKey
+        : getServerConnectionConfig().apiKey;
+    const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
 
-  if (apiKey) {
-    if (!lowerKeyMap.has('authorization')) {
-      setCaseInsensitive('Authorization', `Bearer ${apiKey}`);
-    }
-    if (!lowerKeyMap.has('x-meta-api-key')) {
-      setCaseInsensitive('X-META-API-Key', apiKey);
+    if (apiKey) {
+      if (!lowerKeyMap.has('authorization')) {
+        setCaseInsensitive('Authorization', `Bearer ${apiKey}`);
+      }
+      if (!lowerKeyMap.has('x-meta-api-key')) {
+        setCaseInsensitive('X-META-API-Key', apiKey);
+      }
     }
   }
 
@@ -329,6 +332,7 @@ export async function apiFetch(
   const hasHeaders = Object.keys(headers).length > 0;
   return fetch(url, {
     ...init,
+    credentials: init.credentials ?? 'include',
     // Custom credential headers are not necessarily stripped on cross-origin redirects.
     redirect: 'error',
     ...(hasHeaders ? { headers } : {}),
@@ -342,6 +346,41 @@ export function isCapacitorNativeRuntime(): boolean {
   } catch {
     return false;
   }
+}
+
+let ownerSessionActive = false;
+
+export function isOwnerSessionActive(): boolean {
+  return ownerSessionActive;
+}
+
+export function setOwnerSessionActive(active: boolean): void {
+  const next = Boolean(active);
+  if (ownerSessionActive !== next) {
+    ownerSessionActive = next;
+    resetProtectedBackendAuthCache();
+  }
+}
+
+/**
+ * Determines whether requests should attach `Authorization: Bearer <apiKey>` and
+ * `X-META-API-Key`. In browser runtimes, an active HttpOnly `owner_session` takes
+ * precedence over any stored key unless the caller explicitly provides `overrideConfig.apiKey`.
+ * Native Capacitor runtimes and explicit overrides keep full API-key compatibility (M2M/tests).
+ */
+export function shouldAttachStaticApiKeyHeader(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): boolean {
+  const hasExplicitOverride =
+    overrideConfig !== undefined && overrideConfig.apiKey !== undefined;
+  if (hasExplicitOverride) {
+    return typeof overrideConfig.apiKey === 'string' && overrideConfig.apiKey.trim().length > 0;
+  }
+  if (!isCapacitorNativeRuntime() && ownerSessionActive) {
+    return false;
+  }
+  const storedKey = getServerConnectionConfig().apiKey;
+  return typeof storedKey === 'string' && storedKey.trim().length > 0;
 }
 
 const PROTECTED_AUTH_CACHE_OK_TTL_MS = 60_000;
@@ -374,6 +413,10 @@ export async function canAutoAccessProtectedBackend(
     return false;
   }
 
+  if (!isCapacitorNativeRuntime() && ownerSessionActive) {
+    return true;
+  }
+
   const rawApiKey =
     overrideConfig && overrideConfig.apiKey !== undefined
       ? overrideConfig.apiKey
@@ -394,7 +437,11 @@ export async function canAutoAccessProtectedBackend(
 
   const probePromise = (async (): Promise<boolean> => {
     try {
-      const res = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       if (!res.ok || contentType.includes('text/html')) {
         protectedAuthCache.set(endpoint, {
@@ -405,7 +452,14 @@ export async function canAutoAccessProtectedBackend(
       }
 
       const payload = (await res.json().catch(() => null)) as ServerHealthPayload | null;
-      const canAccess = Boolean(payload && payload.ok === true && payload.authRequired === false);
+      const sessionFromHealth =
+        !isCapacitorNativeRuntime() && Boolean(payload && payload.ownerSessionActive === true);
+      if (sessionFromHealth) {
+        ownerSessionActive = true;
+      }
+      const canAccess = Boolean(
+        payload && payload.ok === true && (payload.authRequired === false || sessionFromHealth),
+      );
       protectedAuthCache.set(endpoint, {
         canAutoAccess: canAccess,
         expiresAt: Date.now() + PROTECTED_AUTH_CACHE_OK_TTL_MS,
@@ -656,6 +710,7 @@ export async function createOwnerSession(
       error: payload.error || `Falha ao autenticar sessão (HTTP ${res.status}).`,
     };
   }
+  setOwnerSessionActive(true);
   resetProtectedBackendAuthCache();
   return { ok: true, authenticated: true, status: res.status };
 }
@@ -679,6 +734,7 @@ export async function fetchOwnerSessionStatus(
     error?: string;
   };
   if (!res.ok || payload.ok !== true) {
+    setOwnerSessionActive(false);
     return {
       ok: false,
       authenticated: false,
@@ -686,6 +742,7 @@ export async function fetchOwnerSessionStatus(
       error: payload.error || `Sessão inativa (HTTP ${res.status}).`,
     };
   }
+  setOwnerSessionActive(true);
   return {
     ok: true,
     authenticated: true,
@@ -708,6 +765,7 @@ export async function revokeOwnerSession(
     redirect: 'error',
   });
   const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  setOwnerSessionActive(false);
   resetProtectedBackendAuthCache();
   if (!res.ok || payload.ok !== true) {
     return {

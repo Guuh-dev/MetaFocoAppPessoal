@@ -1440,7 +1440,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 <div>
                   <p className="text-[14px] font-semibold">Servidor META (Backend & Orion IA)</p>
                   <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                    URL HTTPS e chave pessoal para usar Orion IA, WhatsApp e OTA no Android.
+                    No navegador, o padrão é a sessão HttpOnly (owner_session). Configure URL HTTPS e chave apenas para modo nativo, legado ou M2M.
                   </p>
                 </div>
               </div>
@@ -1465,13 +1465,13 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 
               <label className="block space-y-1">
                 <span className="text-[11.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Chave pessoal da API (META_API_KEY)
+                  Chave pessoal da API (META_API_KEY — opcional no navegador)
                 </span>
                 <input
                   type="password"
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="Chave configurada no servidor"
+                  placeholder="Opcional (legado, nativo ou M2M)"
                   autoComplete="off"
                   className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
                   style={{
@@ -1480,6 +1480,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     color: 'var(--text-primary)',
                   }}
                 />
+                <span className="block text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Com sessão HttpOnly ativa no navegador, o cookie seguro tem prioridade e esta chave não é enviada automaticamente.
+                </span>
               </label>
 
               <button
