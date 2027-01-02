@@ -18,6 +18,8 @@
 
 Se algum worktree receber commits posteriores, o diff desde o HEAD acima deve ser reauditado nos pontos afetados.
 
+> **Atualização Fase 4 (reauditoria final):** HEADs reauditados — Forge `93dee2c`, Atlas `c094f3a`, Relay `3b6f132` (`main` segue `ff60bb9`). A seção 7 abaixo traz o status final de cada achado, o novo achado `R4-QA-01` e o **veredito vigente**. As seções 1–6 permanecem como registro histórico da Fase 2.
+
 ---
 
 ## 1. Veredito executivo
@@ -189,3 +191,89 @@ Se algum worktree receber commits posteriores, o diff desde o HEAD acima deve se
 - [ ] Confirmar `git diff --name-only main -- android/` vazio e autoria `Guuh-dev` sem `Co-authored-by`.
 
 Com os itens Bloqueante/Alta/Média fechados e os gates verdes, o veredito de P6/P7 e do app pode migrar para **APROVADO**.
+
+---
+
+## 7. Fase 4 — Reauditoria final independente
+
+- **Data:** 2026-01-02
+- **Escopo do Sentinel:** somente `tests/security/` (nenhuma edição em `src/`, `server/` ou `android/` dos demais worktrees; `main` intocada em `ff60bb9`).
+- **Bases reauditadas:** Forge `93dee2c` (10 commits desde `19498ec`), Atlas `c094f3a` (3 commits desde `a829a08`), Relay `3b6f132` (2 commits desde `d6a57dc`). Todos os worktrees limpos; autoria exclusiva `Guuh-dev <guzinpro1137@gmail.com>`; zero `Co-authored-by`; zero diff em `android/`.
+- **Natureza:** verificação independente por leitura de código real, execução das suítes dos worktrees e probes próprios; sem chamadas pagas e sem PostgreSQL/pgvector real.
+
+### 7.1 Status final de cada achado
+
+| Achado (sev. achado / matriz) | Status Fase 4 | Evidência e observações |
+| --- | --- | --- |
+| **R4-SEC-03 / P6-SAN-01** (Bloqueante) | **CORRIGIDO** | `server/orion/memoryStore.ts:221` (`redactOrionMemorySecrets`), `:268` (`sanitizeOrionMemoryMetadata`), `:526-580` (redação antes de validar/embedar/persistir em `content`, `subject`, `value`, `source` e `metadata` aninhada; embedding recalculado quando há redação; `metadata` com limites de profundidade/chaves/tamanho). Probe independente com fixtures sintéticas (Bearer, chave `sk-`, PAT `ghp_`, URL de banco com credencial, `tvly-`, `password:` e `AIza` em metadata aninhada): nenhum fragmento bruto no registro persistido e embedding idêntico ao do texto já sanitizado. Teste de Forge `orionMemorySecurityP6` (5) passou. |
+| **R4-SEC-04 / P6-TMP-06** (Média) | **CORRIGIDO** | `memoryStore.ts:848-910`: `BEGIN` → `UPDATE` de supersessão → `INSERT ... ON CONFLICT` → `COMMIT`; `ROLLBACK` em falha e `release()` em `finally`. Teste de Forge com falha injetada no `INSERT` confirma `ROLLBACK`, ausência de `COMMIT` e `superseded_by` inalterado. Observação Baixa: a transação garante atomicidade, mas não serializa upserts concorrentes do mesmo escopo (permanece possível corrida entre duas transações `READ COMMITTED`). |
+| **R4-SEC-05 / P6-DB-01** (Média no achado / Alta na matriz) | **CORRIGIDO** | `server/persistence/v3Schema.ts:19,141-166`: versão 3 passa a conter apenas `orion_token_usage_daily_tier`; pgvector vira versão **4 opcional** (`failedOptionalVersions`). Probe independente com pool falso que rejeita `CREATE EXTENSION vector`: `appliedVersions=[1,2,3]`, `currentVersion=3`, `failedOptionalVersions=[4]`, versão 4 não gravada em `v3_schema_migrations`, tabela de memória não criada. `server.ts:1867,1880-1900`: base continua em Postgres, memória usa `UnavailableOrionMemoryStore` (503 genérico) e `/api/health` expõe `orionMemoryStorage: 'unavailable'`. |
+| **R4-SEC-02 / P7-BUD-05** (Média) | **CORRIGIDO** | `budgetTracker.ts:136,484` expõe `utilizationRatioExact`; `agentLoop.ts:117` passa a razão bruta ao router. Live-module runner (Relay) contra Forge `93dee2c`: **22/22**; contra `main`: **18/22**, falhando exatamente F-01 (64,999%/84,999%/99,999%) e F-03, provando que lê o código real. Teste de Forge cobre 64,999% → `deep` e 65% → `balanced`. |
+| **R4-SEC-01 / P7-BYP-01** (Alta no achado / Bloqueante na matriz) | **CORRIGIDO** | `server.ts:438-500`: `generateStructuredJsonWithTelemetry` aceita `budgetTracker`, aplica `getRecommendedTier`, força modelo de fallback em `fallback` e registra `recordUsage` com tokens reais (`usageMetadata`); chamadas em `server.ts:2858` (`/api/ai/plan`), `:2909` (`/api/ai/weekly-diagnostic`), `:4442` e `:4592` (`/api/ai/chat` legado + reparo). Teste HTTP `orionAiBudgetGateP7`: orçamento hidratado em 100% → as 3 rotas usam somente o fallback e o total vai a 100.054 tokens / 4 requisições / `byTier.fallback.requests=3`. Observação Baixa: na rota legada `thinking` com orçamento na faixa 65–85% (`balanced`), a cadeia de modelos continua a de `thinking` (thinking level LOW) e o uso é rotulado como `balanced`; não há bypass do fallback em ≥100%, mas a estimativa por tier pode ficar levemente subestimada. |
+| **R4-SEC-11 / INT-01** (Alta) | **CORRIGIDO** | `server.ts:2452`: `optInConfirmed === true` (fail-closed). Teste HTTP `whatsappOptInFailClosed` rejeita campo ausente, `false` e string `'true'` com 400 `OPT_IN_REQUIRED`, sem envio. Suíte `tests/security/*.test.ts` de Forge: 33/33. |
+| **R4-SEC-14** (Média) | **CORRIGIDO PARCIALMENTE** | `server.ts:1796-1801`: middleware global adiciona `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` e `X-Frame-Options: DENY`; teste HTTP cobre `/healthz`, `/` e `/api/health`. **CSP continua ausente** no HTML principal (o achado original citava CSP/frame-ancestors/nosniff/Referrer). Ressalva: adicionar `Content-Security-Policy` compatível com o shell (hash/nonce do script de tema). |
+| **R4-SEC-13** (Média) | **CORRIGIDO (UI)** | Atlas `OrionActivityTrace.tsx:21-42`: `sanitizeExternalHttpUrl` aceita apenas `http:`/`https:`, rejeita credenciais embutidas e caracteres de controle; `:689-736` usa `safeHref` e renderiza bloco não clicável quando bloqueado, mantendo `rel="noopener noreferrer"`. Testes `externalUrlSafety` 2/2 passaram. Ressalva Baixa: `serverIntegrations.ts` continua devolvendo URLs de busca sem validação de esquema na origem (consumidores não-UI não ficam protegidos). |
+| **P7-CST-06 / R4-SEC-08** (Média na matriz / Baixa no achado) | **CORRIGIDO** | `budgetTracker.ts:520-535`: `activeTier` é `ModelTier \| null` e fica `null` sem orçamento; `budgetDowngraded` é `false` em modo observação. Atlas `OrionRouterStatusCard.tsx:83-101`: em `fast` antes de 100% não há alerta de downgrade salvo `budgetDowngraded` vindo do backend; em `≥100%`/fallback o alerta aparece. Testes Atlas de `deriveOrionRouterStatus` passaram (inclui `fast` em 90% sem downgrade, `fastDowngradedByBackend` e esgotado). |
+| **INT-04 / INT-05** (Alta em staging) | **CORRIGIDO PARCIALMENTE** | `serverIntegrations.ts:884-893,906,1220`: `resolveTavilyApiKey` (aceita `TAVILY_INTEGRATION_API_KEY`) e `resolveGitHubToken` (aceita `GITHUB_INTEGRATION_TOKEN`); testes `integrationEnvAliases` 2/2. **Residual:** `server/orion/researchAgent.ts:164` lê apenas `GITHUB_TOKEN`/`GITHUB_OTA_TOKEN` e `:321` lê apenas `TAVILY_API_KEY`; essas funções são usadas por `server/orion/tools/researchTools.ts:46,108` (ferramentas de pesquisa do Orion). Em staging, cujo cofre só tem os nomes `*_INTEGRATION_*`, as ferramentas de pesquisa do Orion continuam sem credencial. Correção: reutilizar os mesmos resolvedores (ou fallback equivalente) em `researchAgent.ts`. |
+| **P7-EVL-02** (Média no achado / Alta na matriz) | **CORRIGIDO** | Relay `tests/evals/run_p6_p7_evals_live_modules.ts` importa `router.ts` e `budgetTracker.ts` reais via `ORION_EVAL_REPO_ROOT` e testa fronteiras, casos `router_budget` do corpus e rollback de relógio. Execução independente: **22/22** contra Forge `93dee2c`; **18/22** contra `main` (contraste esperado); `run_p6_p7_evals.mjs` offline segue **37/37**. |
+| **P7-BYP-05** (Alta na matriz) | **NÃO CORRIGIDO — ABERTO** | `budgetTracker.ts:315-393`: falha de persistência apenas grava `lastPersistenceError`; o contador em memória continua, mas restart/instância nova hidrata do Postgres defasado (fail-open) e `hydrate()` só recarrega uma vez por dia por instância (`hydratedDateKey`). `lastPersistenceError` não é exposto em `/api/orion/budget`. Correção: em erro de persistência, operar em estado degradado/fail-closed (ou rehidratar com `Math.max` antes de rotear), expor o estado de persistência e cobrir com teste de adaptador que rejeita gravação + nova instância. |
+| **P6-DB-02 / R4-SEC-07** (Média na matriz / Baixa no texto da Fase 2) | **NÃO CORRIGIDO — ABERTO** | `memoryStore.ts:815` mantém `limit = 1000` para candidatos a contradição e `:971` mantém `candidateLimit = min(500, ...)` na busca pgvector; o driver em memória avalia todos os itens. Em escopos grandes os drivers divergem e não há documentação de limite. Correção: segunda consulta lexical/por `subject` para contradições e fallback lexical, ou alinhar/documentar o limite com teste de contrato. |
+| **R4-SEC-06** (Baixa) | **ABERTO** | `memoryStore.ts:600`: `bucket()` ainda cria bucket em operações de leitura; `GET /api/orion/memories` aceita `projectId` arbitrário (até 128 chars) e pode crescer o `Map` do driver em memória. |
+| **R4-SEC-15** (Média) | **ABERTO** | Atlas `src/services/apiClient.ts:279,380` ainda usa `getServerConnectionConfig().apiKey` (`META_API_KEY` estática de longa duração no cliente). Migração para `owner_session` (cookie HttpOnly) não foi feita nesta fase. |
+| **R4-SEC-12** (Baixa) | **PARCIAL** | Nomes Tavily/GitHub resolvidos em `serverIntegrations.ts`; `whatsappOutboundTimestamps` continua em memória (rate limit zera no restart) e as ferramentas do Orion têm o residual de `researchAgent.ts` acima. |
+| **R4-SEC-16 / 17 / 18 / 19** (Baixas) | **ABERTOS** | Não tratados nesta fase: `accountId` de backups vindo do cliente (`server.ts:1970-1972`), `Dockerfile` com `npm install` sem lockfile, log de init Postgres sem `sanitizeErrorForLog` (`server.ts:1756`) + throttle de login por proxy, `asset.url` do GitHub sem validar host (`server.ts:933`). |
+| **R4-SEC-10** (Informativo) | **PERMANECE** | Lacuna funcional: sem provedor externo de embeddings (vetor determinístico local) e sem rota de escrita de memória; `GET /api/orion/memories` é somente leitura. |
+
+### 7.2 Novo achado — R4-QA-01 (Médio, funcional + gate de lint, Atlas `c094f3a`)
+
+- **Onde:** `r4-atlas-orion-ui/src/components/OrionIntelligenceSection.tsx:151` e `r4-atlas-orion-ui/src/services/apiClient.ts:1516`.
+- **Problema 1 (funcional, P6):** `filterOrionMemoryItems` compara `item.layer !== options.layer`, mas a opção se chama `options.layerFilter`. Como `options.layer` é sempre `undefined`, **todo filtro por camada (`semantic`, `episodic` ou `procedural`) devolve `[]`** — o painel de memórias do Orion fica vazio ao filtrar por camada. O teste `tests/unit/orionIntelligenceUi.test.ts:108` falha: esperado `['m3']`, obtido `[]`.
+- **Problema 2 (gate de lint):** `npm run lint` (`tsc --noEmit`) **falha** neste HEAD com 2 erros: `TS2339` em `OrionIntelligenceSection.tsx:151` (propriedade `layer` inexistente) e `TS2322` em `apiClient.ts:1516` (`layer` do DTO inferido como `string \| undefined`, incompatível com `OrionMemoryRecordDto`).
+- **Origem:** introduzido nos commits da própria branch Atlas (P6 UI, `f261fe8`/`543bede`), não existe em `main` (`ff60bb9`). Passou despercebido porque o lint/testes do Atlas não rodaram no worktree sem `node_modules`.
+- **Evidência independente:** `git archive HEAD` do Atlas para `/var/tmp/opencode/atlas-full` com symlink para o `node_modules` do worktree Forge: `tsc --noEmit` → exit 2, exatamente 2 erros; `tsx --test externalUrlSafety.test.ts orionIntelligenceUi.test.ts` → **8 testes, 7 pass, 1 fail** (o teste acima). Os testes de URL (`R4-SEC-13`) e os de P7 (`deriveOrionRouterStatus`, normalização de orçamento e fallback de routing) passam.
+- **Correção recomendada:** trocar `options.layer` por `options.layerFilter` na linha 151; tipar o callback do `map` em `apiClient.ts:1516` como `(item, idx): OrionMemoryRecordDto => ({ ... })` (ou anotar `layer` explicitamente como `MemoryLayer | undefined`).
+- **Critério de aceite:** `tsc --noEmit` com 0 erros no branch Atlas; 8/8 testes de UI passando; filtrar por `semantic`, `episodic` e `procedural` retorna somente os itens da camada correspondente.
+
+### 7.3 Evidências executadas na Fase 4
+
+| Verificação | Resultado |
+| --- | --- |
+| Forge `npm run lint` (`tsc --noEmit`) em `93dee2c` | **0 erros** (exit 0) |
+| Forge testes focados (`orionMemorySecurityP6`, `orionAiBudgetGateP7`, `orionBudgetFindingsP7`, `orionContractsP6P7`, `orionMemoryP6`, `orionCostCacheP7`, `integrationEnvAliases`, `whatsappOptInFailClosed`, `securityHeadersR4Sec14`) | **35 pass / 0 fail** |
+| Forge `tests/security/*.test.ts` | **33 pass / 0 fail** |
+| Forge `npm run test:contracts` | **81 pass / 0 fail** |
+| Probe independente Sentinel (P6): redação de segredos em registro + embedding; migração v4 opcional com `CREATE EXTENSION` falhando | **OK** (sem segredo persistido; embedding da fixture == embedding do texto sanitizado; `failedOptionalVersions=[4]`, `currentVersion=3`, tabela de memória não criada) |
+| Relay `node tests/evals/run_p6_p7_evals.mjs` | **37/37** offline |
+| Relay `run_p6_p7_evals_live_modules.ts` contra Forge `93dee2c` | **22/22** |
+| Relay `run_p6_p7_evals_live_modules.ts` contra `main` `ff60bb9` (contraste) | **18/22** (falham F-01 em 64.999/84.999/99.999% e F-03, como esperado) |
+| Atlas (cópia `git archive HEAD` + `node_modules` do Forge): `tsc --noEmit` | **exit 2 — 2 erros** (R4-QA-01) |
+| Atlas (mesma cópia): `externalUrlSafety.test.ts` + `orionIntelligenceUi.test.ts` | **7 pass / 1 fail** (falha em `filterOrionMemoryItems` por camada — R4-QA-01) |
+| Atlas `BackupRecoverySection.tsx` (foco visível) | 5 ocorrências de `focus-visible:ring-2` nos 5 inputs |
+| Sentinel `orionP6P7BudgetBaseline.test.ts` + `appSecurityInvariants.test.ts` + `orionPromptInjection.test.ts` | **26 pass / 0 fail / 1 todo** |
+| `node scripts/scan-secrets.mjs` nos 4 worktrees (Sentinel, Forge, Atlas, Relay) | **0 vazamentos** em todos |
+| Autoria/escopo dos 15 commits da Fase 3 | Todos `Guuh-dev <guzinpro1137@gmail.com>`, **0 `Co-authored-by`**, **0 diff em `android/`**, `main` limpa em `ff60bb9` |
+
+**Limitações:** sem PostgreSQL/pgvector real (migração, transação e driver avaliados por revisão estática, testes de Forge com pool falso e probe próprio); sem chamadas pagas; `build:prod`, renderização em Chromium e a suíte completa de UI do Atlas não rodaram (o worktree Atlas não tem `node_modules`; a cópia arquivada com dependências do Forge foi usada apenas para `tsc` e para os 2 arquivos de teste de UI relevantes); testes de Forge com mocks/fixtures de rede e banco. Validação final de CI (`lint`, `test:contracts`, `test:v3`, `build:prod`, `release:check`) segue necessária.
+
+### 7.4 Veredito final da Fase 4 (vigente)
+
+| Alvo | Veredito | Fundamento |
+| --- | --- | --- |
+| **P6 — backend (Forge `93dee2c`)** | **REPROVADO** | Todos os itens Bloqueantes/Altos das correções delegadas foram fechados (`P6-SAN-01`, `P6-TMP-06`, `P6-DB-01`) e isolamento/decaimento permanecem aprovados. Porém `P6-DB-02` (**Média na matriz**) segue aberto: limites 1000/500 divergem entre `pgvector` e memória. Pela regra da matriz, critério Médio reprovado ⇒ REPROVADO. Se `P6-DB-02` for formalmente aceito como ressalva mitigada/documentada, migra para **APROVADO COM RESSALVAS** (restam apenas `R4-SEC-06` Baixa e `R4-SEC-10` informativo). |
+| **P6 — UI (Atlas `c094f3a`)** | **REPROVADO** | `R4-QA-01` (**Médio**): filtro por camada sempre vazio e `npm run lint` falhando com 2 erros TypeScript. Os demais itens P6/P7 da UI passam nos testes executados. |
+| **P7 — backend (Forge `93dee2c`)** | **REPROVADO** | `P7-BYP-05` (**Alto na matriz**) segue aberto: fail-open do orçamento após falha de persistência + restart/nova instância. Os demais critérios P7 (`P7-BYP-01`, `P7-BUD-05`, `P7-CST-06`, `P7-EVL-02`, fallback, tokens/cache) foram corrigidos e testados. |
+| **P7 — UI (Atlas) + evals (Relay `3b6f132`)** | **APROVADO COM RESSALVAS** | `P7-CST-06` corrigido e testado na UI; `P7-EVL-02` corrigido no Relay (22/22 no código real de Forge, 37/37 offline). Ressalva: o branch Atlas não passa `tsc` por causa de `R4-QA-01` (fora do P7) e o build/Chromium não rodaram localmente. Relay: **APROVADO**. |
+| **App (main `ff60bb9` + integrações da Rodada 4)** | **REPROVADO para release** | Abertos: `P7-BYP-05` (Alto), `P6-DB-02`, `R4-SEC-15` e `R4-QA-01` (Médios), `R4-SEC-14` parcial (sem CSP), `INT-04/05` residual em `researchAgent.ts` (funcional em staging) e Baixas `R4-SEC-06/12/16/17/18/19`. Dos 11 itens delegados na Fase 3, **9 foram corrigidos integralmente** (`R4-SEC-01`, `02`, `03`, `04`, `05`, `11`, `13`, `P7-CST-06`, `P7-EVL-02`) e **2 parcialmente** (`R4-SEC-14`, `INT-04/05`). Não há segredo exposto, bypass de autenticação ou vazamento cruzado conhecido em aberto. |
+
+### 7.5 Pendências para fechar a Rodada 4 (nova reauditoria após commits)
+
+- [ ] **Forge — P7-BYP-05 (Alto):** tratar erro de persistência do orçamento sem fail-open (degradar/fail-closed ou rehidratar com `Math.max` antes de rotear), expor `lastPersistenceError` em `/api/orion/budget` e testar adaptador que rejeita gravação + reinício.
+- [ ] **Forge — P6-DB-02 (Médio):** alinhar/documentar limites 1000/500 e cobrir com teste de paridade ou segunda consulta lexical/por `subject`.
+- [ ] **Forge — INT-04/05 residual (funcional):** aplicar `GITHUB_INTEGRATION_TOKEN` e `TAVILY_INTEGRATION_API_KEY` também em `server/orion/researchAgent.ts:164,321`.
+- [ ] **Forge — R4-SEC-14 (parcial):** adicionar `Content-Security-Policy` ao HTML principal.
+- [ ] **Atlas — R4-QA-01 (Médio):** corrigir `options.layerFilter` (`OrionIntelligenceSection.tsx:151`) e tipagem de `layer` no `map` (`apiClient.ts:1516`); rodar `tsc --noEmit` e os testes de UI (8/8).
+- [ ] **App — R4-SEC-15 (Médio):** concluir migração do cliente para `owner_session` (cookie HttpOnly) e restringir `META_API_KEY` a chamadas máquina-a-máquina.
+- [ ] **Baixas:** `R4-SEC-06` (não criar bucket em leitura), `R4-SEC-12` (rate limit WhatsApp persistente), `R4-SEC-16` (`accountId` de backups pela sessão), `R4-SEC-17` (lockfile no Dockerfile), `R4-SEC-18` (sanitizar log de init + proxy), `R4-SEC-19` (validar host de `asset.url`). Registrar aceite com dono/prazo se adiadas.
+- [ ] Reexecutar no CI sobre os branches integrados: `lint`, `test:v3`, `test:contracts` (81/81), `test:security`, `security:secrets`, `release:check` e `build:prod` (sequencial, sem paralelizar).
+
+Com esses itens fechados e os gates verdes, P6, P7 e o app podem migrar para **APROVADO**.
