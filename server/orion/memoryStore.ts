@@ -660,6 +660,7 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
     return JSON.stringify([scope.accountId, scope.projectId]);
   }
 
+  /** Write path only: creates the bucket lazily. */
   private bucket(scope: OrionMemoryScope): Map<string, OrionMemoryRecord> {
     const key = this.bucketKey(scope);
     let bucket = this.buckets.get(key);
@@ -668,6 +669,11 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
       this.buckets.set(key, bucket);
     }
     return bucket;
+  }
+
+  /** R4-SEC-06: read path never allocates empty buckets for unknown scopes. */
+  private readBucket(scope: OrionMemoryScope): Map<string, OrionMemoryRecord> | undefined {
+    return this.buckets.get(this.bucketKey(scope));
   }
 
   public async upsert(
@@ -703,7 +709,7 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
 
   public async get(params: OrionMemoryScope & { id: string }): Promise<OrionMemoryRecord | null> {
     const scope = normalizeOrionMemoryScope(params);
-    const found = this.bucket(scope).get(normalizeMemoryId(params.id));
+    const found = this.readBucket(scope)?.get(normalizeMemoryId(params.id));
     return found ? cloneMemoryRecord(found) : null;
   }
 
@@ -716,7 +722,9 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
   ): Promise<OrionMemoryRecord[]> {
     const scope = normalizeOrionMemoryScope(params);
     const limit = safeLimit(params.limit, 50);
-    return Array.from(this.bucket(scope).values())
+    const bucket = this.readBucket(scope);
+    if (!bucket) return [];
+    return Array.from(bucket.values())
       .filter((item) => (params.status ? item.status === params.status : true))
       .filter((item) => (params.kind ? item.kind === params.kind : true))
       .sort((a, b) => {
@@ -735,8 +743,9 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
       ? assertEmbeddingDimension(params.queryEmbedding)
       : computeDeterministicEmbedding(query);
     const nowMs = params.nowMs ?? Date.now();
+    const bucket = this.readBucket(scope);
     const candidates = selectMemorySearchCandidates({
-      candidates: Array.from(this.bucket(scope).values()),
+      candidates: bucket ? Array.from(bucket.values()) : [],
       queryEmbedding,
       kind: params.kind,
       includeExpired: params.includeExpired,
@@ -763,13 +772,15 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
 
   public async delete(params: OrionMemoryScope & { id: string }): Promise<boolean> {
     const scope = normalizeOrionMemoryScope(params);
-    return this.bucket(scope).delete(normalizeMemoryId(params.id));
+    return this.readBucket(scope)?.delete(normalizeMemoryId(params.id)) ?? false;
   }
 
   public async count(params: OrionMemoryScope & { includeInactive?: boolean }): Promise<number> {
     const scope = normalizeOrionMemoryScope(params);
+    const bucket = this.readBucket(scope);
+    if (!bucket) return 0;
     let total = 0;
-    for (const item of this.bucket(scope).values()) {
+    for (const item of bucket.values()) {
       if (!params.includeInactive && item.status !== 'active') continue;
       total += 1;
     }
