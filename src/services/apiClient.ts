@@ -754,6 +754,138 @@ export interface OrionPrivacyBudgetStatus {
   error?: string;
 }
 
+function isValidOrionRouterTier(value: unknown): value is OrionRouterTier {
+  return value === 'fast' || value === 'balanced' || value === 'deep' || value === 'fallback';
+}
+
+function normalizeTierBreakdown(
+  raw: unknown,
+): Partial<Record<OrionRouterTier, OrionTierBreakdownItem>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<OrionRouterTier, OrionTierBreakdownItem>> = {};
+  for (const tier of ['fast', 'balanced', 'deep', 'fallback'] as const) {
+    const entry = (raw as Record<string, unknown>)[tier];
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const requests =
+      typeof rec.requests === 'number' && Number.isFinite(rec.requests) ? rec.requests : 0;
+    const tokens =
+      typeof rec.tokens === 'number' && Number.isFinite(rec.tokens)
+        ? rec.tokens
+        : (typeof rec.promptTokens === 'number' && Number.isFinite(rec.promptTokens)
+            ? rec.promptTokens
+            : 0) +
+          (typeof rec.outputTokens === 'number' && Number.isFinite(rec.outputTokens)
+            ? rec.outputTokens
+            : 0);
+    const estimatedCostUsd =
+      typeof rec.estimatedCostUsd === 'number' && Number.isFinite(rec.estimatedCostUsd)
+        ? rec.estimatedCostUsd
+        : undefined;
+    out[tier] = {
+      requests,
+      tokens,
+      ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Normalizes both flat legacy/Atlas budget fields (`requestsCount`, `activeTier`, `estimatedCostUsd`)
+ * and Forge's `BudgetSnapshot` schema (`requestCount`, `recommendedTier`, `totalEstimatedCostUsd`,
+ * `totalCachedTokens`, `byTier`, and top-level `costEstimate`) so the UI never crashes on schema drift.
+ */
+export function normalizeOrionBudgetPayload(
+  rawBudget: unknown,
+  rawCostEstimate?: unknown,
+): OrionPrivacyBudgetStatus['budget'] | undefined {
+  if (!rawBudget || typeof rawBudget !== 'object' || Array.isArray(rawBudget)) {
+    return undefined;
+  }
+  const b = rawBudget as Record<string, unknown>;
+  const c =
+    rawCostEstimate && typeof rawCostEstimate === 'object' && !Array.isArray(rawCostEstimate)
+      ? (rawCostEstimate as Record<string, unknown>)
+      : undefined;
+
+  const totalTokens =
+    typeof b.totalTokens === 'number' && Number.isFinite(b.totalTokens) ? b.totalTokens : 0;
+  const dailyTokenBudget =
+    typeof b.dailyTokenBudget === 'number' && Number.isFinite(b.dailyTokenBudget)
+      ? b.dailyTokenBudget
+      : null;
+  const utilizationRatio =
+    typeof b.utilizationRatio === 'number' && Number.isFinite(b.utilizationRatio)
+      ? b.utilizationRatio
+      : 0;
+  const requestsCount =
+    typeof b.requestsCount === 'number' && Number.isFinite(b.requestsCount)
+      ? b.requestsCount
+      : typeof b.requestCount === 'number' && Number.isFinite(b.requestCount)
+        ? b.requestCount
+        : 0;
+
+  const activeTier = isValidOrionRouterTier(b.activeTier)
+    ? b.activeTier
+    : isValidOrionRouterTier(b.recommendedTier)
+      ? b.recommendedTier
+      : undefined;
+  const desiredTier = isValidOrionRouterTier(b.desiredTier) ? b.desiredTier : undefined;
+  const budgetDowngraded =
+    typeof b.budgetDowngraded === 'boolean' ? b.budgetDowngraded : undefined;
+  const downgradeReason =
+    typeof b.downgradeReason === 'string' && b.downgradeReason.trim()
+      ? b.downgradeReason.trim()
+      : undefined;
+
+  const cacheObj =
+    c?.cache && typeof c.cache === 'object' && !Array.isArray(c.cache)
+      ? (c.cache as Record<string, unknown>)
+      : undefined;
+  const cacheHitRate =
+    typeof b.cacheHitRate === 'number' && Number.isFinite(b.cacheHitRate)
+      ? b.cacheHitRate
+      : typeof cacheObj?.cacheHitRate === 'number' && Number.isFinite(cacheObj.cacheHitRate)
+        ? cacheObj.cacheHitRate
+        : undefined;
+  const cachedTokens =
+    typeof b.cachedTokens === 'number' && Number.isFinite(b.cachedTokens)
+      ? b.cachedTokens
+      : typeof b.totalCachedTokens === 'number' && Number.isFinite(b.totalCachedTokens)
+        ? b.totalCachedTokens
+        : typeof cacheObj?.cachedTokens === 'number' && Number.isFinite(cacheObj.cachedTokens)
+          ? cacheObj.cachedTokens
+          : undefined;
+
+  const estimatedCostUsd =
+    typeof b.estimatedCostUsd === 'number' && Number.isFinite(b.estimatedCostUsd)
+      ? b.estimatedCostUsd
+      : typeof b.totalEstimatedCostUsd === 'number' && Number.isFinite(b.totalEstimatedCostUsd)
+        ? b.totalEstimatedCostUsd
+        : typeof c?.totalEstimatedCostUsd === 'number' && Number.isFinite(c.totalEstimatedCostUsd)
+          ? c.totalEstimatedCostUsd
+          : undefined;
+
+  const tierBreakdown = normalizeTierBreakdown(b.tierBreakdown ?? b.byTier ?? c?.byTier);
+
+  return {
+    dateKey: typeof b.dateKey === 'string' ? b.dateKey : new Date().toISOString().slice(0, 10),
+    totalTokens,
+    dailyTokenBudget,
+    utilizationRatio,
+    requestsCount,
+    ...(activeTier ? { activeTier } : {}),
+    ...(desiredTier ? { desiredTier } : {}),
+    ...(budgetDowngraded !== undefined ? { budgetDowngraded } : {}),
+    ...(downgradeReason ? { downgradeReason } : {}),
+    ...(cacheHitRate !== undefined ? { cacheHitRate } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    ...(tierBreakdown ? { tierBreakdown } : {}),
+  };
+}
+
 /**
  * Fetches Orion daily token budget and Gemini privacy tier metadata from `/api/orion/budget`.
  * Uses `credentials: 'include'` and existing API headers so it works in both `owner_session`
@@ -770,7 +902,8 @@ export async function fetchOrionPrivacyBudgetStatus(
     );
     const payload = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
-      budget?: OrionPrivacyBudgetStatus['budget'];
+      budget?: unknown;
+      costEstimate?: unknown;
       privacy?: OrionPrivacyBudgetStatus['privacy'];
       error?: string;
     };
@@ -784,13 +917,70 @@ export async function fetchOrionPrivacyBudgetStatus(
     return {
       ok: true,
       status: res.status,
-      budget: payload.budget,
+      budget: normalizeOrionBudgetPayload(payload.budget, payload.costEstimate),
       privacy: payload.privacy,
     };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Não foi possível consultar privacidade e orçamento.',
+    };
+  }
+}
+
+export interface OrionRoutingStatusResult extends OrionPrivacyBudgetStatus {
+  fallback: boolean;
+  routing?: Record<string, unknown> | null;
+  storage?: 'postgres' | 'memory';
+}
+
+/**
+ * Read-only fetch for P7 routing policy and cost/cache telemetry from `/api/orion/routing`.
+ * Falls back gracefully (`fallback: true`) when the endpoint is not yet deployed.
+ */
+export async function fetchOrionRoutingStatus(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OrionRoutingStatusResult> {
+  try {
+    const res = await apiFetch(
+      '/api/orion/routing',
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      routing?: Record<string, unknown> | null;
+      budget?: unknown;
+      costEstimate?: unknown;
+      storage?: 'postgres' | 'memory';
+      privacy?: OrionPrivacyBudgetStatus['privacy'];
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return {
+        ok: false,
+        fallback: true,
+        status: res.status,
+        error:
+          res.status === 404
+            ? 'Endpoint de telemetria de roteamento ainda não está ativo neste servidor.'
+            : payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      fallback: false,
+      status: res.status,
+      routing: payload.routing ?? null,
+      storage: payload.storage,
+      budget: normalizeOrionBudgetPayload(payload.budget, payload.costEstimate),
+      privacy: payload.privacy,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      fallback: true,
+      error: err instanceof Error ? err.message : 'Não foi possível consultar o roteamento do Orion.',
     };
   }
 }
