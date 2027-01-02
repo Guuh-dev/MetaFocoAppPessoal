@@ -113,7 +113,8 @@ export async function runOrionAgentLoop(
   const route = routeOrionRequest({
     userPrompt: input.userPrompt,
     activeProposal: initialProposal,
-    budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatio,
+    // R4-SEC-02: use the exact (unrounded) ratio so 64.999% is not rounded up to 65%.
+    budgetUtilizationRatio: input.budgetTracker?.getSnapshot().utilizationRatioExact,
   });
 
   // R8 Guard: Validate upfront that at least one valid model is available for this lane

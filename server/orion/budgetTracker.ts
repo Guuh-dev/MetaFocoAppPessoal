@@ -130,7 +130,10 @@ export interface BudgetSnapshot {
   totalOutputTokens: number;
   totalCachedTokens: number;
   totalTokens: number;
+  /** Display-only ratio rounded to 4 decimals. Never use for routing/threshold decisions. */
   utilizationRatio: number;
+  /** Exact unrounded ratio used by routers and tier selection. */
+  utilizationRatioExact: number;
   requestCount: number;
   byModel: Record<string, number>;
   recommendedTier: ModelTier | null;
@@ -478,6 +481,7 @@ export class OrionBudgetTracker {
       totalCachedTokens: this.totalCachedTokens,
       totalTokens,
       utilizationRatio,
+      utilizationRatioExact: utilizationExact,
       requestCount: this.requestCount,
       byModel: byModelObj,
       recommendedTier: this.dailyTokenBudget

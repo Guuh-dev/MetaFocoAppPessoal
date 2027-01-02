@@ -5,6 +5,8 @@ import {
   ORION_DEFAULT_FALLBACK_MODEL,
   routeOrionRequest,
 } from '../../server/orion/router';
+import { runOrionAgentLoop } from '../../server/orion/agentLoop';
+import type { LLMDriver } from '../../server/orion/types';
 
 const HIGH_COMPLEXITY_PROMPT =
   'Reorganize minha semana inteira comparando trade-offs de estratégia para meus projetos';
@@ -39,6 +41,62 @@ test('F-01: recommendedTier uses the raw utilization ratio while utilizationRati
   // 100% (and above) forces fallback.
   tracker.recordUsage({ model: 'gemini-4-hydrogen', tier: 'deep', promptTokens: 15_000, outputTokens: 0 });
   assert.equal(tracker.getSnapshot().recommendedTier, 'fallback');
+});
+
+test('R4-SEC-02: snapshot exposes exact ratio and agent loop routes with it (no premature fallback)', async () => {
+  const now = Date.parse('2026-12-21T12:00:00.000Z');
+  const highPrompt =
+    'Reorganize minha semana inteira comparando trade-offs de estratégia para meus projetos';
+
+  // 64.999%: display rounds to 0.65, exact stays 0.64999 -> still deep.
+  const tracker = new OrionBudgetTracker({ dailyTokenBudget: 100_000, nowFn: () => now });
+  tracker.recordUsage({ model: 'gemini-4-hydrogen', tier: 'deep', promptTokens: 64_999, outputTokens: 0 });
+  const snap = tracker.getSnapshot();
+  assert.equal(snap.utilizationRatio, 0.65);
+  assert.equal(snap.utilizationRatioExact, 0.64999);
+  assert.equal(snap.recommendedTier, 'deep');
+  assert.equal(
+    routeOrionRequest({ userPrompt: highPrompt, budgetUtilizationRatio: snap.utilizationRatioExact }).tier,
+    'deep',
+  );
+  // Regression proof: the old rounded ratio would have downgraded at 64.999%.
+  assert.equal(
+    routeOrionRequest({ userPrompt: highPrompt, budgetUtilizationRatio: snap.utilizationRatio }).tier,
+    'balanced',
+  );
+
+  // 65% exactly -> balanced.
+  tracker.recordUsage({ model: 'gemini-4-hydrogen', tier: 'deep', promptTokens: 1, outputTokens: 0 });
+  const atBoundary = tracker.getSnapshot();
+  assert.equal(atBoundary.utilizationRatioExact, 0.65);
+  assert.equal(atBoundary.recommendedTier, 'balanced');
+
+  // 99.999% rounds to 1.0 for display but must still route to fast, not fallback.
+  const almostExhausted = new OrionBudgetTracker({ dailyTokenBudget: 100_000, nowFn: () => now });
+  almostExhausted.recordUsage({ model: 'gemini-3.6-flash', tier: 'fast', promptTokens: 99_999, outputTokens: 0 });
+  const almostSnap = almostExhausted.getSnapshot();
+  assert.equal(almostSnap.utilizationRatio, 1);
+  assert.equal(almostSnap.utilizationRatioExact, 0.99999);
+  assert.equal(almostSnap.recommendedTier, 'fast');
+
+  let observedModel = '';
+  const driver: LLMDriver = {
+    async generateStep(input) {
+      observedModel = input.model;
+      return { modelUsed: input.model, text: 'Tudo ótimo, pronto para ajudar.', toolCalls: [] };
+    },
+  };
+  await runOrionAgentLoop({
+    userPrompt: 'Oi, tudo bem?',
+    referenceNow: now,
+    timezone: 'America/Sao_Paulo',
+    metaItems: [],
+    calendarEvents: [],
+    driver,
+    budgetTracker: almostExhausted,
+  });
+  assert.equal(observedModel, 'gemini-3.6-flash');
+  assert.notEqual(observedModel, 'gemini-3.5-flash-lite');
 });
 
 test('F-02: fallback model is overridable via env/param with safe default', () => {
