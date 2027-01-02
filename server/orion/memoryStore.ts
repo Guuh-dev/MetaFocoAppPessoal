@@ -22,6 +22,11 @@ const DEFAULT_LEXICAL_WEIGHT = 0.4;
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 100;
 const MAX_CONTENT_LENGTH = 20_000;
+/**
+ * P6-DB-02: single shared cap for scoped rows and search candidates so the in-memory and
+ * pgvector drivers evaluate exactly the same maximum number of records.
+ */
+export const ORION_MEMORY_MAX_CANDIDATES = 1000;
 
 export type OrionMemoryKind = 'fact' | 'preference' | 'decision' | 'event' | 'note';
 export type OrionMemoryStatus = 'active' | 'superseded' | 'archived';
@@ -671,7 +676,10 @@ export class InMemoryOrionMemoryStore implements OrionMemoryStore {
     const queryEmbedding = params.queryEmbedding
       ? assertEmbeddingDimension(params.queryEmbedding)
       : computeDeterministicEmbedding(query);
-    const candidates = Array.from(this.bucket(scope).values());
+    const candidates = Array.from(this.bucket(scope).values()).slice(
+      0,
+      ORION_MEMORY_MAX_CANDIDATES,
+    );
     return rankMemoryCandidates({
       query,
       queryEmbedding,
@@ -812,7 +820,10 @@ export class PgVectorOrionMemoryStore implements OrionMemoryStore {
 
   constructor(private readonly pool: PgPoolLike) {}
 
-  private async listScopedRows(scope: OrionMemoryScope, limit = 1000): Promise<OrionMemoryRecord[]> {
+  private async listScopedRows(
+    scope: OrionMemoryScope,
+    limit = ORION_MEMORY_MAX_CANDIDATES,
+  ): Promise<OrionMemoryRecord[]> {
     const res = await this.pool.query<MemoryRow>(
       `SELECT ${MEMORY_COLUMNS} FROM ${ORION_MEMORY_TABLE}
        WHERE account_id = $1 AND project_id = $2
@@ -968,7 +979,10 @@ export class PgVectorOrionMemoryStore implements OrionMemoryStore {
       ? assertEmbeddingDimension(params.queryEmbedding)
       : computeDeterministicEmbedding(query);
     const nowMs = params.nowMs ?? Date.now();
-    const candidateLimit = Math.min(500, Math.max(limit * 10, 100));
+    const candidateLimit = Math.min(
+      ORION_MEMORY_MAX_CANDIDATES,
+      Math.max(limit * 10, 100),
+    );
 
     const values: unknown[] = [scope.accountId, scope.projectId];
     const filters = ['account_id = $1', 'project_id = $2'];

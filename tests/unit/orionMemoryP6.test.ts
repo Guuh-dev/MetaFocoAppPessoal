@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   InMemoryOrionMemoryStore,
   ORION_MEMORY_EMBEDDING_DIM,
+  ORION_MEMORY_MAX_CANDIDATES,
   PgVectorOrionMemoryStore,
   computeDeterministicEmbedding,
   computeTemporalDecay,
@@ -653,4 +654,44 @@ test('P6 factory picks memory fallback without pool and pgvector driver with poo
   }, { nowMs: Date.parse('2026-12-21T12:00:00.000Z') });
   assert.equal(result.contradictions.length, 0);
   assert.match(result.memory.embedding ? 'has-embedding' : 'missing', /has-embedding/);
+});
+
+test('P6-DB-02: in-memory and pgvector stores share one candidate cap constant', async () => {
+  const calls: Array<{ text: string; values: unknown[] }> = [];
+  const pool = {
+    async query(text: string, values: unknown[] = []) {
+      calls.push({ text, values });
+      return { rows: [], rowCount: 0 };
+    },
+    async connect() {
+      return { query: pool.query, release() {} };
+    },
+    async end() {},
+  } as unknown as PgPoolLike;
+
+  const pgStore = new PgVectorOrionMemoryStore(pool);
+  await pgStore.search({
+    accountId: 'acc-1',
+    projectId: 'proj-a',
+    query: 'foco pela manhã',
+    limit: 100,
+  });
+  const searchCall = calls.find((call) => call.text.includes('embedding <=>'));
+  assert.ok(searchCall, 'expected a pgvector search query');
+  assert.equal(searchCall!.values[searchCall!.values.length - 1], ORION_MEMORY_MAX_CANDIDATES);
+
+  // The in-memory store accepts the same maximum and still enforces scoping/ranking.
+  const memoryStore = new InMemoryOrionMemoryStore();
+  await memoryStore.upsert({
+    accountId: 'acc-1',
+    projectId: 'proj-a',
+    content: 'Prefiro blocos de foco de 45 minutos pela manhã',
+  });
+  const hits = await memoryStore.search({
+    accountId: 'acc-1',
+    projectId: 'proj-a',
+    query: 'foco manhã',
+    limit: 100,
+  });
+  assert.equal(hits.length, 1);
 });
