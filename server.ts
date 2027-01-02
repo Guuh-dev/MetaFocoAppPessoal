@@ -982,6 +982,20 @@ export function rewriteOtaManifestDownloadUrl(
   return next;
 }
 
+function isAllowedGitHubReleaseAssetUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.origin === 'https://api.github.com' || parsed.origin === 'https://github.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchGitHubReleaseAsset(params: {
   repo: string;
   tag: string;
@@ -1027,6 +1041,11 @@ async function fetchGitHubReleaseAsset(params: {
 
       if (!asset?.url) {
         return { ok: false, status: 404, error: `Asset OTA "${assetName}" não encontrado.` };
+      }
+
+      // R4-SEC-19: never send the GitHub Bearer token to an asset URL outside GitHub.
+      if (!isAllowedGitHubReleaseAssetUrl(asset.url)) {
+        return { ok: false, status: 502, error: 'URL de asset OTA retornada pelo GitHub é inválida.' };
       }
 
       const assetRes = await fetchImpl(asset.url, {
