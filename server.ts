@@ -1793,6 +1793,13 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
     if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
   }
+  // R4-SEC-14: defensive headers for every response, including the main HTML shell.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
