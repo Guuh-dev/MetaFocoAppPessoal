@@ -417,9 +417,15 @@ export function selectOrionModelRoute(params: {
 export function resolveOrionModelCandidates(
   route: OrionModelRoute = 'fast',
   availableModels?: ReadonlySet<string> | null,
+  options?: { tier?: 'deep' | 'balanced' },
 ): Array<{ model: string; thinkingLevel?: ThinkingLevel; thinkingBudget?: number; delayMs: number }> {
   const fastModel = getOrionFastModel();
   const thinkingModel = getOrionThinkingModel();
+  // P7 balanced (65-85% budget) on thinking routes: run the thinking chain with MEDIUM
+  // thinking instead of the full deep chain, matching the router's deep -> balanced downgrade.
+  const balancedThinking = route === 'thinking' && options?.tier === 'balanced';
+  const primaryLevel = (level: ThinkingLevel): ThinkingLevel =>
+    balancedThinking ? ThinkingLevel.MEDIUM : level;
   const baseChain: Array<{
     model: string;
     thinkingLevel?: ThinkingLevel;
@@ -428,10 +434,10 @@ export function resolveOrionModelCandidates(
   }> =
     route === 'thinking'
       ? [
-          { model: thinkingModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: fastModel, thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: 'gemini-3.5-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
-          { model: 'gemini-3.8-flash', thinkingLevel: ThinkingLevel.LOW, delayMs: 200 },
+          { model: thinkingModel, thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: fastModel, thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: 'gemini-3.5-flash', thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
+          { model: 'gemini-3.8-flash', thinkingLevel: primaryLevel(ThinkingLevel.LOW), delayMs: 200 },
           { model: FALLBACK_MODEL, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 200 },
           { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 },
         ]
@@ -483,6 +489,16 @@ export async function generateStructuredJsonWithTelemetry<T>(
   const budgetTier: ModelTier | null = budgetTracker
     ? budgetTracker.getRecommendedTier(desiredTier)
     : null;
+  // P7 balanced band (65-85%): only a thinking route can be downgraded to balanced.
+  // The recorded tier must reflect the chain that is actually executed.
+  const balancedStructured = route === 'thinking' && budgetTier === 'balanced';
+  const candidateTier = balancedStructured ? 'balanced' : undefined;
+  const executedTier: ModelTier =
+    budgetTier === 'fallback'
+      ? 'fallback'
+      : budgetTier === 'balanced'
+        ? (balancedStructured ? 'balanced' : desiredTier)
+        : budgetTier ?? desiredTier;
   const fallbackModel = (process.env.ORION_FALLBACK_MODEL || FALLBACK_MODEL).trim() || FALLBACK_MODEL;
   const attemptTimeoutMs =
     route === 'thinking' ? THINKING_ATTEMPT_TIMEOUT_MS : FAST_ATTEMPT_TIMEOUT_MS;
@@ -490,8 +506,8 @@ export async function generateStructuredJsonWithTelemetry<T>(
   const availableModels = await resolveAvailableGeminiModels(
     options?.apiKey || process.env.GEMINI_API_KEY,
   );
-  const fullCandidates = resolveOrionModelCandidates(route, null);
-  let candidates = resolveOrionModelCandidates(route, availableModels);
+  const fullCandidates = resolveOrionModelCandidates(route, null, { tier: candidateTier });
+  let candidates = resolveOrionModelCandidates(route, availableModels, { tier: candidateTier });
   if (budgetTier === 'fallback') {
     candidates = [{ model: fallbackModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
   } else if (budgetTier === 'fast' && route === 'thinking') {
@@ -521,12 +537,12 @@ export async function generateStructuredJsonWithTelemetry<T>(
       } | null
     )?.usageMetadata;
     const effectiveTier: ModelTier =
-      budgetTier === 'fallback' ||
+      executedTier === 'fallback' ||
       model === fallbackModel ||
       model === FALLBACK_MODEL ||
       model === 'gemini-3.1-flash-lite'
         ? 'fallback'
-        : budgetTier ?? desiredTier;
+        : executedTier;
     budgetTracker.recordUsage({
       model,
       tier: effectiveTier,
