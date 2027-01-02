@@ -431,9 +431,17 @@ function summarizeModelErrorCode(raw: string): string {
 export async function generateStructuredJsonWithTelemetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  options?: { route?: OrionModelRoute; apiKey?: string },
+  options?: { route?: OrionModelRoute; apiKey?: string; budgetTracker?: OrionBudgetTracker },
 ): Promise<{ data: T; telemetry: OrionModelExecutionMeta }> {
   const route = options?.route ?? 'fast';
+  const budgetTracker = options?.budgetTracker;
+  const desiredTier: ModelTier = route === 'thinking' ? 'deep' : 'fast';
+  // R4-SEC-01 / P7-BYP-01: every structured AI call (plan, weekly diagnostic, legacy chat)
+  // passes through the daily budget gate and records its token usage.
+  const budgetTier: ModelTier | null = budgetTracker
+    ? budgetTracker.getRecommendedTier(desiredTier)
+    : null;
+  const fallbackModel = (process.env.ORION_FALLBACK_MODEL || FALLBACK_MODEL).trim() || FALLBACK_MODEL;
   const attemptTimeoutMs =
     route === 'thinking' ? THINKING_ATTEMPT_TIMEOUT_MS : FAST_ATTEMPT_TIMEOUT_MS;
   const startedAt = Date.now();
@@ -441,13 +449,50 @@ export async function generateStructuredJsonWithTelemetry<T>(
     options?.apiKey || process.env.GEMINI_API_KEY,
   );
   const fullCandidates = resolveOrionModelCandidates(route, null);
-  const candidates = resolveOrionModelCandidates(route, availableModels);
+  let candidates = resolveOrionModelCandidates(route, availableModels);
+  if (budgetTier === 'fallback') {
+    candidates = [{ model: fallbackModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
+  } else if (budgetTier === 'fast' && route === 'thinking') {
+    candidates = resolveOrionModelCandidates('fast', availableModels);
+    if (candidates.length === 0) {
+      candidates = [{ model: getOrionFastModel(), thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
+    }
+  }
   const skippedPrimary =
+    budgetTier !== 'fallback' &&
+    budgetTier !== 'fast' &&
     fullCandidates.length > 0 &&
     candidates.length > 0 &&
     fullCandidates[0].model !== candidates[0].model
       ? `${fullCandidates[0].model} indisponível`
       : undefined;
+
+  const recordStructuredUsage = (model: string, response: unknown): void => {
+    if (!budgetTracker) return;
+    const usage = (
+      response as {
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          cachedContentTokenCount?: number;
+        };
+      } | null
+    )?.usageMetadata;
+    const effectiveTier: ModelTier =
+      budgetTier === 'fallback' ||
+      model === fallbackModel ||
+      model === FALLBACK_MODEL ||
+      model === 'gemini-3.1-flash-lite'
+        ? 'fallback'
+        : budgetTier ?? desiredTier;
+    budgetTracker.recordUsage({
+      model,
+      tier: effectiveTier,
+      promptTokens: usage?.promptTokenCount ?? 0,
+      outputTokens: usage?.candidatesTokenCount ?? 0,
+      cachedTokens: usage?.cachedContentTokenCount ?? 0,
+    });
+  };
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
   const attempts = activeCandidates.length > 0 ? activeCandidates : candidates;
@@ -478,6 +523,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
         }),
         attemptTimeoutMs,
       );
+      recordStructuredUsage(model, response);
       return {
         data: parseJsonSafely<T>(response.text ?? ''),
         telemetry: {
@@ -519,6 +565,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
             }),
             attemptTimeoutMs,
           );
+          recordStructuredUsage(model, fallbackResponse);
           return {
             data: parseJsonSafely<T>(fallbackResponse.text ?? ''),
             telemetry: {
@@ -563,7 +610,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
 async function generateStructuredJsonWithRetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  options?: { route?: OrionModelRoute },
+  options?: { route?: OrionModelRoute; budgetTracker?: OrionBudgetTracker },
 ): Promise<T> {
   const { data } = await generateStructuredJsonWithTelemetry<T>(ai, request, options);
   return data;
@@ -646,6 +693,7 @@ import {
   OrionBudgetTracker,
   buildOrionBudgetFlatView,
   createPostgresOrionBudgetAdapter,
+  type ModelTier,
 } from './server/orion/budgetTracker';
 import { getOrionRoutingPolicy } from './server/orion/router';
 import {
@@ -2799,7 +2847,7 @@ Regras obrigatórias:
             required: ['resumo', 'missoes'],
           },
         },
-      });
+      }, { budgetTracker: orionBudgetTracker });
 
       res.json(parsed);
     } catch (err) {
@@ -2850,7 +2898,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
             required: ['resumo', 'pontoForte', 'ajustePrincipal', 'acaoImediata'],
           },
         },
-      });
+      }, { budgetTracker: orionBudgetTracker });
 
       res.json(parsed);
     } catch (err) {
@@ -4383,7 +4431,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                 : prunedMutationResponseSchema,
           },
         },
-        { route: selectedRoute },
+        { route: selectedRoute, budgetTracker: orionBudgetTracker },
       );
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
@@ -4533,7 +4581,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                 systemInstruction,
                 responseMimeType: 'application/json',
               },
-            })) as Record<string, unknown>;
+            }, { budgetTracker: orionBudgetTracker, route: selectedRoute })) as Record<string, unknown>;
             if (Array.isArray(repaired.operacoesApp) && repaired.operacoesApp.length > 0) {
               const prevOps = Array.isArray(parsedRecord.operacoesApp)
                 ? parsedRecord.operacoesApp
