@@ -2,6 +2,7 @@ import type {
   GitHubPortfolioProfile,
   TavilyCleanSearchResult,
 } from './types';
+import { resolveGitHubToken, resolveTavilyApiKey } from './credentials';
 
 interface CachedGitHubEntry {
   profile: GitHubPortfolioProfile;
@@ -161,7 +162,8 @@ export async function fetchGitHubPortfolioWithCache(params: {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'MetaFoco-Orion-v2.3.0',
   };
-  const ghToken = process.env.GITHUB_TOKEN || process.env.GITHUB_OTA_TOKEN;
+  const ghToken =
+    resolveGitHubToken() || process.env.GITHUB_OTA_TOKEN?.trim() || '';
   if (ghToken) {
     headers.Authorization = `Bearer ${ghToken}`;
   }
@@ -318,7 +320,7 @@ export async function executeCleanTavilySearch(params: {
     n.toLowerCase()
   );
 
-  const apiKey = (process.env.TAVILY_API_KEY || '').trim();
+  const apiKey = resolveTavilyApiKey();
   const fetcher = params.fetchImpl || globalThis.fetch;
 
   let rawResults: Array<{ title: string; url: string; snippet: string }> = [];

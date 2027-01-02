@@ -9,6 +9,9 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
+import { resolveGitHubToken, resolveTavilyApiKey } from './server/orion/credentials';
+
+export { resolveGitHubToken, resolveTavilyApiKey };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -875,22 +878,6 @@ async function runExaSearch(
     items.push(candidate);
   }
   return { ok: true, results: items };
-}
-
-/**
- * INT-04: accept both legacy and vault-aligned env names for the Tavily key.
- * Values are never logged or returned; only presence is used by the caller.
- */
-export function resolveTavilyApiKey(env: NodeJS.ProcessEnv = process.env): string {
-  return env.TAVILY_API_KEY?.trim() || env.TAVILY_INTEGRATION_API_KEY?.trim() || '';
-}
-
-/**
- * INT-05: accept both legacy and vault-aligned env names for the GitHub token.
- * Values are never logged or returned; only presence is used by the caller.
- */
-export function resolveGitHubToken(env: NodeJS.ProcessEnv = process.env): string {
-  return env.GITHUB_TOKEN?.trim() || env.GITHUB_INTEGRATION_TOKEN?.trim() || '';
 }
 
 export async function runFreeWebSearchWithStatus(
