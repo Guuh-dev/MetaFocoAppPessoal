@@ -20,7 +20,9 @@ Se algum worktree receber commits posteriores, o diff desde o HEAD acima deve se
 
 > **Atualização Fase 4 (reauditoria):** HEADs reauditados — Forge `93dee2c`, Atlas `c094f3a`, Relay `3b6f132` (`main` segue `ff60bb9`). A seção 7 traz o status daquela rodada e o achado `R4-QA-01`.
 >
-> **Atualização Fase 6 (veredito final):** HEADs confirmados — Forge `d05baae`, Atlas `88938ac`, Relay `3b6f132` (`main` segue `ff60bb9`). A **seção 8 é o veredito vigente**; as seções 1–7 permanecem como registro histórico das fases anteriores.
+> **Atualização Fase 6 (histórico):** HEADs daquela rodada — Forge `d05baae`, Atlas `88938ac`, Relay `3b6f132` (`main` segue `ff60bb9`). A seção 8 registra o veredito da Fase 6.
+>
+> **Atualização Fase 7 / §9 (veredito final vigente):** HEADs confirmados — **Forge `c004800`** (7 commits desde `d05baae`), **Atlas `88938ac`** (inalterado), **Relay `3b6f132`** (inalterado); `main` segue `ff60bb9`. A **seção 9 é o veredito vigente**; as seções 1–8 permanecem como registro histórico.
 
 ---
 
@@ -335,3 +337,60 @@ Com esses itens fechados e os gates verdes, P6, P7 e o app podem migrar para **A
 - [ ] **Baixas e gates:** tratar ou registrar aceite de `R4-SEC-06/12/16/17/18/19`; endurecer CSP (`'unsafe-inline'`/`ws://localhost` fora de produção) quando possível; rodar no CI `lint`, `test:v3`, `test:contracts` (81/81), `test:security`, `security:secrets`, `release:check` e `build:prod`.
 
 Com esses itens fechados e os gates verdes, P6, P7 e o app podem migrar para **APROVADO**.
+
+---
+
+## 9. Fase 7 — Veredito final pós-fechamento
+
+- **Data:** 2026-01-02
+- **Escopo do Sentinel:** somente `tests/security/` (nenhuma edição em `src/`, `server/` ou `android/`; `main` intocada em `ff60bb9`).
+- **HEADs confirmados:** **Forge `c004800`** (7 commits desde `d05baae`: `528b1e8`, `31c5bc6`, `39d6c12`, `a4bfc9b`, `a40f96f`, `ec6d526`, `c004800`), **Atlas `88938ac`** (inalterado), **Relay `3b6f132`** (inalterado). Todos os worktrees limpos; autoria dos 7 commits exclusiva `Guuh-dev <guzinpro1137@gmail.com>`; zero `Co-authored-by`; zero diff em `android/` nos 4 worktrees; Atlas sem diff em `server/`/`server.ts`.
+
+### 9.1 Verificação independente dos 7 commits do Forge
+
+| Item (commit) | Status | Evidência e observações |
+| --- | --- | --- |
+| **P7-BYP-05** (`528b1e8`, Alto) | **CORRIGIDO** | `budgetTracker.ts`: outbox local (`pendingWrites`) retém cada delta até o adaptador confirmar; `drainPendingWrites()` processa em ordem e remove só após sucesso; `verifyPersistedCatchUp()` só limpa `lastPersistenceError`/`persistenceDegraded` quando `loadDay()` confirma `persisted >= memória` em prompt/output/cached/requests e a fila está vazia; `persistedReachedMemory()`; re-sync periódico de instâncias saudáveis via `resyncIntervalMs` (default 30 s); `pendingPersistenceWrites` exposto no snapshot. `v3Schema.ts:506-550`: `recordDailyTokenUsage` grava as duas tabelas (`orion_token_usage_daily` e `_tier`) em transação `BEGIN`/`COMMIT`/`ROLLBACK`/`release()`. **Probe independente (mesmo da Fase 6, adaptado):** 1) `t1.hydrate()` → 50.000, `degraded=false`, `pending=0`; 2) `recordUsage(40.000)` com escrita falhando + `flushPendingPersistence()` → memória **90.000**, `degraded=true`, `pending=1`, erro `db write unavailable [REDACTED]`, persistido 50.000; 3) `hydrate(force)` com escrita ainda falhando → memória 90.000, **`degraded=true`, `pending=1`** (NÃO limpa), persistido 50.000; 4) nova instância durante a indisponibilidade hidrata 50.000 (esperado: a outbox é local ao processo); 5) escrita volta + `flush` → memória 90.000, **`degraded=false`, `pending=0`, `err=null`, persistido 90.000**; 6) **nova instância hidrata 90.000** (não 50.000); 7-9) `t3` saudável: +10 s ainda 90.000 (dentro do intervalo), +31 s re-sincroniza para **91.000** após escrita de 1.000 da `t2` cujo flush concluiu; 10) pool falso com falha na 2ª tabela → sequência `BEGIN, INSERT, INSERT, ROLLBACK, RELEASE` e erro propagado; 11) sucesso → `BEGIN, INSERT, INSERT, COMMIT, RELEASE`. Teste novo `orionBudgetPersistenceDegradedP7.test.ts:254,311` cobre o cenário 50k+40k=90k e o re-sync multi-instância. **Limite inerente registrado:** a outbox é em memória do processo; um crash/restart do processo **antes** de qualquer flush bem-sucedido perde o delta pendente (persistência durável da outbox não foi implementada), e instâncias saudáveis durante indisponibilidade do banco não têm como sinalizar `degraded` — mitigado pelo re-sync de 30 s quando o banco volta. Não é bloqueante para o critério da matriz (adaptador rejeita → retry → nova instância correta), que passou. |
+| **P6-DB-02** (`31c5bc6`, Médio) | **CORRIGIDO** | `memoryStore.ts`: `resolveMemorySearchCandidateLimit(limit) = min(1000, max(limit*10, 100))` aplicado aos dois drivers; `selectMemorySearchCandidates()` compartilhada filtra escopo/status/kind/expiração, calcula similaridade de cosseno, ordena por similaridade desc → `updated_at` desc → `id` asc (sem embedding por último, equivalente a `NULLS LAST`) e corta no teto antes do ranking léxico/temporal. No pgvector a query usa `ORDER BY embedding <=> $q::vector NULLS LAST, updated_at DESC, id ASC LIMIT $candidateLimit` com os mesmos filtros. Novo teste de contrato `tests/unit/orionMemoryParityP6.test.ts` (2 testes) roda a mesma bateria nos dois drivers com pool fake fiel (parse de literal vetorial, distância de cosseno, `NULLS LAST`, tie-breaks, filtros, linha expirada/inativa e 1005 registros para provar o teto e o top candidato inserido por último) e compara ids/scores; **passou**. Ressalva Baixa: o tie-break do in-memory usa `localeCompare` enquanto o SQL usa collation do banco (pode divergir para ids com maiúsculas/acentos; ids gerados são hex minúsculos), e o fake reimplementa o `ORDER BY` em vez de executar pgvector real. |
+| **R4-SEC-06** (`39d6c12`, Baixa) | **CORRIGIDO** | `InMemoryOrionMemoryStore` usa `readBucket()` (somente leitura) em `get/list/search/delete/count`; `bucket()` (criador) só permanece no write path (`upsert`). Teste `tests/unit/orionMemoryReadBucketsR4Sec06.test.ts` verifica `buckets.size === 0` após todas as operações de leitura/delete/count — passou. |
+| **R4-SEC-14 residual** (`a4bfc9b`, Baixa) | **CORRIGIDO** | `buildMainHtmlContentSecurityPolicy(env)` em `server.ts`: `ws://localhost:*` e `ws://127.0.0.1:*` só entram em `connect-src` quando `env.NODE_ENV !== 'production'`; middleware global usa a política computada. Teste `securityHeadersR4Sec14.test.ts`: produção (`/healthz`, `/`, `/api/health`) sem `ws://localhost`/`ws://127.0.0.1`; desenvolvimento mantém as origens para HMR. Permanece apenas a ressalva Baixa de `'unsafe-inline'` em `script-src`/`style-src` e a allowlist ampla de Firebase/Google. |
+| **R4-SEC-16** (`a40f96f`, Baixa) | **CORRIGIDO** | `GET /api/backups/metadata` e `POST /api/backups/metadata` em `server.ts:2339-2385` usam `resolveAuthenticatedOrionAccountId()` (deriva de `META_AUTH_MODE`/owner/api key configurada) e retornam 503 se indisponível; `accountId` de query/body é ignorado. Teste HTTP `backupRecoveryP5.test.ts` (P5 #14 / R4-SEC-16): sem auth → 401; `POST` com `accountId: acct_http_a` grava `api:<24 hex>`; `GET ?accountId=acct_http_b` continua retornando apenas o backup do principal; `DELETE` funciona. Observação pré-existente (não introduzida aqui, não bloqueante para app single-owner): `POST /:id/verify` e `DELETE /:id` operam por id sem filtro de `accountId` (protegidos por auth; em modo single-owner o escopo é único). |
+| **R4-SEC-18** (`ec6d526`, Baixa) | **CORRIGIDO** | Log `v3_postgres_init_failed` agora usa `sanitizeErrorForLog(err.message)` (redige `?key=`/`&key=` e chaves `AIza...`, remove quebras de linha, limita a 320 chars). |
+| **R4-SEC-19** (`c004800`, Baixa) | **CORRIGIDO** | `isAllowedGitHubReleaseAssetUrl()` valida `https:`, ausência de credenciais na URL e `origin` exato `https://api.github.com` ou `https://github.com` antes do `fetch` do asset; rejeição retorna 502 sem chamar o host. Teste `tests/security/otaReleaseAssetUrlR4Sec19.test.ts` (2 testes): URL maliciosa não recebe o Bearer; URL allowlist recebe o token. |
+
+### 9.2 Suítes e evidências executadas na Fase 7
+
+| Verificação | Resultado |
+| --- | --- |
+| Forge `c004800`: `npm run lint` (`tsc --noEmit`) | **exit 0, 0 erros** |
+| Forge `c004800`: `tests/unit/orion*.test.ts` + `integrationEnvAliases` + `v3RuntimePostgres` + `v3Routes` + `proactivityExecutor` + `v3Persistence` + `backupRecoveryP5` + `tests/security/*.test.ts` | **103 pass / 0 fail / 0 todo** |
+| Forge `c004800`: `npm run test:contracts` | **81 pass / 0 fail** |
+| Probe independente P7-BYP-05 (outbox + `hydrate(force)` + flush + nova instância + re-sync multi-instância + transação) | **Aprovado:** 90.000 em memória, `degraded=true` sob falha, nova instância hidrata 90.000 após recuperação, re-sync 91.000, `ROLLBACK`/`COMMIT` corretos |
+| Atlas `88938ac` (inalterado; cópia `git archive HEAD` + `node_modules` do Forge): `tsc --noEmit` | **exit 0, 0 erros** |
+| Atlas `88938ac`: `externalUrlSafety.test.ts` + `orionIntelligenceUi.test.ts` | **8/8 pass** |
+| Relay `3b6f132`: `node tests/evals/run_p6_p7_evals.mjs` (offline) | **37/37 pass** (`orion-p6-p7-deterministic v1.1.0`) |
+| Relay `3b6f132`: `run_p6_p7_evals_live_modules.ts` contra Forge `c004800` | **22/22 pass** |
+| `node scripts/scan-secrets.mjs` nos 4 worktrees (Sentinel, Forge, Atlas, Relay) | **0 vazamentos** em todos |
+| Git: HEADs, árvore limpa, autoria e escopo | Forge `c004800`, Atlas `88938ac`, Relay `3b6f132`, Sentinel `bb5c92d`; 7/7 commits `Guuh-dev <guzinpro1137@gmail.com>`; **0 `Co-authored-by`**; **0 diff em `android/`** nos 4; Atlas sem diff em `server/` |
+
+**Não executado / limites:** sem PostgreSQL/pgvector real (teste de paridade usa pool fake fiel) e sem chamadas pagas de API; `build:prod`, Chromium, suíte completa do Atlas e `test:v3`/`release:check` completos continuam pendentes de CI. R4-SEC-12 (rate limit WhatsApp em memória) e R4-SEC-17 (`Dockerfile` com `npm install` sem lockfile) não foram alterados nesta rodada.
+
+### 9.3 Veredito final vigente — Fase 7
+
+| Alvo | Veredito | Fundamento |
+| --- | --- | --- |
+| **P6 — backend (Forge `c004800`)** | **APROVADO COM RESSALVAS** | Todos os critérios Bloqueante/Alta/Média aprovados: `P6-DB-02` corrigido com paridade de candidatos, ordenação determinística e teste de contrato nos dois drivers; `R4-SEC-06` corrigido. Ressalvas apenas Baixas/informativas: `R4-SEC-10` (informativo, sem embeddings externos/write path), tie-break `localeCompare` vs collation SQL e fake pool no lugar de pgvector real. |
+| **P6 — UI (Atlas `88938ac`)** | **APROVADO** | Inalterado desde a Fase 6; `tsc` 0 erros e 8/8 testes reexecutados nesta fase. `R4-QA-01` corrigido. |
+| **P7 — backend (Forge `c004800`)** | **APROVADO** | `P7-BYP-05` corrigido e comprovado por probe independente (outbox, reconciliação, transação atômica, re-sync multi-instância, nova instância 90.000). Demais critérios P7 (BYP-01, BUD-05, CST-06, EVL-02, fallback, tokens/cache) já aprovados. Limite documentado: outbox em memória do processo (crash antes do flush perde o delta pendente). |
+| **P7 — UI (Atlas `88938ac`)** | **APROVADO** | Inalterado; `P7-CST-06` e testes P7 passam. |
+| **Relay (evals, `3b6f132`)** | **APROVADO** | 37/37 offline, 22/22 módulos reais contra `c004800`, escopo `tests/evals/`, 0 vazamentos. |
+| **App (`ff60bb9` + Rodada 4)** | **REPROVADO para release (estrito)** — **único Médio restante é pré-existente** | Pela regra da matriz (qualquer Médio aberto ⇒ REPROVADO), o app ainda não fecha release por **`R4-SEC-15` (Médio, pré-existente, fora do escopo do Forge nesta rodada)** — o cliente ainda envia chave de API configurável (`Authorization`/`X-META-API-Key` em `apiClient.ts:277-287`) em vez de usar prioritariamente `owner_session` (cookie HttpOnly); o servidor já suporta `owner_session` e não há chave estática embutida em `src/`. Os bloqueios da Rodada 4 foram todos fechados: `P7-BYP-05`, `P6-DB-02`, `R4-SEC-06/14 residual/16/18/19`; **a entrega da Rodada 4 (P6+P7) está aprovada**. Baixas restantes: `R4-SEC-12` (rate limit WhatsApp em memória) e `R4-SEC-17` (`Dockerfile` sem lockfile). Gates não executados localmente: PostgreSQL/pgvector real, `build:prod`, Chromium nos 5 temas, `test:v3`/`release:check` no CI. Sem segredo exposto, bypass de autenticação ou vazamento cruzado conhecido em aberto. |
+
+### 9.4 Pendências restantes (não bloqueiam P6/P7)
+
+- [ ] **App — R4-SEC-15 (Médio, pré-existente):** preferir `owner_session` (HttpOnly) no cliente e restringir o uso de chave estática a fluxos máquina-a-máquina.
+- [ ] **Baixas:** `R4-SEC-12` (mover rate limit WhatsApp para storage compartilhado), `R4-SEC-17` (usar lockfile no `Dockerfile`), endurecer CSP (`'unsafe-inline'`/allowlist) quando viável; `verify`/`delete` de backups por id (observação pré-existente).
+- [ ] **CI:** rodar `lint`, `test:v3`, `test:contracts`, `test:security`, `security:secrets`, `release:check`, `build:prod` e validação com PostgreSQL/pgvector real + Chromium.
+- [ ] **Forge (opcional):** persistir a outbox de tokens em storage durável se crash durante outage do banco precisar ser coberto.
+
+**Conclusão:** P6 backend, P6 UI, P7 backend, P7 UI e Relay estão **aprovados** (P6 backend com ressalvas apenas Baixas/informativas). A **Rodada 4 (P6+P7) está aprovada** e pronta para PR/CI após aprovação do owner. O **App** continua **REPROVADO para release no critério estrito**, exclusivamente pelo `R4-SEC-15` (Médio pré-existente, cliente → `owner_session`) e pelas Baixas/gates de CI listados; nenhum push/merge/deploy foi feito.
