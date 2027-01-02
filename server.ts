@@ -644,9 +644,17 @@ import {
 } from './server/middleware/security';
 import {
   OrionBudgetTracker,
+  buildOrionBudgetFlatView,
   createPostgresOrionBudgetAdapter,
 } from './server/orion/budgetTracker';
 import { getOrionRoutingPolicy } from './server/orion/router';
+import {
+  createOrionMemoryStore,
+  deriveOrionAccountId,
+  type OrionMemoryKind,
+  type OrionMemoryRecord,
+  type OrionMemoryStore,
+} from './server/orion/memoryStore';
 import { createPostgresMcpDedupAdapter } from './server/mcp/dedup';
 import {
   type AutomationRule,
@@ -1672,6 +1680,58 @@ export interface CreateMetaAppOptions {
   mcpApprovalTtlMs?: number;
   ownerSessionStore?: OwnerSessionStore;
   verifyOwnerIdentity?: VerifyOwnerIdentity;
+  orionMemoryStore?: OrionMemoryStore;
+}
+
+type OrionMemoryLayer = 'semantic' | 'episodic' | 'procedural';
+
+const ORION_MEMORY_LAYERS: readonly OrionMemoryLayer[] = ['semantic', 'episodic', 'procedural'];
+const ORION_MEMORY_CATEGORIES = new Set(['rotina', 'objetivo', 'preferencia', 'estudo', 'restricao']);
+const ORION_LAYER_KINDS: Record<OrionMemoryLayer, readonly OrionMemoryKind[]> = {
+  semantic: ['fact', 'preference', 'decision'],
+  episodic: ['event'],
+  procedural: ['note'],
+};
+
+function orionMemoryLayerForKind(kind: OrionMemoryKind): OrionMemoryLayer {
+  if (kind === 'event') return 'episodic';
+  if (kind === 'note') return 'procedural';
+  return 'semantic';
+}
+
+function orionMemoryCategoryForRecord(record: OrionMemoryRecord): string {
+  const fromMetadata = record.metadata?.category;
+  if (typeof fromMetadata === 'string' && ORION_MEMORY_CATEGORIES.has(fromMetadata)) {
+    return fromMetadata;
+  }
+  if (record.kind === 'preference') return 'preferencia';
+  if (record.kind === 'decision') return 'objetivo';
+  if (record.kind === 'event') return 'rotina';
+  if (record.kind === 'note') return 'estudo';
+  return 'rotina';
+}
+
+/**
+ * Whitelisted DTO for the read-only memory API: never exposes embeddings, raw metadata,
+ * account scopes, or provider internals.
+ */
+function toOrionMemoryDto(record: OrionMemoryRecord, relevanceScore?: number) {
+  return {
+    id: record.id,
+    content: record.content,
+    category: orionMemoryCategoryForRecord(record),
+    layer: orionMemoryLayerForKind(record.kind),
+    projectId: record.projectId,
+    source: record.source === 'usuario' ? 'usuario' : 'orion',
+    ...(typeof relevanceScore === 'number' && Number.isFinite(relevanceScore)
+      ? { relevanceScore: Math.min(1, Math.max(0, Number(relevanceScore.toFixed(4)))) }
+      : {}),
+    contradictionDetected:
+      record.status === 'superseded' || record.metadata?.contradictionDetected === true,
+    supersededBy: record.supersededBy,
+    createdAt: new Date(record.createdAtMs).toISOString(),
+    updatedAt: new Date(record.updatedAtMs).toISOString(),
+  };
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -1761,6 +1821,26 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
   }
 
+  // P6: Orion semantic/temporal memory store (pgvector when v3 Postgres is healthy,
+  // deterministic in-memory fallback otherwise). Injectable for isolation tests.
+  const orionMemoryStore: OrionMemoryStore =
+    options.orionMemoryStore ??
+    createOrionMemoryStore({
+      pool: v3StorageMode === 'postgres' && v3Repo ? v3Repo.getPool() : null,
+    });
+
+  const resolveAuthenticatedOrionAccountId = (): string | null => {
+    try {
+      return deriveOrionAccountId({
+        authMode: env.META_AUTH_MODE === 'owner_session' ? 'owner_session' : 'api_key',
+        ownerSubject: env.META_OWNER_GOOGLE_SUB,
+        apiKey: getConfiguredApiKey(env),
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
       ok: true,
@@ -1813,7 +1893,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     const budget = await orionBudgetTracker.hydrate();
     res.json({
       ok: true,
-      budget,
+      // Additive flat fields for the P7 router/status UI; all legacy fields remain intact.
+      budget: { ...budget, ...buildOrionBudgetFlatView(budget) },
       costEstimate: budget.cost,
       storage: v3StorageMode,
       privacy: {
@@ -1824,6 +1905,143 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     });
   });
 
+  // P6: Read-only semantic/temporal memories scoped to the authenticated account and project.
+  app.get('/api/orion/memories', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const accountId = resolveAuthenticatedOrionAccountId();
+    if (!accountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
+
+    const rawProjectId = req.query.projectId;
+    if (rawProjectId !== undefined && typeof rawProjectId !== 'string') {
+      res.status(400).json({ ok: false, error: 'projectId inválido.' });
+      return;
+    }
+    // No project selected -> dedicated "general" bucket; never an unscoped/cross-project query.
+    const projectId = (typeof rawProjectId === 'string' ? rawProjectId.trim() : '') || 'general';
+    if (projectId.length > 128) {
+      res.status(400).json({ ok: false, error: 'projectId inválido.' });
+      return;
+    }
+
+    const rawLayer = req.query.layer;
+    if (rawLayer !== undefined && typeof rawLayer !== 'string') {
+      res.status(400).json({ ok: false, error: 'layer inválido.' });
+      return;
+    }
+    let layer: OrionMemoryLayer | undefined;
+    if (typeof rawLayer === 'string') {
+      const candidate = rawLayer.trim().toLowerCase() as OrionMemoryLayer;
+      if (!ORION_MEMORY_LAYERS.includes(candidate)) {
+        res.status(400).json({ ok: false, error: 'layer inválido. Use semantic, episodic ou procedural.' });
+        return;
+      }
+      layer = candidate;
+    }
+
+    // Accept both `q` (frontend contract) and `query` (documented alias).
+    const rawQuery = req.query.q !== undefined ? req.query.q : req.query.query;
+    if (rawQuery !== undefined && typeof rawQuery !== 'string') {
+      res.status(400).json({ ok: false, error: 'query inválido.' });
+      return;
+    }
+    const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+    if (query.length > 500) {
+      res.status(400).json({ ok: false, error: 'query excede o limite de 500 caracteres.' });
+      return;
+    }
+
+    const rawLimit = req.query.limit;
+    let limit = 50;
+    if (rawLimit !== undefined) {
+      if (typeof rawLimit !== 'string' || !/^\d{1,3}$/.test(rawLimit.trim())) {
+        res.status(400).json({ ok: false, error: 'limit inválido. Use um inteiro entre 1 e 100.' });
+        return;
+      }
+      limit = Number(rawLimit.trim());
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        res.status(400).json({ ok: false, error: 'limit inválido. Use um inteiro entre 1 e 100.' });
+        return;
+      }
+    }
+
+    const nowMs = options.nowFn ? options.nowFn() : Date.now();
+    const kinds: Array<OrionMemoryKind | undefined> = layer ? [...ORION_LAYER_KINDS[layer]] : [undefined];
+
+    try {
+      if (query) {
+        const mergedHits: Array<{ record: OrionMemoryRecord; score: number }> = [];
+        for (const kind of kinds) {
+          const hits = await orionMemoryStore.search({
+            accountId,
+            projectId,
+            query,
+            nowMs,
+            limit,
+            ...(kind ? { kind } : {}),
+          });
+          for (const hit of hits) {
+            mergedHits.push({ record: hit.memory, score: hit.score });
+          }
+        }
+        mergedHits.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          const timeDiff = (b.record.updatedAtMs || b.record.createdAtMs) - (a.record.updatedAtMs || a.record.createdAtMs);
+          return timeDiff !== 0 ? timeDiff : a.record.id.localeCompare(b.record.id);
+        });
+        const memories = mergedHits
+          .filter(({ record }) => record.expiresAtMs === null || record.expiresAtMs > nowMs)
+          .slice(0, limit)
+          .map(({ record, score }) => toOrionMemoryDto(record, score));
+        res.json({
+          ok: true,
+          storage: orionMemoryStore.driver === 'pgvector' ? 'pgvector' : 'memory',
+          projectId,
+          layer: layer ?? null,
+          memories,
+        });
+        return;
+      }
+
+      const mergedItems: OrionMemoryRecord[] = [];
+      for (const kind of kinds) {
+        const items = await orionMemoryStore.list({
+          accountId,
+          projectId,
+          status: 'active',
+          limit,
+          ...(kind ? { kind } : {}),
+        });
+        mergedItems.push(...items);
+      }
+      mergedItems.sort((a, b) => {
+        const timeDiff = (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs);
+        return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+      });
+      const memories = mergedItems
+        .filter((record) => record.expiresAtMs === null || record.expiresAtMs > nowMs)
+        .slice(0, limit)
+        .map((record) => toOrionMemoryDto(record));
+      res.json({
+        ok: true,
+        storage: orionMemoryStore.driver === 'pgvector' ? 'pgvector' : 'memory',
+        projectId,
+        layer: layer ?? null,
+        memories,
+      });
+    } catch (err) {
+      // Never leak SQL/driver diagnostics through the API response.
+      console.error(
+        formatStructuredLog('error', 'orion_memories_read_failed', {
+          error: err instanceof Error ? err.name : 'unknown_error',
+        }),
+      );
+      res.status(503).json({ ok: false, error: 'Memória semântica temporariamente indisponível.' });
+    }
+  });
+
   // P7: Read-only router/cost/cache telemetry (estimates only; never mutates budget).
   app.get('/api/orion/routing', async (_req, res) => {
     const billingTier = env.GEMINI_BILLING_TIER === 'paid' ? 'paid' : 'free';
@@ -1831,7 +2049,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({
       ok: true,
       routing: getOrionRoutingPolicy(),
-      budget,
+      budget: { ...budget, ...buildOrionBudgetFlatView(budget) },
       costEstimate: budget.cost,
       storage: v3StorageMode,
       privacy: {

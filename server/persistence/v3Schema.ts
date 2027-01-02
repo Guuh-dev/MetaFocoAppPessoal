@@ -349,6 +349,11 @@ export class V3PostgresRepository {
     return this.schemaVersion;
   }
 
+  /** Exposes the underlying pool so pgvector stores can share the same connection pool. */
+  public getPool(): PgPoolLike {
+    return this.pool;
+  }
+
   public async ping(): Promise<boolean> {
     try {
       await withNeonRetry(() => this.pool.query('SELECT 1 AS ok'));

@@ -913,3 +913,25 @@ export function createOrionMemoryStore(options?: {
     ? new PgVectorOrionMemoryStore(options.pool)
     : new InMemoryOrionMemoryStore();
 }
+
+/**
+ * Derives the server-side account scope from already-authenticated credentials.
+ * Client-supplied account identifiers are never accepted; the result is a stable,
+ * non-reversible scope key (never the raw key/subject) used for memory isolation.
+ */
+export function deriveOrionAccountId(params: {
+  authMode: 'owner_session' | 'api_key' | string;
+  ownerSubject?: string;
+  apiKey?: string;
+}): string {
+  if (params.authMode === 'owner_session') {
+    const subject = String(params.ownerSubject ?? '').trim();
+    if (!subject) throw new Error('orion_memory_missing_owner_identity');
+    const digest = crypto.createHash('sha256').update(`owner:${subject}`).digest('hex').slice(0, 24);
+    return `owner:${digest}`;
+  }
+  const apiKey = String(params.apiKey ?? '').trim();
+  if (!apiKey) throw new Error('orion_memory_missing_api_identity');
+  const digest = crypto.createHash('sha256').update(`api:${apiKey}`).digest('hex').slice(0, 24);
+  return `api:${digest}`;
+}

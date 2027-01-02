@@ -498,3 +498,63 @@ export class OrionBudgetTracker {
 export function buildOrionCostCacheReport(snapshot: BudgetSnapshot): OrionCostCacheReport {
   return snapshot.cost;
 }
+
+export interface OrionTierBreakdownFlat {
+  requests: number;
+  tokens: number;
+  estimatedCostUsd: number;
+}
+
+/**
+ * Flat, additive fields consumed by the privacy/router status UI on top of `/api/orion/budget`.
+ * All values are derived from the budget snapshot (no hidden state, no mutations).
+ */
+export interface OrionBudgetFlatView {
+  desiredTier: ModelTier;
+  activeTier: ModelTier;
+  budgetDowngraded: boolean;
+  downgradeReason?: string;
+  cacheHitRate: number;
+  cachedTokens: number;
+  estimatedCostUsd: number;
+  tierBreakdown: Record<ModelTier, OrionTierBreakdownFlat>;
+}
+
+export function buildOrionBudgetFlatView(snapshot: BudgetSnapshot): OrionBudgetFlatView {
+  const desiredTier: ModelTier = 'deep';
+  const activeTier: ModelTier = snapshot.recommendedTier ?? desiredTier;
+  const budgetDowngraded = activeTier !== desiredTier;
+  const ratio = snapshot.utilizationRatio;
+
+  let downgradeReason: string | undefined;
+  if (budgetDowngraded) {
+    if (activeTier === 'fallback') {
+      downgradeReason = 'Orçamento diário esgotado: modo econômico (fallback) ativado.';
+    } else if (activeTier === 'fast') {
+      downgradeReason = `Orçamento em ${(ratio * 100).toFixed(0)}% (limite 85%): roteamento rebaixado para Fast.`;
+    } else {
+      downgradeReason = `Orçamento em ${(ratio * 100).toFixed(0)}% (limite 65%): roteamento rebaixado para Balanced.`;
+    }
+  }
+
+  const tierBreakdown = {} as Record<ModelTier, OrionTierBreakdownFlat>;
+  for (const tier of ORION_MODEL_TIERS) {
+    const tierUsage = snapshot.byTier[tier];
+    tierBreakdown[tier] = {
+      requests: tierUsage?.requests ?? 0,
+      tokens: (tierUsage?.promptTokens ?? 0) + (tierUsage?.outputTokens ?? 0),
+      estimatedCostUsd: tierUsage?.estimatedCostUsd ?? 0,
+    };
+  }
+
+  return {
+    desiredTier,
+    activeTier,
+    budgetDowngraded,
+    ...(downgradeReason ? { downgradeReason } : {}),
+    cacheHitRate: snapshot.cacheHitRate,
+    cachedTokens: snapshot.totalCachedTokens,
+    estimatedCostUsd: snapshot.totalEstimatedCostUsd,
+    tierBreakdown,
+  };
+}
