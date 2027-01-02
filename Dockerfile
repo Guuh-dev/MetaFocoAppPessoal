@@ -1,19 +1,19 @@
 # Stage 1: Build frontend (dist/) and bundle production server (server.mjs)
-FROM node:22-slim AS builder
+FROM oven/bun:1-slim AS builder
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY . .
-RUN npm run build:prod
+RUN bun run build && bun run build:server
 
 # Stage 2: Install production runtime dependencies only
-FROM node:22-slim AS prod-deps
+FROM oven/bun:1-slim AS prod-deps
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
 
 # Stage 3: Minimal non-root runtime image
 FROM node:22-slim AS runner
