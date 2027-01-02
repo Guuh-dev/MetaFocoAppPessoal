@@ -754,7 +754,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     value={state.profile.name}
                     onChange={(e) => onUpdateProfile({ name: e.target.value })}
                     placeholder="Como prefere ser chamado?"
-                    className="w-full min-h-[30px] bg-transparent text-[14.5px] outline-none"
+                    className="w-full min-h-[30px] rounded-[8px] bg-transparent text-[14.5px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </span>
@@ -1454,7 +1454,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   value={backendUrlInput}
                   onChange={(e) => setBackendUrlInput(e.target.value)}
                   placeholder="https://seu-app.onrender.com"
-                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
                     borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -1473,7 +1473,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   onChange={(e) => setApiKeyInput(e.target.value)}
                   placeholder="Opcional (legado, nativo ou M2M)"
                   autoComplete="off"
-                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none"
+                  className="w-full min-h-[40px] rounded-[12px] px-3 text-[13px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                   style={{
                     backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
                     borderColor: 'var(--glass-rim-side, var(--border-subtle))',
@@ -2040,7 +2040,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={win.start}
                         aria-label={`Início em ${DAY_NAMES_FULL[win.dayOfWeek]}`}
                         onChange={(e) => changeWindowTime(win.dayOfWeek, 'start', e.target.value)}
-                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none"
+                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                         style={{
                           backgroundColor: 'var(--bg-card-soft)',
                           borderColor: 'var(--border-subtle)',
@@ -2055,7 +2055,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                         value={win.end}
                         aria-label={`Fim em ${DAY_NAMES_FULL[win.dayOfWeek]}`}
                         onChange={(e) => changeWindowTime(win.dayOfWeek, 'end', e.target.value)}
-                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none"
+                        className="rounded-[10px] px-2 py-1 text-[12.5px] tabular-nums border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                         style={{
                           backgroundColor: 'var(--bg-card-soft)',
                           borderColor: 'var(--border-subtle)',

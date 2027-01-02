@@ -23,6 +23,7 @@ import {
   renderOfficialGoogleSignInButton,
 } from '../services/googleIdentityService';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
+import { isDarkResolvedTheme, resolveTheme } from '../utils/themeHelpers';
 import { OrionRouterStatusCard } from './OrionRouterStatusCard';
 
 export interface PrivacySessionSectionProps {
@@ -149,7 +150,7 @@ export const PrivacySessionSection: React.FC<PrivacySessionSectionProps> = ({
       try {
         const isDark =
           typeof document !== 'undefined' &&
-          document.documentElement.classList.contains('dark');
+          isDarkResolvedTheme(resolveTheme(document.documentElement.getAttribute('data-theme')));
         await renderOfficialGoogleSignInButton({
           container: gisContainerRef.current,
           clientId,

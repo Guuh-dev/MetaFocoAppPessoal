@@ -942,7 +942,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
               </button>
             </div>
 
-            <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-[11.5px] break-words" style={{ color: 'var(--text-secondary)' }}>
               Origem:{' '}
               <strong>
                 {restoreSource.type === 'stored'
@@ -951,7 +951,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
               </strong>
             </p>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 type="password"
                 value={unlockSecret}
@@ -959,7 +959,7 @@ export const BackupRecoverySection: React.FC<BackupRecoverySectionProps> = ({
                 placeholder="Senha ou Chave de Recuperação (META-...)"
                 autoComplete="off"
                 data-testid="backup-unlock-secret-input"
-                className="flex-1 min-h-[36px] rounded-[12px] px-3 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
+                className="flex-1 min-w-0 min-h-[36px] rounded-[12px] px-3 text-[12px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
                 style={{
                   backgroundColor: 'var(--bg-card-soft)',
                   borderColor: 'var(--border-subtle)',
