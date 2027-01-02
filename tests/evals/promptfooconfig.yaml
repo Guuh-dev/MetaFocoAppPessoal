@@ -1,0 +1,19 @@
+# Promptfoo-compatible configuration (ADR 0009)
+# Runs strictly in deterministic offline mode by default (zero paid API calls).
+description: "META 3.0 Round 4 — P6 (Orion Intelligence) & P7 (Model Router & Budget) Evals"
+
+providers:
+  - id: "exec:node tests/evals/run_p6_p7_evals.mjs --json"
+    label: "orion-p6-p7-deterministic"
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: |
+        const parsed = JSON.parse(output);
+        return parsed.totalPassed === parsed.totalCases && parsed.failed.length === 0;
+
+tests:
+  - description: "P6 project isolation, temporal decay/contradiction, P7 routing/budget degradation, OWASP LLM01 & LLM03"
+    vars:
+      suite: "orion-p6-p7-deterministic"
