@@ -215,35 +215,37 @@ export const OrionRouterStatusCard: React.FC<OrionRouterStatusCardProps> = ({ bu
       </div>
 
       {/* Compact telemetry row */}
-      <div className="grid grid-cols-3 gap-2 pt-0.5 text-center">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-0.5 text-center">
         <div
-          className="rounded-[10px] py-1.5 px-1 border"
+          className="rounded-[10px] py-1.5 px-1 border min-w-0"
           style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
         >
-          <p className="text-[12.5px] font-semibold tabular-nums">
-            {budget.requestsCount.toLocaleString('pt-BR')}
+          <p className="text-[11.5px] sm:text-[12.5px] font-semibold tabular-nums truncate">
+            {(budget.requestsCount ?? 0).toLocaleString('pt-BR')}
           </p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
             Chamadas
           </p>
         </div>
         <div
-          className="rounded-[10px] py-1.5 px-1 border"
+          className="rounded-[10px] py-1.5 px-1 border min-w-0"
           style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
         >
-          <p className="text-[12.5px] font-semibold tabular-nums">
+          <p className="text-[11.5px] sm:text-[12.5px] font-semibold tabular-nums truncate">
             {derived.cacheHitPct !== null ? `${derived.cacheHitPct}%` : '—'}
           </p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
             Cache hit
           </p>
         </div>
         <div
-          className="rounded-[10px] py-1.5 px-1 border"
+          className="rounded-[10px] py-1.5 px-1 border min-w-0"
           style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
         >
-          <p className="text-[12.5px] font-semibold tabular-nums">{derived.estimatedCostLabel}</p>
-          <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-[11.5px] sm:text-[12.5px] font-semibold tabular-nums truncate">
+            {derived.estimatedCostLabel}
+          </p>
+          <p className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
             Custo est.
           </p>
         </div>

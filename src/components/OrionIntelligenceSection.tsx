@@ -346,10 +346,10 @@ export const OrionIntelligenceSection: React.FC<OrionIntelligenceSectionProps> =
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar memória por assunto, projeto ou categoria..."
             aria-label="Buscar memórias do Orion"
-            className="w-full min-h-[38px] rounded-[12px] pl-9 pr-8 text-[12.5px] border outline-none"
+            className="w-full min-h-[38px] rounded-[12px] pl-9 pr-8 text-[12.5px] border outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-card)]"
             style={{
-              backgroundColor: 'var(--bg-card-soft)',
-              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--glass-surface-strong, var(--bg-card-soft))',
+              borderColor: 'var(--glass-rim-side, var(--border-subtle))',
               color: 'var(--text-primary)',
             }}
           />
@@ -378,8 +378,9 @@ export const OrionIntelligenceSection: React.FC<OrionIntelligenceSectionProps> =
               <button
                 key={proj.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setProjectFilter(proj.id)}
-                className="min-h-[32px] px-2.5 rounded-full text-[11.5px] font-medium border transition-colors"
+                className="min-h-[32px] max-w-full truncate px-2.5 rounded-full text-[11.5px] font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 style={{
                   backgroundColor: active ? 'var(--bg-hero)' : 'var(--bg-card-soft)',
                   borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
@@ -400,8 +401,9 @@ export const OrionIntelligenceSection: React.FC<OrionIntelligenceSectionProps> =
               <button
                 key={layer}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setLayerFilter(layer)}
-                className="min-h-[30px] px-2.5 rounded-full text-[11px] font-medium border transition-colors"
+                className="min-h-[30px] px-2.5 rounded-full text-[11px] font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 style={{
                   backgroundColor: active ? 'var(--accent)' : 'transparent',
                   borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
@@ -478,7 +480,7 @@ export const OrionIntelligenceSection: React.FC<OrionIntelligenceSectionProps> =
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p
-                      className="text-[12.5px] leading-relaxed min-w-0"
+                      className="text-[12.5px] leading-relaxed min-w-0 break-words"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       {item.content}
@@ -488,7 +490,7 @@ export const OrionIntelligenceSection: React.FC<OrionIntelligenceSectionProps> =
                         type="button"
                         onClick={() => onDeleteMemory(item.id)}
                         aria-label="Excluir memória"
-                        className="shrink-0 p-1.5 rounded-full"
+                        className="shrink-0 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <Trash2 size={13} />
