@@ -616,7 +616,7 @@ test('P5 #11 & #12: Strict account isolation & recovery after service restart ov
   );
 });
 
-test('P5 #14: Authenticated HTTP /api/backups/metadata CRUD and account isolation', async () => {
+test('P5 #14 / R4-SEC-16: Authenticated HTTP /api/backups/metadata CRUD ignores client accountId', async () => {
   const prevApiKey = process.env.META_API_KEY;
   const prevAuthMode = process.env.META_AUTH_MODE;
   const prevDbUrl = process.env.META_OWNER_DATABASE_URL;
@@ -661,6 +661,12 @@ test('P5 #14: Authenticated HTTP /api/backups/metadata CRUD and account isolatio
       }),
     });
     assert.equal(postRes.status, 201);
+    const postBody = (await postRes.json()) as {
+      item: { accountId: string };
+    };
+    // R4-SEC-16: accountId comes from deriveOrionAccountId, not from the client payload.
+    assert.notEqual(postBody.item.accountId, 'acct_http_a');
+    assert.match(postBody.item.accountId, /^api:[a-f0-9]{24}$/);
 
     // Verify metadata
     const verifyRes = await fetch(`${baseUrl}/api/backups/metadata/bkp_http_1/verify`, {
@@ -670,18 +676,24 @@ test('P5 #14: Authenticated HTTP /api/backups/metadata CRUD and account isolatio
     });
     assert.equal(verifyRes.status, 200);
 
-    // List for acct_http_a sees it verified; acct_http_b sees empty list
+    // Query-string accountId is ignored; the authenticated principal sees its own backup.
     const listA = (await (
       await fetch(`${baseUrl}/api/backups/metadata?accountId=acct_http_a`, { headers })
-    ).json()) as { ok: boolean; r2Configured: boolean; backups: Array<{ id: string; integrityStatus: string }> };
+    ).json()) as {
+      ok: boolean;
+      r2Configured: boolean;
+      backups: Array<{ id: string; accountId: string; integrityStatus: string }>;
+    };
     assert.equal(listA.ok, true);
     assert.equal(listA.backups.length, 1);
     assert.equal(listA.backups[0]?.integrityStatus, 'verified');
+    assert.equal(listA.backups[0]?.accountId, postBody.item.accountId);
 
     const listB = (await (
       await fetch(`${baseUrl}/api/backups/metadata?accountId=acct_http_b`, { headers })
-    ).json()) as { ok: boolean; backups: unknown[] };
-    assert.equal(listB.backups.length, 0);
+    ).json()) as { ok: boolean; backups: Array<{ accountId: string }> };
+    assert.equal(listB.backups.length, 1, 'client accountId must not switch scope');
+    assert.equal(listB.backups[0]?.accountId, postBody.item.accountId);
 
     // Delete from acct_http_a
     const delRes = await fetch(`${baseUrl}/api/backups/metadata/bkp_http_1?accountId=acct_http_a`, {

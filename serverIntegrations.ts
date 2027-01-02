@@ -9,6 +9,10 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import QRCode from 'qrcode';
+import { resolveGitHubToken, resolveTavilyApiKey } from './server/orion/credentials';
+import { WHATSAPP_OUTBOUND_RATE_LIMIT_FILENAME } from './server/integrations/whatsappOutboundRateLimit';
+
+export { resolveGitHubToken, resolveTavilyApiKey };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +25,8 @@ export function clearWhatsAppAuthDir(dir: string = getWhatsAppAuthDir()): void {
   try {
     const entries = fs.readdirSync(dir);
     for (const entry of entries) {
+      // R4-SEC-12: logout/re-pairing must not reset the persisted outbound safety window.
+      if (entry === WHATSAPP_OUTBOUND_RATE_LIMIT_FILENAME) continue;
       try {
         fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
       } catch {
@@ -887,7 +893,7 @@ export async function runFreeWebSearchWithStatus(
   if (!cleanQuery) return { results: [], externalAvailable: true, timedOut: false, provider: 'none' };
   const limit = Math.max(1, Math.min(10, maxResults));
 
-  const tavilyKey = process.env.TAVILY_API_KEY?.trim() || '';
+  const tavilyKey = resolveTavilyApiKey();
   const exaKey = process.env.EXA_API_KEY?.trim() || '';
   const hasPremiumSearch = Boolean(tavilyKey || exaKey);
   const cacheKey = `${queries.join('||').toLocaleLowerCase()}|${limit}|${tavilyKey ? 't' : ''}${exaKey ? 'e' : ''}`;
@@ -1201,7 +1207,7 @@ export async function fetchGitHubPortfolioSummary(options?: {
 }): Promise<GitHubRepoSummary[]> {
   const username =
     options?.username?.trim() || process.env.GITHUB_USERNAME?.trim() || 'Guuh-dev';
-  const token = options?.token?.trim() || process.env.GITHUB_TOKEN?.trim() || '';
+  const token = options?.token?.trim() || resolveGitHubToken();
   const cacheKey = username.toLowerCase();
   const cached = githubPortfolioCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() && !options?.forceRevalidate) {

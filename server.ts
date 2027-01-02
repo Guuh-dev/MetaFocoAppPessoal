@@ -14,6 +14,7 @@ import {
   connectWhatsAppSocket,
   disconnectWhatsAppSocket,
   fetchGitHubPortfolioSummary,
+  getWhatsAppAuthDir,
   getWhatsAppMessages,
   getWhatsAppStatus,
   buildOrionSearchQueries,
@@ -80,6 +81,47 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const PRIMARY_MODEL = 'gemini-3.6-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+/**
+ * R4-SEC-14: main HTML shell CSP.
+ * Keeps the inline theme bootstrap and Tailwind/Vite styles working ('unsafe-inline'),
+ * while allowing Firebase Auth/Firestore and Google Identity Services endpoints.
+ * frame-ancestors/object-src/base-uri stay locked down.
+ */
+function buildMainHtmlContentSecurityPolicy(env: NodeJS.ProcessEnv): string {
+  const connectSrc = [
+    "'self'",
+    'https://*.googleapis.com',
+    'https://*.google.com',
+    'https://*.gstatic.com',
+    'https://*.firebaseio.com',
+    'wss://*.firebaseio.com',
+    'https://*.firebaseapp.com',
+    'https://*.web.app',
+    'https://api.github.com',
+    'https://api.tavily.com',
+  ];
+  // R4-SEC-14: localhost websockets are a dev/HMR convenience only; never allowed in production.
+  if (env.NODE_ENV !== 'production') {
+    connectSrc.push('ws://localhost:*', 'ws://127.0.0.1:*');
+  }
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://www.gstatic.com https://*.gstatic.com https://*.googleapis.com https://*.google.com https://*.firebaseapp.com https://*.firebaseio.com https://*.web.app",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com https://www.gstatic.com",
+    "font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: https:",
+    `connect-src ${connectSrc.join(' ')}`,
+    "frame-src 'self' https://accounts.google.com https://*.google.com https://*.firebaseapp.com https://*.firebaseio.com",
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
 const DEFAULT_THINKING_MODEL = 'gemini-4-hydrogen';
 const FAST_ATTEMPT_TIMEOUT_MS = 14_000;
 const THINKING_ATTEMPT_TIMEOUT_MS = 24_000;
@@ -431,9 +473,17 @@ function summarizeModelErrorCode(raw: string): string {
 export async function generateStructuredJsonWithTelemetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  options?: { route?: OrionModelRoute; apiKey?: string },
+  options?: { route?: OrionModelRoute; apiKey?: string; budgetTracker?: OrionBudgetTracker },
 ): Promise<{ data: T; telemetry: OrionModelExecutionMeta }> {
   const route = options?.route ?? 'fast';
+  const budgetTracker = options?.budgetTracker;
+  const desiredTier: ModelTier = route === 'thinking' ? 'deep' : 'fast';
+  // R4-SEC-01 / P7-BYP-01: every structured AI call (plan, weekly diagnostic, legacy chat)
+  // passes through the daily budget gate and records its token usage.
+  const budgetTier: ModelTier | null = budgetTracker
+    ? budgetTracker.getRecommendedTier(desiredTier)
+    : null;
+  const fallbackModel = (process.env.ORION_FALLBACK_MODEL || FALLBACK_MODEL).trim() || FALLBACK_MODEL;
   const attemptTimeoutMs =
     route === 'thinking' ? THINKING_ATTEMPT_TIMEOUT_MS : FAST_ATTEMPT_TIMEOUT_MS;
   const startedAt = Date.now();
@@ -441,13 +491,50 @@ export async function generateStructuredJsonWithTelemetry<T>(
     options?.apiKey || process.env.GEMINI_API_KEY,
   );
   const fullCandidates = resolveOrionModelCandidates(route, null);
-  const candidates = resolveOrionModelCandidates(route, availableModels);
+  let candidates = resolveOrionModelCandidates(route, availableModels);
+  if (budgetTier === 'fallback') {
+    candidates = [{ model: fallbackModel, thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
+  } else if (budgetTier === 'fast' && route === 'thinking') {
+    candidates = resolveOrionModelCandidates('fast', availableModels);
+    if (candidates.length === 0) {
+      candidates = [{ model: getOrionFastModel(), thinkingLevel: ThinkingLevel.MINIMAL, delayMs: 0 }];
+    }
+  }
   const skippedPrimary =
+    budgetTier !== 'fallback' &&
+    budgetTier !== 'fast' &&
     fullCandidates.length > 0 &&
     candidates.length > 0 &&
     fullCandidates[0].model !== candidates[0].model
       ? `${fullCandidates[0].model} indisponível`
       : undefined;
+
+  const recordStructuredUsage = (model: string, response: unknown): void => {
+    if (!budgetTracker) return;
+    const usage = (
+      response as {
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          cachedContentTokenCount?: number;
+        };
+      } | null
+    )?.usageMetadata;
+    const effectiveTier: ModelTier =
+      budgetTier === 'fallback' ||
+      model === fallbackModel ||
+      model === FALLBACK_MODEL ||
+      model === 'gemini-3.1-flash-lite'
+        ? 'fallback'
+        : budgetTier ?? desiredTier;
+    budgetTracker.recordUsage({
+      model,
+      tier: effectiveTier,
+      promptTokens: usage?.promptTokenCount ?? 0,
+      outputTokens: usage?.candidatesTokenCount ?? 0,
+      cachedTokens: usage?.cachedContentTokenCount ?? 0,
+    });
+  };
 
   const activeCandidates = candidates.filter((c) => !isModelInCooldown(c.model));
   const attempts = activeCandidates.length > 0 ? activeCandidates : candidates;
@@ -478,6 +565,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
         }),
         attemptTimeoutMs,
       );
+      recordStructuredUsage(model, response);
       return {
         data: parseJsonSafely<T>(response.text ?? ''),
         telemetry: {
@@ -519,6 +607,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
             }),
             attemptTimeoutMs,
           );
+          recordStructuredUsage(model, fallbackResponse);
           return {
             data: parseJsonSafely<T>(fallbackResponse.text ?? ''),
             telemetry: {
@@ -563,7 +652,7 @@ export async function generateStructuredJsonWithTelemetry<T>(
 async function generateStructuredJsonWithRetry<T>(
   ai: GoogleGenAI,
   request: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
-  options?: { route?: OrionModelRoute },
+  options?: { route?: OrionModelRoute; budgetTracker?: OrionBudgetTracker },
 ): Promise<T> {
   const { data } = await generateStructuredJsonWithTelemetry<T>(ai, request, options);
   return data;
@@ -644,8 +733,19 @@ import {
 } from './server/middleware/security';
 import {
   OrionBudgetTracker,
+  buildOrionBudgetFlatView,
   createPostgresOrionBudgetAdapter,
+  type ModelTier,
 } from './server/orion/budgetTracker';
+import { getOrionRoutingPolicy } from './server/orion/router';
+import {
+  UnavailableOrionMemoryStore,
+  createOrionMemoryStore,
+  deriveOrionAccountId,
+  type OrionMemoryKind,
+  type OrionMemoryRecord,
+  type OrionMemoryStore,
+} from './server/orion/memoryStore';
 import { createPostgresMcpDedupAdapter } from './server/mcp/dedup';
 import {
   type AutomationRule,
@@ -658,6 +758,10 @@ import {
 import { validateAutomationRulePayload } from './server/proactivity/validation';
 import { createV3PostgresRepository } from './server/persistence/v3Schema';
 import { evaluateOutboundWhatsAppGuard } from './server/integrations/whatsappSafety';
+import {
+  WhatsAppOutboundRateLimiter,
+  resolveWhatsAppOutboundRateLimitFilePath,
+} from './server/integrations/whatsappOutboundRateLimit';
 
 export {
   DEFAULT_CORS_ORIGINS,
@@ -883,6 +987,20 @@ export function rewriteOtaManifestDownloadUrl(
   return next;
 }
 
+function isAllowedGitHubReleaseAssetUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      (parsed.origin === 'https://api.github.com' || parsed.origin === 'https://github.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchGitHubReleaseAsset(params: {
   repo: string;
   tag: string;
@@ -928,6 +1046,11 @@ async function fetchGitHubReleaseAsset(params: {
 
       if (!asset?.url) {
         return { ok: false, status: 404, error: `Asset OTA "${assetName}" não encontrado.` };
+      }
+
+      // R4-SEC-19: never send the GitHub Bearer token to an asset URL outside GitHub.
+      if (!isAllowedGitHubReleaseAssetUrl(asset.url)) {
+        return { ok: false, status: 502, error: 'URL de asset OTA retornada pelo GitHub é inválida.' };
       }
 
       const assetRes = await fetchImpl(asset.url, {
@@ -1671,6 +1794,58 @@ export interface CreateMetaAppOptions {
   mcpApprovalTtlMs?: number;
   ownerSessionStore?: OwnerSessionStore;
   verifyOwnerIdentity?: VerifyOwnerIdentity;
+  orionMemoryStore?: OrionMemoryStore;
+}
+
+type OrionMemoryLayer = 'semantic' | 'episodic' | 'procedural';
+
+const ORION_MEMORY_LAYERS: readonly OrionMemoryLayer[] = ['semantic', 'episodic', 'procedural'];
+const ORION_MEMORY_CATEGORIES = new Set(['rotina', 'objetivo', 'preferencia', 'estudo', 'restricao']);
+const ORION_LAYER_KINDS: Record<OrionMemoryLayer, readonly OrionMemoryKind[]> = {
+  semantic: ['fact', 'preference', 'decision'],
+  episodic: ['event'],
+  procedural: ['note'],
+};
+
+function orionMemoryLayerForKind(kind: OrionMemoryKind): OrionMemoryLayer {
+  if (kind === 'event') return 'episodic';
+  if (kind === 'note') return 'procedural';
+  return 'semantic';
+}
+
+function orionMemoryCategoryForRecord(record: OrionMemoryRecord): string {
+  const fromMetadata = record.metadata?.category;
+  if (typeof fromMetadata === 'string' && ORION_MEMORY_CATEGORIES.has(fromMetadata)) {
+    return fromMetadata;
+  }
+  if (record.kind === 'preference') return 'preferencia';
+  if (record.kind === 'decision') return 'objetivo';
+  if (record.kind === 'event') return 'rotina';
+  if (record.kind === 'note') return 'estudo';
+  return 'rotina';
+}
+
+/**
+ * Whitelisted DTO for the read-only memory API: never exposes embeddings, raw metadata,
+ * account scopes, or provider internals.
+ */
+function toOrionMemoryDto(record: OrionMemoryRecord, relevanceScore?: number) {
+  return {
+    id: record.id,
+    content: record.content,
+    category: orionMemoryCategoryForRecord(record),
+    layer: orionMemoryLayerForKind(record.kind),
+    projectId: record.projectId,
+    source: record.source === 'usuario' ? 'usuario' : 'orion',
+    ...(typeof relevanceScore === 'number' && Number.isFinite(relevanceScore)
+      ? { relevanceScore: Math.min(1, Math.max(0, Number(relevanceScore.toFixed(4)))) }
+      : {}),
+    contradictionDetected:
+      record.status === 'superseded' || record.metadata?.contradictionDetected === true,
+    supersededBy: record.supersededBy,
+    createdAt: new Date(record.createdAtMs).toISOString(),
+    updatedAt: new Date(record.updatedAtMs).toISOString(),
+  };
 }
 
 export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise<express.Express> {
@@ -1683,6 +1858,15 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     const proxies = env.META_OWNER_TRUST_PROXY_IPS.split(',').map((ip) => ip.trim());
     if (proxies.length && proxies.every((ip) => isIP(ip))) app.set('trust proxy', proxies);
   }
+  // R4-SEC-14: defensive headers for every response, including the main HTML shell.
+  const mainHtmlContentSecurityPolicy = buildMainHtmlContentSecurityPolicy(env);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', mainHtmlContentSecurityPolicy);
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
@@ -1743,9 +1927,11 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     nowFn: options.nowFn,
   });
 
+  let orionPgvectorUnavailable = false;
   if (v3Repo) {
     try {
-      await v3Repo.migrateVersioned();
+      const migration = await v3Repo.migrateVersioned();
+      orionPgvectorUnavailable = migration.failedOptionalVersions.length > 0;
       orionBudgetTracker.attachPersistence(createPostgresOrionBudgetAdapter(v3Repo));
       await orionBudgetTracker.hydrate();
       automationExecutor.attachPersistence(createPostgresAutomationPersistenceAdapter(v3Repo));
@@ -1754,11 +1940,42 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     } catch (err) {
       console.error(
         formatStructuredLog('error', 'v3_postgres_init_failed', {
-          error: err instanceof Error ? err.message : 'unknown_error',
+          // R4-SEC-18: sanitize before logging (strip query keys/API tokens, single line).
+          error: sanitizeErrorForLog(err instanceof Error ? err.message : 'unknown_error'),
         }),
       );
     }
   }
+
+  // P6: Orion semantic/temporal memory store. Uses pgvector when the optional migration
+  // succeeded; if Postgres is healthy but pgvector is unavailable, the memory API answers 503
+  // explicitly (never silently switching source) while budget/proactivity/MCP stay in Postgres.
+  // Without any Postgres configuration, the deterministic in-memory store is used.
+  const orionMemoryStore: OrionMemoryStore =
+    options.orionMemoryStore ??
+    (v3StorageMode === 'postgres' && v3Repo
+      ? orionPgvectorUnavailable
+        ? new UnavailableOrionMemoryStore()
+        : createOrionMemoryStore({ pool: v3Repo.getPool() })
+      : createOrionMemoryStore({ pool: null }));
+  const orionMemoryStorage: 'pgvector' | 'memory' | 'unavailable' =
+    orionMemoryStore.driver === 'pgvector'
+      ? 'pgvector'
+      : orionMemoryStore.driver === 'unavailable'
+        ? 'unavailable'
+        : 'memory';
+
+  const resolveAuthenticatedOrionAccountId = (): string | null => {
+    try {
+      return deriveOrionAccountId({
+        authMode: env.META_AUTH_MODE === 'owner_session' ? 'owner_session' : 'api_key',
+        ownerSubject: env.META_OWNER_GOOGLE_SUB,
+        apiKey: getConfiguredApiKey(env),
+      });
+    } catch {
+      return null;
+    }
+  };
 
   const healthHandler: express.RequestHandler = (_req, res) => {
     res.json({
@@ -1769,6 +1986,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       mcpEnabled: true,
       mcpStorage: mcpStorageMode,
       v3PostgresStorage: v3StorageMode,
+      orionMemoryStorage,
       version: META_APP_VERSION,
     });
   };
@@ -1812,7 +2030,164 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     const budget = await orionBudgetTracker.hydrate();
     res.json({
       ok: true,
-      budget,
+      // Additive flat fields for the P7 router/status UI; all legacy fields remain intact.
+      budget: { ...budget, ...buildOrionBudgetFlatView(budget) },
+      costEstimate: budget.cost,
+      storage: v3StorageMode,
+      privacy: {
+        billingTier,
+        trainingOptOutGuaranteed: billingTier === 'paid',
+        storeStatelessDefault: true,
+      },
+    });
+  });
+
+  // P6: Read-only semantic/temporal memories scoped to the authenticated account and project.
+  app.get('/api/orion/memories', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const accountId = resolveAuthenticatedOrionAccountId();
+    if (!accountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
+
+    const rawProjectId = req.query.projectId;
+    if (rawProjectId !== undefined && typeof rawProjectId !== 'string') {
+      res.status(400).json({ ok: false, error: 'projectId inválido.' });
+      return;
+    }
+    // No project selected -> dedicated "general" bucket; never an unscoped/cross-project query.
+    const projectId = (typeof rawProjectId === 'string' ? rawProjectId.trim() : '') || 'general';
+    if (projectId.length > 128) {
+      res.status(400).json({ ok: false, error: 'projectId inválido.' });
+      return;
+    }
+
+    const rawLayer = req.query.layer;
+    if (rawLayer !== undefined && typeof rawLayer !== 'string') {
+      res.status(400).json({ ok: false, error: 'layer inválido.' });
+      return;
+    }
+    let layer: OrionMemoryLayer | undefined;
+    if (typeof rawLayer === 'string') {
+      const candidate = rawLayer.trim().toLowerCase() as OrionMemoryLayer;
+      if (!ORION_MEMORY_LAYERS.includes(candidate)) {
+        res.status(400).json({ ok: false, error: 'layer inválido. Use semantic, episodic ou procedural.' });
+        return;
+      }
+      layer = candidate;
+    }
+
+    // Accept both `q` (frontend contract) and `query` (documented alias).
+    const rawQuery = req.query.q !== undefined ? req.query.q : req.query.query;
+    if (rawQuery !== undefined && typeof rawQuery !== 'string') {
+      res.status(400).json({ ok: false, error: 'query inválido.' });
+      return;
+    }
+    const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+    if (query.length > 500) {
+      res.status(400).json({ ok: false, error: 'query excede o limite de 500 caracteres.' });
+      return;
+    }
+
+    const rawLimit = req.query.limit;
+    let limit = 50;
+    if (rawLimit !== undefined) {
+      if (typeof rawLimit !== 'string' || !/^\d{1,3}$/.test(rawLimit.trim())) {
+        res.status(400).json({ ok: false, error: 'limit inválido. Use um inteiro entre 1 e 100.' });
+        return;
+      }
+      limit = Number(rawLimit.trim());
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        res.status(400).json({ ok: false, error: 'limit inválido. Use um inteiro entre 1 e 100.' });
+        return;
+      }
+    }
+
+    const nowMs = options.nowFn ? options.nowFn() : Date.now();
+    const kinds: Array<OrionMemoryKind | undefined> = layer ? [...ORION_LAYER_KINDS[layer]] : [undefined];
+
+    try {
+      if (query) {
+        const mergedHits: Array<{ record: OrionMemoryRecord; score: number }> = [];
+        for (const kind of kinds) {
+          const hits = await orionMemoryStore.search({
+            accountId,
+            projectId,
+            query,
+            nowMs,
+            limit,
+            ...(kind ? { kind } : {}),
+          });
+          for (const hit of hits) {
+            mergedHits.push({ record: hit.memory, score: hit.score });
+          }
+        }
+        mergedHits.sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          const timeDiff = (b.record.updatedAtMs || b.record.createdAtMs) - (a.record.updatedAtMs || a.record.createdAtMs);
+          return timeDiff !== 0 ? timeDiff : a.record.id.localeCompare(b.record.id);
+        });
+        const memories = mergedHits
+          .filter(({ record }) => record.expiresAtMs === null || record.expiresAtMs > nowMs)
+          .slice(0, limit)
+          .map(({ record, score }) => toOrionMemoryDto(record, score));
+        res.json({
+          ok: true,
+          storage: orionMemoryStore.driver === 'pgvector' ? 'pgvector' : 'memory',
+          projectId,
+          layer: layer ?? null,
+          memories,
+        });
+        return;
+      }
+
+      const mergedItems: OrionMemoryRecord[] = [];
+      for (const kind of kinds) {
+        const items = await orionMemoryStore.list({
+          accountId,
+          projectId,
+          status: 'active',
+          limit,
+          ...(kind ? { kind } : {}),
+        });
+        mergedItems.push(...items);
+      }
+      mergedItems.sort((a, b) => {
+        const timeDiff = (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs);
+        return timeDiff !== 0 ? timeDiff : a.id.localeCompare(b.id);
+      });
+      const memories = mergedItems
+        .filter((record) => record.expiresAtMs === null || record.expiresAtMs > nowMs)
+        .slice(0, limit)
+        .map((record) => toOrionMemoryDto(record));
+      res.json({
+        ok: true,
+        storage: orionMemoryStore.driver === 'pgvector' ? 'pgvector' : 'memory',
+        projectId,
+        layer: layer ?? null,
+        memories,
+      });
+    } catch (err) {
+      // Never leak SQL/driver diagnostics through the API response.
+      console.error(
+        formatStructuredLog('error', 'orion_memories_read_failed', {
+          error: err instanceof Error ? err.name : 'unknown_error',
+        }),
+      );
+      res.status(503).json({ ok: false, error: 'Memória semântica temporariamente indisponível.' });
+    }
+  });
+
+  // P7: Read-only router/cost/cache telemetry (estimates only; never mutates budget).
+  app.get('/api/orion/routing', async (_req, res) => {
+    const billingTier = env.GEMINI_BILLING_TIER === 'paid' ? 'paid' : 'free';
+    const budget = await orionBudgetTracker.hydrate();
+    res.json({
+      ok: true,
+      routing: getOrionRoutingPolicy(),
+      budget: { ...budget, ...buildOrionBudgetFlatView(budget) },
+      costEstimate: budget.cost,
       storage: v3StorageMode,
       privacy: {
         billingTier,
@@ -1967,10 +2342,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
   >();
 
   app.get('/api/backups/metadata', async (req, res) => {
-    const accountId =
-      typeof req.query.accountId === 'string' && req.query.accountId.trim()
-        ? req.query.accountId.trim().slice(0, 120)
-        : undefined;
+    // R4-SEC-16: derive the account scope from the authenticated principal, never from the client.
+    const accountId = resolveAuthenticatedOrionAccountId();
+    if (!accountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
     const rawLimit = Number(req.query.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.round(rawLimit))) : 50;
     const r2Configured = Boolean(
@@ -1986,7 +2363,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
 
     const items = Array.from(inMemoryBackupMeta.values())
-      .filter((item) => (!accountId ? true : item.accountId === accountId))
+      .filter((item) => item.accountId === accountId)
       .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
       .slice(0, limit);
     res.json({ ok: true, storage: 'memory', r2Configured, items, backups: items });
@@ -1994,6 +2371,12 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
 
   app.post('/api/backups/metadata', async (req, res) => {
     const body = req.body ?? {};
+    // R4-SEC-16: client-supplied accountId is ignored; writes are scoped to the principal.
+    const derivedAccountId = resolveAuthenticatedOrionAccountId();
+    if (!derivedAccountId) {
+      res.status(503).json({ ok: false, error: 'Escopo autenticado indisponível.' });
+      return;
+    }
     const id = typeof body.id === 'string' ? body.id.trim().slice(0, 80) : '';
     const rawSha = typeof body.sha256 === 'string' ? body.sha256 : typeof body.outerSha256 === 'string' ? body.outerSha256 : '';
     const sha256 = rawSha.trim().toLowerCase();
@@ -2005,10 +2388,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
     const record = {
       id,
-      accountId:
-        typeof body.accountId === 'string' && body.accountId.trim()
-          ? body.accountId.trim().slice(0, 120)
-          : 'local',
+      accountId: derivedAccountId,
       label: typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '',
       sha256,
       byteSize: Math.round(byteSize),
@@ -2125,7 +2505,15 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     res.json({ messages: getWhatsAppMessages() });
   });
 
-  const whatsappOutboundTimestamps: number[] = [];
+  // R4-SEC-12: persist the outbound sliding window in WA_AUTH_DIR (0600, atomic)
+  // so restarts do not reset the hourly safety cap; memory remains the safe fallback.
+  const whatsappOutboundRateLimitPath = resolveWhatsAppOutboundRateLimitFilePath(
+    env.WA_AUTH_DIR?.trim() ? path.resolve(env.WA_AUTH_DIR.trim()) : getWhatsAppAuthDir(),
+  );
+  const whatsappOutboundRateLimiter = new WhatsAppOutboundRateLimiter({
+    filePath: whatsappOutboundRateLimitPath,
+    nowFn: options.nowFn ?? (() => Date.now()),
+  });
 
   app.post('/api/whatsapp/send', async (req, res) => {
     const { to, text, optInConfirmed } = req.body ?? {};
@@ -2133,15 +2521,13 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       res.status(400).json({ error: 'Campos to e text são obrigatórios.' });
       return;
     }
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    while (whatsappOutboundTimestamps.length > 0 && whatsappOutboundTimestamps[0] < oneHourAgo) {
-      whatsappOutboundTimestamps.shift();
-    }
+    const nowMs = options.nowFn ? options.nowFn() : Date.now();
     const guard = evaluateOutboundWhatsAppGuard({
       recipient: to,
       text,
-      recentCountLastHour: whatsappOutboundTimestamps.length,
-      optInConfirmed: optInConfirmed !== false,
+      recentCountLastHour: whatsappOutboundRateLimiter.countRecent(nowMs),
+      // R4-SEC-11: fail closed — only an explicit boolean true counts as confirmed opt-in.
+      optInConfirmed: optInConfirmed === true,
     });
     if (!guard.allowed) {
       const status = guard.code === 'RATE_LIMIT_EXCEEDED' ? 429 : 400;
@@ -2150,7 +2536,7 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     }
     try {
       await sendWhatsAppText(guard.normalizedRecipient, text);
-      whatsappOutboundTimestamps.push(Date.now());
+      whatsappOutboundRateLimiter.record(options.nowFn ? options.nowFn() : Date.now());
       res.json({ ok: true, warning: guard.warning });
     } catch (err) {
       res.status(400).json({
@@ -2406,6 +2792,9 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
       return;
     }
 
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
+
     const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
@@ -2547,7 +2936,7 @@ Regras obrigatórias:
             required: ['resumo', 'missoes'],
           },
         },
-      });
+      }, { budgetTracker: orionBudgetTracker });
 
       res.json(parsed);
     } catch (err) {
@@ -2557,6 +2946,9 @@ Regras obrigatórias:
   });
 
   app.post('/api/ai/weekly-diagnostic', async (req, res) => {
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
+
     const ai = getGeminiClient(env);
     if (!ai) {
       res.status(503).json({
@@ -2598,7 +2990,7 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
             required: ['resumo', 'pontoForte', 'ajustePrincipal', 'acaoImediata'],
           },
         },
-      });
+      }, { budgetTracker: orionBudgetTracker });
 
       res.json(parsed);
     } catch (err) {
@@ -2612,6 +3004,9 @@ Retorne 4 campos curtos (1-2 frases cada): resumo, pontoForte, ajustePrincipal e
       res.status(400).json({ error: 'Corpo da requisição inválido.' });
       return;
     }
+
+    // P7-BYP-05: retry degraded hydration before gating on the daily budget.
+    await orionBudgetTracker.hydrate();
 
     const {
       messages = [],
@@ -4131,7 +4526,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                 : prunedMutationResponseSchema,
           },
         },
-        { route: selectedRoute },
+        { route: selectedRoute, budgetTracker: orionBudgetTracker },
       );
 
       const parsedRecord = { ...(parsed as Record<string, unknown>) };
@@ -4281,7 +4676,7 @@ Responda como Orion à última mensagem de ${userName}.`;
                 systemInstruction,
                 responseMimeType: 'application/json',
               },
-            })) as Record<string, unknown>;
+            }, { budgetTracker: orionBudgetTracker, route: selectedRoute })) as Record<string, unknown>;
             if (Array.isArray(repaired.operacoesApp) && repaired.operacoesApp.length > 0) {
               const prevOps = Array.isArray(parsedRecord.operacoesApp)
                 ? parsedRecord.operacoesApp

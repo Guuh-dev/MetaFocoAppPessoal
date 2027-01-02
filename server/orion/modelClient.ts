@@ -13,6 +13,7 @@ import {
 import {
   OrionBudgetTracker,
   resolveModelTierForThinking,
+  type ModelTier,
 } from './budgetTracker';
 import { getFunctionDeclarationsForTools } from './tools/schemas';
 import type {
@@ -47,17 +48,21 @@ export class GeminiNativeLLMDriver implements LLMDriver {
   private readonly fallbackModels: string[];
   private readonly thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
   private readonly budgetTracker?: OrionBudgetTracker;
+  private readonly tier?: ModelTier;
 
   constructor(params: {
     apiKey: string;
     fallbackModels?: string[];
     thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
     budgetTracker?: OrionBudgetTracker;
+    /** Effective routed tier (includes budget downgrades/fallback) for accurate cost telemetry. */
+    tier?: ModelTier;
   }) {
     this.apiKey = params.apiKey;
     this.fallbackModels = params.fallbackModels || [];
     this.thinkingLevel = params.thinkingLevel || 'LOW';
     this.budgetTracker = params.budgetTracker;
+    this.tier = params.tier;
   }
 
   public async generateStep(
@@ -196,7 +201,7 @@ export class GeminiNativeLLMDriver implements LLMDriver {
         if (this.budgetTracker && usage) {
           this.budgetTracker.recordUsage({
             model: modelName,
-            tier: resolveModelTierForThinking(this.thinkingLevel, input.lane),
+            tier: this.tier ?? resolveModelTierForThinking(this.thinkingLevel, input.lane),
             promptTokens: usage.promptTokenCount ?? 0,
             outputTokens: usage.candidatesTokenCount ?? 0,
             cachedTokens: usage.cachedContentTokenCount ?? 0,
