@@ -503,33 +503,49 @@ export class V3PostgresRepository {
     const prompt = Math.max(0, Math.round(params.promptTokens));
     const output = Math.max(0, Math.round(params.outputTokens));
     const cached = Math.max(0, Math.round(params.cachedTokens ?? 0));
-    await this.pool.query(
-      `INSERT INTO orion_token_usage_daily
-        (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 1, NOW())
-       ON CONFLICT (date_key, model) DO UPDATE SET
-         prompt_tokens = orion_token_usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
-         output_tokens = orion_token_usage_daily.output_tokens + EXCLUDED.output_tokens,
-         cached_tokens = orion_token_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
-         request_count = orion_token_usage_daily.request_count + 1,
-         updated_at = NOW()`,
-      [params.dateKey, params.model, prompt, output, cached],
-    );
     const tier = String(params.tier ?? '').trim() || 'unknown';
     const cacheHit = cached > 0 ? 1 : 0;
-    await this.pool.query(
-      `INSERT INTO orion_token_usage_daily_tier
-        (date_key, tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 1, NOW())
-       ON CONFLICT (date_key, tier) DO UPDATE SET
-         prompt_tokens = orion_token_usage_daily_tier.prompt_tokens + EXCLUDED.prompt_tokens,
-         output_tokens = orion_token_usage_daily_tier.output_tokens + EXCLUDED.output_tokens,
-         cached_tokens = orion_token_usage_daily_tier.cached_tokens + EXCLUDED.cached_tokens,
-         cache_hit_requests = orion_token_usage_daily_tier.cache_hit_requests + EXCLUDED.cache_hit_requests,
-         request_count = orion_token_usage_daily_tier.request_count + 1,
-         updated_at = NOW()`,
-      [params.dateKey, tier, prompt, output, cached, cacheHit],
-    );
+    // P7-BYP-05: both aggregates commit atomically so an outbox retry can never double-count
+    // one table when the other insert failed.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO orion_token_usage_daily
+          (date_key, model, prompt_tokens, output_tokens, cached_tokens, request_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 1, NOW())
+         ON CONFLICT (date_key, model) DO UPDATE SET
+           prompt_tokens = orion_token_usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
+           output_tokens = orion_token_usage_daily.output_tokens + EXCLUDED.output_tokens,
+           cached_tokens = orion_token_usage_daily.cached_tokens + EXCLUDED.cached_tokens,
+           request_count = orion_token_usage_daily.request_count + 1,
+           updated_at = NOW()`,
+        [params.dateKey, params.model, prompt, output, cached],
+      );
+      await client.query(
+        `INSERT INTO orion_token_usage_daily_tier
+          (date_key, tier, prompt_tokens, output_tokens, cached_tokens, cache_hit_requests, request_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 1, NOW())
+         ON CONFLICT (date_key, tier) DO UPDATE SET
+           prompt_tokens = orion_token_usage_daily_tier.prompt_tokens + EXCLUDED.prompt_tokens,
+           output_tokens = orion_token_usage_daily_tier.output_tokens + EXCLUDED.output_tokens,
+           cached_tokens = orion_token_usage_daily_tier.cached_tokens + EXCLUDED.cached_tokens,
+           cache_hit_requests = orion_token_usage_daily_tier.cache_hit_requests + EXCLUDED.cache_hit_requests,
+           request_count = orion_token_usage_daily_tier.request_count + 1,
+           updated_at = NOW()`,
+        [params.dateKey, tier, prompt, output, cached, cacheHit],
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Preserve the original failure; the pool will discard the broken connection.
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   public async loadDailyTokenUsage(dateKey: string): Promise<PersistedDailyTokenUsage> {

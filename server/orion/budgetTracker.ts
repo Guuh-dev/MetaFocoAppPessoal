@@ -139,10 +139,12 @@ export interface BudgetSnapshot {
   byModel: Record<string, number>;
   recommendedTier: ModelTier | null;
   storage?: 'postgres' | 'memory';
-  /** P7-BYP-05: true when the last persistence hydrate/write failed and budget data may be stale. */
+  /** P7-BYP-05: true while hydration is stale, writes are pending, or persisted totals lag memory. */
   persistenceDegraded: boolean;
   /** Sanitized (no stack/secrets) last persistence error, or null when persistence is healthy. */
   lastPersistenceError: string | null;
+  /** Number of token deltas still waiting to be persisted (outbox). */
+  pendingPersistenceWrites: number;
   // P7 — cost & cache telemetry (estimates, non-billable)
   totalEstimatedCostUsd: number;
   totalEstimatedCacheSavingsUsd: number;
@@ -222,6 +224,15 @@ export function sanitizeBudgetPersistenceError(err: unknown, fallback: string): 
   return (redacted || fallback).slice(0, 160);
 }
 
+interface PendingBudgetWrite {
+  dateKey: string;
+  model: string;
+  tier: ModelTier;
+  promptTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
 interface MutableTierUsage {
   requests: number;
   cacheHitRequests: number;
@@ -249,10 +260,13 @@ export class OrionBudgetTracker {
   private readonly nowFn: () => number;
   private readonly pricing: Record<ModelTier, TierCostRatesUsdPerMillionTokens>;
   private readonly hydrateRetryIntervalMs: number;
+  private readonly resyncIntervalMs: number;
   private persistence?: OrionBudgetPersistenceAdapter;
   private dateKey: string;
   private hydratedDateKey: string | null = null;
   private lastHydrationAttemptMs: number | null = null;
+  private lastResyncAttemptMs: number | null = null;
+  private pendingWrites: PendingBudgetWrite[] = [];
   private totalPromptTokens = 0;
   private totalOutputTokens = 0;
   private totalCachedTokens = 0;
@@ -270,6 +284,8 @@ export class OrionBudgetTracker {
     pricing?: Partial<Record<ModelTier, TierCostRatesUsdPerMillionTokens>>;
     /** Retry cooldown for re-hydration after a write failure; initial hydration failures retry immediately. */
     hydrateRetryIntervalMs?: number;
+    /** Periodic re-sync interval for healthy instances to bound multi-instance drift. */
+    resyncIntervalMs?: number;
   }) {
     const rawBudget = options?.dailyTokenBudget;
     this.dailyTokenBudget =
@@ -281,6 +297,11 @@ export class OrionBudgetTracker {
     this.hydrateRetryIntervalMs =
       typeof rawRetry === 'number' && Number.isFinite(rawRetry) && rawRetry >= 0
         ? Math.round(rawRetry)
+        : 30_000;
+    const rawResync = options?.resyncIntervalMs;
+    this.resyncIntervalMs =
+      typeof rawResync === 'number' && Number.isFinite(rawResync) && rawResync >= 0
+        ? Math.round(rawResync)
         : 30_000;
     this.persistence = options?.persistence;
     this.dateKey = toUtcDateKey(this.nowFn());
@@ -294,6 +315,7 @@ export class OrionBudgetTracker {
     this.persistence = adapter;
     this.hydratedDateKey = null;
     this.lastHydrationAttemptMs = null;
+    this.lastResyncAttemptMs = null;
     this.lastPersistenceError = null;
   }
 
@@ -306,7 +328,11 @@ export class OrionBudgetTracker {
   }
 
   public isPersistenceDegraded(): boolean {
-    return this.lastPersistenceError !== null;
+    return this.lastPersistenceError !== null || this.pendingWrites.length > 0;
+  }
+
+  public getPendingPersistenceWrites(): number {
+    return this.pendingWrites.length;
   }
 
   private rollDayIfNeeded(ms: number): void {
@@ -317,6 +343,7 @@ export class OrionBudgetTracker {
       this.dateKey = currentKey;
       this.hydratedDateKey = null;
       this.lastHydrationAttemptMs = null;
+      this.lastResyncAttemptMs = null;
       this.totalPromptTokens = 0;
       this.totalOutputTokens = 0;
       this.totalCachedTokens = 0;
@@ -343,6 +370,93 @@ export class OrionBudgetTracker {
     }
   }
 
+  private mergePersistedUsage(persisted: PersistedDailyTokenUsage): void {
+    this.totalPromptTokens = Math.max(this.totalPromptTokens, persisted.totalPromptTokens);
+    this.totalOutputTokens = Math.max(this.totalOutputTokens, persisted.totalOutputTokens);
+    this.totalCachedTokens = Math.max(this.totalCachedTokens, persisted.totalCachedTokens);
+    this.requestCount = Math.max(this.requestCount, persisted.requestCount);
+    for (const [model, count] of Object.entries(persisted.byModel)) {
+      this.byModel.set(model, Math.max(this.byModel.get(model) ?? 0, count));
+    }
+    if (persisted.byTier) {
+      this.mergePersistedTierUsage(persisted.byTier);
+    }
+    const persistedCacheHits = ORION_MODEL_TIERS.reduce(
+      (sum, tier) => sum + (this.byTier.get(tier)?.cacheHitRequests ?? 0),
+      0,
+    );
+    this.cacheHitRequests = Math.max(this.cacheHitRequests, persistedCacheHits);
+  }
+
+  /**
+   * P7-BYP-05: only clear the degraded flag once the persisted totals actually cover the
+   * in-memory totals and the outbox is empty. A successful write call alone is not proof.
+   */
+  private persistedReachedMemory(persisted: PersistedDailyTokenUsage): boolean {
+    return (
+      persisted.totalPromptTokens >= this.totalPromptTokens &&
+      persisted.totalOutputTokens >= this.totalOutputTokens &&
+      persisted.totalCachedTokens >= this.totalCachedTokens &&
+      persisted.requestCount >= this.requestCount
+    );
+  }
+
+  private async verifyPersistedCatchUp(): Promise<void> {
+    const adapter = this.persistence;
+    if (!adapter || this.pendingWrites.length > 0) return;
+    const targetKey = this.dateKey;
+    try {
+      const persisted = await adapter.loadDay(targetKey);
+      if (this.dateKey !== targetKey) return;
+      this.mergePersistedUsage(persisted);
+      if (this.persistedReachedMemory(persisted)) {
+        this.lastPersistenceError = null;
+        this.lastHydrationAttemptMs = null;
+      } else if (this.lastPersistenceError === null) {
+        this.lastPersistenceError = 'budget_persistence_out_of_sync';
+      }
+    } catch (err) {
+      this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_hydrate_error');
+    }
+  }
+
+  private async drainPendingWrites(): Promise<void> {
+    const adapter = this.persistence;
+    if (!adapter) return;
+    const wasDegraded = this.lastPersistenceError !== null;
+    while (this.pendingWrites.length > 0) {
+      const next = this.pendingWrites[0];
+      try {
+        await adapter.recordUsage({ ...next });
+      } catch (err) {
+        this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_persist_error');
+        return;
+      }
+      const head = this.pendingWrites[0];
+      if (head === next) {
+        this.pendingWrites.shift();
+      } else {
+        const idx = this.pendingWrites.indexOf(next);
+        if (idx >= 0) this.pendingWrites.splice(idx, 1);
+      }
+    }
+    if (wasDegraded) {
+      await this.verifyPersistedCatchUp();
+    }
+  }
+
+  private schedulePersistDrain(): Promise<void> {
+    this.pendingWriteChain = this.pendingWriteChain
+      .catch(() => {
+        // Never let a rejected chain poison subsequent persistence attempts.
+      })
+      .then(() => this.drainPendingWrites())
+      .catch((err) => {
+        this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_persist_error');
+      });
+    return this.pendingWriteChain;
+  }
+
   /**
    * Hydrates today's token counters from PostgreSQL so daily budget enforcement
    * survives server restarts and multi-instance deployments.
@@ -352,17 +466,24 @@ export class OrionBudgetTracker {
     options?: { force?: boolean },
   ): Promise<BudgetSnapshot> {
     this.rollDayIfNeeded(nowMs);
-    if (!this.persistence) {
+    const adapter = this.persistence;
+    if (!adapter) {
       return this.getSnapshot();
     }
     const alreadyHydrated = this.hydratedDateKey === this.dateKey;
-    const degraded = this.lastPersistenceError !== null;
-    if (alreadyHydrated && !degraded) {
-      return this.getSnapshot();
+    const degraded = this.lastPersistenceError !== null || this.pendingWrites.length > 0;
+    // Healthy instances still re-sync periodically to bound multi-instance drift.
+    if (alreadyHydrated && !degraded && !options?.force) {
+      const lastResync = this.lastResyncAttemptMs;
+      if (
+        lastResync !== null &&
+        nowMs >= lastResync &&
+        nowMs - lastResync < this.resyncIntervalMs
+      ) {
+        return this.getSnapshot();
+      }
     }
-    // P7-BYP-05: a failed initial hydration never sticks as a silent fail-open for the day.
-    // Subsequent hydrate() calls retry immediately; after a write failure on an already
-    // hydrated day we re-sync with a bounded cooldown (or immediately with force).
+    // P7-BYP-05: retry hydration after a failure with a bounded cooldown (or immediately with force).
     if (alreadyHydrated && degraded && !options?.force) {
       const lastAttempt = this.lastHydrationAttemptMs;
       if (
@@ -375,27 +496,24 @@ export class OrionBudgetTracker {
     }
     this.lastHydrationAttemptMs = nowMs;
     const targetKey = this.dateKey;
+
+    // Retry unpersisted deltas first; the outbox preserves them across failures/restarts.
+    if (this.pendingWrites.length > 0) {
+      await this.schedulePersistDrain();
+    }
+
     try {
-      const persisted = await this.persistence.loadDay(targetKey);
+      const persisted = await adapter.loadDay(targetKey);
       if (this.dateKey === targetKey) {
-        this.totalPromptTokens = Math.max(this.totalPromptTokens, persisted.totalPromptTokens);
-        this.totalOutputTokens = Math.max(this.totalOutputTokens, persisted.totalOutputTokens);
-        this.totalCachedTokens = Math.max(this.totalCachedTokens, persisted.totalCachedTokens);
-        this.requestCount = Math.max(this.requestCount, persisted.requestCount);
-        for (const [model, count] of Object.entries(persisted.byModel)) {
-          this.byModel.set(model, Math.max(this.byModel.get(model) ?? 0, count));
-        }
-        if (persisted.byTier) {
-          this.mergePersistedTierUsage(persisted.byTier);
-        }
-        const persistedCacheHits = ORION_MODEL_TIERS.reduce(
-          (sum, tier) => sum + (this.byTier.get(tier)?.cacheHitRequests ?? 0),
-          0,
-        );
-        this.cacheHitRequests = Math.max(this.cacheHitRequests, persistedCacheHits);
+        this.mergePersistedUsage(persisted);
         this.hydratedDateKey = targetKey;
-        this.lastPersistenceError = null;
-        this.lastHydrationAttemptMs = null;
+        this.lastResyncAttemptMs = nowMs;
+        if (this.pendingWrites.length === 0 && this.persistedReachedMemory(persisted)) {
+          this.lastPersistenceError = null;
+          this.lastHydrationAttemptMs = null;
+        } else if (this.pendingWrites.length === 0 && this.lastPersistenceError === null) {
+          this.lastPersistenceError = 'budget_persistence_out_of_sync';
+        }
       }
     } catch (err) {
       this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_hydrate_error');
@@ -429,26 +547,16 @@ export class OrionBudgetTracker {
     tierUsage.cachedTokens += cached;
 
     if (this.persistence) {
-      const adapter = this.persistence;
-      const dateKey = this.dateKey;
-      const model = entry.model;
-      this.pendingWriteChain = this.pendingWriteChain
-        .then(() =>
-          adapter.recordUsage({
-            dateKey,
-            model,
-            tier,
-            promptTokens: prompt,
-            outputTokens: output,
-            cachedTokens: cached,
-          }),
-        )
-        .then(() => {
-          this.lastPersistenceError = null;
-        })
-        .catch((err) => {
-          this.lastPersistenceError = sanitizeBudgetPersistenceError(err, 'budget_persist_error');
-        });
+      // P7-BYP-05: retain every delta until the adapter acknowledges it (never drop on failure).
+      this.pendingWrites.push({
+        dateKey: this.dateKey,
+        model: entry.model,
+        tier,
+        promptTokens: prompt,
+        outputTokens: output,
+        cachedTokens: cached,
+      });
+      void this.schedulePersistDrain();
     }
 
     return this.getSnapshot();
@@ -456,6 +564,10 @@ export class OrionBudgetTracker {
 
   public async flushPendingPersistence(): Promise<void> {
     await this.pendingWriteChain;
+    if (this.pendingWrites.length > 0) {
+      // A previous attempt failed; force one more drain so callers can recover after outage.
+      await this.schedulePersistDrain();
+    }
   }
 
   public getRecommendedTier(desiredTier: ModelTier): ModelTier {
@@ -548,8 +660,10 @@ export class OrionBudgetTracker {
         ? selectTierWithBudget('deep', utilizationExact)
         : null,
       storage: this.persistence ? 'postgres' : 'memory',
-      persistenceDegraded: this.lastPersistenceError !== null,
+      persistenceDegraded:
+        this.lastPersistenceError !== null || this.pendingWrites.length > 0,
       lastPersistenceError: this.lastPersistenceError,
+      pendingPersistenceWrites: this.pendingWrites.length,
       totalEstimatedCostUsd,
       totalEstimatedCacheSavingsUsd,
       cacheHitRequests: this.cacheHitRequests,

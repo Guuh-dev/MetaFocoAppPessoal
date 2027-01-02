@@ -40,18 +40,22 @@ test('P7-BYP-05: failed initial hydration is exposed as degraded and retried unt
   let failHydrate = true;
   let loadCalls = 0;
   let failWrite = false;
+  let persistedTotal = 90_000;
+  let persistedRequests = 1;
   const adapter: OrionBudgetPersistenceAdapter = {
-    async loadDay() {
+    async loadDay(dateKey) {
       loadCalls += 1;
       if (failHydrate) {
         throw new Error('connection refused password=supersecret\n    at fakeStack');
       }
-      return persistedUsage(90_000);
+      return { ...persistedUsage(persistedTotal), dateKey, requestCount: persistedRequests };
     },
-    async recordUsage() {
+    async recordUsage(params) {
       if (failWrite) {
         throw new Error('write failed token=tok_live_123456789');
       }
+      persistedTotal += params.promptTokens + params.outputTokens;
+      persistedRequests += 1;
     },
   };
   const tracker = new OrionBudgetTracker({
@@ -86,12 +90,33 @@ test('P7-BYP-05: failed initial hydration is exposed as degraded and retried unt
   assert.equal(snap.persistenceDegraded, true);
   assert.equal(snap.lastPersistenceError?.includes('tok_live_123456789'), false);
 
-  // Recovery after cooldown/force clears the degraded state.
-  failWrite = false;
+  // While persisted totals still lag memory, hydrate(force) must NOT clear degraded.
   snap = await tracker.hydrate(NOW_MS + 60_000, { force: true });
-  assert.equal(loadCalls, 3);
+  assert.equal(snap.persistenceDegraded, true);
+  assert.equal(snap.pendingPersistenceWrites, 1);
+
+  // Once writes recover, the outbox flushes and persisted catches up (90_000 + 10).
+  failWrite = false;
+  await tracker.flushPendingPersistence();
+  snap = await tracker.hydrate(NOW_MS + 120_000, { force: true });
   assert.equal(snap.persistenceDegraded, false);
   assert.equal(snap.lastPersistenceError, null);
+  assert.equal(snap.pendingPersistenceWrites, 0);
+  assert.equal(persistedTotal, 90_010);
+
+  // A fresh instance (simulated restart) hydrates the full total including the retried delta.
+  failHydrate = false;
+  const restarted = new OrionBudgetTracker({
+    dailyTokenBudget: 100_000,
+    nowFn: () => NOW_MS + 120_000,
+    persistence: {
+      loadDay: async (dateKey) => ({ ...persistedUsage(persistedTotal), dateKey, requestCount: persistedRequests }),
+      async recordUsage() {},
+    },
+  });
+  const restartedSnap = await restarted.hydrate();
+  assert.equal(restartedSnap.totalPromptTokens, 90_010);
+  assert.equal(restartedSnap.persistenceDegraded, false);
 });
 
 function createDegradedBudgetPool() {
@@ -192,4 +217,124 @@ test('R4-SEC / P7-BYP-05: /api/orion/budget exposes degraded state and retries h
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+function createSharedBudgetBackend(initialPromptTokens = 50_000) {
+  const state = {
+    promptTokens: initialPromptTokens,
+    outputTokens: 0,
+    cachedTokens: 0,
+    requestCount: initialPromptTokens > 0 ? 1 : 0,
+    rejectWrites: false,
+  };
+  const adapter: OrionBudgetPersistenceAdapter = {
+    async loadDay(dateKey) {
+      return {
+        dateKey,
+        totalPromptTokens: state.promptTokens,
+        totalOutputTokens: state.outputTokens,
+        totalCachedTokens: state.cachedTokens,
+        requestCount: state.requestCount,
+        byModel: { 'gemini-4-hydrogen': state.promptTokens + state.outputTokens },
+      };
+    },
+    async recordUsage(params) {
+      if (state.rejectWrites) {
+        throw new Error('simulated write outage');
+      }
+      state.promptTokens += params.promptTokens;
+      state.outputTokens += params.outputTokens;
+      state.cachedTokens += params.cachedTokens ?? 0;
+      state.requestCount += 1;
+    },
+  };
+  return { state, adapter };
+}
+
+test('P7-BYP-05: lost write delta is retained, retried, and hydrated by a fresh instance (50k + 40k = 90k)', async () => {
+  const { state, adapter } = createSharedBudgetBackend(50_000);
+  const now = Date.parse('2026-12-21T12:00:00.000Z');
+  const tracker = new OrionBudgetTracker({
+    dailyTokenBudget: 100_000,
+    nowFn: () => now,
+    persistence: adapter,
+    hydrateRetryIntervalMs: 30_000,
+  });
+  await tracker.hydrate();
+  assert.equal(tracker.getSnapshot().totalPromptTokens, 50_000);
+
+  // Persistence rejects the 40k write: memory advances, outbox retains the delta.
+  state.rejectWrites = true;
+  tracker.recordUsage({
+    model: 'gemini-4-hydrogen',
+    tier: 'deep',
+    promptTokens: 40_000,
+    outputTokens: 0,
+  });
+  await tracker.flushPendingPersistence();
+  let snap = tracker.getSnapshot();
+  assert.equal(snap.totalPromptTokens, 90_000);
+  assert.equal(snap.persistenceDegraded, true);
+  assert.equal(snap.pendingPersistenceWrites, 1);
+  assert.equal(state.promptTokens, 50_000);
+
+  // Even an explicit force hydrate cannot clear degraded while persisted (50k) < memory (90k).
+  snap = await tracker.hydrate(now, { force: true });
+  assert.equal(snap.persistenceDegraded, true);
+  assert.equal(snap.pendingPersistenceWrites, 1);
+  assert.equal(snap.totalPromptTokens, 90_000);
+  assert.equal(state.promptTokens, 50_000);
+
+  // Adapter recovers: flush drains the outbox and persisted catches memory exactly once.
+  state.rejectWrites = false;
+  await tracker.flushPendingPersistence();
+  await tracker.flushPendingPersistence();
+  snap = await tracker.hydrate(now + 60_000, { force: true });
+  assert.equal(state.promptTokens, 90_000);
+  assert.equal(state.requestCount, 2);
+  assert.equal(snap.persistenceDegraded, false);
+  assert.equal(snap.lastPersistenceError, null);
+  assert.equal(snap.pendingPersistenceWrites, 0);
+
+  // A brand-new instance after restart hydrates 90k (never the stale 50k).
+  const restarted = new OrionBudgetTracker({
+    dailyTokenBudget: 100_000,
+    nowFn: () => now + 60_000,
+    persistence: adapter,
+  });
+  const hydrated = await restarted.hydrate();
+  assert.equal(hydrated.totalPromptTokens, 90_000);
+  assert.equal(hydrated.requestCount, 2);
+  assert.equal(hydrated.persistenceDegraded, false);
+});
+
+test('P7-BYP-05: healthy instances periodically re-sync to bound multi-instance drift', async () => {
+  const { adapter } = createSharedBudgetBackend(10_000);
+  const now = Date.parse('2026-12-21T12:00:00.000Z');
+  const trackerA = new OrionBudgetTracker({
+    dailyTokenBudget: 1_000_000,
+    nowFn: () => now,
+    persistence: adapter,
+    resyncIntervalMs: 30_000,
+  });
+  const trackerB = new OrionBudgetTracker({
+    dailyTokenBudget: 1_000_000,
+    nowFn: () => now,
+    persistence: adapter,
+    resyncIntervalMs: 30_000,
+  });
+  await trackerA.hydrate();
+  await trackerB.hydrate();
+  assert.equal(trackerA.getSnapshot().totalPromptTokens, 10_000);
+
+  // Another instance records and persists 5k.
+  trackerB.recordUsage({ model: 'gemini-3.6-flash', tier: 'fast', promptTokens: 5_000, outputTokens: 0 });
+  await trackerB.flushPendingPersistence();
+  // Within the cooldown, A stays unchanged.
+  await trackerA.hydrate(now + 1_000);
+  assert.equal(trackerA.getSnapshot().totalPromptTokens, 10_000);
+  // After the resync interval, A picks up B's delta (15k total).
+  const synced = await trackerA.hydrate(now + 31_000);
+  assert.equal(synced.totalPromptTokens, 15_000);
+  assert.equal(synced.persistenceDegraded, false);
 });

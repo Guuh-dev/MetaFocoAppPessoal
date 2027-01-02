@@ -67,9 +67,11 @@ test('V3PostgresRepository runs idempotent migrations and parameterized SQL', as
   });
 
   const nonMigrationCalls = calls.slice(V3_POSTGRES_MIGRATIONS.length);
-  // recordDailyTokenUsage now writes the model aggregate + the P7 per-tier aggregate.
-  assert.equal(nonMigrationCalls.length, 5);
+  // recordDailyTokenUsage writes the model + per-tier aggregates atomically (BEGIN/COMMIT),
+  // followed by rule, run and backup metadata inserts.
+  assert.equal(nonMigrationCalls.length, 7);
   for (const call of nonMigrationCalls) {
+    if (call.text === 'BEGIN' || call.text === 'COMMIT') continue;
     assert.match(call.text, /\$1/);
   }
 });
