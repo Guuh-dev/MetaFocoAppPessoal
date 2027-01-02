@@ -1916,7 +1916,8 @@ export async function createMetaApp(options: CreateMetaAppOptions = {}): Promise
     } catch (err) {
       console.error(
         formatStructuredLog('error', 'v3_postgres_init_failed', {
-          error: err instanceof Error ? err.message : 'unknown_error',
+          // R4-SEC-18: sanitize before logging (strip query keys/API tokens, single line).
+          error: sanitizeErrorForLog(err instanceof Error ? err.message : 'unknown_error'),
         }),
       );
     }
