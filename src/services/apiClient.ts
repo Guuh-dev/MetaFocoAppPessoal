@@ -14,6 +14,7 @@ export interface ServerHealthPayload {
   ok: boolean;
   aiConfigured?: boolean;
   authRequired?: boolean;
+  ownerSessionActive?: boolean;
   googleOAuthConfigured?: boolean;
   version?: string;
 }
@@ -273,18 +274,20 @@ export function buildApiHeaders(
     }
   }
 
-  const rawApiKey =
-    overrideConfig && overrideConfig.apiKey !== undefined
-      ? overrideConfig.apiKey
-      : getServerConnectionConfig().apiKey;
-  const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+  if (shouldAttachStaticApiKeyHeader(overrideConfig)) {
+    const rawApiKey =
+      overrideConfig && overrideConfig.apiKey !== undefined
+        ? overrideConfig.apiKey
+        : getServerConnectionConfig().apiKey;
+    const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
 
-  if (apiKey) {
-    if (!lowerKeyMap.has('authorization')) {
-      setCaseInsensitive('Authorization', `Bearer ${apiKey}`);
-    }
-    if (!lowerKeyMap.has('x-meta-api-key')) {
-      setCaseInsensitive('X-META-API-Key', apiKey);
+    if (apiKey) {
+      if (!lowerKeyMap.has('authorization')) {
+        setCaseInsensitive('Authorization', `Bearer ${apiKey}`);
+      }
+      if (!lowerKeyMap.has('x-meta-api-key')) {
+        setCaseInsensitive('X-META-API-Key', apiKey);
+      }
     }
   }
 
@@ -329,6 +332,7 @@ export async function apiFetch(
   const hasHeaders = Object.keys(headers).length > 0;
   return fetch(url, {
     ...init,
+    credentials: init.credentials ?? 'include',
     // Custom credential headers are not necessarily stripped on cross-origin redirects.
     redirect: 'error',
     ...(hasHeaders ? { headers } : {}),
@@ -342,6 +346,41 @@ export function isCapacitorNativeRuntime(): boolean {
   } catch {
     return false;
   }
+}
+
+let ownerSessionActive = false;
+
+export function isOwnerSessionActive(): boolean {
+  return ownerSessionActive;
+}
+
+export function setOwnerSessionActive(active: boolean): void {
+  const next = Boolean(active);
+  if (ownerSessionActive !== next) {
+    ownerSessionActive = next;
+    resetProtectedBackendAuthCache();
+  }
+}
+
+/**
+ * Determines whether requests should attach `Authorization: Bearer <apiKey>` and
+ * `X-META-API-Key`. In browser runtimes, an active HttpOnly `owner_session` takes
+ * precedence over any stored key unless the caller explicitly provides `overrideConfig.apiKey`.
+ * Native Capacitor runtimes and explicit overrides keep full API-key compatibility (M2M/tests).
+ */
+export function shouldAttachStaticApiKeyHeader(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): boolean {
+  const hasExplicitOverride =
+    overrideConfig !== undefined && overrideConfig.apiKey !== undefined;
+  if (hasExplicitOverride) {
+    return typeof overrideConfig.apiKey === 'string' && overrideConfig.apiKey.trim().length > 0;
+  }
+  if (!isCapacitorNativeRuntime() && ownerSessionActive) {
+    return false;
+  }
+  const storedKey = getServerConnectionConfig().apiKey;
+  return typeof storedKey === 'string' && storedKey.trim().length > 0;
 }
 
 const PROTECTED_AUTH_CACHE_OK_TTL_MS = 60_000;
@@ -374,6 +413,10 @@ export async function canAutoAccessProtectedBackend(
     return false;
   }
 
+  if (!isCapacitorNativeRuntime() && ownerSessionActive) {
+    return true;
+  }
+
   const rawApiKey =
     overrideConfig && overrideConfig.apiKey !== undefined
       ? overrideConfig.apiKey
@@ -394,7 +437,11 @@ export async function canAutoAccessProtectedBackend(
 
   const probePromise = (async (): Promise<boolean> => {
     try {
-      const res = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       if (!res.ok || contentType.includes('text/html')) {
         protectedAuthCache.set(endpoint, {
@@ -405,7 +452,14 @@ export async function canAutoAccessProtectedBackend(
       }
 
       const payload = (await res.json().catch(() => null)) as ServerHealthPayload | null;
-      const canAccess = Boolean(payload && payload.ok === true && payload.authRequired === false);
+      const sessionFromHealth =
+        !isCapacitorNativeRuntime() && Boolean(payload && payload.ownerSessionActive === true);
+      if (sessionFromHealth) {
+        ownerSessionActive = true;
+      }
+      const canAccess = Boolean(
+        payload && payload.ok === true && (payload.authRequired === false || sessionFromHealth),
+      );
       protectedAuthCache.set(endpoint, {
         canAutoAccess: canAccess,
         expiresAt: Date.now() + PROTECTED_AUTH_CACHE_OK_TTL_MS,
@@ -656,6 +710,7 @@ export async function createOwnerSession(
       error: payload.error || `Falha ao autenticar sessão (HTTP ${res.status}).`,
     };
   }
+  setOwnerSessionActive(true);
   resetProtectedBackendAuthCache();
   return { ok: true, authenticated: true, status: res.status };
 }
@@ -679,6 +734,7 @@ export async function fetchOwnerSessionStatus(
     error?: string;
   };
   if (!res.ok || payload.ok !== true) {
+    setOwnerSessionActive(false);
     return {
       ok: false,
       authenticated: false,
@@ -686,6 +742,7 @@ export async function fetchOwnerSessionStatus(
       error: payload.error || `Sessão inativa (HTTP ${res.status}).`,
     };
   }
+  setOwnerSessionActive(true);
   return {
     ok: true,
     authenticated: true,
@@ -708,6 +765,7 @@ export async function revokeOwnerSession(
     redirect: 'error',
   });
   const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  setOwnerSessionActive(false);
   resetProtectedBackendAuthCache();
   if (!res.ok || payload.ok !== true) {
     return {
@@ -720,6 +778,14 @@ export async function revokeOwnerSession(
   return { ok: true, authenticated: false, status: res.status };
 }
 
+export type OrionRouterTier = 'fast' | 'balanced' | 'deep' | 'fallback';
+
+export interface OrionTierBreakdownItem {
+  requests: number;
+  tokens: number;
+  estimatedCostUsd?: number;
+}
+
 export interface OrionPrivacyBudgetStatus {
   ok: boolean;
   status?: number;
@@ -729,6 +795,14 @@ export interface OrionPrivacyBudgetStatus {
     dailyTokenBudget: number | null;
     utilizationRatio: number;
     requestsCount: number;
+    activeTier?: OrionRouterTier;
+    desiredTier?: OrionRouterTier;
+    budgetDowngraded?: boolean;
+    downgradeReason?: string;
+    cacheHitRate?: number;
+    cachedTokens?: number;
+    estimatedCostUsd?: number;
+    tierBreakdown?: Partial<Record<OrionRouterTier, OrionTierBreakdownItem>>;
   };
   privacy?: {
     billingTier: 'free' | 'paid';
@@ -736,6 +810,138 @@ export interface OrionPrivacyBudgetStatus {
     storeStatelessDefault: boolean;
   };
   error?: string;
+}
+
+function isValidOrionRouterTier(value: unknown): value is OrionRouterTier {
+  return value === 'fast' || value === 'balanced' || value === 'deep' || value === 'fallback';
+}
+
+function normalizeTierBreakdown(
+  raw: unknown,
+): Partial<Record<OrionRouterTier, OrionTierBreakdownItem>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<OrionRouterTier, OrionTierBreakdownItem>> = {};
+  for (const tier of ['fast', 'balanced', 'deep', 'fallback'] as const) {
+    const entry = (raw as Record<string, unknown>)[tier];
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const requests =
+      typeof rec.requests === 'number' && Number.isFinite(rec.requests) ? rec.requests : 0;
+    const tokens =
+      typeof rec.tokens === 'number' && Number.isFinite(rec.tokens)
+        ? rec.tokens
+        : (typeof rec.promptTokens === 'number' && Number.isFinite(rec.promptTokens)
+            ? rec.promptTokens
+            : 0) +
+          (typeof rec.outputTokens === 'number' && Number.isFinite(rec.outputTokens)
+            ? rec.outputTokens
+            : 0);
+    const estimatedCostUsd =
+      typeof rec.estimatedCostUsd === 'number' && Number.isFinite(rec.estimatedCostUsd)
+        ? rec.estimatedCostUsd
+        : undefined;
+    out[tier] = {
+      requests,
+      tokens,
+      ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Normalizes both flat legacy/Atlas budget fields (`requestsCount`, `activeTier`, `estimatedCostUsd`)
+ * and Forge's `BudgetSnapshot` schema (`requestCount`, `recommendedTier`, `totalEstimatedCostUsd`,
+ * `totalCachedTokens`, `byTier`, and top-level `costEstimate`) so the UI never crashes on schema drift.
+ */
+export function normalizeOrionBudgetPayload(
+  rawBudget: unknown,
+  rawCostEstimate?: unknown,
+): OrionPrivacyBudgetStatus['budget'] | undefined {
+  if (!rawBudget || typeof rawBudget !== 'object' || Array.isArray(rawBudget)) {
+    return undefined;
+  }
+  const b = rawBudget as Record<string, unknown>;
+  const c =
+    rawCostEstimate && typeof rawCostEstimate === 'object' && !Array.isArray(rawCostEstimate)
+      ? (rawCostEstimate as Record<string, unknown>)
+      : undefined;
+
+  const totalTokens =
+    typeof b.totalTokens === 'number' && Number.isFinite(b.totalTokens) ? b.totalTokens : 0;
+  const dailyTokenBudget =
+    typeof b.dailyTokenBudget === 'number' && Number.isFinite(b.dailyTokenBudget)
+      ? b.dailyTokenBudget
+      : null;
+  const utilizationRatio =
+    typeof b.utilizationRatio === 'number' && Number.isFinite(b.utilizationRatio)
+      ? b.utilizationRatio
+      : 0;
+  const requestsCount =
+    typeof b.requestsCount === 'number' && Number.isFinite(b.requestsCount)
+      ? b.requestsCount
+      : typeof b.requestCount === 'number' && Number.isFinite(b.requestCount)
+        ? b.requestCount
+        : 0;
+
+  const activeTier = isValidOrionRouterTier(b.activeTier)
+    ? b.activeTier
+    : isValidOrionRouterTier(b.recommendedTier)
+      ? b.recommendedTier
+      : undefined;
+  const desiredTier = isValidOrionRouterTier(b.desiredTier) ? b.desiredTier : undefined;
+  const budgetDowngraded =
+    typeof b.budgetDowngraded === 'boolean' ? b.budgetDowngraded : undefined;
+  const downgradeReason =
+    typeof b.downgradeReason === 'string' && b.downgradeReason.trim()
+      ? b.downgradeReason.trim()
+      : undefined;
+
+  const cacheObj =
+    c?.cache && typeof c.cache === 'object' && !Array.isArray(c.cache)
+      ? (c.cache as Record<string, unknown>)
+      : undefined;
+  const cacheHitRate =
+    typeof b.cacheHitRate === 'number' && Number.isFinite(b.cacheHitRate)
+      ? b.cacheHitRate
+      : typeof cacheObj?.cacheHitRate === 'number' && Number.isFinite(cacheObj.cacheHitRate)
+        ? cacheObj.cacheHitRate
+        : undefined;
+  const cachedTokens =
+    typeof b.cachedTokens === 'number' && Number.isFinite(b.cachedTokens)
+      ? b.cachedTokens
+      : typeof b.totalCachedTokens === 'number' && Number.isFinite(b.totalCachedTokens)
+        ? b.totalCachedTokens
+        : typeof cacheObj?.cachedTokens === 'number' && Number.isFinite(cacheObj.cachedTokens)
+          ? cacheObj.cachedTokens
+          : undefined;
+
+  const estimatedCostUsd =
+    typeof b.estimatedCostUsd === 'number' && Number.isFinite(b.estimatedCostUsd)
+      ? b.estimatedCostUsd
+      : typeof b.totalEstimatedCostUsd === 'number' && Number.isFinite(b.totalEstimatedCostUsd)
+        ? b.totalEstimatedCostUsd
+        : typeof c?.totalEstimatedCostUsd === 'number' && Number.isFinite(c.totalEstimatedCostUsd)
+          ? c.totalEstimatedCostUsd
+          : undefined;
+
+  const tierBreakdown = normalizeTierBreakdown(b.tierBreakdown ?? b.byTier ?? c?.byTier);
+
+  return {
+    dateKey: typeof b.dateKey === 'string' ? b.dateKey : new Date().toISOString().slice(0, 10),
+    totalTokens,
+    dailyTokenBudget,
+    utilizationRatio,
+    requestsCount,
+    ...(activeTier ? { activeTier } : {}),
+    ...(desiredTier ? { desiredTier } : {}),
+    ...(budgetDowngraded !== undefined ? { budgetDowngraded } : {}),
+    ...(downgradeReason ? { downgradeReason } : {}),
+    ...(cacheHitRate !== undefined ? { cacheHitRate } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    ...(tierBreakdown ? { tierBreakdown } : {}),
+  };
 }
 
 /**
@@ -754,7 +960,8 @@ export async function fetchOrionPrivacyBudgetStatus(
     );
     const payload = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
-      budget?: OrionPrivacyBudgetStatus['budget'];
+      budget?: unknown;
+      costEstimate?: unknown;
       privacy?: OrionPrivacyBudgetStatus['privacy'];
       error?: string;
     };
@@ -768,13 +975,70 @@ export async function fetchOrionPrivacyBudgetStatus(
     return {
       ok: true,
       status: res.status,
-      budget: payload.budget,
+      budget: normalizeOrionBudgetPayload(payload.budget, payload.costEstimate),
       privacy: payload.privacy,
     };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Não foi possível consultar privacidade e orçamento.',
+    };
+  }
+}
+
+export interface OrionRoutingStatusResult extends OrionPrivacyBudgetStatus {
+  fallback: boolean;
+  routing?: Record<string, unknown> | null;
+  storage?: 'postgres' | 'memory';
+}
+
+/**
+ * Read-only fetch for P7 routing policy and cost/cache telemetry from `/api/orion/routing`.
+ * Falls back gracefully (`fallback: true`) when the endpoint is not yet deployed.
+ */
+export async function fetchOrionRoutingStatus(
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OrionRoutingStatusResult> {
+  try {
+    const res = await apiFetch(
+      '/api/orion/routing',
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      routing?: Record<string, unknown> | null;
+      budget?: unknown;
+      costEstimate?: unknown;
+      storage?: 'postgres' | 'memory';
+      privacy?: OrionPrivacyBudgetStatus['privacy'];
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true) {
+      return {
+        ok: false,
+        fallback: true,
+        status: res.status,
+        error:
+          res.status === 404
+            ? 'Endpoint de telemetria de roteamento ainda não está ativo neste servidor.'
+            : payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      fallback: false,
+      status: res.status,
+      routing: payload.routing ?? null,
+      storage: payload.storage,
+      budget: normalizeOrionBudgetPayload(payload.budget, payload.costEstimate),
+      privacy: payload.privacy,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      fallback: true,
+      error: err instanceof Error ? err.message : 'Não foi possível consultar o roteamento do Orion.',
     };
   }
 }
@@ -1227,6 +1491,124 @@ export async function deleteBackupMetadataRecord(
       : { ok: false, error: payload.error || `HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Offline' };
+  }
+}
+
+export interface OrionMemoryRecordDto {
+  id: string;
+  content: string;
+  category?: string;
+  layer?: 'semantic' | 'episodic' | 'procedural';
+  projectId?: string | null;
+  source?: 'orion' | 'usuario';
+  relevanceScore?: number;
+  contradictionDetected?: boolean;
+  supersededBy?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface OrionMemoriesFetchResult {
+  ok: boolean;
+  fallback: boolean;
+  storage?: 'pgvector' | 'postgres' | 'memory' | 'local';
+  status?: number;
+  memories: OrionMemoryRecordDto[];
+  error?: string;
+}
+
+/**
+ * Read-only fetch for P6 semantic/temporal Orion memories with explicit project scoping.
+ * Gracefully signals `fallback: true` when the endpoint is unavailable so UI can render
+ * local memories without errors or silent cross-project leakage.
+ */
+export async function fetchOrionMemories(
+  params?: {
+    projectId?: string;
+    query?: string;
+    layer?: 'semantic' | 'episodic' | 'procedural';
+    limit?: number;
+  },
+  overrideConfig?: Partial<ServerConnectionConfig>,
+): Promise<OrionMemoriesFetchResult> {
+  const search = new URLSearchParams();
+  if (params?.projectId && params.projectId.trim()) {
+    search.set('projectId', params.projectId.trim());
+  }
+  if (params?.query && params.query.trim()) {
+    search.set('q', params.query.trim());
+  }
+  if (params?.layer) {
+    search.set('layer', params.layer);
+  }
+  if (typeof params?.limit === 'number' && Number.isFinite(params.limit) && params.limit > 0) {
+    search.set('limit', String(Math.min(100, Math.floor(params.limit))));
+  }
+  const qs = search.toString();
+  const path = qs ? `/api/orion/memories?${qs}` : '/api/orion/memories';
+
+  try {
+    const res = await apiFetch(
+      path,
+      { method: 'GET', credentials: 'include', cache: 'no-store' },
+      overrideConfig,
+    );
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      storage?: OrionMemoriesFetchResult['storage'];
+      memories?: unknown;
+      error?: string;
+    };
+    if (!res.ok || payload.ok !== true || !Array.isArray(payload.memories)) {
+      return {
+        ok: false,
+        fallback: true,
+        status: res.status,
+        memories: [],
+        error:
+          res.status === 404
+            ? 'Endpoint de memória semântica ainda não está ativo neste servidor.'
+            : payload.error || `Servidor respondeu com HTTP ${res.status}.`,
+      };
+    }
+    const memories: OrionMemoryRecordDto[] = payload.memories
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx): OrionMemoryRecordDto => ({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `remote-${idx}`,
+        content: typeof item.content === 'string' ? item.content : '',
+        category: typeof item.category === 'string' ? item.category : undefined,
+        layer:
+          item.layer === 'semantic' || item.layer === 'episodic' || item.layer === 'procedural'
+            ? item.layer
+            : undefined,
+        projectId: typeof item.projectId === 'string' && item.projectId.trim() ? item.projectId.trim() : null,
+        source: item.source === 'orion' || item.source === 'usuario' ? item.source : undefined,
+        relevanceScore:
+          typeof item.relevanceScore === 'number' && Number.isFinite(item.relevanceScore)
+            ? Math.max(0, Math.min(1, item.relevanceScore))
+            : undefined,
+        contradictionDetected: Boolean(item.contradictionDetected),
+        supersededBy:
+          typeof item.supersededBy === 'string' && item.supersededBy.trim() ? item.supersededBy.trim() : null,
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
+      }))
+      .filter((m) => m.content.trim().length > 0);
+
+    return {
+      ok: true,
+      fallback: false,
+      storage: payload.storage,
+      status: res.status,
+      memories,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      fallback: true,
+      memories: [],
+      error: err instanceof Error ? err.message : 'Servidor indisponível para leitura de memórias.',
+    };
   }
 }
 
