@@ -67,6 +67,7 @@ import { ProfessionSelector } from './ProfessionSelector';
 import { PrivacySessionSection } from './PrivacySessionSection';
 import { ProactivitySection } from './ProactivitySection';
 import { BackupRecoverySection } from './BackupRecoverySection';
+import { OrionIntelligenceSection } from './OrionIntelligenceSection';
 import type { DurablePersistenceHealth } from '../services/persistence/appPersistenceBridge';
 
 const GLASS_THEME_ID = 'glass' as ThemeId;
@@ -1520,6 +1521,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
             />
 
             <ProactivitySection />
+
+            <OrionIntelligenceSection
+              localMemories={orionMemories}
+              onDeleteMemory={onDeleteOrionMemory}
+            />
 
             <p className="pt-1 text-[11px] font-semibold uppercase tracking-[0.1em]" style={{ color: 'var(--text-muted)' }}>
               Atualizações OTA
